@@ -75,3 +75,94 @@ pnpm run deploy
 ## ドキュメント
 
 [docsの索引](docs/README.md)から、機能仕様・運用・予算・残タスク・設計判断を参照できる。
+
+## Remote MCP（dots）
+
+既存Workerの `/mcp` で `MCP_MODE=schedules` を指定すると、LINEと同じ家族グループの予定を扱う。口座ツールは公開しない。本人用のGoogle認証を使うが、**変更と通知は家族全員に共有される**。予定のタイトルと担当者名は接続したMCPクライアントにも返る。
+
+| ツール | 操作 |
+| --- | --- |
+| `list_tasks` / `list_reminders` | 担当者別の未完了分（各タスク先頭8件と残件数）・通知予定を確認 |
+| `create_task` / `create_reminder` | 単発、日・週・月・年単位と間隔を指定。タスクは完了まで毎日LINE通知 |
+| `complete_task` | 本人の指定期限分だけ完了。本人のLINE連携が必要 |
+| `change_task` / `change_reminder` | 停止・再開・削除（タスクは全担当者に影響） |
+| `update_reminder` | リマインダーのタイトル・日時・周期を変更 |
+
+日時は日本時間。タスク担当はLINEで確定した呼び名を使い、同名や未確定なら登録しない。変更前は一覧からIDとversionを取得し、書き込みごとに一意のkeyを発行する。同じ操作の再送に限り同じkeyを使う。通知は既存の5分CronとLINE Pushに任せる。dotsへの定期送信はない。
+
+### 設定と認証
+
+Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)を使う。Googleは本人のログイン、AccessはMCPのOAuth認可とDiscovery、WorkerはAccessの署名済みJWTの検証を担当する。Googleの秘密鍵やdotsのアクセストークンをWorkerに登録しない。
+
+1. Cloudflare Zero Trustでチーム名を確認する。Google CloudでOAuth同意画面を設定し、テスト中は本人をテストユーザーに追加する。ウェブアプリ用OAuthクライアントを作り、承認済みのJavaScript生成元に `https://<team>.cloudflareaccess.com`、Google側の承認済みリダイレクトURIに `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` を登録する。
+2. [CloudflareのGoogle連携手順](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/google/)に従い、Zero TrustのIdentity providersにGoogleを追加する。Googleのclient IDとsecretはここに入力する。ログインテスト後、Cloudflare側のGoogle IdPのUUIDを控える。
+3. ChatGPTのカスタムMCP登録画面で[実際のOAuthコールバックURL](https://developers.openai.com/plugins/build/auth)を確認する。これがAccess側で許可するURL。Google用のURLと混同しない。確認できないときにワイルドカードで開放しない。
+4. `infra/terraform.tfvars.example` の `balance_access` をGit対象外の `infra/terraform.tfvars` に追記し、Google IdPのUUID、本人のメールアドレス、ChatGPTのコールバックURLを指定する。Accessのアプリとポリシーを編集できるTerraform用トークンを使う。メールはstateにも入るためstateとplanは非公開で管理する。
+5. [R2認証用の関数](docs/deployment.md#terraformのr2バックエンド)を定義し、`family_terraform init` → `family_terraform plan` で対象を確認し、意図した変更のみなら `family_terraform apply`。対象は既存Workerの `/mcp` のみ。Worker全体のAccessを有効にするとLINE Webhookも遮断される。以後も同じtfvarsを使う。設定を外すとAccessアプリが削除対象になる。
+
+| Worker設定 | 値 |
+| --- | --- |
+| `MCP_RESOURCE` | `https://<worker>.<subdomain>.workers.dev/mcp`（末尾スラッシュなし） |
+| `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
+| `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
+| `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
+| `MCP_MODE` | `schedules`（家族の予定）または `balances`（個人残高のみ） |
+| `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で選択中のモードの変更操作を許可 |
+| `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
+
+先頭5項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。書き込み設定は本人の全接続に共通。予定モードには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
+
+### ローカル検証
+
+外部OAuthの登録前でも、架空の署名鍵・ユーザー・残高を使うWorkers統合テストで初期化からツール実行まで確認できる。本番DBや銀行への通信はしない。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec vitest run --config vitest.workers.config.ts tests/integration/schedule-mcp.test.ts tests/integration/balance-mcp.test.ts
+pnpm verify
+```
+
+テストは公式SDKのClient＋StreamableHTTPClientTransportをローカルWorkerのHono入口に接続する。署名検証は本物のJWT検証、D1はローカル、鍵はテスト中だけ生成する。外部OAuthのブラウザ認可・dot実機接続を代替するものではない。
+
+通常のローカルWorkerへmigrationを適用して起動する場合:
+
+```sh
+pnpm exec wrangler d1 migrations apply DB --local
+pnpm dev
+curl -i http://localhost:8787/mcp
+```
+
+未設定なら503。設定済みでもlocalhostは公開URLと異なるため403。同一URLで署名済みAccess JWTがなければWorkerは401。ローカルでAccessを模擬するのはテスト内だけ。Terraformは `terraform -chdir=infra test -filter=tests/balance-access.tftest.hcl` でモック検証できる。
+
+### 本番反映とdotへの登録（ユーザー側で実施）
+
+Workerの配備とdotの接続確認は別々に行う。予定モードでは口座用テーブルの追加は不要。
+
+1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。予定モードは既存の0009までで動作する。0010は口座専用のため、予定のために一括applyしない。
+2. 上記のAccessとWorkerを設定し、登録・保存には MCP_ALLOW_WRITE=true を指定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm deploy`で配備する（このリポジトリはpushが配備の契機になる）。
+3. 公開URLに対して `curl -i -H "Accept: application/json" "$MCP_RESOURCE"` を実行する。401とAccess発行の `WWW-Authenticate` の両方を確認する。ヘッダーの示すDiscovery先が取得でき、同じホストの `/health` は認証なしで200になることを確認する。401だけならAccessを経由していない可能性がある。
+4. ChatGPTの **Plugins → ＋ → Add custom MCP server** で名前とServer URL（`/mcp`）を入力し、認証は **OAuth** を選ぶ。動的クライアント登録（DCR）を使い、本人のGoogleアカウントでログインして同意する。No authenticationは選ばない。
+5. そのプラグインを自分のdotで利用可能にし、読み取り・書き込みの権限と承認設定を確認する。画面や利用可否はアカウント・ワークスペース権限に依存する。プラグインがdotに出ない場合はアカウント側の利用条件を確認し、認証を外して回避しない。
+6. 予定モードでは「家族のタスクとリマインダーを一覧にして」でLINEと照合する。書き込み確認は十分先の架空の予定を登録し、LINEで一覧確認後、通知前に削除する。本人完了のテストは実際の担当者と連携IDの一致を確認してから行う。
+
+[OpenAI公式の登録手順](https://developers.openai.com/api/docs/guides/custom-mcp-server)、[dotsの接続アプリと権限](https://learn.chatgpt.com/docs/enterprise/dots-admin-guide)を参照（2026-11-03確認）。
+
+### 個人残高Remote MCP（別モード、今回の予定確認では不要）
+
+`MCP_MODE=balances` のみ。事前に `0010_private_balances.sql` を含む未適用分をレビューして `pnpm exec wrangler d1 migrations apply DB --remote` で適用する。所有者はAccessのissuerとsubで判定。本人申告の記録を既存D1内で論理分離し、LINEや会話記憶には渡さない。
+
+| ツール | 引数・結果 |
+| --- | --- |
+| `create_account` | `display_name` → 内部UUID。実口座番号・ログイン情報は入力しない。応答不明時はlist_accountsで確認してから再登録 |
+| `list_accounts` | 引数なし → 本人の口座一覧 |
+| `record_balance` | `account_id`, `balance_yen`, `as_of`, `idempotency_key` → 保存記録 |
+| `list_balance_history` | `account_id`, `from`, `to`, `limit`（既定50、最大100）。期間両端を含み、基準日時の降順 |
+| `get_balance_summary` | 引数なし → 口座ごとの最新記録、合計。未記録口座はnullで合計から除外 |
+
+「接続確認用口座を登録」→「その口座の2026年11月3日9時（日本時間）の残高は123,456円。保存して」→「最新記録と合計」→「11月1日から4日までの履歴」で確認する。年・時刻・タイムゾーンが不明ならdotに確認させる。`as_of`例は`2026-11-03T09:00:00+09:00`。
+
+- `balance_yen`は±9,007,199,254,740,991以内の整数円。JPYのみ。合計`total_yen`は精度保持のため**整数の10進文字列**で返す。
+- `recorded_at`はサーバー保存日時。日時はUTCの`Z`形式に正規化する。最新は`as_of`が最大の記録。同じ基準日時の訂正は新しい冪等キーで追記し、DB連番`sequence`が大きい記録を優先する。
+- 冪等キーは英数字・`_`・`-`の8〜128文字。同じ操作の通信再送には同じキーを使う。同じ所有者・キー・内容なら元の記録を返し、内容が違えば`idempotency_conflict`。基準日時の表記が違っても同じ瞬間なら同内容として扱う。
+- `source=user_reported`, `bank_verified=false`。合計は異なる基準日時の記録を含み得るため、「現在の実残高」や「銀行確認済み」と表現しない。
+- `account_not_found`は不存在と他所有者を区別しない。書き込みツールが見えない場合はWorkerの書き込み設定を確認し、ツール一覧を再取得する。詳細エラーや本文・残高をWorkerログに記録しない。

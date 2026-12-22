@@ -34,8 +34,10 @@
 		"test:quality": "node --test scripts/quality/*.test.mjs"
 	},
 	"dependencies": {
+		"@modelcontextprotocol/sdk": "1.32.2",
 		"agents": "0.26.0",
 		"hono": "4.13.14",
+		"jose": "6.2.15",
 		"openai": "7.45.0",
 		"zod": "4.6.7"
 	},

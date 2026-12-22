@@ -63,6 +63,10 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | [0030](0030-complexity-and-dependency-maintenance.md) | 関数単位の複雑度制限と依存更新 | 採用 |
 
+| [0031](0031-private-balance-mcp.md) | 個人残高の認証付きRemote MCP | 採用 |
+
+| [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用 |
+
 ## 書き方
 
 [template.md](template.md)の5項目を使い、判断・理由・主要な制約を簡潔に書く。

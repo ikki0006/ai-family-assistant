@@ -1,0 +1,500 @@
+import { env } from "cloudflare:workers";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import claimsMigration from "../../migrations/0001_generation_claims.sql?raw";
+import migration from "../../migrations/0010_private_balances.sql?raw";
+import { manageBalances } from "../../src/application/balances/manage-balances";
+import { getHealth } from "../../src/application/health/get-health";
+import type { Bindings } from "../../src/bootstrap/create-app";
+import { createApp } from "../../src/bootstrap/create-app";
+import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
+import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
+import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
+import { balanceServer } from "../../src/presentation/router/balance-mcp";
+import { createRouter } from "../../src/presentation/router/create-router";
+
+const db = (env as unknown as { DB: D1Database }).DB;
+const resource = "https://balances.example.test/mcp";
+const issuer = "https://fictional.cloudflareaccess.com";
+const config = {
+	resource,
+	issuer,
+	subject: "fictional-owner",
+	audience: "fake-application-aud",
+	email: "owner@example.test",
+};
+let keys: Awaited<ReturnType<typeof generateKeyPair>>;
+let jwks: ReturnType<typeof createLocalJWKSet>;
+const repo = createBalanceRepository(db, () => Date.parse("2026-11-03T12:00:00Z"));
+const owner = JSON.stringify([issuer, config.subject]);
+const service = manageBalances(repo, owner);
+const input = {
+	balance_yen: 123456,
+	as_of: "2026-11-03T09:00:00+09:00",
+	idempotency_key: "fake-key-001",
+};
+beforeAll(async () => {
+	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+	await db.exec(claimsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+	keys = await generateKeyPair("RS256", { extractable: true });
+	jwks = createLocalJWKSet({
+		keys: [{ ...(await exportJWK(keys.publicKey)), kid: "fake-key", alg: "RS256" }],
+	});
+});
+beforeEach(async () => {
+	await db.prepare("DELETE FROM private_balance_records").run();
+	await db.prepare("DELETE FROM private_balance_accounts").run();
+});
+async function token(
+	options: {
+		subject?: string;
+		email?: string | null;
+		audience?: string;
+		issuer?: string;
+		expired?: boolean;
+		wrongKey?: boolean;
+	} = {},
+) {
+	const key = options.wrongKey ? (await generateKeyPair("RS256")).privateKey : keys.privateKey;
+	return new SignJWT({ email: options.email === undefined ? config.email : options.email })
+		.setProtectedHeader({ alg: "RS256", kid: "fake-key" })
+		.setIssuer(options.issuer ?? issuer)
+		.setAudience([options.audience ?? config.audience])
+		.setSubject(options.subject ?? config.subject)
+		.setIssuedAt()
+		.setExpirationTime(options.expired ? 1 : "5m")
+		.sign(key);
+}
+function app(allowWrite = true) {
+	return createRouter({
+		getHealth,
+		mcp: {
+			resource,
+			server: ({ owner }) => balanceServer(repo, owner, allowWrite),
+			authenticate: createMcpAuthenticator(config, jwks),
+		},
+	});
+}
+async function connect(allowWrite = true) {
+	const router = app(allowWrite);
+	const client = new Client({ name: "local-balance-test", version: "1.0" });
+	const transport = new StreamableHTTPClientTransport(new URL(resource), {
+		requestInit: { headers: { "Cf-Access-Jwt-Assertion": await token() } },
+		fetch: async (url, init) => router.fetch(new Request(url, init)),
+	});
+	await client.connect(transport);
+	return client;
+}
+function data(result: Awaited<ReturnType<Client["callTool"]>>) {
+	expect(result.isError).not.toBe(true);
+	return (result.structuredContent as { data: Record<string, unknown> }).data;
+}
+it("initializes the official client, lists five tools and completes registration, recording, history and summary", async () => {
+	const client = await connect();
+	try {
+		expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
+			"create_account",
+			"list_accounts",
+			"record_balance",
+			"list_balance_history",
+			"get_balance_summary",
+		]);
+		const account = data(
+			await client.callTool({
+				name: "create_account",
+				arguments: { display_name: "架空の生活口座" },
+			}),
+		);
+		const saved = data(
+			await client.callTool({
+				name: "record_balance",
+				arguments: { ...input, account_id: account.id },
+			}),
+		);
+		expect(saved.as_of).toBe("2026-11-03T00:00:00.000Z");
+		expect(saved.recorded_at).toBe("2026-11-03T12:00:00.000Z");
+		expect(data(await client.callTool({ name: "list_accounts", arguments: {} }))).toEqual([
+			account,
+		]);
+		expect(
+			data(
+				await client.callTool({
+					name: "list_balance_history",
+					arguments: {
+						account_id: account.id,
+						from: "2026-11-01T00:00:00Z",
+						to: "2026-11-04T00:00:00Z",
+						limit: 10,
+					},
+				}),
+			),
+		).toEqual([saved]);
+		expect(
+			data(await client.callTool({ name: "get_balance_summary", arguments: {} })),
+		).toMatchObject({ total_yen: "123456", bank_verified: false, source: "user_reported" });
+	} finally {
+		await client.close();
+	}
+});
+it("rejects missing, malformed, wrong-signature, expired, wrong-audience, wrong-issuer and other-user tokens", async () => {
+	const router = app();
+	const invalid = ["", "broken"];
+	for (const options of [
+		{ expired: true },
+		{ wrongKey: true },
+		{ subject: "" },
+		{ email: "other@example.test" },
+		{ email: null },
+		{ audience: resource },
+		{ issuer: "https://other.example/" },
+	])
+		invalid.push(await token(options));
+	for (const assertion of invalid) {
+		const response = await router.request(resource, {
+			method: "POST",
+			headers: { "Cf-Access-Jwt-Assertion": assertion },
+		});
+		expect(response.status).toBe(401);
+	}
+});
+it("never trusts Bearer, a claimed email or a different public host and leaves discovery to Access", async () => {
+	const router = app();
+	expect(
+		(
+			await router.request(resource, {
+				headers: {
+					authorization: `Bearer ${await token()}`,
+					"Cf-Access-Authenticated-User-Email": config.email,
+				},
+			})
+		).status,
+	).toBe(401);
+	expect(
+		(
+			await router.request("https://other.example.test/mcp", {
+				headers: { "Cf-Access-Jwt-Assertion": await token() },
+			})
+		).status,
+	).toBe(403);
+	expect((await router.request("/.well-known/oauth-protected-resource/mcp")).status).toBe(404);
+});
+it("rejects hostile origins and URL credentials, and stays closed without configuration", async () => {
+	const router = app();
+	expect(
+		(await router.request(resource, { headers: { origin: "https://evil.example" } })).status,
+	).toBe(403);
+	expect((await router.request(`${resource}?access_token=fake`)).status).toBe(400);
+	expect((await createApp().request(resource)).status).toBe(503);
+});
+it("disables write tools in read-only mode and rejects owner_id as an argument", async () => {
+	const client = await connect(false);
+	try {
+		expect(
+			(await client.callTool({ name: "create_account", arguments: { display_name: "架空" } }))
+				.isError,
+		).toBe(true);
+		expect(
+			(await client.callTool({ name: "list_accounts", arguments: { owner_id: "other" } })).isError,
+		).toBe(true);
+		expect(await service.listAccounts()).toEqual([]);
+	} finally {
+		await client.close();
+	}
+});
+it("protects every repository operation with owner identity", async () => {
+	const account = await service.createAccount("本人");
+	await service.recordBalance({ ...input, account_id: account.id });
+	const other = manageBalances(repo, "other-owner");
+	expect(await other.listAccounts()).toEqual([]);
+	expect((await other.summary()).accounts).toEqual([]);
+	await expect(other.recordBalance({ ...input, account_id: account.id })).rejects.toThrow(
+		"account_not_found",
+	);
+	await expect(
+		other.history(account.id, "2026-01-01T00:00:00Z", "2026-12-31T00:00:00Z", 10),
+	).rejects.toThrow("account_not_found");
+	const otherAccount = await other.createAccount("別人");
+	await other.recordBalance({ ...input, account_id: otherAccount.id });
+	expect((await service.summary()).total_yen).toBe("123456");
+});
+it("deduplicates concurrent retransmissions atomically and rejects different content", async () => {
+	const account = await service.createAccount("架空");
+	const request = { ...input, account_id: account.id };
+	const results = await Promise.all(
+		Array.from({ length: 8 }, () => service.recordBalance(request)),
+	);
+	expect(results.every((r) => r.sequence === results[0]?.sequence)).toBe(true);
+	expect(
+		await service.history(account.id, "2026-01-01T00:00:00Z", "2026-12-31T00:00:00Z", 100),
+	).toHaveLength(1);
+	await expect(service.recordBalance({ ...request, balance_yen: 999 })).rejects.toThrow(
+		"idempotency_conflict",
+	);
+	await expect(
+		service.recordBalance({ ...request, as_of: "2026-11-02T00:00:00Z" }),
+	).rejects.toThrow("idempotency_conflict");
+	const second = await service.createAccount("別口座");
+	await expect(service.recordBalance({ ...request, account_id: second.id })).rejects.toThrow(
+		"idempotency_conflict",
+	);
+	expect(await service.recordBalance({ ...request, as_of: "2026-11-03T00:00:00Z" })).toEqual(
+		results[0],
+	);
+});
+it("allows exactly one of two different concurrent payloads with the same key", async () => {
+	const account = await service.createAccount("架空");
+	const results = await Promise.allSettled(
+		[1, 2].map((balance_yen) =>
+			service.recordBalance({ ...input, account_id: account.id, balance_yen }),
+		),
+	);
+	expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+	expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+});
+it("uses as_of first, append sequence for corrections, and sums only one record per account", async () => {
+	const a = await service.createAccount("A");
+	const b = await service.createAccount("B");
+	await service.createAccount("未記録");
+	const first = await service.recordBalance({ ...input, account_id: a.id, balance_yen: 100 });
+	await service.recordBalance({
+		...input,
+		account_id: a.id,
+		balance_yen: 500,
+		as_of: "2026-10-01T00:00:00Z",
+		idempotency_key: "old-key-001",
+	});
+	expect((await service.summary()).total_yen).toBe("100");
+	const correction = await service.recordBalance({
+		...input,
+		account_id: a.id,
+		balance_yen: 150,
+		idempotency_key: "correction-001",
+	});
+	expect(correction.recorded_at).toBe(first.recorded_at);
+	expect(correction.sequence).toBeGreaterThan(first.sequence);
+	await service.recordBalance({
+		...input,
+		account_id: b.id,
+		balance_yen: 50,
+		as_of: "2026-11-01T00:00:00Z",
+		idempotency_key: "second-key-001",
+	});
+	const summary = await service.summary();
+	expect(summary.total_yen).toBe("200");
+	expect(summary.accounts.find((e) => e.account.id === a.id)?.record).toEqual(correction);
+	expect(summary.accounts.filter((e) => !e.record)).toHaveLength(1);
+	const history = await service.history(a.id, input.as_of, input.as_of, 1);
+	expect(history).toEqual([correction]);
+});
+it("preserves integer precision of sums beyond safe JS integer range", async () => {
+	for (const key of ["max-key-001", "max-key-002"]) {
+		const account = await service.createAccount("最大値の架空口座");
+		await service.recordBalance({
+			...input,
+			account_id: account.id,
+			balance_yen: Number.MAX_SAFE_INTEGER,
+			idempotency_key: key,
+		});
+	}
+	expect((await service.summary()).total_yen).toBe("18014398509481982");
+});
+it("validates integer amounts, timezone, calendar dates, ranges and limits", async () => {
+	const account = await service.createAccount("架空");
+	for (const balance_yen of [
+		1.1,
+		Number.MAX_SAFE_INTEGER + 1,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+	])
+		expect(() => service.recordBalance({ ...input, account_id: account.id, balance_yen })).toThrow(
+			"invalid_amount",
+		);
+	for (const as_of of [
+		"2026-11-03",
+		"2026-11-03T12:00:00",
+		"2026-02-30T00:00:00Z",
+		"2026-11-03T24:00:00Z",
+	])
+		expect(() => service.recordBalance({ ...input, account_id: account.id, as_of })).toThrow(
+			"invalid_datetime",
+		);
+	expect(() => service.history(account.id, "2026-11-04T00:00:00Z", input.as_of, 10)).toThrow();
+	expect(() => service.history(account.id, input.as_of, input.as_of, 101)).toThrow();
+});
+it("does not send financial operations to LINE, AI or diagnostics", async () => {
+	const reply = vi.fn();
+	const failure = vi.fn();
+	const logs = vi.spyOn(console, "log");
+	const errors = vi.spyOn(console, "error");
+	const router = createRouter({
+		getHealth,
+		diagnostics: { failure, groupSetup: vi.fn() },
+		line: { verifySignature: async () => true, respond: reply },
+		mcp: {
+			resource,
+			server: ({ owner }) => balanceServer(repo, owner, true),
+			authenticate: createMcpAuthenticator(config, jwks),
+		},
+	});
+	const response = await router.request(resource, {
+		method: "POST",
+		headers: {
+			"Cf-Access-Jwt-Assertion": await token(),
+			"Content-Type": "application/json",
+			Accept: "application/json, text/event-stream",
+		},
+		body: JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/call",
+			params: { name: "create_account", arguments: { display_name: "架空の非公開口座" } },
+		}),
+	});
+	expect(response.status).toBe(200);
+	expect(reply).not.toHaveBeenCalled();
+	expect(failure).not.toHaveBeenCalled();
+	expect(logs).not.toHaveBeenCalled();
+	expect(errors).not.toHaveBeenCalled();
+	logs.mockRestore();
+	errors.mockRestore();
+});
+
+it("keeps recorded balances out of the existing LINE generation input", async () => {
+	const account = await service.createAccount("PRIVATE_FINANCE_MARKER");
+	await service.recordBalance({ ...input, account_id: account.id, balance_yen: 987654321 });
+	const run = vi.fn(async () =>
+		Response.json({ candidates: [{ content: { parts: [{ text: "記録は参照できません。" }] } }] }),
+	);
+	const send = vi.fn<typeof fetch>(async () => Response.json({}));
+	const group = `C${"1".repeat(32)}`;
+	const queued: unknown[] = [];
+	const bindings: Bindings = {
+		JOBS_QUEUE: {
+			send: async (job: unknown) => {
+				queued.push(job);
+			},
+		} as unknown as Queue,
+		DB: db,
+		LINE_CHANNEL_SECRET: "fictional-secret",
+		LINE_CHANNEL_ACCESS_TOKEN: "fictional-token",
+		LINE_ALLOWED_GROUP_ID: group,
+		AI_GATEWAY_ID: "fake-gateway",
+		AI: { gateway: () => ({ run }) } as unknown as Ai,
+	};
+	const router = createApp(bindings, send);
+	const body = JSON.stringify({
+		events: [
+			{
+				type: "message",
+				webhookEventId: "fake-finance-isolation",
+				replyToken: "fake-reply",
+				source: { type: "group", groupId: group, userId: "fake-user" },
+				message: {
+					type: "text",
+					text: "@bot 残高を教えて",
+					mention: { mentionees: [{ type: "user", isSelf: true, index: 0, length: 4 }] },
+				},
+			},
+		],
+	});
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode("fictional-secret"),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const signature = btoa(
+		String.fromCharCode(
+			...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))),
+		),
+	);
+	expect(
+		(
+			await router.request("https://balances.example.test/webhooks/line", {
+				method: "POST",
+				headers: { "x-line-signature": signature },
+				body,
+			})
+		).status,
+	).toBe(200);
+	expect(queued).toHaveLength(1);
+	const ack = vi.fn();
+	const retry = vi.fn();
+	await processGenerationBatch(
+		{
+			queue: "fake",
+			messages: [{ body: queued[0], ack, retry }],
+		} as unknown as MessageBatch<unknown>,
+		bindings,
+		send,
+	);
+	expect(retry).not.toHaveBeenCalled();
+	expect(ack).toHaveBeenCalledOnce();
+	expect(run).toHaveBeenCalledOnce();
+	expect(JSON.stringify(run.mock.calls)).not.toContain("PRIVATE_FINANCE_MARKER");
+	expect(JSON.stringify(run.mock.calls)).not.toContain("987654321");
+	expect(send).toHaveBeenCalledOnce();
+});
+
+it("wires /mcp independently of LINE configuration and obtains only the configured public JWKS", async () => {
+	const publicKeys = {
+		keys: [{ ...(await exportJWK(keys.publicKey)), kid: "fake-key", alg: "RS256" }],
+	};
+	const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+		expect(String(url)).toBe(`${issuer}/cdn-cgi/access/certs`);
+		return Response.json(publicKeys);
+	});
+	try {
+		const router = createApp({
+			DB: db,
+			MCP_MODE: "balances",
+			MCP_RESOURCE: resource,
+			MCP_ACCESS_TEAM: "fictional",
+			MCP_ACCESS_AUD: config.audience,
+			MCP_ACCESS_EMAIL: config.email,
+		});
+		const response = await router.request(resource, {
+			method: "POST",
+			headers: {
+				"Cf-Access-Jwt-Assertion": await token(),
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+		});
+		expect(response.status).toBe(200);
+		expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(
+			3,
+		);
+		expect(network).toHaveBeenCalledOnce();
+	} finally {
+		network.mockRestore();
+	}
+});
+
+it("rejects extra bank credentials and oversized request bodies", async () => {
+	const client = await connect();
+	try {
+		const response = await client.callTool({
+			name: "create_account",
+			arguments: {
+				display_name: "架空",
+				bank_password: "not-a-real-secret",
+				account_number: "0000000",
+			},
+		});
+		expect(response.isError).toBe(true);
+		expect(await service.listAccounts()).toEqual([]);
+	} finally {
+		await client.close();
+	}
+	const response = await app().request(resource, {
+		method: "POST",
+		headers: { "Cf-Access-Jwt-Assertion": await token(), "Content-Type": "application/json" },
+		body: "x".repeat(17 * 1024),
+	});
+	expect(response.status).toBe(413);
+});

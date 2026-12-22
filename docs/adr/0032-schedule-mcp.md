@@ -1,0 +1,23 @@
+# ADR-0032: LINEとMCPで家族のタスク・リマインダーを共有する
+
+## Status
+
+Accepted (2026-12-23)
+
+## Context
+
+dotsからLINEと同じ予定を確認・操作したい。個人残高は家族の予定と切り離す。
+
+## Decision
+
+- [ADR-0031](0031-private-balance-mcp.md)のAccess検証とStreamable HTTPを共通化する。MCP_MODEで予定と口座を排他的に選択し、未指定時は閉じる。書き込みは明示的に有効化する。
+- MCPは構造化入力を許可グループの家族DOへ渡す。同じ排他区間で[ADR-0015](0015-line-reminders.md)と[ADR-0028](0028-assigned-recurring-tasks.md)のユースケース・保存先・配信処理を共有する。LINE会話やLLMには依頼を転送しない。
+- 担当者は確定した呼び名から一意に解決する。本人はサーバー設定でGoogleログインを許可した一人とLINE IDを対応付ける。ツールにはLINE IDやグループIDを渡さない。完了は本人と期限を照合する。
+
+## Consequences
+
+新規DBやCronは不要。予定の変更は家族に影響する。本人連携がないと本人指定や完了はできない。モード変更時はツールを再取得する。
+
+## Enforcement
+
+Workers統合テストで一覧、共有、競合、再送、担当者、認証、読み取り専用と口座ツールの分離を検証する。

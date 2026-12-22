@@ -5,8 +5,10 @@ import type { getHealth } from "../../application/health/get-health";
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import type { ConfigurationIssue } from "../../core/diagnostics";
 import { parseWebhook } from "./line-webhook";
+import { type McpDependencies, handleMcp } from "./mcp";
 
 export interface RouterDependencies {
+	mcp?: McpDependencies | undefined;
 	getHealth: typeof getHealth;
 	diagnostics?: Diagnostics;
 	configurationIssues?: ConfigurationIssue[];
@@ -18,6 +20,18 @@ export interface RouterDependencies {
 
 export function createRouter(dependencies: RouterDependencies) {
 	const router = new Hono();
+	router.use(
+		"/mcp",
+		bodyLimit({
+			maxSize: 16 * 1024,
+			onError: (context) => context.json({ error: "payload_too_large" }, 413),
+		}),
+	);
+	router.all("/mcp", (context) =>
+		dependencies.mcp
+			? handleMcp(context.req.raw, dependencies.mcp)
+			: context.json({ error: "mcp_not_configured" }, 503),
+	);
 	router.get("/health", (context) => context.json(dependencies.getHealth()));
 	router.use("/webhooks/line", bodyLimit({ maxSize: 256 * 1024 }));
 	router.post("/webhooks/line", async (context) => {

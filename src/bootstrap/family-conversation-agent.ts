@@ -47,6 +47,7 @@ import { taskPlannerPrompt } from "../application/prompts/tasks";
 import { deliverReminder } from "../application/reminders/deliver-reminder";
 import { manageReminders, parseReminderAction } from "../application/reminders/manage-reminders";
 import type { ReminderAction } from "../application/reminders/manage-reminders";
+import { type ScheduleCommand, manageSchedule } from "../application/schedules/manage-schedule";
 import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
@@ -778,6 +779,26 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await this.locked(async () => {
 			this.store.recordOutgoing(id, text, Date.now());
 		});
+	}
+	async schedule(command: ScheduleCommand): Promise<string> {
+		const { DB: db, MCP_LINE_USER_ID: actor = "" } = this.env;
+		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
+		if (!db || !group || this.env.MCP_MODE !== "schedules")
+			throw new Error("Schedules unavailable");
+		if ("key" in command && this.env.MCP_ALLOW_WRITE !== "true") throw new Error("Read only");
+		return this.locked(() =>
+			manageSchedule(
+				{
+					group,
+					actor: /^U[0-9a-f]{32}$/.test(actor) ? actor : "",
+					reminders: createReminderRepository(db),
+					tasks: createFamilyTasks(db),
+					profiles: createFamilyProfiles(db),
+					now: Date.now(),
+				},
+				command,
+			),
+		);
 	}
 	async deliver(job: ReminderJob) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();

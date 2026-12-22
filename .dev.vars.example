@@ -13,3 +13,13 @@ TAVILY_API_KEY=""
 
 # Optional approved improvements. Repository-scoped Actions: write only.
 GH_IMPROVEMENT_TOKEN=""
+
+# Optional MCP. Choose schedules or balances, never both.
+MCP_MODE="schedules"
+MCP_RESOURCE=""
+MCP_ACCESS_TEAM=""
+MCP_ACCESS_AUD=""
+MCP_ACCESS_EMAIL=""
+MCP_ALLOW_WRITE="false"
+# Only for "自分" and completing your own LINE tasks
+MCP_LINE_USER_ID=""

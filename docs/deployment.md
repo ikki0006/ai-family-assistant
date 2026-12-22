@@ -23,17 +23,56 @@ Queue consumerとCronをWranglerへ重複定義しない。Terraformはコード
 
 Git管理外の`.env.cloudflare`に`CLOUDFLARE_API_TOKEN`と`CLOUDFLARE_ACCOUNT_ID`を保存する。Terraformの`account_id`はtfvarsにも必要。
 
+Terraform用トークンは対象アカウントのWorker作成・管理、D1・Queues作成/編集、AI Gateway編集を許可するものを使う。workers.devのみならZone操作は不要。権限のUI名はCloudflareの[Workers認可](https://developers.cloudflare.com/workers/authorization/workers/)を参照する。管理トークンをWorker Secretや改善用Actionsへ渡さない。
+### TerraformのR2バックエンド
+
+本番stateは非公開R2バケット `ai-family-assistant-tfstate` の `production/terraform.tfstate`。バケットはこのTerraformルートの管理対象外。公開URLや自動削除ルールを設定しない。TerraformのS3ロックを有効にしている。[Cloudflareの構成例](https://developers.cloudflare.com/terraform/versioning-with-git/store-state-remotely/)
+
+既存のUser API Tokenに対象アカウントの Workers R2 Storage Edit が必要。この権限はアカウント内の全バケットの管理・削除も許す。[R2の認証仕様](https://developers.cloudflare.com/r2/api/tokens/)に従い、次の関数でS3互換の鍵をTerraformの実行時だけ設定する。鍵、state、planはGitやログに残さない。
+
+リポジトリ直下で次の関数を定義する。新しいシェルでは再定義する。
+
 ```sh
+family_terraform() (
+umask 077
+set +x
+set -e
 set -a
 source .env.cloudflare
 set +a
-terraform -chdir=infra init
-pnpm infra:fmt
-pnpm infra:validate
+# トークンIDはアカウントIDとは異なる。
+AWS_ACCESS_KEY_ID=$(node -e '
+  fetch("https://api.cloudflare.com/client/v4/user/tokens/verify", {
+    headers: { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN },
+    redirect: "error", signal: AbortSignal.timeout(10000)
+  }).then(async response => {
+    const { result } = await response.json();
+    if (!response.ok || result?.status !== "active" || !result.id) process.exit(1);
+    process.stdout.write(result.id);
+  })')
+AWS_SECRET_ACCESS_KEY=$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.env.CLOUDFLARE_API_TOKEN).digest("hex"))')
+export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+unset AWS_SESSION_TOKEN AWS_PROFILE
+if [ "$1" = init ]; then
+  shift
+  terraform -chdir=infra init -backend-config="endpoints={s3=\"https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com\"}" "$@"
+else
+  terraform -chdir=infra "$@"
+fi
+)
 ```
 
-Terraform用トークンは対象アカウントのWorker作成・管理、D1・Queues作成/編集、AI Gateway編集を許可するものを使う。workers.devのみならZone操作は不要。権限のUI名はCloudflareの[Workers認可](https://developers.cloudflare.com/workers/authorization/workers/)を参照する。管理トークンをWorker Secretや改善用Actionsへ渡さない。
-stateとplanには設定情報が含まれるためGit管理しない。現在はローカルstateを想定しており、共同運用前にリモートstateへ移す。
+新しい端末での確認手順。stateが空、意図しないコピー確認、既存リソースの再作成が出た場合は中断し、アカウントと保存先を確認する。
+
+```sh
+family_terraform init
+family_terraform state list
+pnpm infra:fmt
+pnpm infra:validate
+family_terraform plan
+```
+
+ローカルからの移行は完了済み。移行元の控えは移行した端末の `infra/pre-r2-backup/` にある。旧planは再利用せず、必ずR2のstateから新規に作成する。
 
 ## 初回構築の順序
 
@@ -41,14 +80,14 @@ stateとplanには設定情報が含まれるためGit管理しない。現在�
 初回だけ基盤を選択して作り、最後に全体のplan/applyを行う。
 
 ```sh
-terraform -chdir=infra plan \
+family_terraform plan \
   -target=cloudflare_worker.bot \
   -target=cloudflare_d1_database.family \
   -target=cloudflare_queue.jobs \
   -target=cloudflare_queue.dead_letter \
   -target=cloudflare_ai_gateway.family \
   -out=bootstrap.tfplan
-terraform -chdir=infra apply bootstrap.tfplan
+family_terraform apply bootstrap.tfplan
 ```
 
 1. 作成されたDB ID、Worker/Queue名、Gateway IDを`wrangler.jsonc`と揃える。
@@ -59,8 +98,8 @@ terraform -chdir=infra apply bootstrap.tfplan
 6. Workers SecretsとLINEを設定し、Workers BuildsへGitを接続する。
 
 ```sh
-terraform -chdir=infra plan -out=deploy.tfplan
-terraform -chdir=infra apply deploy.tfplan
+family_terraform plan -out=deploy.tfplan
+family_terraform apply deploy.tfplan
 ```
 
 既存環境で通常の変更を反映する際は、全体planを使う。初回用targetを常用しない。

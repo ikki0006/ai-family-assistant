@@ -3,6 +3,7 @@ import type { IncomingText } from "../application/conversation/respond-to-mentio
 import { getHealth } from "../application/health/get-health";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReminderJob } from "../application/ports/reminder-repository";
+import type { ScheduleCommand } from "../application/schedules/manage-schedule";
 import type { ConfigurationIssue } from "../core/diagnostics";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createLineReplySender } from "../infrastructure/line/reply-sender";
@@ -10,8 +11,9 @@ import { createSignatureVerifier } from "../infrastructure/line/verify-signature
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { createRouter } from "../presentation/router/create-router";
+import { type McpBindings, createMcp } from "./mcp";
 
-export interface Bindings {
+export interface Bindings extends McpBindings {
 	JOBS_QUEUE?: Queue;
 	CONVERSATIONS?: {
 		idFromName(name: string): DurableObjectId;
@@ -20,6 +22,7 @@ export interface Bindings {
 			answer(job: GenerationJob): Promise<void>;
 			deliver(job: ReminderJob): Promise<void>;
 			deliverTasks(): Promise<void>;
+			schedule(command: ScheduleCommand): Promise<string>;
 			scheduleMemory(now: number): Promise<void>;
 			organize(token: string): Promise<void>;
 			recordSent(id: string, text: string): Promise<void>;
@@ -36,6 +39,7 @@ export interface Bindings {
 }
 
 export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
+	const mcp = createMcp(env);
 	const conversations = env.CONVERSATIONS;
 	const secret = env.LINE_CHANNEL_SECRET?.trim();
 	const token = env.LINE_CHANNEL_ACCESS_TOKEN?.trim();
@@ -45,9 +49,10 @@ export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
 	if (!token) configurationIssues.push("missing_access_token");
 	if (groupId && !/^C[0-9a-f]{32}$/.test(groupId)) configurationIssues.push("invalid_group_id");
 	if (!secret || !token || configurationIssues.length > 0) {
-		return createRouter({ getHealth, diagnostics, configurationIssues });
+		return createRouter({ getHealth, diagnostics, configurationIssues, mcp });
 	}
 	return createRouter({
+		mcp,
 		getHealth,
 		diagnostics,
 		line: {

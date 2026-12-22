@@ -25,7 +25,8 @@ export type ScheduleCommand =
 			| ({ type: "change_task" } & Change & Status)
 			| ({ type: "complete_task"; due: string } & Change)
 	  ));
-interface Context {
+export interface ScheduleContext {
+	channel?: "line" | "mcp";
 	group: string;
 	actor: string;
 	tasks: FamilyTasks;
@@ -45,11 +46,11 @@ function resolveAssignees(names: string[], actor: string, profiles: FamilyProfil
 	return assignees;
 }
 async function taskCommand(
-	ctx: Context,
+	ctx: ScheduleContext,
 	command: Extract<ScheduleCommand, { type: "create_task" | "complete_task" | "change_task" }>,
 ) {
 	const { group, actor, tasks, now } = ctx;
-	const event = `mcp:task:${command.key}`;
+	const event = ctx.channel === "line" ? command.key : `mcp:task:${command.key}`;
 	if (command.type === "create_task") {
 		const profiles = await ctx.profiles.list(group);
 		const assignees = resolveAssignees(command.names, actor, profiles);
@@ -86,7 +87,10 @@ async function taskCommand(
 	return manageTasks(tasks, group, event, { op: command.op, id }, actor, [], now, version);
 }
 
-export async function manageSchedule(ctx: Context, command: ScheduleCommand): Promise<string> {
+export async function manageSchedule(
+	ctx: ScheduleContext,
+	command: ScheduleCommand,
+): Promise<string> {
 	const { group, now, tasks, reminders } = ctx;
 	switch (command.type) {
 		case "tasks": {
@@ -120,8 +124,13 @@ export async function manageSchedule(ctx: Context, command: ScheduleCommand): Pr
 							}
 						: { action: command.op, id: command.id, version: command.version };
 			return (
-				(await manageReminders(reminders, group, `mcp:reminder:${command.key}`, action, now)) ??
-				"操作を確認してください。"
+				(await manageReminders(
+					reminders,
+					group,
+					ctx.channel === "line" ? command.key : `mcp:reminder:${command.key}`,
+					action,
+					now,
+				)) ?? "操作を確認してください。"
 			);
 		}
 	}

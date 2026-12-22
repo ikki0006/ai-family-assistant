@@ -6,6 +6,7 @@ import type {
 	MemoryReference,
 } from "../../application/conversation/conversation";
 import type { ConversationStore } from "../../application/ports/conversation-store";
+import { ThreadIndex } from "./thread-index";
 
 export const RETENTION_MS = 7 * 86400000;
 type IndexRow = {
@@ -16,6 +17,7 @@ type IndexRow = {
 	role: "user" | "assistant";
 };
 export class SessionConversationStore implements ConversationStore {
+	readonly threads: ThreadIndex;
 	constructor(
 		private readonly sql: SqlStorage,
 		private readonly sessions: Sessions,
@@ -41,6 +43,7 @@ export class SessionConversationStore implements ConversationStore {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_messages (id TEXT PRIMARY KEY,event_id TEXT UNIQUE NOT NULL,day TEXT NOT NULL,at INTEGER NOT NULL,role TEXT NOT NULL)",
 		);
+		this.threads = new ThreadIndex(sql);
 		sql.exec("CREATE INDEX IF NOT EXISTS family_messages_time ON family_messages(at)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_tombstones (id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
@@ -262,7 +265,41 @@ export class SessionConversationStore implements ConversationStore {
 		);
 		return { messageId: message.id, epoch: meta.epoch };
 	}
-	async snapshot(reference: MemoryReference, now: number): Promise<ConversationSnapshot | null> {
+	private async readMessage(
+		row: Omit<IndexRow, "event_id">,
+	): Promise<ConversationMessage | undefined> {
+		const stored = await this.session(row.day).getMessage(row.id);
+		if (!stored) return;
+		const metadata = stored.metadata as { speaker?: string } | undefined;
+		return {
+			id: row.id,
+			day: row.day,
+			occurredAt: row.at,
+			role: row.role,
+			speaker: metadata?.speaker ?? "unknown",
+			text: stored.parts
+				.filter((p) => p.type === "text")
+				.map((p) => p.text ?? "")
+				.join("\n"),
+		};
+	}
+	async threadHistory(thread: string, before: number, limit = 24) {
+		const rows = this.threads.rows(thread, before, limit);
+		const messages = await Promise.all(rows.map((row) => this.readMessage(row)));
+		return messages.filter((m) => m !== undefined);
+	}
+	async threadCandidates(before: number) {
+		return Promise.all(
+			this.threads
+				.recent(before)
+				.map(async (id) => ({ id, messages: await this.threadHistory(id, before, 3) })),
+		);
+	}
+	async snapshot(
+		reference: MemoryReference,
+		now: number,
+		threaded = false,
+	): Promise<ConversationSnapshot | null> {
 		await this.prune(now);
 		const meta = this.meta();
 		const current = this.sql
@@ -271,36 +308,27 @@ export class SessionConversationStore implements ConversationStore {
 		if (meta.epoch !== reference.epoch || !current) return null;
 		const rows = this.sql
 			.exec<IndexRow>(
-				"SELECT * FROM family_messages WHERE at<=? AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,id DESC LIMIT 300",
+				"SELECT * FROM family_messages WHERE at<=? AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,id DESC LIMIT ?",
 				current.at,
+				threaded ? 10 : 300,
 			)
 			.toArray()
 			.reverse();
-		const summaries = this.sql
-			.exec<{ day: string; text: string; through_at: number }>(
-				"SELECT * FROM family_summaries WHERE through_at<? ORDER BY day",
-				current.at,
-			)
-			.toArray()
-			.map((s) => ({ day: s.day, text: s.text, through: s.through_at }));
+		const summaries = threaded
+			? []
+			: this.sql
+					.exec<{ day: string; text: string; through_at: number }>(
+						"SELECT * FROM family_summaries WHERE through_at<? ORDER BY day",
+						current.at,
+					)
+					.toArray()
+					.map((s) => ({ day: s.day, text: s.text, through: s.through_at }));
 		const messages: ConversationMessage[] = [];
 		for (const row of rows) {
 			if (row.id !== current.id && summaries.some((s) => s.day === row.day && row.at <= s.through))
 				continue;
-			const stored = await this.session(row.day).getMessage(row.id);
-			if (!stored) continue;
-			const metadata = stored.metadata as { speaker?: string } | undefined;
-			messages.push({
-				id: row.id,
-				day: row.day,
-				occurredAt: row.at,
-				role: row.role,
-				speaker: metadata?.speaker ?? "unknown",
-				text: stored.parts
-					.filter((p) => p.type === "text")
-					.map((p) => p.text ?? "")
-					.join("\n"),
-			});
+			const message = await this.readMessage(row);
+			if (message) messages.push(message);
 		}
 		// The triggering question is always last, even when timestamps tie.
 		const question = messages.find((m) => m.id === current.id);

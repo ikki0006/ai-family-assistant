@@ -135,3 +135,15 @@ it("acks ignored jobs, retries malformed or unavailable jobs, and continues the 
 	}
 	expect(run).toHaveBeenCalledOnce();
 });
+
+it("drops queued conversation scans when routing is switched off", async () => {
+	const queued = batch();
+	const message = queued.messages[0];
+	if (!message) throw new Error("Missing fixture");
+	Object.assign(message.body, { passive: true, threadScan: true });
+	const fetcher = transport();
+	await processGenerationBatch(queued, bindings, fetcher);
+	expect(message.ack).toHaveBeenCalledOnce();
+	expect(run).not.toHaveBeenCalled();
+	expect(fetcher).not.toHaveBeenCalled();
+});

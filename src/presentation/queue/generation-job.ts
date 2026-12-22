@@ -7,6 +7,7 @@ const jobSchema = z.object({
 		.regex(/^[0-9]{1,64}$/)
 		.optional(),
 	passive: z.boolean().optional(),
+	threadScan: z.boolean().optional(),
 	followupId: z.string().uuid().optional(),
 	quotedMessageId: z.string().min(1).optional(),
 	groupId: z.string().regex(/^C[0-9a-f]{32}$/),
@@ -21,13 +22,14 @@ const jobSchema = z.object({
 export function parseGenerationJob(value: unknown) {
 	const result = jobSchema.parse(value);
 	if (!result.text && !result.memory && !result.imageId) throw new Error("Invalid job");
-	const { memory, passive, quotedMessageId, imageId, followupId, ...base } = result;
+	const { memory, passive, threadScan, quotedMessageId, imageId, followupId, ...base } = result;
 	return {
 		...base,
 		...(followupId ? { followupId } : {}),
 		...(imageId ? { imageId } : {}),
 		...(memory ? { memory } : {}),
 		...(passive ? { passive } : {}),
+		...(threadScan ? { threadScan: true } : {}),
 		...(quotedMessageId ? { quotedMessageId } : {}),
 	};
 }

@@ -1,0 +1,171 @@
+import { expect, it, vi } from "vitest";
+import {
+	decisionRequest,
+	routeConversation,
+} from "../../src/application/decisions/route-conversation";
+import { createDecisionEngine } from "../../src/infrastructure/ai/gemini-decisions";
+import { createGeminiTextGenerator } from "../../src/infrastructure/ai/gemini-text-generator";
+const message = {
+	id: "line-id",
+	speaker: "private-user",
+	role: "user" as const,
+	text: "公園は？",
+	occurredAt: 123,
+	day: "2026-01-01",
+};
+const input = {
+	passive: true,
+	recent: [message],
+	candidates: [{ id: "internal-thread", messages: [message] }],
+};
+const yes = { noul: 0.99, confidence: 0.99 };
+const no = { noul: 0.01, confidence: 0.99 };
+const result = {
+	directed_to_bot: no,
+	should_participate: no,
+	schedule_read: no,
+	thread: { choice: "t0", confidence: 0.91 },
+};
+function binding() {
+	const run = vi.fn();
+	return { run, ai: { gateway: () => ({ run }) } as unknown as Ai };
+}
+it("scores independent questions once via Gateway without sending internal identifiers", async () => {
+	const { run, ai } = binding();
+	run.mockResolvedValue(Response.json({ answers: result }));
+	expect(await routeConversation(input, createDecisionEngine(ai, "test"))).toEqual({
+		mode: "observe",
+		thread: "internal-thread",
+	});
+	expect(run).toHaveBeenCalledTimes(1);
+	expect(run.mock.calls[0]?.[0]).toMatchObject({
+		provider: "google-ai-studio",
+		endpoint: "v1beta/decisions",
+		query: {
+			model: "gemini-decision-2",
+			questions: {
+				thread: { type: "choice", criteria: { t0: expect.any(String) } },
+				directed_to_bot: { type: "noul" },
+			},
+		},
+	});
+	expect(JSON.stringify(run.mock.calls)).not.toMatch(/line-id|private-user|internal-thread/);
+	expect(run.mock.calls[0]?.[1].gateway).toMatchObject({
+		id: "test",
+		collectLog: false,
+		skipCache: true,
+	});
+});
+it("never grants mutation rights from inferred participation or untrusted thread IDs", async () => {
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: yes,
+		thread: { choice: "internal-thread", confidence: 1 },
+	});
+	expect(await routeConversation(input, { decide })).toEqual({ mode: "read" });
+	decide.mockResolvedValue({
+		...result,
+		should_participate: yes,
+		thread: { choice: "t0", confidence: 0.3 },
+	});
+	expect(await routeConversation(input, { decide })).toEqual({ mode: "suggest" });
+	decide.mockResolvedValue({
+		...result,
+		directed_to_bot: { noul: 0.99, confidence: 0.1 },
+		thread: { choice: "new", confidence: 0.99 },
+	});
+	expect(await routeConversation(input, { decide })).toEqual({ mode: "observe", start: true });
+});
+it("follows explicit anchors without asking a model and isolates fallback turns", async () => {
+	const decide = vi.fn();
+	expect(
+		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
+	).toEqual({ mode: "respond", thread: "q" });
+	expect(decide).not.toHaveBeenCalled();
+	expect(await routeConversation(input, undefined)).toEqual({ mode: "observe" });
+	expect(await routeConversation({ ...input, passive: false }, undefined)).toEqual({
+		mode: "respond",
+	});
+});
+it.each([429, 500, 200])(
+	"rejects bad Decisions replies without leaking the response (%i)",
+	async (status) => {
+		const { run, ai } = binding();
+		run.mockResolvedValue(
+			Response.json(
+				{ answers: { ...result, thread: { choice: "private", confidence: 2 } } },
+				{ status },
+			),
+		);
+		await expect(createDecisionEngine(ai, "test").decide(decisionRequest(input))).rejects.toThrow(
+			/usage limit|routing unavailable/,
+		);
+		expect(run).toHaveBeenCalledTimes(1);
+	},
+);
+const call = {
+	functionCall: { name: "list_tasks", args: {}, id: "a" },
+	thoughtSignature: "opaque",
+};
+const reply = (parts: unknown[]) =>
+	Response.json({ candidates: [{ finishReason: "STOP", content: { role: "model", parts } }] });
+const request = { system: "test", messages: [{ role: "user" as const, content: "test" }] };
+it("runs a single read round, replays the intact model turn and disables further tools", async () => {
+	const { run, ai } = binding();
+	const read = vi.fn(async () => "架空の予定");
+	run.mockResolvedValueOnce(reply([call])).mockResolvedValueOnce(reply([{ text: "結果" }]));
+	expect(
+		await createGeminiTextGenerator(ai, "test", undefined, 10000, [
+			{ name: "list_tasks", description: "確認", read },
+		]).generate(request),
+	).toBe("結果");
+	expect(read).toHaveBeenCalledOnce();
+	expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
+	expect(run.mock.calls[1]?.[0].query.contents.slice(1)).toEqual([
+		{ role: "model", parts: [call] },
+		{
+			role: "user",
+			parts: [
+				{ functionResponse: { id: "a", name: "list_tasks", response: { output: "架空の予定" } } },
+			],
+		},
+	]);
+});
+it.each(["change_task", "list_tasks", "unexpected"])(
+	"validates the entire batch before any read (%s)",
+	async (name) => {
+		const { run, ai } = binding();
+		const read = vi.fn();
+		run.mockResolvedValue(
+			reply([
+				call,
+				{ functionCall: { name, args: name === "unexpected" ? { actor: "fake" } : {} } },
+			]),
+		);
+		await expect(
+			createGeminiTextGenerator(ai, "test", undefined, 10000, [
+				{ name: "list_tasks", description: "確認", read },
+			]).generate(request),
+		).rejects.toThrow("Gemini generation failed");
+		expect(read).not.toHaveBeenCalled();
+	},
+);
+it("routes a confident schedule query to the read tools even with an explicit mention", async () => {
+	const decide = vi.fn().mockResolvedValue({ ...result, schedule_read: yes });
+	expect(await routeConversation({ ...input, passive: false }, { decide })).toEqual({
+		mode: "read",
+		thread: "internal-thread",
+	});
+});
+it("stops further model turns after a single tool round", async () => {
+	const { run, ai } = binding();
+	const read = vi.fn(async () => "fixture");
+	run.mockResolvedValueOnce(reply([call])).mockResolvedValueOnce(reply([call]));
+	await expect(
+		createGeminiTextGenerator(ai, "test", undefined, 10000, [
+			{ name: "list_tasks", description: "確認", read },
+		]).generate(request),
+	).rejects.toThrow("Gemini generation failed");
+	expect(run).toHaveBeenCalledTimes(2);
+	expect(read).toHaveBeenCalledOnce();
+});

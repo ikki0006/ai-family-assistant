@@ -66,6 +66,8 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0031](0031-private-balance-mcp.md) | 個人残高の認証付きRemote MCP | 採用 |
 
 | [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用 |
+| [0033](0033-conversation-threads.md) | LINEの話題別会話と予定参照ツール | 採用・試験中 |
+| [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 採用・試験中 |
 
 ## 書き方
 

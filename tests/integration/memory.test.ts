@@ -261,3 +261,41 @@ it("caps search attempts at 900 and resets only at the UTC month boundary", asyn
 		expect(reserveSearch(sql, Date.parse("2026-11-01T00:00:00Z"))).toBe(true);
 	});
 });
+
+it("keeps interleaved topics isolated through compaction and cascades removal of anchors", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const index = store.threads;
+		await store.append(message("a"), "a", now);
+		index.link("a", "dinner", "quote-a", "question-a");
+		await store.append(message("b", now + 1, "散歩"), "b", now + 1);
+		index.link("b", "walk");
+		await store.saveSummary(message("a").day, "mixed", now + 1, store.meta().revision);
+		const ref = await store.append(message("c", now + 2, "明日は？"), "c", now + 2);
+		if (!ref) throw Error();
+		expect((await store.snapshot(ref, now + 2, true))?.summaries).toEqual([]);
+		expect(index.anchor("quote-a")).toBe("dinner");
+		expect(index.anchor(undefined, "question-a")).toBe("dinner");
+		expect((await store.threadHistory("dinner", now + 2)).map((m) => m.id)).toEqual(["a"]);
+		expect(index.recent(now + 2)).toEqual(["walk", "dinner"]);
+		await store.forget("a", now + 3);
+		expect(index.anchor("quote-a")).toBeUndefined();
+		expect(index.recent(now + 3)).toEqual(["walk"]);
+		await store.reset("reset", now + 4, now + 4);
+		expect(index.recent(now + 5)).toEqual([]);
+	});
+});
+it("expires memberships with their messages and limits passive bursts without a daily ceiling", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await store.append(message("old"), "old", now);
+		store.threads.link("old", "old", "old-id");
+		await store.prune(now + RETENTION_MS + 1);
+		expect(store.threads.anchor("old-id")).toBeUndefined();
+		for (let i = 0; i < 120; i++) expect(store.threads.reserveScan(now + i * 60000)).toBe(true);
+		const t = now + 120 * 60000;
+		for (let i = 0; i < 4; i++) expect(store.threads.reserveScan(t)).toBe(true);
+		expect(store.threads.reserveScan(t + 59999)).toBe(false);
+		expect(store.threads.reserveScan(t + 60000)).toBe(true);
+	});
+});

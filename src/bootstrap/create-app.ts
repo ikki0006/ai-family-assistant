@@ -31,6 +31,7 @@ export interface Bindings extends McpBindings {
 	DB?: D1Database;
 	AI?: Pick<Ai, "gateway">;
 	AI_GATEWAY_ID?: string;
+	CONVERSATION_THREADS?: string;
 	TAVILY_API_KEY?: string;
 	GH_IMPROVEMENT_TOKEN?: string;
 	LINE_CHANNEL_SECRET?: string;

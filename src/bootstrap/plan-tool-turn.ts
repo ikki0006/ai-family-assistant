@@ -1,0 +1,46 @@
+import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
+import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
+import { diagnostics } from "../infrastructure/observability/diagnostics";
+import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
+import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
+import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
+import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
+import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
+import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
+import { lineCommands, parseLineCommand } from "../presentation/tools/line-input";
+
+export function scheduleRepositories(db: D1Database) {
+	return {
+		tasks: createFamilyTasks(db),
+		profiles: createFamilyProfiles(db),
+		reminders: createReminderRepository(db),
+	};
+}
+interface Turn extends AgentTurn {
+	ai: Pick<Ai, "gateway">;
+	gateway: string;
+	db: D1Database;
+	deadline: number;
+}
+export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
+	const { db } = turn;
+	const run = createGeminiToolAgent(
+		turn.ai,
+		turn.gateway,
+		diagnostics,
+		Math.max(1, turn.deadline - Date.now()),
+	);
+	return runAgent(
+		turn,
+		{
+			...scheduleRepositories(db),
+			lists: createFamilyLists(db),
+			garbage: createGarbageScheduleStore(db),
+			memory: createLongTermMemory(db),
+		},
+		async (input, reads) => {
+			const result = await run(input, reads, lineCommands(Boolean(turn.search)));
+			return "text" in result ? result : { selected: parseLineCommand(result.call, turn.event) };
+		},
+	);
+}

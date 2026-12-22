@@ -690,3 +690,104 @@ it("executes shared list requests through the conversation planner without creat
 		expect(await repo.list(group)).toEqual([]);
 	});
 });
+
+it("threads family chat, reads through Gemini, follows a quote, and keeps passive turns read-only", async () => {
+	const { runInDurableObject } = await import("cloudflare:test");
+	const ns = (
+		env as unknown as {
+			CONVERSATIONS: DurableObjectNamespace<
+				import("../../src/bootstrap/family-conversation-agent").FamilyConversationAgent
+			>;
+		}
+	).CONVERSATIONS;
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const queued: import("../../src/application/ports/generation-queue").GenerationJob[] = [];
+		const sent: string[] = [];
+		const original = globalThis.fetch;
+		const prompts: string[] = [];
+		const yes = { noul: 0.99, confidence: 0.99 };
+		const no = { noul: 0.01, confidence: 0.99 };
+		let decisions = 0;
+		const run = vi.fn(async ({ endpoint, query }) => {
+			if (endpoint === "v1beta/decisions") {
+				decisions++;
+				if (decisions === 4) return new Response(null, { status: 429 });
+				return Response.json({
+					answers: {
+						directed_to_bot: decisions === 3 ? yes : no,
+						should_participate: no,
+						schedule_read: no,
+						thread: { choice: decisions < 3 ? "new" : "t1", confidence: 0.97 },
+					},
+				});
+			}
+			prompts.push(JSON.stringify(query.contents));
+			const part =
+				query.tools && !query.contents.at(-1).parts[0].functionResponse
+					? { functionCall: { name: "list_reminders", args: {} } }
+					: { text: "架空の回答" };
+			return Response.json({
+				candidates: [{ finishReason: "STOP", content: { role: "model", parts: [part] } }],
+			});
+		});
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: {
+				DB: db,
+				CONVERSATION_THREADS: "true",
+				LINE_ALLOWED_GROUP_ID: group,
+				LINE_CHANNEL_ACCESS_TOKEN: "test",
+				AI_GATEWAY_ID: "test",
+				AI: { gateway: () => ({ run }) },
+				JOBS_QUEUE: { send: async (job: (typeof queued)[number]) => queued.push(job) },
+			},
+		});
+		globalThis.fetch = async (_url, init) => {
+			sent.push(String(init?.body));
+			return Response.json({ sentMessages: [{ id: `reply-${sent.length}` }] });
+		};
+		async function turn(id: string, text: string, quote?: string) {
+			await instance.receive({
+				eventId: id,
+				messageId: id,
+				groupId: group,
+				speaker: "fictional",
+				replyToken: "reply",
+				chatType: "group",
+				text,
+				mentioned: false,
+				occurredAt: Date.now(),
+				...(quote ? { quotedMessageId: quote } : {}),
+			});
+			const job = queued.shift();
+			if (!job) throw new Error("No job");
+			if (!quote) expect(job.threadScan).toBe(true);
+			expect(job.text).toBe("");
+			await instance.answer(job);
+		}
+		try {
+			await turn("one", "架空の公園に行こう");
+			await turn("two", "別件の献立");
+			expect(sent).toHaveLength(0);
+			await turn("three", "くろひつじ、公園の通知を削除して");
+			expect(sent).toHaveLength(1);
+			expect(prompts[0]).toContain("架空の公園");
+			expect(prompts.join("")).not.toContain("別件の献立");
+			expect(prompts[1]).toContain("functionResponse");
+			expect(await repo.list(group)).toEqual([]);
+			await turn("four", "さっきの続き", "reply-1");
+			expect(decisions).toBe(3);
+			expect(sent[1]).toContain("架空の回答");
+			expect(sent).toHaveLength(2);
+			expect(prompts.at(-1)).toContain("架空の公園");
+			await turn("five", "家族の雑談");
+			expect(decisions).toBe(4);
+			expect(sent).toHaveLength(2);
+			expect(
+				state.storage.sql.exec("SELECT * FROM thread_members").toArray().length,
+			).toBeGreaterThan(3);
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+});

@@ -3,6 +3,7 @@ export interface GenerationJob {
 	eventId: string;
 	imageId?: string;
 	passive?: boolean;
+	threadScan?: boolean;
 	followupId?: string;
 	quotedMessageId?: string;
 	memory?: MemoryReference;

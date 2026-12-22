@@ -14,14 +14,16 @@ export class PendingQuestions {
 	}
 	set(owner: string, text: string, now: number) {
 		this.prune(now);
+		const id = crypto.randomUUID();
 		this.sql.exec(
 			"INSERT OR REPLACE INTO pending_questions VALUES (?,?,?,?,?,0)",
 			owner,
-			crypto.randomUUID(),
+			id,
 			text.slice(0, 2000),
 			now,
 			now + 10 * 60000,
 		);
+		return id;
 	}
 	get(owner: string, id: string, now: number): Question | undefined {
 		return this.sql

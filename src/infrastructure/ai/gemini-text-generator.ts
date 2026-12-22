@@ -1,5 +1,7 @@
 import { z } from "zod";
+import type { GenerationInput } from "../../application/conversation/conversation";
 import type { Diagnostics } from "../../application/ports/diagnostics";
+import type { AgentResult, CommandTool, ReadTool } from "../../application/ports/read-tools";
 import type { TextGenerator } from "../../application/ports/text-generator";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 
@@ -26,35 +28,71 @@ export function createGeminiTextGenerator(
 	gatewayId: string,
 	diagnostics?: Diagnostics,
 	timeoutMs = 120_000,
+	tools: ReadTool[] = [],
 ): TextGenerator {
-	if (!gatewayId.trim()) throw new Error("Missing AI Gateway configuration");
+	const agent = createGeminiToolAgent(ai, gatewayId, diagnostics, timeoutMs);
 	return {
 		async generate(input) {
-			const signal = AbortSignal.timeout(timeoutMs);
-			try {
-				const response = await ai.gateway(gatewayId).run(
+			const result = await agent(input, tools, []);
+			if ("text" in result) return result.text;
+			throw new Error("Unexpected tool");
+		},
+	};
+}
+export function createGeminiToolAgent(
+	ai: Pick<Ai, "gateway">,
+	gatewayId: string,
+	diagnostics: Diagnostics | undefined,
+	timeoutMs: number,
+) {
+	if (!gatewayId.trim()) throw new Error("Missing AI Gateway configuration");
+	return async (
+		input: GenerationInput,
+		tools: ReadTool[],
+		commands: CommandTool[],
+	): Promise<AgentResult> => {
+		const signal = AbortSignal.timeout(timeoutMs);
+		try {
+			const history = input.messages.map((message) => ({
+				role: message.role === "assistant" ? "model" : "user",
+				parts: [
+					{ text: message.content },
+					...(message.image
+						? [
+								{
+									inlineData: {
+										mimeType: message.image.mimeType,
+										data: message.image.data,
+									},
+								},
+							]
+						: []),
+				],
+			}));
+			const request = (turns: unknown[], declarations: CommandTool[]) =>
+				ai.gateway(gatewayId).run(
 					{
 						provider: "google-ai-studio",
 						endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
 						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
 						query: {
 							systemInstruction: { parts: [{ text: input.system }] },
-							contents: input.messages.map((message) => ({
-								role: message.role === "assistant" ? "model" : "user",
-								parts: [
-									{ text: message.content },
-									...(message.image
-										? [
-												{
-													inlineData: {
-														mimeType: message.image.mimeType,
-														data: message.image.data,
-													},
-												},
-											]
-										: []),
-								],
-							})),
+							contents: turns,
+							...(declarations.length
+								? {
+										tools: [
+											{
+												functionDeclarations: declarations.map(
+													({ name, description, parametersJsonSchema }) => ({
+														name,
+														description,
+														...(parametersJsonSchema ? { parametersJsonSchema } : {}),
+													}),
+												),
+											},
+										],
+									}
+								: {}),
 							generationConfig: {
 								maxOutputTokens: 2048,
 								thinkingConfig: { thinkingLevel: "low", includeThoughts: false },
@@ -71,21 +109,20 @@ export function createGeminiTextGenerator(
 						},
 					},
 				);
-				return await readCompletion(response, diagnostics);
-			} catch (error) {
-				if (error instanceof AiUsageLimitError) throw error;
-				diagnostics?.failure(signal.aborted ? "llm_timeout" : "llm_generation_failed");
-				// Provider exceptions and response bodies may contain private data.
-				throw new Error("Gemini generation failed");
-			}
-		},
+			return await runTurns(request, history, tools, commands, diagnostics);
+		} catch (error) {
+			if (error instanceof AiUsageLimitError) throw error;
+			diagnostics?.failure(signal.aborted ? "llm_timeout" : "llm_generation_failed");
+			// Provider exceptions and response bodies may contain private data.
+			throw new Error("Gemini generation failed");
+		}
 	};
 }
 
-async function readCompletion(
+async function readResponse(
 	response: Response,
 	diagnostics: Diagnostics | undefined,
-): Promise<string> {
+): Promise<unknown> {
 	if (!response.ok) {
 		diagnostics?.failure(
 			[402, 429].includes(response.status) ? "llm_rate_or_budget_limited" : "llm_api_failed",
@@ -94,12 +131,101 @@ async function readCompletion(
 		if ([402, 429].includes(response.status)) throw new AiUsageLimitError();
 		throw new Error("AI request rejected");
 	}
+	return response.json();
+}
+function readCompletion(raw: unknown) {
 	const answer = completion
-		.parse(await response.json())
+		.parse(raw)
 		.candidates[0]?.content.parts.filter((part) => !part.thought)
 		.map((part) => part.text ?? "")
 		.join("")
 		.trim();
 	if (!answer) throw new Error("Empty AI response");
 	return answer;
+}
+
+// Preserve the complete model turn (including thought signatures) only in this call.
+const calls = z.object({
+	candidates: z
+		.array(
+			z.object({
+				finishReason: z.literal("STOP"),
+				content: z
+					.object({
+						parts: z.array(
+							z
+								.object({
+									functionCall: z
+										.object({
+											name: z.string(),
+											args: z.record(z.string(), z.unknown()).optional(),
+											id: z.string().optional(),
+										})
+										.optional(),
+								})
+								.passthrough(),
+						),
+					})
+					.passthrough(),
+			}),
+		)
+		.length(1),
+});
+function selectedCommand(raw: unknown, allowed: CommandTool[]) {
+	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
+	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
+	const call = requests[0];
+	if (requests.length !== 1 || !call || !allowed.some((t) => t.name === call.name)) return;
+	return { call: { name: call.name, args: call.args ?? {} } };
+}
+
+async function runTurns(
+	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
+	history: unknown[],
+	tools: ReadTool[],
+	commands: CommandTool[],
+	diagnostics?: Diagnostics,
+): Promise<AgentResult> {
+	const initial = commands.filter((t) => !t.afterRead);
+	const declarations = [...tools, ...initial];
+	const raw = await readResponse(await request(history, declarations), diagnostics);
+	if (!declarations.length) return { text: readCompletion(raw) };
+	const command = selectedCommand(raw, initial);
+	if (command) return command;
+	const followup = await readCalls(raw, tools);
+	if (!followup) return { text: readCompletion(raw) };
+	const allowed = commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
+	const final = await readResponse(
+		await request([...history, ...followup.turns], allowed),
+		diagnostics,
+	);
+	const selected = selectedCommand(final, allowed);
+	if (selected) return selected;
+	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
+		throw new Error("Unexpected tool round");
+	return { text: readCompletion(final) };
+}
+
+async function readCalls(raw: unknown, tools: ReadTool[]) {
+	const turn = calls.parse(raw).candidates[0]?.content;
+	if (!turn) throw new Error("Missing model turn");
+	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
+	if (!requested.length) return;
+	if (requested.length > 3 || new Set(requested.map((c) => c.name)).size !== requested.length)
+		throw new Error("Tool limit");
+	const validated = requested.map((call) => {
+		const tool = tools.find((t) => t.name === call.name);
+		if (!tool || Object.keys(call.args ?? {}).length) throw new Error("Unknown tool");
+		return { tool, call };
+	});
+	const parts = await Promise.all(
+		validated.map(async ({ tool, call }) => ({
+			functionResponse: {
+				name: tool.name,
+				...(call.id ? { id: call.id } : {}),
+				response: { output: await tool.read() },
+			},
+		})),
+	);
+	return { turns: [turn, { role: "user", parts }], names: requested.map((c) => c.name) };
 }

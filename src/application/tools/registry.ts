@@ -1,0 +1,80 @@
+import type { ScheduleCommand } from "../schedules/manage-schedule";
+
+export const scheduleTools = {
+	list_tasks: {
+		description: "家族LINEの担当者別の未完了タスクと予定。日時は日本時間。",
+		effect: "read",
+		command: "tasks",
+	},
+	list_reminders: {
+		description: "家族LINEのリマインダーと次回通知日時を一覧表示。",
+		effect: "read",
+		command: "reminders",
+	},
+	create_task: {
+		description:
+			"担当者別のタスクを登録。完了まで毎日家族LINEへ通知。担当は確定済みの呼び名、本人連携時は「自分」も可。",
+		effect: "write",
+	},
+	create_reminder: {
+		description: "家族LINEに単発または定期通知を登録。完了管理なし。",
+		effect: "write",
+	},
+	update_reminder: {
+		description: "家族LINEの通知の内容と日時・周期をまとめて変更。",
+		effect: "destructive",
+	},
+	change_task: {
+		description: "家族タスク全体の停止・再開・削除。削除前に確認する。",
+		effect: "destructive",
+	},
+	change_reminder: {
+		description: "家族の通知の停止・再開・削除。削除前に確認する。",
+		effect: "destructive",
+	},
+	complete_task: { description: "本人が完了したと伝えた期限の担当分だけを完了。", effect: "write" },
+} as const;
+export type ScheduleTool = keyof typeof scheduleTools;
+export type ReadCommand = Extract<ScheduleCommand, { type: "tasks" | "reminders" }>;
+
+export const garbageTool = {
+	name: "get_garbage_schedule",
+	description: "ごみの収集曜日と例外日を調べる。",
+};
+export function scheduleReads() {
+	return Object.entries(scheduleTools).flatMap(([name, tool]) =>
+		tool.effect === "read"
+			? [
+					{
+						name,
+						description: tool.description,
+						command: { type: tool.command } satisfies ReadCommand,
+					},
+				]
+			: [],
+	);
+}
+export function scheduleHelp(all = false, search = false) {
+	return [
+		all ? "家族で使えるツール" : "家族の予定に使えるツール",
+		...[...Object.values(scheduleTools), garbageTool].map((tool) => `・${tool.description}`),
+		...(all
+			? Object.entries(lineTools)
+					.filter(([name]) => name !== "search_web" || search)
+					.map(([, description]) => `・${description}`)
+			: []),
+	].join("\n");
+}
+
+export const lineTools = {
+	list_collections:
+		"共有リストの名前、別名と項目を確認する。新規登録の前にも同じリストがないか確認する。",
+	manage_collection:
+		"共有リストや項目の追加、編集、削除、ページ表示。リスト全体の削除は確認を出す。",
+	list_memories: "家族の長期記憶を確認する。",
+	remember: "明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。",
+	search_web: "最新情報や公開情報をWeb検索する。検索語は別処理で今回の発言から作る。",
+	inspect_code: "このbotの機能やソースコードについて調べる。",
+	propose_improvement:
+		"このbotの改良を依頼されたら要件を調べ、承認用の提案を作る。実行承認はできない。",
+} as const;

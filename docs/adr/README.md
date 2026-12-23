@@ -69,6 +69,8 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0033](0033-conversation-threads.md) | LINEの話題別会話と予定参照ツール | 採用・試験中 |
 | [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 採用・試験中 |
 
+| [0035](0035-improvement-review.md) | 改修候補の自己レビュー | 採用 |
+
 ## 書き方
 
 [template.md](template.md)の5項目を使い、判断・理由・主要な制約を簡潔に書く。

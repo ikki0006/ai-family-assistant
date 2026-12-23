@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { checkReview, improve } from "./review.mjs";
+
+const path = "src/application/agent/example.ts";
+const config = {
+	accountId: "a".repeat(32),
+	gatewayId: "test",
+	token: "fictional",
+	specification: "Confirm before writing",
+	guidance: "repository rules",
+	sources: [`${path}\noriginal`],
+};
+const edit = (value) => [{ path, edits: [{ old: "original", new: value }] }];
+const clean = { findings: [], scenarios: [{ input: "まだ登録しないで", expected: "登録しない" }] };
+const issue = { ...clean, findings: [{ path, evidence: "unsafe", reason: "確認なしで書き込む" }] };
+function mock(...values) {
+	const calls = [];
+	return {
+		calls,
+		fetch: async (_url, options) => {
+			const body = JSON.parse(options.body);
+			calls.push(JSON.parse(body.contents[0].parts[0].text));
+			const value = values.shift();
+			if (value === 429) return new Response(null, { status: 429 });
+			return Response.json({
+				candidates: [
+					{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(value) }] } },
+				],
+			});
+		},
+	};
+}
+test("reviews the actual candidate and rejects changes after approval", async () => {
+	const api = mock(edit("ok"), clean);
+	const { files, report } = await improve(config, api.fetch);
+	assert.equal(api.calls.length, 2);
+	assert.equal(api.calls[1].candidate[0].content, "ok");
+	assert.equal(api.calls[1].guidance, config.guidance);
+	checkReview(files, report);
+	assert.throws(() => checkReview(files, { ...report, final: issue }));
+	files[0].content = "changed";
+	assert.throws(() => checkReview(files, report));
+});
+test("repairs once against originals and reviews the repaired candidate", async () => {
+	const api = mock(edit("unsafe"), issue, edit("safe"), clean);
+	const { files, report } = await improve(config, api.fetch);
+	assert.deepEqual(api.calls[2].repair.findings, issue.findings);
+	assert.deepEqual(api.calls[2].sources, config.sources);
+	assert.equal(api.calls[3].candidate[0].content, "safe");
+	assert.equal(report.rounds, 2);
+	checkReview(files, report);
+});
+test("blocks unresolved findings and never retries invalid reviews or gateway failures", async () => {
+	const api = mock(edit("unsafe"), issue, edit("unsafe again"), issue);
+	const result = await improve(config, api.fetch);
+	assert.equal(result.files, undefined);
+	assert.equal(api.calls.length, 4);
+	for (const invalid of [issue, { findings: [], scenarios: [] }, null, 429]) {
+		const failed = mock(edit("safe"), invalid);
+		await assert.rejects(improve(config, failed.fetch));
+		assert.equal(failed.calls.length, 2);
+	}
+});

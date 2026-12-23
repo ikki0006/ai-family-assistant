@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateFiles } from "./files.mjs";
+import { checkReview } from "./review.mjs";
 
 function japanese(value, limit) {
 	return typeof value === "string" &&
@@ -43,12 +44,18 @@ export function describePullRequest(files, specification, id, version) {
 	};
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+	const files = JSON.parse(await readFile(process.argv[2], "utf8"));
+	const report = JSON.parse(await readFile(process.argv[5], "utf8"));
+	checkReview(files, report);
 	const result = describePullRequest(
-		JSON.parse(await readFile(process.argv[2], "utf8")),
+		files,
 		process.env.IMPROVEMENT_SPECIFICATION,
 		process.env.REQUEST_ID,
 		process.env.REQUEST_VERSION,
 	);
+	result.body += `\n## AI自己レビュー\n\nレビュー${report.rounds}回、修正${report.rounds - 1}回。最終指摘は0件です。\n\n実モデルで未実行の確認案\n\n`;
+	for (const scenario of report.final.scenarios)
+		result.body += `- ${plain(scenario.input)} → ${plain(scenario.expected)}\n`;
 	await writeFile(process.argv[3], result.title);
 	await writeFile(process.argv[4], result.body);
 }

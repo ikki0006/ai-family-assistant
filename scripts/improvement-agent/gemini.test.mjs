@@ -32,9 +32,11 @@ test("uses stored Google key through budget Gateway, with bounded generation and
 		const body = JSON.parse(options.body);
 		assert.equal(body.generationConfig.maxOutputTokens, 8000);
 		assert.equal(body.generationConfig.responseMimeType, "application/json");
-		return response(JSON.stringify(files));
+		return response(
+			JSON.stringify([{ path: files[0].path, edits: [{ old: "example", new: "short" }] }]),
+		);
 	});
-	assert.deepEqual(result, files);
+	assert.equal(result[0].content, files[0].content);
 	assert.equal(calls, 1);
 });
 test("rejects incomplete, malformed and forbidden modifications without leaking output", async () => {

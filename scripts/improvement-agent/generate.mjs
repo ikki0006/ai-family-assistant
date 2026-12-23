@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { loadSources, selectSources } from "./context.mjs";
 import { allowedPath } from "./files.mjs";
-import { generateFiles } from "./gemini.mjs";
+import { improve } from "./review.mjs";
 
 async function main() {
 	if (!/^[a-f0-9-]{36}$/.test(process.env.IMPROVEMENT_ID ?? ""))
@@ -23,7 +23,11 @@ async function main() {
 	process.stdout.write(
 		`Selected ${sources.length} sources (${sources.join("\n").length} characters)\n`,
 	);
-	const files = await generateFiles({ ...config, sources });
+	const guidance = await readFile("AGENTS.md", "utf8");
+	if (guidance.length > 12000) throw new Error("Repository guidance too large");
+	const { files, report } = await improve({ ...config, sources, guidance });
+	await writeFile("improvement-review.json", JSON.stringify(report));
+	if (!files) throw new Error("Blocking findings remain after one repair");
 	await writeFile("improvement-files.json", JSON.stringify(files));
 }
 await main().catch((error) => {

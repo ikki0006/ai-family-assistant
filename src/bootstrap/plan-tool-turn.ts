@@ -1,6 +1,6 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
-import { diagnostics } from "../infrastructure/observability/diagnostics";
+import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
@@ -17,6 +17,7 @@ export function scheduleRepositories(db: D1Database) {
 	};
 }
 interface Turn extends AgentTurn {
+	log: ConversationLog;
 	ai: Pick<Ai, "gateway">;
 	gateway: string;
 	db: D1Database;
@@ -27,7 +28,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 	const run = createGeminiToolAgent(
 		turn.ai,
 		turn.gateway,
-		diagnostics,
+		turn.log,
 		Math.max(1, turn.deadline - Date.now()),
 	);
 	return runAgent(
@@ -40,7 +41,13 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		},
 		async (input, reads) => {
 			const result = await run(input, reads, lineCommands(Boolean(turn.search)));
-			return "text" in result ? result : { selected: parseLineCommand(result.call, turn.event) };
+			if ("text" in result) return result;
+			try {
+				return { selected: parseLineCommand(result.call, turn.event) };
+			} catch {
+				turn.log.failure("conversation_tool_invalid");
+				throw new Error("Invalid tool input");
+			}
 		},
 	);
 }

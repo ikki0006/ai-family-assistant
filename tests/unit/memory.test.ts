@@ -117,3 +117,26 @@ it("does not call the model for small histories", async () => {
 	expect(await compactConversation(original, store(), { generate })).toBe(original);
 	expect(generate).not.toHaveBeenCalled();
 });
+
+it("reserves space for the latest question and quoted context before less relevant facts", () => {
+	const source = snapshot();
+	const facts = Array.from({ length: 20 }, (_, i) => ({
+		text: "架空の記憶".repeat(15) + String(i),
+	}));
+	const input = buildContext(source, now, {
+		profiles: [],
+		facts,
+		quotedBotMessage: "質問",
+	});
+	expect(JSON.parse(input.messages.at(-1)?.content ?? "{}").text).toBe(
+		source.messages.at(-1)?.text,
+	);
+	const refs = JSON.parse(input.messages[0]?.content ?? "{}");
+	expect(refs.facts.length).toBeLessThan(20);
+	expect(refs.facts[0]).toEqual(facts[0]);
+	expect(refs.quotedBotMessage).toBe("質問");
+	expect(
+		contextSize(input.system) + input.messages.reduce((n, m) => n + contextSize(m.content) + 32, 0),
+	).toBeLessThanOrEqual(8000);
+	expect(facts).toHaveLength(20);
+});

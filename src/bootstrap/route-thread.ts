@@ -3,7 +3,7 @@ import { type Route, routeConversation } from "../application/decisions/route-co
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
-import { diagnostics } from "../infrastructure/observability/diagnostics";
+import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import type { Bindings } from "./create-app";
 
 export async function routeThread(
@@ -12,6 +12,7 @@ export async function routeThread(
 	job: GenerationJob,
 	snapshot: ConversationSnapshot,
 	locked: <T>(fn: () => Promise<T>) => Promise<T>,
+	log: ConversationLog,
 ) {
 	const latest = snapshot.messages.at(-1);
 	if (!latest) return;
@@ -35,11 +36,11 @@ export async function routeThread(
 	try {
 		const engine =
 			needsCall && env.AI && env.AI_GATEWAY_ID && (!passive || threads.reserveScan(Date.now()))
-				? createDecisionEngine(env.AI, env.AI_GATEWAY_ID)
+				? createDecisionEngine(env.AI, env.AI_GATEWAY_ID, log)
 				: undefined;
 		route = await routeConversation(input, engine);
 	} catch {
-		diagnostics.failure("llm_generation_failed");
+		log.failure("conversation_decision_failed");
 		route = { mode: passive ? "observe" : "respond" };
 	}
 	return locked(async () => {

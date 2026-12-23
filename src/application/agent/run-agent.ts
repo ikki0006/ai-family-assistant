@@ -1,11 +1,18 @@
+import { describeRecurrence } from "../../domain/reminders/recurrence";
 import type { ConversationMessage, GenerationInput } from "../conversation/conversation";
 import { parseReplyChoices } from "../conversation/reply-choices";
-import { parseListAction } from "../lists/manage-lists";
+import type { SourceConsultation } from "../improvements/consult-source";
+import { type ListAction, parseListAction } from "../lists/manage-lists";
+import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
 import { agentPrompt } from "../prompts/tool-agent";
-import type { ReminderAction } from "../reminders/manage-reminders";
 import { type ScheduleCommand, manageSchedule } from "../schedules/manage-schedule";
 import { type Repositories, lineInventory } from "./line-tools";
+
+export type ConversationOperation =
+	| { action: "confirm_change"; question: string; change: ConfirmedChange }
+	| SourceConsultation
+	| { action: "collection"; collection: ListAction };
 export type Selection =
 	| { kind: "schedule"; command: ScheduleCommand }
 	| { kind: "collection"; action: unknown }
@@ -14,7 +21,7 @@ export type Selection =
 export interface TurnPlan {
 	answer?: string;
 	choices?: string[];
-	operation?: ReminderAction;
+	operation?: ConversationOperation;
 	listVersion?: number;
 	commit?: () => Promise<string>;
 }
@@ -25,7 +32,7 @@ export interface AgentTurn {
 	input: GenerationInput;
 
 	search?: () => Promise<string>;
-	consult: (propose: boolean) => Promise<ReminderAction>;
+	consult: (propose: boolean) => Promise<SourceConsultation>;
 	remember: (text: string) => Promise<string | null>;
 }
 
@@ -55,15 +62,12 @@ export async function runAgent(
 	switch (selected.kind) {
 		case "schedule": {
 			const { command } = selected;
-			inventory.validate(command);
+			const confirmation = scheduleConfirmation(command, inventory.validate(command));
+			if (confirmation) return confirmation;
 			return { commit: () => manageSchedule({ ...ctx, now: Date.now() }, command) };
 		}
 		case "collection": {
-			const collection = parseListAction(selected.action);
-			return {
-				operation: { action: "collection", collection },
-				listVersion: inventory.listVersion(collection),
-			};
+			return collectionPlan(selected.action, inventory);
 		}
 		case "remember": {
 			const { text } = selected;
@@ -85,4 +89,48 @@ export async function runAgent(
 function answer(raw: string) {
 	const { text, choices } = parseReplyChoices(raw);
 	return { answer: text, choices };
+}
+
+function confirmChange(question: string, change: ConfirmedChange): TurnPlan {
+	return { operation: { action: "confirm_change", question, change } };
+}
+
+function scheduleConfirmation(command: ScheduleCommand, title: string | undefined) {
+	if (
+		(command.type === "change_task" || command.type === "change_reminder") &&
+		command.op === "delete"
+	) {
+		const label = command.type === "change_task" ? "タスク" : "リマインダー";
+		return confirmChange(`${label}「${title}」を削除しますか？`, { type: "schedule", command });
+	}
+	if (command.type === "update_reminder") {
+		return confirmChange(
+			`リマインダー「${title}」を「${command.entry.title}」（${command.entry.at.slice(0, 16).replace("T", " ")} 日本時間、${describeRecurrence(command.entry)}）に変更しますか？`,
+			{ type: "schedule", command },
+		);
+	}
+}
+function collectionPlan(action: unknown, inventory: ReturnType<typeof lineInventory>): TurnPlan {
+	const collection = parseListAction(action);
+	const { version, list } = inventory.listTarget(collection);
+	if (list && ["remove", "edit", "rename"].includes(collection.op)) {
+		const item =
+			collection.op === "rename" ? undefined : list.items.find((i) => i.id === collection.itemId);
+		const target = item ? `「${list.name}」の「${item.text}」` : `リスト「${list.name}」`;
+		const changes =
+			collection.op === "rename"
+				? collection.name
+				: [
+						collection.text,
+						collection.note === undefined ? undefined : `メモ：${collection.note || "（消去）"}`,
+					]
+						.filter(Boolean)
+						.join(" / ");
+		const question =
+			collection.op === "remove"
+				? `${target}を削除しますか？`
+				: `${target}を変更しますか？\n${changes || "変更内容の指定なし"}`;
+		return confirmChange(question, { type: "item", collection, version });
+	}
+	return { operation: { action: "collection", collection }, listVersion: version };
 }

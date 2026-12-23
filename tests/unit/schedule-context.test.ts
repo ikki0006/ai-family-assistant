@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { contextSize } from "../../src/application/conversation/build-context";
 import { scheduleContext } from "../../src/application/conversation/schedule-context";
-import { parseReminderAction } from "../../src/application/reminders/manage-reminders";
+
 it("provides stored collection rules and overrides without household identifiers", () => {
 	const garbage = {
 		validFrom: "2026-01-01",
@@ -12,7 +12,6 @@ it("provides stored collection rules and overrides without household identifiers
 	const result = scheduleContext([], garbage, "不燃はいつ？", Date.parse("2026-10-04"));
 	expect(result.garbage).toEqual(garbage);
 	expect(result.truncated).toBe(false);
-	expect(parseReminderAction('{"action":"inspect"}').action).toBe("inspect");
 });
 it("marks partial tool results rather than implying missing registrations", () => {
 	const result = scheduleContext(

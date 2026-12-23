@@ -25,22 +25,16 @@ export class PendingQuestions {
 		);
 		return id;
 	}
-	get(owner: string, id: string, now: number): Question | undefined {
+	get(id: string, now: number): Question | undefined {
 		return this.sql
-			.exec<Question>(
-				"SELECT * FROM pending_questions WHERE owner=? AND id=? AND expires>?",
-				owner,
-				id,
-				now,
-			)
+			.exec<Question>("SELECT * FROM pending_questions WHERE id=? AND expires>?", id, now)
 			.toArray()[0];
 	}
-	candidate(owner: string, occurredAt: number, now: number): Question | undefined {
+	candidate(occurredAt: number, now: number): Question | undefined {
 		this.prune(now);
 		return this.sql
 			.exec<Question>(
-				"UPDATE pending_questions SET attempts=attempts+1 WHERE owner=? AND created<=? AND attempts<5 RETURNING *",
-				owner,
+				"UPDATE pending_questions SET attempts=attempts+1 WHERE created<=? AND attempts<5 AND (SELECT COUNT(*) FROM pending_questions)=1 RETURNING *",
 				occurredAt,
 			)
 			.toArray()[0];

@@ -23,6 +23,3 @@ MCP_ACCESS_EMAIL=""
 MCP_ALLOW_WRITE="false"
 # Only for "自分" and completing your own LINE tasks
 MCP_LINE_USER_ID=""
-
-# Experimental conversation routing. See docs/conversation-threads.md before enabling.
-CONVERSATION_THREADS="false"

@@ -1,5 +1,6 @@
 import { ImageContentError, type ImageContentReader } from "../ports/image-content";
 import { AiUsageLimitError, type TextGenerator } from "../ports/text-generator";
+import { identityPrompt } from "../prompts/identity";
 import { photoPrompt } from "../prompts/photos";
 export async function analyzePhoto(
 	id: string,
@@ -9,7 +10,7 @@ export async function analyzePhoto(
 	try {
 		const image = await reader.read(id);
 		const answer = await generator.generate({
-			system: photoPrompt,
+			system: `${identityPrompt}\n${photoPrompt}`,
 			messages: [
 				{
 					role: "user",

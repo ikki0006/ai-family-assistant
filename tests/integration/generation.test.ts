@@ -136,7 +136,7 @@ it("acks ignored jobs, retries malformed or unavailable jobs, and continues the 
 	expect(run).toHaveBeenCalledOnce();
 });
 
-it("drops queued conversation scans when routing is switched off", async () => {
+it("drops queued conversation scans without the family conversation binding", async () => {
 	const queued = batch();
 	const message = queued.messages[0];
 	if (!message) throw new Error("Missing fixture");

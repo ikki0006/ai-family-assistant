@@ -234,9 +234,11 @@ it("serves memory inventory and explicit save/delete from persisted data without
 				},
 			},
 		});
+		let approval: string | undefined;
 		const responses: string[] = [];
 		const original = globalThis.fetch;
 		globalThis.fetch = async (_input, init) => {
+			approval = JSON.parse(String(init?.body)).messages[0].quickReply?.items[0].action.data;
 			responses.push(
 				(JSON.parse(String(init?.body)) as { messages: { text: string }[] }).messages[0]?.text ??
 					"",
@@ -277,7 +279,17 @@ it("serves memory inventory and explicit save/delete from persisted data without
 				occurredAt: time + 2,
 				text: `記憶削除 ${fact.id}`,
 			});
-			expect(await repo.list("g", time + 2)).toEqual([]);
+			expect(await repo.list("g", time + 2)).toHaveLength(1);
+			if (!approval) throw new Error("Missing confirmation");
+			await instance.receive({
+				...base,
+				postback: approval,
+				text: "",
+				eventId: "approve",
+				messageId: "postback:approve",
+				occurredAt: time + 3,
+			});
+			expect(await repo.list("g", time + 3)).toEqual([]);
 			expect(
 				state.storage.sql.exec("SELECT id FROM family_messages WHERE id='save'").toArray(),
 			).toEqual([]);

@@ -18,8 +18,8 @@ export type Repositories = ScheduleContext & {
 // The inventory belongs to one turn only. A model cannot target an unseen row.
 export function lineInventory(ctx: Repositories, question: string) {
 	const { group, now } = ctx;
-	const tasks = new Map<string, number>();
-	const reminders = new Map<string, number>();
+	const tasks = new Map<string, { version: number; title: string }>();
+	const reminders = new Map<string, { version: number; title: string }>();
 	let state: ListState | undefined;
 	const reads: ReadTool[] = [
 		{
@@ -29,7 +29,7 @@ export function lineInventory(ctx: Repositories, question: string) {
 				const { tasks: rows, version } = await ctx.tasks.load(group);
 				return JSON.stringify(
 					rows.map((t) => {
-						tasks.set(t.id, version);
+						tasks.set(t.id, { version, title: t.title });
 						return { id: t.id, version, details: taskInventory({ version, tasks: [t] }, now) };
 					}),
 				);
@@ -42,7 +42,7 @@ export function lineInventory(ctx: Repositories, question: string) {
 				const rows = await ctx.reminders.list(group);
 				return JSON.stringify(
 					rows.map((r) => {
-						reminders.set(r.id, r.version);
+						reminders.set(r.id, { version: r.version, title: r.title });
 						return { id: r.id, version: r.version, details: describeReminder(r) };
 					}),
 				);
@@ -87,9 +87,11 @@ export function lineInventory(ctx: Repositories, question: string) {
 			if (!("id" in command)) return;
 			const rows =
 				command.type === "change_task" || command.type === "complete_task" ? tasks : reminders;
-			if (rows.get(command.id) !== command.version) throw new Error("Unseen or stale target");
+			const target = rows.get(command.id);
+			if (target?.version !== command.version) throw new Error("Unseen or stale target");
+			return target.title;
 		},
-		listVersion(action: ListAction) {
+		listTarget(action: ListAction) {
 			if (!state) throw new Error("Missing list inventory");
 			const list = state.lists.find((l) => l.id === action.listId);
 			if (action.op !== "create" && !(action.op === "show" && !action.listId) && !list)
@@ -99,7 +101,7 @@ export function lineInventory(ctx: Repositories, question: string) {
 				!list?.items.some((i) => i.id === action.itemId)
 			)
 				throw new Error("Unknown item");
-			return state.version;
+			return { version: state.version, list };
 		},
 	};
 }

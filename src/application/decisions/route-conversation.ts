@@ -1,6 +1,7 @@
 import type { ConversationMessage } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
 import { routingQuestions } from "../prompts/decisions";
+import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
 	id: string;
@@ -13,7 +14,7 @@ export interface RoutingInput {
 	quotedThread?: string;
 }
 export type Route = {
-	mode: "respond" | "observe" | "suggest" | "read";
+	mode: "respond" | "observe" | "suggest" | "read" | "confirm";
 	thread?: string;
 	start?: boolean;
 };
@@ -37,6 +38,7 @@ export function decisionRequest({ recent, candidates }: RoutingInput): DecisionR
 	if (!latest) throw new Error("Missing latest message");
 	return {
 		input: JSON.stringify({
+			assistant: assistantNames,
 			threads,
 			recent: recent.slice(-5, -1).map(excerpt),
 			latest: { ...excerpt(latest), text: latest.text.slice(0, 2000) },
@@ -65,11 +67,16 @@ export async function routeConversation(
 		schedule_read: read,
 		thread,
 	} = await engine.decide(decisionRequest(input));
-	const candidate = input.candidates.find((_, i) => thread.choice === `t${i}`);
-	const match = candidate && thread.confidence >= 0.8 ? { thread: candidate.id } : {};
-	if (!input.passive) return { mode: certain(read) ? "read" : "respond", ...match };
-	if (certain(direct, 0.92, 0.85)) return { mode: "read", ...match };
+	const match = matchThread(input, thread);
+	if (!input.passive || certain(direct))
+		return { mode: certain(read) ? "read" : "respond", ...match };
+	if (certain(direct, 0.6, 0.6)) return { mode: "confirm", ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
 	return { ...fallback, ...match };
+}
+
+function matchThread(input: RoutingInput, thread: { choice: string; confidence: number }) {
+	const candidate = input.candidates.find((_, i) => thread.choice === `t${i}`);
+	return candidate && thread.confidence >= 0.8 ? { thread: candidate.id } : {};
 }

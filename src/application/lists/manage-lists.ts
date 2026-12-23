@@ -1,13 +1,5 @@
-import type { FamilyLists, ListState } from "../ports/family-lists";
-export type ListAction = {
-	op: "show" | "create" | "rename" | "delete" | "add" | "edit" | "remove";
-	listId?: string;
-	itemId?: string;
-	name?: string;
-	text?: string;
-	note?: string;
-	page?: number;
-};
+import type { FamilyLists, ListAction, ListState } from "../ports/family-lists";
+export type { ListAction } from "../ports/family-lists";
 export function parseListAction(value: unknown): ListAction {
 	if (!value || typeof value !== "object" || Array.isArray(value))
 		throw new Error("Invalid list action");

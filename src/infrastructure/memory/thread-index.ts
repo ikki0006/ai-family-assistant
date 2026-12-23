@@ -23,6 +23,15 @@ export class ThreadIndex {
 			id,
 		);
 	}
+	questionFor(quote: string) {
+		return this.sql
+			.exec<{ question_id: string | null }>(
+				"SELECT question_id FROM thread_members WHERE line_id=? OR message_id=? LIMIT 1",
+				quote,
+				quote,
+			)
+			.toArray()[0]?.question_id;
+	}
 	anchor(quote?: string, question?: string) {
 		if (!quote && !question) return;
 		return this.sql

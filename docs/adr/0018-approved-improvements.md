@@ -6,7 +6,7 @@ Accepted (2026-10-04)
 
 受付と変更対象は[ADR-0021](0021-conversation-tools-and-improvements.md)で更新。
 
-生成後のレビューと修正回数は[ADR-0035](0035-improvement-review.md)で更新。
+生成後のレビューと修正回数は[ADR-0036](0036-improvement-review.md)で更新。
 
 ## Context
 

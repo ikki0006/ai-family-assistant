@@ -7,6 +7,7 @@ import {
 	SessionConversationStore,
 } from "../../src/infrastructure/memory/session-conversation-store";
 import { reserveSearch } from "../../src/infrastructure/search/search-quota";
+import { decision } from "./gemini-fixtures";
 const namespace = (
 	env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> }
 ).CONVERSATIONS;
@@ -111,6 +112,7 @@ it("passes saved conversation to AI and records only a successfully delivered an
 		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
 		const time = Date.now();
 		await store.append(message("meal", time - 1000), "meal", time);
+		store.threads.link("meal", "topic");
 		const reference = await store.append(
 			message("question", time, "明日の献立は？"),
 			"question",
@@ -125,6 +127,8 @@ it("passes saved conversation to AI and records only a successfully delivered an
 				AI: {
 					gateway: () => ({
 						run: async (input: unknown) => {
+							if ((input as { endpoint: string }).endpoint === "v1beta/decisions")
+								return decision("t0");
 							modelInput = JSON.stringify(input);
 							return Response.json({
 								candidates: [
@@ -273,7 +277,7 @@ it("keeps interleaved topics isolated through compaction and cascades removal of
 		await store.saveSummary(message("a").day, "mixed", now + 1, store.meta().revision);
 		const ref = await store.append(message("c", now + 2, "明日は？"), "c", now + 2);
 		if (!ref) throw Error();
-		expect((await store.snapshot(ref, now + 2, true))?.summaries).toEqual([]);
+		expect((await store.snapshot(ref, now + 2))?.summaries).toEqual([]);
 		expect(index.anchor("quote-a")).toBe("dinner");
 		expect(index.anchor(undefined, "question-a")).toBe("dinner");
 		expect((await store.threadHistory("dinner", now + 2)).map((m) => m.id)).toEqual(["a"]);

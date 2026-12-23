@@ -10,3 +10,25 @@ export const diagnostics: Diagnostics = {
 		console.error(JSON.stringify({ event: code, upstreamStatus, issues }));
 	},
 };
+
+// One random reference per turn. Never correlate with a LINE user, event, or thread ID.
+export function conversationLog() {
+	const reference = crypto.randomUUID().slice(0, 8);
+	const started = Date.now();
+	const log: Diagnostics = {
+		groupSetup: diagnostics.groupSetup,
+		failure(code, upstreamStatus, issues) {
+			console.error(
+				JSON.stringify({
+					event: code,
+					reference,
+					elapsedMs: Date.now() - started,
+					upstreamStatus,
+					issues,
+				}),
+			);
+		},
+	};
+	return { ...log, reference };
+}
+export type ConversationLog = ReturnType<typeof conversationLog>;

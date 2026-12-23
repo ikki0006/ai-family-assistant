@@ -44,8 +44,7 @@ async function processTypedJob(body: unknown, env: Bindings): Promise<boolean> {
 
 async function processGeneration(body: unknown, env: Bindings, fetcher: typeof fetch) {
 	const job = parseGenerationJob(body);
-	if (job.threadScan && (!env.CONVERSATIONS || env.CONVERSATION_THREADS !== "true" || !job.passive))
-		return;
+	if (job.threadScan && (!env.CONVERSATIONS || !job.passive)) return;
 	const now = Date.now();
 	if (
 		job.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() ||

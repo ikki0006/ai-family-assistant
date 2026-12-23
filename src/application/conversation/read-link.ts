@@ -1,6 +1,7 @@
 import type { Diagnostics } from "../ports/diagnostics";
 import type { TextGenerator } from "../ports/text-generator";
 import { PageReadError, type PageReadFailure, type WebPageReader } from "../ports/web-page-reader";
+import { identityPrompt } from "../prompts/identity";
 import { followupPrompt, linkPrompt } from "../prompts/links";
 import { messageUrls } from "./message-url";
 import { parseReplyChoices } from "./reply-choices";
@@ -44,7 +45,7 @@ export async function readLink(
 
 	const result = parseReplyChoices(
 		await generator.generate({
-			system: linkPrompt,
+			system: `${identityPrompt}\n${linkPrompt}`,
 			messages: [{ role: "user", content: JSON.stringify({ latest: text, history, page }) }],
 		}),
 	);

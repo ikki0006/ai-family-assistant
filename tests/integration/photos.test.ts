@@ -67,6 +67,31 @@ it("automatically queues family photos and returns OCR without saving content to
 			expect(JSON.stringify(run.mock.calls)).toContain("inlineData");
 			expect(calls).toHaveLength(2);
 			expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(0);
+			await instance.receive({
+				...incoming,
+				image: false,
+				mentioned: true,
+				speaker: "test",
+				messageId: "124",
+				eventId: "follow",
+				occurredAt: Date.now(),
+				text: "上のお知らせの開演は何時？",
+			});
+			const follow = jobs[1];
+			if (!follow) throw Error("Missing followup");
+			await instance.answer(follow);
+			expect(run).toHaveBeenCalledTimes(2);
+			expect(JSON.stringify(run.mock.calls.at(-1))).toContain("開演は何時");
+			expect(calls[2]).toBe(calls[0]);
+			expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(1);
+			const photos = new PhotoReferences(state.storage.sql);
+			const now = Date.now();
+			expect(photos.quoted("reply-id", now)).toBe("123");
+			photos.record("second", now, now);
+			expect(photos.preceding(now, 0, now)).toBeUndefined();
+			photos.forget("123");
+			expect(photos.quoted("reply-id", now)).toBeUndefined();
+			expect(photos.preceding(now + 600001, 0, now + 600001)).toBeUndefined();
 		} finally {
 			globalThis.fetch = original;
 		}

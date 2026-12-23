@@ -17,7 +17,7 @@ export interface RoutingInput {
 	quotedThread?: string;
 }
 export type Route = {
-	mode: "respond" | "observe" | "suggest" | "read" | "confirm";
+	mode: "respond" | "observe" | "suggest" | "read";
 	thread?: string;
 	start?: boolean;
 };
@@ -79,7 +79,7 @@ export async function routeConversation(
 	const match = matchThread(input, thread);
 	if (!input.passive || certain(direct))
 		return { mode: certain(read) ? "read" : "respond", ...match };
-	if (certain(direct, 0.6, 0.6)) return { mode: "confirm", ...match };
+	if (certain(direct, 0.6, 0.6)) return { mode: "read", ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
 	return { ...fallback, ...match };

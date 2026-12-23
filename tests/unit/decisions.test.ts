@@ -66,7 +66,7 @@ it("distinguishes direct and ambiguous requests and rejects untrusted thread IDs
 	expect(await routeConversation(input, { decide })).toEqual({ mode: "respond" });
 	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.94, confidence: 1 } });
 	expect(await routeConversation(input, { decide })).toEqual({
-		mode: "confirm",
+		mode: "read",
 		thread: "internal-thread",
 	});
 	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.95, confidence: 0.9 } });

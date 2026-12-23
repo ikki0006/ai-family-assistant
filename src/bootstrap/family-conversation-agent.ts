@@ -9,7 +9,11 @@ import {
 } from "../application/conversation/confirmation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { isBareUrl } from "../application/conversation/message-url";
-import { explicitReminderRequest } from "../application/conversation/participation";
+import {
+	explicitReminderRequest,
+	historyCorrection,
+	refersToPrevious,
+} from "../application/conversation/participation";
 import { isQuestionReply } from "../application/conversation/read-link";
 import { receiveConversation } from "../application/conversation/receive-conversation";
 import {
@@ -509,6 +513,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			throw new Error("Conversation snapshot unavailable");
 		});
 		if (!snapshot) return;
+		if (await this.answerPhotoQuestion(job, snapshot)) return;
 		if (await this.unrelatedReply(job, snapshot, log)) return;
 		const routed = await routeThread(
 			this.env,
@@ -621,7 +626,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const followup = this.questions.get(job.followupId, Date.now());
 		const latest = message?.text ?? "";
 		if (!followup) return true;
-		if (job.quotedMessageId) return false;
+		if (job.quotedMessageId || historyCorrection(latest)) return false;
 		return !(await isQuestionReply(
 			followup.text,
 			latest,
@@ -635,6 +640,41 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			),
 		));
 	}
+	private async answerPhotoQuestion(job: GenerationJob, snapshot: ConversationSnapshot) {
+		const latest = snapshot.messages.at(-1);
+		if (!latest || job.passive || job.followupId) return false;
+		const id = job.quotedMessageId
+			? this.photos.quoted(job.quotedMessageId, Date.now())
+			: refersToPrevious(latest.text)
+				? this.photos.preceding(
+						latest.occurredAt,
+						snapshot.messages.at(-2)?.occurredAt ?? 0,
+						Date.now(),
+					)
+				: undefined;
+		if (!id) return false;
+		const text = await analyzePhoto(
+			id,
+			createLineImageReader(this.env.LINE_CHANNEL_ACCESS_TOKEN ?? ""),
+			this.generator(),
+			latest.text,
+		);
+		await this.locked(async () => {
+			if (!this.answerIsCurrent(snapshot) || !this.photos.has(id, Date.now())) return;
+			await this.sendPhotoAnswer(job, id, text);
+		});
+		return true;
+	}
+	private async sendPhotoAnswer(job: GenerationJob, id: string, text: string) {
+		await createLineAnswerSender(
+			this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
+			job,
+			fetch,
+			diagnostics,
+			Date.now,
+			async (sent) => this.photos.linkAnswer(sent, id),
+		).reply(job.replyToken, text);
+	}
 	private async answerPhoto(job: GenerationJob) {
 		const id = job.imageId;
 		if (!id || job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()) return;
@@ -647,12 +687,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		await this.locked(async () => {
 			if (!this.photos.valid(job.eventId, id, Date.now())) return;
-			await createLineAnswerSender(
-				this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
-				job,
-				fetch,
-				diagnostics,
-			).reply(job.replyToken, text);
+			await this.sendPhotoAnswer(job, id, text);
 			this.photos.finish(job.eventId);
 		});
 	}
@@ -1019,7 +1054,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private prepareIncoming(raw: IncomingText, now: number): IncomingText {
 		const message = this.namedMessage(raw);
 		const replyToBot =
-			!!message.quotedMessageId && this.store.outgoing(message.quotedMessageId, now) !== undefined;
+			!!message.quotedMessageId &&
+			(this.store.outgoing(message.quotedMessageId, now) !== undefined ||
+				!!this.photos.quoted(message.quotedMessageId, now));
 		const followup = this.followupCandidate(message, now);
 		const bareLink = !message.unsend && !message.quotedMessageId && isBareUrl(message.text);
 		const passive =

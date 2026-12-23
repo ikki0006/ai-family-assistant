@@ -1,20 +1,22 @@
 import { ImageContentError, type ImageContentReader } from "../ports/image-content";
 import { AiUsageLimitError, type TextGenerator } from "../ports/text-generator";
 import { identityPrompt } from "../prompts/identity";
-import { photoPrompt } from "../prompts/photos";
+import { photoPrompt, photoQuestionPrompt } from "../prompts/photos";
 export async function analyzePhoto(
 	id: string,
 	reader: ImageContentReader,
 	generator: TextGenerator,
+	question?: string,
 ): Promise<string> {
 	try {
 		const image = await reader.read(id);
 		const answer = await generator.generate({
-			system: `${identityPrompt}\n${photoPrompt}`,
+			system: `${identityPrompt}\n${question ? photoQuestionPrompt : photoPrompt}`,
 			messages: [
 				{
 					role: "user",
 					content:
+						question ??
 						"この写真を見て、家計情報なら整理した読み取り結果、その他の文字は文字起こし、文字のない写真は感想を返してください。",
 					image,
 				},

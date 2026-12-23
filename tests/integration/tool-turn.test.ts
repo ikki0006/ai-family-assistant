@@ -16,6 +16,7 @@ import { createFamilyLists } from "../../src/infrastructure/persistence/d1/famil
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../../src/infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+import { modelText } from "./gemini-fixtures";
 const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
 	CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent>;
@@ -294,16 +295,17 @@ it("acts on a confident unmentioned request but requires a single-use button to 
 	});
 });
 it("waits for confirmation before handing an ambiguous request to the tool agent", async () => {
-	await withAgent(async (_, run, send, answers, buttons, click) => {
-		const title = "架空の図書を返す";
+	await withAgent(async (_, run, send, answers, buttons) => {
+		run.mockResolvedValueOnce(modelText("通知の登録にはメンションを付けてください。"));
 		await send("図書の返却を通知して", false);
-		expect(run).not.toHaveBeenCalled();
-		expect(answers[0]).toContain("私への依頼");
-		const ok = buttons[0]?.[0];
-		if (!ok) throw Error("No confirmation");
-		run.mockResolvedValueOnce(response("create_reminder", { ...entry, title }));
-		await click(ok);
+		expect(answers).toEqual(["通知の登録にはメンションを付けてください。"]);
+		expect(buttons[0]).toEqual([]);
+		const tools = JSON.stringify(run.mock.calls[0]?.[0].query.tools);
+		expect(tools).toContain("search_conversations");
+		expect(tools).not.toContain("create_reminder");
 		expect(JSON.stringify(run.mock.calls[0])).toContain("図書の返却を通知して");
+		run.mockResolvedValueOnce(response("create_reminder", { ...entry, title: "架空の図書を返す" }));
+		await send("図書の返却を通知して", true);
 		expect(answers.at(-1)).toContain("登録しました");
 	}, 0.7);
 });
@@ -313,14 +315,26 @@ it("does not execute tools when family chat is unrelated or the user declines", 
 		expect(answers).toHaveLength(0);
 		expect(run).not.toHaveBeenCalled();
 	}, 0.05);
-	await withAgent(async (_, run, send, answers, buttons, click) => {
-		await send("パン買うの忘れないようにして", false);
-		const cancel = buttons[0]?.[1];
-		if (!cancel) throw Error("No cancellation");
-		await click(cancel);
-		expect(run).not.toHaveBeenCalled();
+	await withAgent(async (_, run, send, answers, buttons) => {
+		run.mockResolvedValueOnce(modelText("了解です。操作はしません。"));
+		await send("パンの通知はやめておくね", false);
 		expect(answers.at(-1)).toContain("操作はしません");
+		expect(buttons[0]).toEqual([]);
+		expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("create_reminder");
 	}, 0.7);
+});
+it("keeps the preceding thread for explicit references and history corrections even when Decisions would choose new", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(modelText("架空の上映会は14時です。"));
+		await send("上映会の情報を教えて");
+		run.mockResolvedValueOnce(modelText("13時半がおすすめです。"));
+		await send("上の上映会に何時に行く？");
+		expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("架空の上映会は14時");
+		run.mockResolvedValueOnce(modelText("開始は14時でした。"));
+		await send("履歴にあるはず", false);
+		expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("架空の上映会は14時");
+		expect(answers.at(-1)).toBe("開始は14時でした。");
+	}, 0.05);
 });
 
 it("rejects a stale list item deletion after a family member edits the list", async () => {
@@ -380,4 +394,17 @@ it("answers an alias even with low routing scores and leaves third-person refere
 		expect(system).toContain(assistantConfig.name);
 		expect(system).toContain(call);
 	}, 0.01);
+});
+
+it("treats a history correction to a pending question as a read, never an approval", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(modelText("何時に通知しますか？"));
+		await send("図書の返却を通知して");
+		run.mockResolvedValueOnce(modelText("指定は午後です。"));
+		await send("前のやり取りに書いたよ", false);
+		expect(answers.at(-1)).toBe("指定は午後です。");
+		const tools = JSON.stringify(run.mock.calls[1]?.[0].query.tools);
+		expect(tools).toContain("search_conversations");
+		expect(tools).not.toContain("create_reminder");
+	});
 });

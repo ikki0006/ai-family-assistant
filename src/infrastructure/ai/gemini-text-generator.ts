@@ -5,6 +5,11 @@ import type { AgentResult, CommandTool, ReadTool } from "../../application/ports
 import type { TextGenerator } from "../../application/ports/text-generator";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 
+class ModelFailure extends Error {
+	constructor(readonly code: "llm_tool_limit" | "llm_unexpected_tool" | "llm_empty_response") {
+		super(code);
+	}
+}
 export const GEMINI_MODEL = "gemini-helium";
 
 const completion = z.object({
@@ -112,15 +117,18 @@ export function createGeminiToolAgent(
 			return await runTurns(request, history, tools, commands, diagnostics);
 		} catch (error) {
 			if (error instanceof AiUsageLimitError) throw error;
-			if (error instanceof z.ZodError || error instanceof SyntaxError)
-				diagnostics?.failure("llm_invalid_response");
-			else diagnostics?.failure(signal.aborted ? "llm_timeout" : "llm_generation_failed");
+			diagnostics?.failure(failureCode(error, signal.aborted));
 			// Provider exceptions and response bodies may contain private data.
 			throw new Error("Gemini generation failed");
 		}
 	};
 }
 
+function failureCode(error: unknown, aborted: boolean) {
+	if (error instanceof ModelFailure) return error.code;
+	if (error instanceof z.ZodError || error instanceof SyntaxError) return "llm_invalid_response";
+	return aborted ? "llm_timeout" : "llm_generation_failed";
+}
 async function readResponse(
 	response: Response,
 	diagnostics: Diagnostics | undefined,
@@ -142,7 +150,7 @@ function readCompletion(raw: unknown) {
 		.map((part) => part.text ?? "")
 		.join("")
 		.trim();
-	if (!answer) throw new Error("Empty AI response");
+	if (!answer) throw new ModelFailure("llm_empty_response");
 	return answer;
 }
 
@@ -207,7 +215,7 @@ async function runTurns(
 	const selected = selectedCommand(final, allowed);
 	if (selected) return selected;
 	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
-		throw new Error("Unexpected tool round");
+		throw new ModelFailure("llm_unexpected_tool");
 	return { text: readCompletion(final) };
 }
 
@@ -232,12 +240,21 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 	if (!turn) throw new Error("Missing model turn");
 	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	if (!requested.length) return;
-	if (requested.length > 3 || new Set(requested.map((c) => c.name)).size !== requested.length)
-		throw new Error("Tool limit");
+	if (
+		requested.length > 3 ||
+		new Set(
+			requested.map((c) =>
+				tools.some((t) => t.name === c.name && t.parametersJsonSchema)
+					? JSON.stringify([c.name, c.args ?? {}])
+					: c.name,
+			),
+		).size !== requested.length
+	)
+		throw new ModelFailure("llm_tool_limit");
 	const validated = requested.map((call) => {
 		const tool = tools.find((t) => t.name === call.name);
 		if (!tool || (!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length))
-			throw new Error("Unknown tool");
+			throw new ModelFailure("llm_unexpected_tool");
 		return { tool, call };
 	});
 	const parts = await Promise.all(

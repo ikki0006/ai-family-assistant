@@ -30,7 +30,7 @@ export function conversationLog() {
 		},
 	};
 	function routing(
-		mode: "observe" | "respond" | "suggest" | "read" | "confirm",
+		mode: "observe" | "respond" | "suggest" | "read",
 		candidates: number,
 		matched: boolean,
 		anchored: boolean,

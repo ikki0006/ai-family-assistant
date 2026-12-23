@@ -26,6 +26,8 @@ export type FailureCode =
 	| "llm_auth_failed"
 	| "llm_api_failed"
 	| "llm_generation_failed"
+	| "llm_tool_limit"
+	| "llm_unexpected_tool"
 	| "llm_empty_response"
 	| "llm_timeout"
 	| "page_read_unsupported"

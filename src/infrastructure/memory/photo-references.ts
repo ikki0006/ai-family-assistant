@@ -1,6 +1,7 @@
 // IDs only: never store image bytes or extracted financial information.
 export class PhotoReferences {
 	constructor(private readonly sql: SqlStorage) {
+		sql.exec("CREATE TABLE IF NOT EXISTS photo_answers(id TEXT PRIMARY KEY,image TEXT NOT NULL)");
 		sql.exec("CREATE TABLE IF NOT EXISTS photo_deletions(id TEXT PRIMARY KEY,at INTEGER NOT NULL)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS photo_references(id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
@@ -12,6 +13,7 @@ export class PhotoReferences {
 	prune(now: number) {
 		this.sql.exec("DELETE FROM photo_deletions WHERE at<?", now - 86400000);
 		this.sql.exec("DELETE FROM photo_references WHERE at<?", now - 86400000);
+		this.sql.exec("DELETE FROM photo_answers WHERE image NOT IN (SELECT id FROM photo_references)");
 		this.sql.exec(
 			"DELETE FROM photo_requests WHERE at<? OR image NOT IN (SELECT id FROM photo_references)",
 			now - 86400000,
@@ -29,6 +31,27 @@ export class PhotoReferences {
 		this.sql.exec(
 			"DELETE FROM photo_references WHERE id IN (SELECT id FROM photo_references ORDER BY at DESC LIMIT -1 OFFSET 100)",
 		);
+	}
+	linkAnswer(id: string, image: string) {
+		this.sql.exec("INSERT OR REPLACE INTO photo_answers VALUES(?,?)", id, image);
+	}
+	quoted(id: string, now: number) {
+		this.prune(now);
+		return this.sql
+			.exec<{ image: string }>("SELECT image FROM photo_answers WHERE id=?", id)
+			.toArray()[0]?.image;
+	}
+	preceding(at: number, previous: number, now: number) {
+		this.prune(now);
+		const rows = this.sql
+			.exec<{ id: string }>(
+				"SELECT id FROM photo_references WHERE at>? AND at>=? AND at<=? LIMIT 2",
+				previous,
+				at - 600000,
+				at,
+			)
+			.toArray();
+		return rows.length === 1 ? rows[0]?.id : undefined;
 	}
 	has(id: string, now: number) {
 		this.prune(now);
@@ -56,6 +79,7 @@ export class PhotoReferences {
 		this.sql.exec("DELETE FROM photo_requests WHERE event=?", event);
 	}
 	clear() {
+		this.sql.exec("DELETE FROM photo_answers");
 		this.sql.exec("DELETE FROM photo_requests");
 		this.sql.exec("DELETE FROM photo_references");
 	}

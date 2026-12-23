@@ -253,3 +253,51 @@ it("routes an old sixth topic by summary even when all original messages have ex
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query)).not.toContain("架空の宿");
 	});
 });
+
+it("allows distinct parallel history queries and keeps subsequent calls read-only", async () => {
+	const read = vi.fn(async () => "[]");
+	const run = vi
+		.fn()
+		.mockResolvedValueOnce(
+			Response.json({
+				candidates: [
+					{
+						finishReason: "STOP",
+						content: {
+							role: "model",
+							parts: ["映画", "劇場"].map((query) => ({
+								functionCall: { name: "search_conversations", args: { query } },
+							})),
+						},
+					},
+				],
+			}),
+		)
+		.mockResolvedValueOnce(
+			Response.json({
+				candidates: [{ finishReason: "STOP", content: { parts: [{ text: "見つかりません" }] } }],
+			}),
+		);
+	const agent = createGeminiToolAgent(
+		{ gateway: () => ({ run }) } as unknown as Ai,
+		"test",
+		undefined,
+		5000,
+	);
+	expect(
+		await agent(
+			{ system: "test", messages: [] },
+			[
+				{
+					name: "search_conversations",
+					description: "test",
+					parametersJsonSchema: { type: "object" },
+					read,
+				},
+			],
+			[{ name: "write", description: "test" }],
+		),
+	).toEqual({ text: "見つかりません" });
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(JSON.stringify(run.mock.calls[1]?.[0].query.tools)).not.toContain("write");
+});

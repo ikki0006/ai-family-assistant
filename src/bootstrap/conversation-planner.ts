@@ -58,7 +58,7 @@ export class ConversationPlanner {
 	async prepareAnswer(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
-		mode: "respond" | "read" | "suggest" | "confirm",
+		mode: "respond" | "read" | "suggest",
 	) {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
@@ -82,6 +82,7 @@ export class ConversationPlanner {
 			}
 			stage = "conversation_answer_failed";
 			const tools = this.readTools(job, latest.text);
+			if (mode === "read") tools.push(...this.historyTools(snapshot, latest.occurredAt));
 			if (tools.length) input.system += `\n${readToolsPrompt}`;
 			const reply = parseReplyChoices(
 				await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
@@ -142,6 +143,17 @@ export class ConversationPlanner {
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
+	private historyTools(snapshot: ConversationSnapshot, before: number): ReadTool[] {
+		return conversationTools(this.store, before).map((tool) => ({
+			...tool,
+			read: async (args) => {
+				this.usedHistory = true;
+				const result = await tool.read(args);
+				if (this.store.meta().revision !== snapshot.revision) throw Error("Stale history");
+				return result;
+			},
+		}));
+	}
 	private async planDirect(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
@@ -153,15 +165,7 @@ export class ConversationPlanner {
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
 			throw new Error("Invalid agent context");
 		return planToolTurn({
-			historyTools: conversationTools(this.store, latest.occurredAt).map((tool) => ({
-				...tool,
-				read: async (args) => {
-					this.usedHistory = true;
-					const result = await tool.read(args);
-					if (this.store.meta().revision !== snapshot.revision) throw Error("Stale history");
-					return result;
-				},
-			})),
+			historyTools: this.historyTools(snapshot, latest.occurredAt),
 			log: this.log,
 			db,
 			ai,
@@ -276,8 +280,6 @@ function confirmationTurn(
 		/^(?:いいえ|違う|違います|キャンセル|やめて)[。！!]*$/.test(text.trim())
 	)
 		return preparedTurn({ answer: "了解です。操作はしません。" }, owner);
-	if (mode === "confirm")
-		return preparedTurn({ answer: addressQuestion, choices: ["はい、お願い", "いいえ"] }, owner);
 	if (mode === "suggest")
 		return {
 			...preparedTurn(

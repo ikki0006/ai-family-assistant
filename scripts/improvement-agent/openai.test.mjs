@@ -3,7 +3,7 @@ import test from "node:test";
 import { generateFiles } from "./openai.mjs";
 const input = {
 	accountId: "a".repeat(32),
-	gatewayId: "ai-family-assistant-improvements",
+	gatewayId: "ai-family-assistant",
 	token: "private-token",
 	specification: "Make replies concise",
 	sources: ["src/application/prompts/example.ts\nexport const text='example';"],
@@ -26,7 +26,7 @@ test("uses stored OpenAI key through budget Gateway, with bounded generation and
 		calls++;
 		assert.match(
 			url,
-			/gateway\.ai\.cloudflare\.com\/v1\/a{32}\/ai-family-assistant-improvements\/openai\/responses$/,
+			/gateway\.ai\.cloudflare\.com\/v1\/a{32}\/ai-family-assistant\/openai\/responses$/,
 		);
 		assert.equal(options.headers["cf-aig-authorization"], "Bearer private-token");
 		assert.equal(options.headers["cf-aig-byok-alias"], "default");
@@ -93,7 +93,7 @@ test("rejects invalid destinations and unbounded input before network access", a
 	};
 	for (const invalid of [
 		{ gatewayId: "../other" },
-		{ gatewayId: "ai-family-assistant" },
+		{ gatewayId: "other-gateway" },
 		{ accountId: "invalid" },
 		{ token: "" },
 		{ sources: ["x".repeat(80001)] },

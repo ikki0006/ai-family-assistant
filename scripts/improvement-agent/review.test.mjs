@@ -5,7 +5,7 @@ import { checkReview, improve } from "./review.mjs";
 const path = "src/application/agent/example.ts";
 const config = {
 	accountId: "a".repeat(32),
-	gatewayId: "ai-family-assistant-improvements",
+	gatewayId: "ai-family-assistant",
 	token: "fictional",
 	specification: "Confirm before writing",
 	guidance: "repository rules",

@@ -50,7 +50,7 @@ export async function gateway(config, phase, body, timeout, fetcher) {
 	const { accountId, gatewayId, token, specification } = config;
 	if (
 		!/^[a-f0-9]{32}$/.test(accountId ?? "") ||
-		gatewayId !== "ai-family-assistant-improvements" ||
+		gatewayId !== "ai-family-assistant" ||
 		!token?.trim()
 	)
 		throw new Error("Invalid improvement Gateway configuration");

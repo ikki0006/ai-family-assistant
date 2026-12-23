@@ -39,14 +39,14 @@ test("selection records only counters even if model output is rejected", async (
 	const usage = [];
 	const config = {
 		accountId: "a".repeat(32),
-		gatewayId: "ai-family-assistant-improvements",
+		gatewayId: "ai-family-assistant",
 		token: "private",
 		specification: "private",
 		recordUsage: (r) => usage.push(r),
 	};
 	await assert.rejects(
 		selectSources(config, ["src/core/example.ts"], async (url) => {
-			assert.match(url, /improvements\/google-ai-studio.*gemini-3\.8-flash/);
+			assert.match(url, /ai-family-assistant\/google-ai-studio.*gemini-3\.8-flash/);
 			return Response.json({
 				usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 5 },
 				candidates: [{ finishReason: "MAX_TOKENS" }],

@@ -18,7 +18,7 @@ GatewayはBYOK専用・認証必須・本文ログとキャッシュ無効。Fug
 | Gatewayリクエスト数 | 60秒あたり10回、sliding | `infra/ai.tf` |
 | 家族の検索回数 | UTC暦月900回 | `reserveSearch` |
 
-会話、検索要否判定、通知操作判定、記憶整理、承認前の相談は会話用Gateway予算を共有する。[承認後のActions](improvements.md)は専用Gatewayで直近24時間3 USD、31日10 USDの別枠を使う。2つの枠は合算で31日50 USDとなる。月初リセットではなくsliding window。制限時に別経路へ迂回しない。
+会話、検索要否判定、通知操作判定、記憶整理、承認前の相談、[承認後のActions](improvements.md)は同じGatewayと上記の予算を共有する。改修で上限に達すると、通常会話の推論も制限される。月初リセットではなくsliding window。制限時に別経路へ迂回しない。
 
 推論はGoogleおよびOpenAI側への課金、Worker・D1・Queues・DOはCloudflare側、検索はTavily側、自己改善の実行時間はGitHub側で確認する。このBYOK経路はCloudflare AI Gateway Creditsを使わない。Workersプラン代にGoogleの推論代を含めて扱わない。
 

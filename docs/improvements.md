@@ -21,15 +21,14 @@
 1. `migrations/0004_improvements.sql`を含むD1 migrationを配備する。
 2. GitHubのSettings → Developer settings → Personal access tokens → Fine-grained tokensで対象リポジトリだけを選び、ActionsをRead and writeにする。
 3. Worker Secret `GH_IMPROVEMENT_TOKEN`にそのトークンを登録する。個人IDによる承認者制限は行わず、既存の許可済み家族グループに限定する。ローカルでは同名の`.dev.vars`を使う。
-4. Cloudflareで対象アカウントの`AI Gateway → Run`だけを持つ専用APIトークンを発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。下記の改修専用Gatewayに両社のキーを登録する。Terraform管理トークンはActionsに渡さない。
+4. Cloudflareで対象アカウントの`AI Gateway → Run`だけを持つ専用APIトークンを発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。下記の既存Gatewayで両社のキーを確認する。Terraform管理トークンはActionsに渡さない。
 5. Settings → Actions → General → Workflow permissionsでGitHub ActionsによるPR作成を許可する。PR公開jobだけが`contents: write`と`pull-requests: write`を使う。
 6. `.github/workflows/improvement.yml`をmainへ反映してから利用する。Workflow/ref/repositoryはコードで固定し、LINEから変更できない。
 
 ## マージ前のGateway設定
 
-1. [Terraform定義](../infra/ai.tf)をplanで確認し、改修専用の `ai-family-assistant-improvements` を作成する。既存の会話用Gatewayはそのまま使う。
-2. 新しいGatewayのStored Keysに `openai` と `google-ai-studio` を各alias `default` で登録する。OpenAIは[APIクレジット特典](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)を受け取った組織のプロジェクトキーで、Responses APIと `gpt-6.3-astra` の利用権限を確認する。キーはGitHubに渡さない。
-3. マージ後、架空の小さな依頼で両モデルの利用量とGateway側の費用集計を照合する。設定漏れや予算超過時は停止し、会話用Gatewayに切り替えない。
+1. 家族LINEと同じ `ai-family-assistant` のStored Keysで既存の `google-ai-studio`（alias `default`）を維持し、`openai`（alias `default`）を追加する。OpenAIは[APIクレジット特典](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)を受け取った組織のプロジェクトキーで、Responses APIと `gpt-6.3-astra` の利用権限を確認する。キーはGitHubに渡さない。
+2. マージ後、架空の小さな依頼で両モデルの利用量とGateway側の費用集計を照合する。[会話と共有する予算](ai.md)に達すると両方の推論が制限される。OpenAIの特典残高とは別に集計される。
 
 Gemini 3.8 Flash（low）が対象選択とレビュー、GPT-6.3 Astra（high、保存無効）が実装と指摘対応を行う。Actionsの実行サマリーと1日保存の `improvement-usage.json` に、工程・モデル・入出力トークン数と概算USDを記録する。API応答を取得できた呼び出しのみ集計し、使用量が欠ける場合は不明とする。推論分はGeminiでは別途加算し、OpenAIでは出力に含める。
 

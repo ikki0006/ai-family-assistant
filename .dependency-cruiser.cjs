@@ -2,6 +2,18 @@
 module.exports = {
 	forbidden: [
 		{
+			name: "production-dependencies-only",
+			severity: "error",
+			from: { path: "^src/" },
+			to: { dependencyTypes: ["npm-dev", "npm-no-pkg"] },
+		},
+		{
+			name: "production-does-not-import-tests",
+			severity: "error",
+			from: { path: "^src/" },
+			to: { path: "^tests/" },
+		},
+		{
 			name: "private-balances-stay-out-of-family-features",
 			severity: "error",
 			from: {

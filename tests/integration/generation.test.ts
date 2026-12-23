@@ -65,6 +65,7 @@ it("generates with Gemini through AI Gateway and D1 deduplication, then replies 
 	await processGenerationBatch(batch(), bindings, fetcher);
 	expect(first.messages[0]?.ack).toHaveBeenCalledOnce();
 	expect(run).toHaveBeenCalledOnce();
+	expect(run.mock.calls[0]?.[0].endpoint).toBe("v1beta/models/gemini-helium:generateContent");
 	expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
 		"https://api.line.me/v2/bot/message/reply",
 	]);

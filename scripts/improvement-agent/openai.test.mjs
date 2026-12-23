@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generateFiles } from "./gemini.mjs";
+import { generateFiles } from "./openai.mjs";
 const input = {
 	accountId: "a".repeat(32),
 	gatewayId: "ai-family-assistant",
@@ -11,36 +11,53 @@ const input = {
 const files = [
 	{ path: "src/application/prompts/example.ts", content: "export const text='short';" },
 ];
-function response(text, finishReason = "STOP") {
+function response(text, status = "completed") {
 	return Response.json({
-		candidates: [
-			{ finishReason, content: { parts: [{ thought: true, text: "not-output" }, { text }] } },
+		status,
+		output: [
+			{ type: "reasoning" },
+			{ type: "message", status: "completed", content: [{ type: "output_text", text }] },
 		],
 	});
 }
-test("uses stored Google key through budget Gateway, with bounded generation and no logs", async () => {
+test("uses stored OpenAI key through budget Gateway, with bounded generation and no logs", async () => {
 	let calls = 0;
 	const result = await generateFiles(input, async (url, options) => {
 		calls++;
 		assert.match(
 			url,
-			/gateway\.ai\.cloudflare\.com\/v1\/a{32}\/ai-family-assistant\/google-ai-studio\/v1beta\/models\/gemini-3\.8-flash:generateContent$/,
+			/gateway\.ai\.cloudflare\.com\/v1\/a{32}\/ai-family-assistant\/openai\/responses$/,
 		);
 		assert.equal(options.headers["cf-aig-authorization"], "Bearer private-token");
 		assert.equal(options.headers["cf-aig-byok-alias"], "default");
 		assert.equal(options.headers["cf-aig-collect-log"], "false");
 		const body = JSON.parse(options.body);
-		assert.equal(body.generationConfig.maxOutputTokens, 8000);
-		assert.equal(body.generationConfig.responseMimeType, "application/json");
-		return response(JSON.stringify(files));
+		assert.equal(body.max_output_tokens, 16000);
+		assert.equal(body.model, "gpt-6.3-astra");
+		assert.equal(body.reasoning.effort, "high");
+		assert.equal(body.store, false);
+		assert.equal(options.headers.Authorization, undefined);
+		return response(
+			JSON.stringify([{ path: files[0].path, edits: [{ old: "example", new: "short" }] }]),
+		);
 	});
-	assert.deepEqual(result, files);
+	assert.equal(result[0].content, files[0].content);
 	assert.equal(calls, 1);
 });
 test("rejects incomplete, malformed and forbidden modifications without leaking output", async () => {
 	for (const result of [
 		response("private-text"),
-		response(JSON.stringify(files), "MAX_TOKENS"),
+		Response.json({
+			status: "completed",
+			output: [
+				{
+					type: "message",
+					status: "completed",
+					content: [{ type: "refusal", refusal: "private" }],
+				},
+			],
+		}),
+		response(JSON.stringify(files), "incomplete"),
 		response("[]"),
 		response(JSON.stringify([{ path: ".github/workflows/x.yml", content: "bad" }])),
 	]) {
@@ -76,6 +93,7 @@ test("rejects invalid destinations and unbounded input before network access", a
 	};
 	for (const invalid of [
 		{ gatewayId: "../other" },
+		{ gatewayId: "other-gateway" },
 		{ accountId: "invalid" },
 		{ token: "" },
 		{ sources: ["x".repeat(80001)] },

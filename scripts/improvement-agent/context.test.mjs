@@ -3,7 +3,7 @@ import test from "node:test";
 import { loadSources, selectSources } from "./context.mjs";
 const config = {
 	accountId: "a".repeat(32),
-	gatewayId: "test",
+	gatewayId: "ai-family-assistant",
 	token: "fictional",
 	specification: "Improve a fictional feature",
 };

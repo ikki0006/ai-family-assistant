@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
 export function allowedPath(path) {
@@ -29,8 +29,8 @@ export function validateFiles(value) {
 	return value;
 }
 
-export async function applyFiles(filename) {
-	const files = validateFiles(JSON.parse(await readFile(filename, "utf8")));
+export async function applyFiles(files) {
+	validateFiles(files);
 	const root = await realpath(".");
 	for (const file of files) {
 		const path = resolve(file.path);

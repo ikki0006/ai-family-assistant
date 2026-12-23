@@ -5,7 +5,7 @@ import type { AgentResult, CommandTool, ReadTool } from "../../application/ports
 import type { TextGenerator } from "../../application/ports/text-generator";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 
-export const GEMINI_MODEL = "gemini-3.8-flash";
+export const GEMINI_MODEL = "gemini-helium";
 
 const completion = z.object({
 	candidates: z

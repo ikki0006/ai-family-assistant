@@ -7,7 +7,7 @@
 - Put layer-independent shared definitions in `src/core`. Core must not depend on other layers or external packages. Future domain code may depend on core; application may depend on domain and core.
 - Wire concrete implementations in `src/bootstrap` using explicit dependency injection.
 - Keep changes small. Preserve the allowed family group boundary and use the shared budget-controlled AI Gateway for all inference. D1 stores deduplication IDs and collection configuration. Never commit household schedules or addresses. Keep conversation models in application/conversation, default prompts in application/prompts, Sessions and runtime dependencies in adapters/bootstrap. Answers must not depend on compaction. Memory facts require user-message provenance.
-- Use `pnpm check` for read-only checks and `pnpm fix` for explicit fixes.
+- Use `pnpm check` for read-only checks and `pnpm fix` for explicit fixes. Preserve existing tests and assertions. Avoid suppressions and direct networking in inner layers. Fix lint/type errors and rerun checks before delivery.
 - Before delivering executable changes, run `pnpm verify` when dependencies are available and report any unavailable checks.
 - Keep real conversations, credentials, Terraform state, and local environment files out of Git.
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { validateDiagnostics } from "./diagnostics.mjs";
 import { validateFiles } from "./files.mjs";
 import { requestJson } from "./gemini.mjs";
 import { generateFiles } from "./openai.mjs";
@@ -42,24 +43,39 @@ function digest(files) {
 export function checkReview(files, report) {
 	if (
 		report?.digest !== digest(files) ||
-		![1, 2].includes(report.rounds) ||
+		!(report.validationRepair ? [2, 3] : [1, 2]).includes(report.rounds) ||
 		parseReview(report.final, files).findings.length
 	)
 		throw new Error("Missing or mismatched approval");
 }
 
-export async function improve(config, fetcher = fetch) {
+export async function improve(config, fetcher = fetch, previous = undefined) {
 	let repair;
-	for (const rounds of [1, 2]) {
+	if (previous) {
+		checkReview(previous.files, previous.report);
+		if (previous.report.validationRepair) throw new Error("Validation repair already used");
+		repair = {
+			candidate: previous.files.map(({ path, content }) => ({ path, content })),
+			diagnostics: validateDiagnostics(previous.diagnostics, previous.files),
+		};
+	}
+	const limit = previous ? previous.report.rounds + 1 : 2;
+	for (let rounds = previous ? limit : 1; rounds <= limit; rounds++) {
 		const files = await generateFiles(config, fetcher, repair);
 		const candidate = files.map(({ path, content }) => ({ path, content }));
 		const final = parseReview(
 			await requestJson(config, instructions, { candidate }, fetcher),
 			files,
 		);
-		const report = { rounds, digest: digest(files), initialFindings: repair?.findings, final };
+		const report = {
+			rounds,
+			digest: digest(files),
+			validationRepair: !!previous,
+			initialFindings: previous?.report.initialFindings ?? repair?.findings,
+			final,
+		};
 		if (!final.findings.length) return { files, report };
-		if (rounds === 2) return { report };
+		if (rounds === limit) return { report };
 		repair = { candidate, findings: final.findings };
 	}
 }

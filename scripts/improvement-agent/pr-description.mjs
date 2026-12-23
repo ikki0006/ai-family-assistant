@@ -53,7 +53,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 		process.env.REQUEST_ID,
 		process.env.REQUEST_VERSION,
 	);
-	result.body += `\n## AI自己レビュー\n\nレビュー${report.rounds}回、修正${report.rounds - 1}回。最終指摘は0件です。\n\n実モデルで未実行の確認案\n\n`;
+	result.body += `\n## AI自己レビュー\n\nレビュー${report.rounds}回、修正${report.rounds - 1}回。最終指摘は0件です。${report.validationRepair ? " 静的検査に基づく修正を1回含みます。" : ""}\n\n実モデルで未実行の確認案\n\n`;
 	for (const scenario of report.final.scenarios)
 		result.body += `- ${plain(scenario.input)} → ${plain(scenario.expected)}\n`;
 	await writeFile(process.argv[3], result.title);

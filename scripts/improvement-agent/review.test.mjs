@@ -76,3 +76,27 @@ test("blocks unresolved findings and never retries invalid reviews or gateway fa
 		assert.equal(failed.calls.length, 2);
 	}
 });
+
+test("validation repair reuses the original context and gets exactly one fresh review", async () => {
+	const first = await improve(config, mock(edit("unsafe"), issue, edit("typed"), clean).fetch);
+	const previous = { ...first, diagnostics: [{ path, message: "1,1 TS2322: wrong type" }] };
+	const api = mock(edit("fixed"), clean);
+	const final = await improve(config, api.fetch, previous);
+	assert.equal(api.calls.length, 2);
+	assert.equal(api.calls[0].repair.candidate[0].content, "typed");
+	assert.deepEqual(api.calls[0].repair.diagnostics, previous.diagnostics);
+	assert.equal(api.calls[1].candidate[0].content, "fixed");
+	assert.equal(final.report.rounds, 3);
+	checkReview(final.files, final.report);
+	await assert.rejects(improve(config, api.fetch, final), /already used/);
+	const failed = mock(edit("unsafe"), issue);
+	assert.equal((await improve(config, failed.fetch, previous)).files, undefined);
+	assert.equal(failed.calls.length, 2);
+	for (const diagnostics of [
+		[],
+		[{ path: ".env", message: "secret" }],
+		[{ path, message: "x".repeat(401) }],
+	])
+		await assert.rejects(improve(config, api.fetch, { ...previous, diagnostics }), /diagnostic/);
+	assert.equal(api.calls.length, 2);
+});

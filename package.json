@@ -17,6 +17,7 @@
 		"check:lint": "biome lint . --error-on-warnings && pnpm check:complexity",
 		"check:format": "biome format .",
 		"check:architecture": "depcruise src --config .dependency-cruiser.cjs",
+		"adr:context": "node scripts/show-adr-context.mjs",
 		"adr:lint": "node scripts/check-adr.mjs",
 		"check": "biome ci . --error-on-warnings && pnpm check:architecture && pnpm adr:lint && pnpm check:complexity",
 		"fix": "biome check --write .",

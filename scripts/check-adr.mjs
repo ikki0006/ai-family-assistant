@@ -1,5 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 
+import { currentDecisions, statusOf } from "./adr-context.mjs";
+
 const directory = new URL("../docs/adr/", import.meta.url);
 const names = readdirSync(directory).filter((name) => /^\d{4}-.*\.md$/.test(name));
 const required = ["Status", "Context", "Decision", "Consequences", "Enforcement"];
@@ -13,11 +15,12 @@ for (const name of names) {
 	for (const heading of required) {
 		if (!body.includes(`\n## ${heading}\n`)) errors.push(`${name}: missing ${heading}`);
 	}
-	if (!/## Status\n\n(Accepted|Proposed|Deprecated|Superseded)/.test(body)) {
+	if (!statusOf(body)) {
 		errors.push(`${name}: invalid status`);
 	}
 }
 if (names.length === 0) errors.push("No ADRs found");
+currentDecisions();
 if (errors.length) {
 	process.stderr.write(`${errors.join("\n")}\n`);
 	process.exitCode = 1;

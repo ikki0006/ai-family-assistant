@@ -5,15 +5,35 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 ## 現在の判断を探す
 
-| 分野 | 基本となるADR | 補足・更新 |
+変更パスを重要な順に指定する。例として `pnpm adr:context src/application/agent/line-tools.ts` は関係する要約を最大3件表示する。パス内の語を / . - で区切って照合し、同じパスでは表の上から優先する。該当しない場合や理由が必要な場合は下の履歴から関連する項目だけを確認する。
+
+この表はActionsとローカルで共有する。現行の判断だけを1件180文字以内で記載し、部分更新では有効な部分と後続を明示する。全件の登録は不要。失効した項目は表から外す。
+
+| ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
-| レイヤーと共通型 | [0005: 小さなアプリの境界](0005-small-application-boundaries.md) | [0013: core](0013-shared-core.md)、[0015: 通知domain](0015-line-reminders.md) |
-| 開発・配備 | [0002: 開発ツール](0002-development-tooling.md) | [0008: TerraformとWorkers Builds](0008-workers-builds-and-provisioned-resources.md) |
-| LINEとアクセス制御 | [0009: 家族グループ限定](0009-group-only-access.md) | [0010: Reply/Push](0010-stateless-fugu-replies.md)、[0015: 引用返信・参加条件](0015-line-reminders.md) |
-| AIと検索 | [0016: GeminiとBYOK](0016-gemini-flash.md) | [0012: 予算](0012-workers-ai-budget.md)、[0017: Tavily](0017-tavily-search.md) |
-| 会話・記憶・削除 | [0019: 非同期整理と長期記憶](0019-background-memory.md) | [0021: DBとの分担](0021-conversation-tools-and-improvements.md)、[0014: Sessions](0014-conversation-sessions.md)、[0004: 個人情報の境界](0004-memory-and-privacy-boundaries.md) |
-| 定期通知 | [0015: LINEからの通知管理](0015-line-reminders.md) | [0011: ゴミ出し](0011-garbage-reminders.md)、[0020: 暦と間隔](0020-calendar-reminders.md) |
-| 自己改善 | [0018: 承認からDraft PR](0018-approved-improvements.md) | [0021: 自然文受付・修正範囲](0021-conversation-tools-and-improvements.md) |
+| [0031](0031-private-balance-mcp.md) | balance balances mcp | 残高は認証済み本人の所有範囲に限定し、LINE・記憶・モデルツールへ渡さない。 |
+| [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。個人残高との認可境界を保ち、LINEの本人性をMCPから推定しない。 |
+| [0035](0035-family-turns.md) | conversation decisions decision confirmation participation quick reply-choices pending thread application-agent tool-agent secretary identity | 話題別会話を標準とする。同じ許可グループで共有操作の確認を引き継げる。タスク完了とプロフィール変更は本人のみ。LINEの削除・上書きは別途確認する。 |
+| [0034](0034-line-tool-calling.md) | application-agent tools tool confirmation registry | ツール実行前に今回の対象と版を検証する。承認操作はモデルに任せない。参加条件は0035に従う。 |
+| [0033](0033-conversation-threads.md) | thread conversation decisions decision | 話題ごとに履歴を分離し、予定は必要なときに参照する。試験フラグは0035で廃止済み。 |
+| [0022](0022-family-profiles.md) | profiles profile | プロフィールは本人確認を経て保存し、通常の履歴リセットと明示的な削除を区別する。 |
+| [0026](0026-photo-understanding.md) | photos photo image | 写真の内容を永続化しない。 |
+| [0019](0019-background-memory.md) | memory session summarize | 回答は記憶整理の完了に依存させない。長期記憶にはユーザー発言の根拠を必要とする。 |
+| [0029](0029-read-only-source-consultation.md) | consult-source source-repository | 改善相談のソース調査は対象を固定し、読み取り専用とする。 |
+| [0024](0024-contextual-improvements.md) | improvement improvements | 文脈から改善案を具体化し、承認した仕様だけを送る。生成対象は許可済みソースから選ぶ。 |
+| [0036](0036-improvement-review.md) | improvement improvements | 承認後は生成とレビューを分け、修正回数を制限する。未解決の指摘があれば公開しない。会話と同じGateway予算を使う。 |
+| [0018](0018-approved-improvements.md) | improvement improvements | 承認からDraft PRまでを対象とし、生成コードの検証と公開権限を分離する。 |
+| [0028](0028-assigned-recurring-tasks.md) | tasks reminders recurring | 担当者と周期の条件を区別し、未完了タスクを扱う。 |
+| [0020](0020-calendar-reminders.md) | reminder reminders recurrence | 通知の暦指定と間隔指定を区別する。 |
+| [0025](0025-family-lists.md) | lists | 共有リストは通知と独立して管理する。 |
+| [0027](0027-links-and-followups.md) | links link page url | URL参照と会話の続きでは宛先を確認する。家族間の引き継ぎは0035を優先する。 |
+| [0017](0017-tavily-search.md) | search tavily | 外部検索は必要な場合だけ行う。 |
+| [0012](0012-workers-ai-budget.md) | ai gemini generator prompts gateway | 全推論で予算制限付きの共通AI Gatewayを経由する。 |
+| [0009](0009-group-only-access.md) | line webhook | 許可された家族グループだけを処理対象とする。 |
+| [0013](0013-shared-core.md) | core | coreは他の層や外部パッケージに依存しない。 |
+| [0005](0005-small-application-boundaries.md) | bootstrap ports | アプリケーションを実行環境から分離し、具象実装はbootstrapで配線する。 |
+| [0008](0008-workers-builds-and-provisioned-resources.md) | infra terraform wrangler | Terraformの管理範囲とWorkers Buildsによる配備を分ける。 |
+| [0002](0002-development-tooling.md) | package pnpm biome vitest | pnpmで依存関係を管理し、静的検査とテストで変更を検証する。 |
 
 ## 判断の履歴
 
@@ -38,42 +58,33 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0015](0015-line-reminders.md) | LINE通知管理と5分Cron | 周期は0020、参照は0021で更新 |
 | [0016](0016-gemini-flash.md) | GeminiをBYOKで呼ぶ | 採用 |
 | [0017](0017-tavily-search.md) | 必要時だけTavily検索 | 採用 |
-| [0018](0018-approved-improvements.md) | 承認した改善をDraft PRにする | 受付・変更対象は0021で更新。隔離と承認方式は継続 |
+| [0018](0018-approved-improvements.md) | 承認した改善をDraft PRにする | 隔離・承認は継続。受付は0021・0024、レビューは0036へ |
 | [0019](0019-background-memory.md) | 非同期整理・長期記憶・一覧 | 採用 |
-
 | [0020](0020-calendar-reminders.md) | 月次・年次・間隔指定 | 採用 |
-
 | [0021](0021-conversation-tools-and-improvements.md) | 必要時の予定参照・自然文の改善受付 | 採用 |
-
 | [0022](0022-family-profiles.md) | 自動失効しない本人確認付きプロフィール | 採用 |
-
-| [0023](0023-quick-replies.md) | 質問と改善承認のクイックリプライ | 採用 |
-
-| [0024](0024-contextual-improvements.md) | 文脈からの改善提案と生成ソース選択 | 採用 |
-
+| [0023](0023-quick-replies.md) | 質問と改善承認のクイックリプライ | 共有操作の回答者は0035で更新 |
+| [0024](0024-contextual-improvements.md) | 文脈からの改善提案と生成ソース選択 | 生成後のレビューは0036で更新 |
 | [0025](0025-family-lists.md) | 通知と独立した共有リスト | 採用 |
-
 | [0026](0026-photo-understanding.md) | 写真の自動読み取りと非永続化 | 採用 |
-
-| [0027](0027-links-and-followups.md) | URL参照と通常チャットでの質問への返答 | 採用 |
-
+| [0027](0027-links-and-followups.md) | URL参照と通常チャットでの質問への返答 | 話者制限は0035で更新 |
 | [0028](0028-assigned-recurring-tasks.md) | 担当者別・周期別タスクと未完了の毎日通知 | 採用 |
-
 | [0029](0029-read-only-source-consultation.md) | 改善相談の読み取り専用ソース調査 | 採用 |
-
 | [0030](0030-complexity-and-dependency-maintenance.md) | 関数単位の複雑度制限と依存更新 | 採用 |
-
 | [0031](0031-private-balance-mcp.md) | 個人残高の認証付きRemote MCP | 採用 |
-
 | [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用 |
-| [0033](0033-conversation-threads.md) | LINEの話題別会話と予定参照ツール | 採用 |
-| [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 採用 |
+| [0033](0033-conversation-threads.md) | LINEの話題別会話と予定参照ツール | 話題分離は継続。0035で標準化 |
+| [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 実行検証は継続。フラグと自発参加は0035で更新 |
 | [0035](0035-family-turns.md) | 話題別会話の標準化と家族間の確認 | 採用 |
 | [0036](0036-improvement-review.md) | 改修候補の自己レビュー | 採用 |
+
+## 新規ADRの基準
+
+層や認可・データ境界を変える、重要な品質特性の間で選択する、撤回に移行作業が必要になる場合に、判断の理由と退けた案を記録する。モデル名・閾値・プロンプト文言の調整や通常の機能追加だけなら、該当する仕様書と回帰テストを更新する。制約を自動検査できる場合はテストやLintで保証する。
 
 ## 書き方
 
 [template.md](template.md)の5項目を使い、判断・理由・主要な制約を簡潔に書く。
 起動・開発コマンドはREADME、運用・費用・閾値・機能仕様はdocsへ置き、ADRからリンクする。
 判断を変える場合は新しいADRを追加し、旧ADRに後続へのリンクを付ける。歴史的な判断を現在の実装に書き換えない。
-`pnpm adr:lint`で必須項目と番号の重複を検査する。
+`pnpm adr:lint`で必須項目、番号の重複、現行表のリンク・採用状態・要約長を検査する。

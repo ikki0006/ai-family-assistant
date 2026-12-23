@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { decisionContext } from "../adr-context.mjs";
 import { loadSources, selectSources } from "./context.mjs";
 import { allowedPath } from "./files.mjs";
 import { improve } from "./review.mjs";
@@ -25,7 +26,11 @@ async function main() {
 	process.stdout.write(
 		`Selected ${sources.length} sources (${sources.join("\n").length} characters)\n`,
 	);
-	const guidance = await readFile("AGENTS.md", "utf8");
+	const decisions = decisionContext(selected);
+	process.stdout.write(
+		`ADR summaries: ${decisions.map((line) => line.slice(0, 8)).join(", ") || "none"}\n`,
+	);
+	const guidance = [await readFile("AGENTS.md", "utf8"), ...decisions].join("\n");
 	if (guidance.length > 12000) throw new Error("Repository guidance too large");
 	const { files, report } = await improve({ ...config, sources, guidance });
 	await writeFile("improvement-review.json", JSON.stringify(report));

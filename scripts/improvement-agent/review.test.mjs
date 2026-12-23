@@ -66,10 +66,14 @@ test("repairs once against originals and reviews the repaired candidate", async 
 	checkReview(files, report);
 });
 test("blocks unresolved findings and never retries invalid reviews or gateway failures", async () => {
-	const api = mock(edit("unsafe"), issue, edit("unsafe again"), issue);
+	const api = mock(
+		...Array(4)
+			.fill([edit("unsafe"), issue])
+			.flat(),
+	);
 	const result = await improve(config, api.fetch);
 	assert.equal(result.files, undefined);
-	assert.equal(api.calls.length, 4);
+	assert.equal(api.calls.length, 8);
 	for (const invalid of [issue, { findings: [], scenarios: [] }, null, 429]) {
 		const failed = mock(edit("safe"), invalid);
 		await assert.rejects(improve(config, failed.fetch));
@@ -88,10 +92,7 @@ test("validation repair reuses the original context and gets exactly one fresh r
 	assert.equal(api.calls[1].candidate[0].content, "fixed");
 	assert.equal(final.report.rounds, 3);
 	checkReview(final.files, final.report);
-	await assert.rejects(improve(config, api.fetch, final), /already used/);
-	const failed = mock(edit("unsafe"), issue);
-	assert.equal((await improve(config, failed.fetch, previous)).files, undefined);
-	assert.equal(failed.calls.length, 2);
+
 	for (const diagnostics of [
 		[],
 		[{ path: ".env", message: "secret" }],
@@ -99,4 +100,61 @@ test("validation repair reuses the original context and gets exactly one fresh r
 	])
 		await assert.rejects(improve(config, api.fetch, { ...previous, diagnostics }), /diagnostic/);
 	assert.equal(api.calls.length, 2);
+});
+
+test("three repairs of each kind share one cumulative budget across jobs", async () => {
+	const diagnostics = [{ path, message: "TS2322: wrong type" }];
+	const api = mock(
+		edit("unsafe"),
+		issue,
+		edit("first"),
+		clean,
+		edit("unsafe two"),
+		issue,
+		edit("second"),
+		clean,
+		edit("unsafe three"),
+		issue,
+		edit("third"),
+		clean,
+		edit("last"),
+		clean,
+	);
+	let result = await improve(config, api.fetch);
+	for (let i = 1; i <= 3; i++) {
+		result = await improve(config, api.fetch, { ...result, diagnostics });
+		checkReview(result.files, result.report);
+		assert.equal(result.report.validationRepairs, i);
+		assert.equal(result.report.reviewRepairs, Math.min(i + 1, 3));
+	}
+	assert.equal(result.report.rounds, 7);
+	assert.equal(result.files[0].content, "last");
+	await assert.rejects(improve(config, api.fetch, { ...result, diagnostics }), /limit reached/);
+	assert.equal(api.calls.length, 14);
+	for (const invalid of [
+		{ rounds: 6 },
+		{ validationRepairs: 4, rounds: 8 },
+		{ reviewRepairs: -1, rounds: 3 },
+	])
+		assert.throws(() => checkReview(result.files, { ...result.report, ...invalid }));
+});
+
+test("a validation repair cannot reset exhausted review attempts", async () => {
+	const api = mock(
+		...Array(3)
+			.fill([edit("unsafe"), issue])
+			.flat(),
+		edit("approved"),
+		clean,
+		edit("unsafe"),
+		issue,
+	);
+	const first = await improve(config, api.fetch);
+	assert.equal(first.report.reviewRepairs, 3);
+	const last = await improve(config, api.fetch, {
+		...first,
+		diagnostics: [{ path, message: "format" }],
+	});
+	assert.equal(last.files, undefined);
+	assert.equal(api.calls.length, 10);
 });

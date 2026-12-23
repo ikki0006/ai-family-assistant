@@ -20,7 +20,7 @@ jobs:
   generate:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.3
-      - name: Generate, review and repair at most once
+      - name: Generate, review and repair up to three times
         run: node scripts/improvement-agent/generate.mjs
         env:
           CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
@@ -48,98 +48,60 @@ jobs:
             improvement-review.json
             improvement-usage.json
           retention-days: 1
-  preflight:
+  validation1:
     needs: generate
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.11.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.3
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
-        with:
-          name: improvement-files
-          path: ${{ runner.temp }}/improvement
-      - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
-      - run: pnpm check:policy
-      - run: pnpm check:architecture
-      - run: node scripts/improvement-agent/preflight.mjs "$RUNNER_TEMP/improvement/improvement-files.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: validation-diagnostics
-          path: diagnostics.json
-          if-no-files-found: error
-          retention-days: 1
-  finalize:
-    needs: preflight
-    runs-on: ubuntu-latest
-    timeout-minutes: 9
+    uses: ./.github/workflows/improvement-validation.yml
+    with:
+      attempt: 1
+      candidate: improvement-files
+      specification: ${{ inputs.specification }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
+  validation2:
+    needs: validation1
+    if: needs.validation1.outputs.repaired == 'true'
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.3
-      - uses: actions/download-artifact@v4
-        with:
-          name: improvement-files
-          path: ${{ runner.temp }}/original
-      - uses: actions/download-artifact@v4
-        with:
-          name: validation-diagnostics
-          path: ${{ runner.temp }}/diagnostics
-      - name: Inspect validation result
-        id: validation
-        shell: bash
-        run: |
-          set -euo pipefail
-          file="$RUNNER_TEMP/diagnostics/diagnostics.json"
-          jq -e 'type == "array"' "$file" > /dev/null
-          if jq -e 'length == 0' "$file" > /dev/null; then
-            cp "$RUNNER_TEMP/original"/improvement-{files,review}.json .
-          else
-            cp "$file" "$RUNNER_TEMP/original/diagnostics.json"
-            echo "repair=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Repair validation errors once and review again
-        if: steps.validation.outputs.repair == 'true'
-        run: node scripts/improvement-agent/generate.mjs "$RUNNER_TEMP/original"
-        env:
-          CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          AI_GATEWAY_ID: ai-family-assistant
-          IMPROVEMENT_SPECIFICATION: ${{ inputs.specification }}
-          IMPROVEMENT_ID: ${{ inputs.request_id }}
-      - uses: actions/upload-artifact@v4
-        if: always() && steps.validation.outputs.repair == 'true'
-        with:
-          name: validation-usage
-          path: improvement-usage.json
-          retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: final-files
-          path: |
-            improvement-files.json
-            improvement-review.json
-          if-no-files-found: error
-          retention-days: 1
+    uses: ./.github/workflows/improvement-validation.yml
+    with:
+      attempt: 2
+      candidate: repaired-1
+      specification: ${{ inputs.specification }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
+  validation3:
+    needs: validation2
+    if: needs.validation2.outputs.repaired == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/improvement-validation.yml
+    with:
+      attempt: 3
+      candidate: repaired-2
+      specification: ${{ inputs.specification }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
   verify:
-    needs: finalize
+    needs: [validation1, validation2, validation3]
+    if: >-
+      !cancelled() && !failure() &&
+      (needs.validation1.outputs.repaired == 'false' ||
+       needs.validation2.outputs.repaired == 'false' ||
+       needs.validation3.outputs.repaired == 'false' ||
+       needs.validation3.outputs.repaired == 'true')
+    env:
+      CANDIDATE: >-
+        ${{ needs.validation3.outputs.repaired == 'true' && 'repaired-3' ||
+            needs.validation2.outputs.repaired == 'true' && 'repaired-2' ||
+            needs.validation1.outputs.repaired == 'true' && 'repaired-1' ||
+            'improvement-files' }}
+    outputs:
+      candidate: ${{ steps.candidate.outputs.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -157,15 +119,18 @@ jobs:
           node-version: 22.22.3
       - uses: hashicorp/setup-terraform@v3
       - run: pnpm install --frozen-lockfile
+      - id: candidate
+        run: echo "name=$CANDIDATE" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: final-files
+          name: ${{ env.CANDIDATE }}
           path: ${{ runner.temp }}/improvement
       - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
       - name: Verify without AI or production secrets
         run: pnpm verify
   publish:
     needs: verify
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.verify.outputs.candidate != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -181,7 +146,7 @@ jobs:
           node-version: 22.22.3
       - uses: actions/download-artifact@v4
         with:
-          name: final-files
+          name: ${{ needs.verify.outputs.candidate }}
           path: ${{ runner.temp }}/improvement
       - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
       - name: Create draft PR without executing generated code

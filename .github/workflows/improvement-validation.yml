@@ -1,0 +1,110 @@
+name: 改善候補の事前検査と修正
+on:
+  workflow_call:
+    inputs:
+      attempt:
+        type: number
+        required: true
+      candidate:
+        type: string
+        required: true
+      specification:
+        type: string
+        required: true
+      request_id:
+        type: string
+        required: true
+    secrets:
+      CF_IMPROVEMENT_GATEWAY_TOKEN:
+        required: true
+    outputs:
+      repaired:
+        value: ${{ jobs.preflight.outputs.repair }}
+permissions:
+  contents: read
+jobs:
+  preflight:
+    outputs:
+      repair: ${{ steps.check.outputs.repair }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.candidate }}
+          path: ${{ runner.temp }}/improvement
+      - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
+      - run: pnpm check:policy
+      - run: pnpm check:architecture
+      - run: node scripts/improvement-agent/preflight.mjs "$RUNNER_TEMP/improvement/improvement-files.json"
+      - id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array"' diagnostics.json > /dev/null
+          echo "repair=$(jq 'length > 0' diagnostics.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.repair == 'true'
+        with:
+          name: validation-diagnostics-${{ inputs.attempt }}
+          path: diagnostics.json
+          if-no-files-found: error
+          retention-days: 1
+  repair:
+    needs: preflight
+    if: needs.preflight.outputs.repair == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.candidate }}
+          path: ${{ runner.temp }}/original
+      - uses: actions/download-artifact@v4
+        with:
+          name: validation-diagnostics-${{ inputs.attempt }}
+          path: ${{ runner.temp }}/original
+      - name: Repair static diagnostics and review the updated candidate
+        run: node scripts/improvement-agent/generate.mjs "$RUNNER_TEMP/original"
+        env:
+          CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AI_GATEWAY_ID: ai-family-assistant
+          IMPROVEMENT_SPECIFICATION: ${{ inputs.specification }}
+          IMPROVEMENT_ID: ${{ inputs.request_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-usage-${{ inputs.attempt }}
+          path: improvement-usage.json
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repaired-${{ inputs.attempt }}
+          path: |
+            improvement-files.json
+            improvement-review.json
+          if-no-files-found: error
+          retention-days: 1

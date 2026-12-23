@@ -40,10 +40,16 @@ function digest(files) {
 		.digest("hex");
 }
 
+const maxReviewRepairs = 3;
+const maxValidationRepairs = 3;
+const withinLimit = (count, limit) => Number.isInteger(count) && count >= 0 && count <= limit;
+
 export function checkReview(files, report) {
 	if (
 		report?.digest !== digest(files) ||
-		!(report.validationRepair ? [2, 3] : [1, 2]).includes(report.rounds) ||
+		!withinLimit(report.reviewRepairs, maxReviewRepairs) ||
+		!withinLimit(report.validationRepairs, maxValidationRepairs) ||
+		report.rounds !== 1 + report.reviewRepairs + report.validationRepairs ||
 		parseReview(report.final, files).findings.length
 	)
 		throw new Error("Missing or mismatched approval");
@@ -51,16 +57,21 @@ export function checkReview(files, report) {
 
 export async function improve(config, fetcher = fetch, previous = undefined) {
 	let repair;
+	let initialFindings = previous?.report.initialFindings;
+	let reviewRepairs = 0;
+	let validationRepairs = 0;
 	if (previous) {
 		checkReview(previous.files, previous.report);
-		if (previous.report.validationRepair) throw new Error("Validation repair already used");
+		reviewRepairs = previous.report.reviewRepairs;
+		validationRepairs = previous.report.validationRepairs + 1;
+		if (validationRepairs > maxValidationRepairs)
+			throw new Error("Validation repair limit reached");
 		repair = {
 			candidate: previous.files.map(({ path, content }) => ({ path, content })),
 			diagnostics: validateDiagnostics(previous.diagnostics, previous.files),
 		};
 	}
-	const limit = previous ? previous.report.rounds + 1 : 2;
-	for (let rounds = previous ? limit : 1; rounds <= limit; rounds++) {
+	while (true) {
 		const files = await generateFiles(config, fetcher, repair);
 		const candidate = files.map(({ path, content }) => ({ path, content }));
 		const final = parseReview(
@@ -68,14 +79,17 @@ export async function improve(config, fetcher = fetch, previous = undefined) {
 			files,
 		);
 		const report = {
-			rounds,
+			rounds: 1 + reviewRepairs + validationRepairs,
+			reviewRepairs,
+			validationRepairs,
 			digest: digest(files),
-			validationRepair: !!previous,
-			initialFindings: previous?.report.initialFindings ?? repair?.findings,
+			initialFindings,
 			final,
 		};
 		if (!final.findings.length) return { files, report };
-		if (rounds === limit) return { report };
+		if (reviewRepairs === maxReviewRepairs) return { report };
+		initialFindings ??= final.findings;
+		reviewRepairs++;
 		repair = { candidate, findings: final.findings };
 	}
 }

@@ -201,9 +201,6 @@ export class SessionConversationStore implements ConversationStore {
 			)
 			.one();
 	}
-	markScan(now: number) {
-		this.sql.exec("UPDATE family_participation SET last_scan=? WHERE id=1", now);
-	}
 	markSuggestion(now: number) {
 		this.sql.exec("UPDATE family_participation SET last_suggestion=? WHERE id=1", now);
 	}
@@ -295,11 +292,7 @@ export class SessionConversationStore implements ConversationStore {
 				.map(async (id) => ({ id, messages: await this.threadHistory(id, before, 3) })),
 		);
 	}
-	async snapshot(
-		reference: MemoryReference,
-		now: number,
-		threaded = false,
-	): Promise<ConversationSnapshot | null> {
+	async snapshot(reference: MemoryReference, now: number): Promise<ConversationSnapshot | null> {
 		await this.prune(now);
 		const meta = this.meta();
 		const current = this.sql
@@ -310,23 +303,12 @@ export class SessionConversationStore implements ConversationStore {
 			.exec<IndexRow>(
 				"SELECT * FROM family_messages WHERE at<=? AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,id DESC LIMIT ?",
 				current.at,
-				threaded ? 10 : 300,
+				10,
 			)
 			.toArray()
 			.reverse();
-		const summaries = threaded
-			? []
-			: this.sql
-					.exec<{ day: string; text: string; through_at: number }>(
-						"SELECT * FROM family_summaries WHERE through_at<? ORDER BY day",
-						current.at,
-					)
-					.toArray()
-					.map((s) => ({ day: s.day, text: s.text, through: s.through_at }));
 		const messages: ConversationMessage[] = [];
 		for (const row of rows) {
-			if (row.id !== current.id && summaries.some((s) => s.day === row.day && row.at <= s.through))
-				continue;
 			const message = await this.readMessage(row);
 			if (message) messages.push(message);
 		}
@@ -336,7 +318,7 @@ export class SessionConversationStore implements ConversationStore {
 		return {
 			revision: meta.revision,
 			epoch: meta.epoch,
-			summaries,
+			summaries: [],
 			messages: [...messages.filter((m) => m.id !== current.id), question],
 		};
 	}

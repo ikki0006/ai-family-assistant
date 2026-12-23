@@ -30,6 +30,8 @@ LINE認証の設定前でもhealthは利用できる。実LINEのWebhookには�
 | `TAVILY_API_KEY` | 任意。Web検索 |
 | `GH_IMPROVEMENT_TOKEN` | 任意。承認された改善のActions起動 |
 
+Botの名前・愛称・役割・口調は [assistant-config.ts](src/application/prompts/assistant-config.ts) で変更する。変更後は再デプロイする。[呼びかけの判定例](docs/conversation-threads.md#名前と愛称)
+
 AI binding・Gateway ID・DB・Queue・DO bindingは[wrangler.jsonc](wrangler.jsonc)に定義する。
 GoogleキーはGatewayのStored Keysへ登録する。[初回設定](docs/deployment.md)を参照。
 ローカルのAI bindingもリモートを呼ぶ。統合テストではAI・LINE送信をモックする。

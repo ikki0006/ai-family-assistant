@@ -1,4 +1,5 @@
-import type { QuickReply, ReplyChoice } from "../../application/ports/quick-reply";
+import type { ReplyChoice } from "../../application/ports/quick-reply";
+import type { QuickReply } from "../../application/ports/quick-reply";
 export class QuickReplies {
 	constructor(private readonly sql: SqlStorage) {
 		sql.exec(
@@ -39,12 +40,20 @@ export class QuickReplies {
 				now,
 			)
 			.toArray()[0];
-		if (!row || (row.owner && row.owner !== speaker)) return null;
+		if (!row) return null;
+		const choice = JSON.parse(row.payload) as ReplyChoice;
+		// Owner groups outstanding buttons for cleanup. Only the assignee may mark their task done.
+		if (choice.kind === "erase" && choice.personal && row.owner !== speaker) return null;
+		if (choice.kind === "task_complete" && choice.owner !== speaker) return null;
+		if (row.owner && (!speaker || speaker === "unknown")) return null;
 		this.sql.exec("DELETE FROM quick_replies WHERE batch=?", row.batch);
-		return JSON.parse(row.payload) as ReplyChoice;
+		return choice;
 	}
-	clearOwner(owner: string) {
-		this.sql.exec("DELETE FROM quick_replies WHERE owner=?", owner);
+	clearConversation(owner: string) {
+		this.sql.exec(
+			"DELETE FROM quick_replies WHERE owner=? AND json_extract(payload, '$.kind') IN ('conversation','dismiss')",
+			owner,
+		);
 	}
 	prune(now: number) {
 		this.sql.exec("DELETE FROM quick_replies WHERE expires<=?", now);

@@ -1,6 +1,7 @@
 import { validChoices } from "../conversation/reply-choices";
 import type { SourceRepository } from "../ports/source-repository";
 import type { TextGenerator } from "../ports/text-generator";
+import { identityPrompt } from "../prompts/identity";
 import { sourceConsultationPrompt, sourceSelectionPrompt } from "../prompts/improvements";
 
 export type SourceConsultation =
@@ -77,7 +78,7 @@ export async function consultSource(
 		);
 		const files = await repository.read(manifest.revision, selected);
 		const raw = await generator.generate({
-			system: sourceConsultationPrompt,
+			system: `${identityPrompt}\n${sourceConsultationPrompt}`,
 			messages: [
 				{
 					role: "user",

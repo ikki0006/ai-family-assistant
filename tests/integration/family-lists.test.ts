@@ -72,7 +72,7 @@ it("requires confirmation and rejects stale deletion, replay and concurrent save
 	expect((await repo.load("g")).lists).toEqual([]);
 });
 
-it("accepts list deletion only from the confirmation recipient and consumes the button", async () => {
+it("accepts list deletion from another family member but not another group and consumes the button", async () => {
 	const { runInDurableObject } = await import("cloudflare:test");
 	const { QuickReplies } = await import("../../src/infrastructure/memory/quick-replies");
 	const ns = (
@@ -111,9 +111,9 @@ it("accepts list deletion only from the confirmation recipient and consumes the 
 			eventId: "delete",
 		};
 		try {
-			await instance.receive({ ...message, speaker: "other" });
+			await instance.receive({ ...message, groupId: "outside", speaker: "other" });
 			expect((await repo.load("g")).lists).toHaveLength(1);
-			await instance.receive({ ...message, speaker: "owner" });
+			await instance.receive({ ...message, speaker: "other" });
 			expect((await repo.load("g")).lists).toEqual([]);
 			await instance.receive({ ...message, speaker: "owner" });
 			expect((await repo.load("g")).version).toBe(2);

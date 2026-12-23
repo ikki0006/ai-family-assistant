@@ -79,10 +79,14 @@ it("keeps profiles on history reset but clears them with the explicit combined c
 				configurable: true,
 			});
 			const original = globalThis.fetch;
-			globalThis.fetch = async () => Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
+			let approval: string | undefined;
+			globalThis.fetch = async (_, init) => {
+				approval = JSON.parse(String(init?.body)).messages[0].quickReply?.items[0].action.data;
+				return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
+			};
 			try {
 				let sequence = 0;
-				const send = async (text: string) => {
+				const send = async (text: string, postback?: string) => {
 					sequence++;
 					await instance.receive({
 						chatType: "group",
@@ -90,6 +94,7 @@ it("keeps profiles on history reset but clears them with the explicit combined c
 						speaker,
 						mentioned: true,
 						text,
+						...(postback ? { postback } : {}),
 						eventId: `e${sequence}`,
 						messageId: `m${sequence}`,
 						occurredAt: Date.now(),
@@ -99,8 +104,13 @@ it("keeps profiles on history reset but clears them with the explicit combined c
 				await send("プロフィール登録: テスト太郎、たろう");
 				expect((await repo.list("g"))[0]?.names).toEqual(["テスト太郎", "たろう"]);
 				await send("履歴リセット");
+				expect(approval).toBeTruthy();
+				await send("", approval);
 				expect(await repo.list("g")).toHaveLength(1);
 				await send("記憶・プロフィール全消去");
+				expect(await repo.list("g")).toHaveLength(1);
+				expect(approval).toBeTruthy();
+				await send("", approval);
 				expect(await repo.list("g")).toEqual([]);
 			} finally {
 				globalThis.fetch = original;

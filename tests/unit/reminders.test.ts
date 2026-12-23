@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	explicitReminderRequest,
-	reminderCandidate,
-} from "../../src/application/conversation/participation";
-import { parseReminderAction } from "../../src/application/reminders/manage-reminders";
+import { explicitReminderRequest } from "../../src/application/conversation/participation";
+
 import { nextOccurrence, parseJst } from "../../src/domain/reminders/recurrence";
 import { parseWebhook } from "../../src/presentation/router/line-webhook";
 const now = Date.parse("2026-10-04T09:00:00Z");
@@ -24,20 +21,9 @@ describe("reminder rules", () => {
 		])
 			expect(() => parseJst(value)).toThrow();
 	});
-	it("rejects unsupported actions and types from the model", () => {
-		for (const value of [
-			"null",
-			'{"action":"sql"}',
-			'{"action":"create","kind":"hourly"}',
-			'{"action":"pause","version":"1"}',
-		])
-			expect(() => parseReminderAction(value)).toThrow();
-	});
 	it("finds deadlines but distinguishes an explicit request", () => {
-		expect(reminderCandidate("明日までに提出しなきゃ")).toBe(true);
 		expect(explicitReminderRequest("明日までに提出しなきゃ")).toBe(false);
 		expect(explicitReminderRequest("18時に夕飯をリマインドして")).toBe(true);
-		expect(reminderCandidate("おいしかった")).toBe(false);
 	});
 	it("ignores all stickers including quoted and mentioned stickers", () => {
 		const events = Array.from({ length: 50 }, (_, i) => ({

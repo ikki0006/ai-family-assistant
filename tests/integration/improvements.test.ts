@@ -2,15 +2,18 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import reminderMigration from "../../migrations/0003_reminders.sql?raw";
 import migration from "../../migrations/0004_improvements.sql?raw";
+import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
 import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw";
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
+import { decision, modelText, toolCall } from "./gemini-fixtures";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const repository = createImprovementRepository(db);
 beforeAll(async () => {
+	await db.exec(memorySchema.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(profileMigration.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
 	await db.exec(reminderMigration.replace(/\n/g, " "));
@@ -72,25 +75,19 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				AI_GATEWAY_ID: "test",
 				AI: {
 					gateway: () => ({
-						run: async () =>
-							Response.json({
-								candidates: [
-									{
-										finishReason: "STOP",
-										content: {
-											parts: [
-												{
-													text: JSON.stringify(
-														++aiCalls % 3 === 2
-															? ["src/application/prompts/reminders.ts"]
-															: { action: "improve", specification: "回答を短くしてください" },
-													),
-												},
-											],
-										},
-									},
-								],
-							}),
+						run: async ({ endpoint }: { endpoint: string }) => {
+							if (endpoint === "v1beta/decisions") return decision();
+							switch (++aiCalls % 3) {
+								case 1:
+									return toolCall("propose_improvement");
+								case 2:
+									return modelText(JSON.stringify(["src/application/prompts/tool-agent.ts"]));
+								default:
+									return modelText(
+										JSON.stringify({ action: "improve", specification: "回答を短くしてください" }),
+									);
+							}
+						},
 					}),
 				},
 			},
@@ -107,7 +104,7 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
 				if (String(url).includes("git/trees/"))
 					return Response.json({
-						tree: [{ path: "src/application/prompts/reminders.ts", mode: "100644", type: "blob" }],
+						tree: [{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" }],
 					});
 				return new Response("reference source");
 			}

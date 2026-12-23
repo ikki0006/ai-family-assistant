@@ -8,8 +8,10 @@ import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import lists from "../../migrations/0008_family_lists.sql?raw";
 import tasks from "../../migrations/0009_family_tasks.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
+import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
+import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { createFamilyLists } from "../../src/infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../../src/infrastructure/persistence/d1/long-term-memory";
@@ -40,15 +42,19 @@ async function withAgent(
 	test: (
 		instance: FamilyConversationAgent,
 		run: ReturnType<typeof vi.fn>,
-		send: (text: string) => Promise<void>,
+		send: (text: string, mentioned?: boolean) => Promise<void>,
 		answers: string[],
+		buttons: string[][],
+		click: (data: string) => Promise<void>,
 	) => Promise<void>,
+	directed = 1,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
 		const queued: GenerationJob[] = [];
 		const run = vi.fn();
 		const original = globalThis.fetch;
 		const answers: string[] = [];
+		const buttons: string[][] = [];
 		const ai = {
 			gateway: () => ({
 				run: (request: { endpoint: string }) =>
@@ -56,7 +62,7 @@ async function withAgent(
 						? Response.json({
 								answers: {
 									thread: { choice: "new", confidence: 1 },
-									directed_to_bot: { noul: 1, confidence: 1 },
+									directed_to_bot: { noul: directed, confidence: 1 },
 									schedule_read: { noul: 0, confidence: 1 },
 									should_participate: { noul: 0, confidence: 1 },
 								},
@@ -71,15 +77,19 @@ async function withAgent(
 				LINE_ALLOWED_GROUP_ID: group,
 				AI: ai,
 				AI_GATEWAY_ID: "test",
-				CONVERSATION_THREADS: "true",
+
 				JOBS_QUEUE: { send: async (job: GenerationJob) => queued.push(job) },
 			},
 		});
 		globalThis.fetch = async (_url, init) => {
-			answers.push(JSON.parse(String(init?.body)).messages[0].text);
+			const msg = JSON.parse(String(init?.body)).messages[0];
+			answers.push(msg.text);
+			buttons.push(
+				msg.quickReply?.items.map((i: { action: { data: string } }) => i.action.data) ?? [],
+			);
 			return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
 		};
-		async function send(text: string) {
+		async function send(text: string, mentioned = true, postback?: string) {
 			const id = crypto.randomUUID();
 			await instance.receive({
 				groupId: group,
@@ -88,16 +98,18 @@ async function withAgent(
 				eventId: id,
 				occurredAt: Date.now(),
 				speaker,
-				mentioned: true,
+				mentioned,
+				...(postback ? { postback } : {}),
 				text,
 				replyToken: "r",
 			});
 			const job = queued.shift();
+			if (!job && postback) return;
 			if (!job) throw Error("No job");
 			await instance.answer(job);
 		}
 		try {
-			await test(instance, run, send, answers);
+			await test(instance, run, send, answers, buttons, (data) => send("", false, data));
 		} finally {
 			globalThis.fetch = original;
 		}
@@ -181,9 +193,14 @@ it("requires verbatim user provenance and suppresses a write after an unsend", a
 });
 it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
 	const search = vi.fn(async () => "検索結果");
-	const consult = vi.fn(async () => ({ action: "clarify" as const, question: "どの機能ですか？" }));
+	const consult = vi.fn(async () => ({
+		action: "clarify" as const,
+		question: "どの機能ですか？",
+		choices: [],
+	}));
 	const run = vi.fn();
 	const turn = {
+		log: conversationLog(),
 		db,
 		ai: { gateway: () => ({ run }) } as unknown as Ai,
 		gateway: "test",
@@ -213,4 +230,153 @@ it("delegates search and source review without exposing dispatch or taking model
 	expect(consult).toHaveBeenCalledWith(true);
 	run.mockResolvedValueOnce(response("approve_improvement"));
 	await expect(planToolTurn(turn)).rejects.toThrow();
+});
+
+it("correlates upstream failures and LINE replies without logging private content", async () => {
+	await withAgent(async (_instance, run, send, answers) => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			run.mockResolvedValueOnce(new Response("private-body", { status: 503 }));
+			await send("private-question");
+			const code = answers[0]?.match(/確認コード ([a-f0-9]{8})/)?.[1];
+			expect(code).toBeDefined();
+			const logs = errors.mock.calls.map(([line]) => JSON.parse(String(line)));
+			expect(logs).toContainEqual(
+				expect.objectContaining({
+					reference: code,
+					event: "llm_api_failed",
+					upstreamStatus: 503,
+					elapsedMs: expect.any(Number),
+				}),
+			);
+			expect(logs).toContainEqual(
+				expect.objectContaining({ reference: code, event: "conversation_tool_failed" }),
+			);
+			expect(JSON.stringify(logs)).not.toContain("private-");
+			expect(JSON.stringify(logs)).not.toContain(group);
+			expect(JSON.stringify(logs)).not.toContain(speaker);
+		} finally {
+			errors.mockRestore();
+		}
+	});
+});
+
+it("acts on a confident unmentioned request but requires a single-use button to delete", async () => {
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		const repo = createReminderRepository(db);
+		const title = "架空の読書会を準備する";
+		run.mockResolvedValueOnce(response("create_reminder", { ...entry, title }));
+		await send("来週の読書会の準備をリマインドして", false);
+		const row = (await repo.list(group)).find((r) => r.title === title);
+		if (!row) throw Error("Not created");
+		const requestDelete = async () => {
+			run
+				.mockResolvedValueOnce(response("list_reminders"))
+				.mockResolvedValueOnce(
+					response("change_reminder", { id: row.id, version: row.version, op: "delete" }),
+				);
+			await send("読書会の通知を削除して", false);
+			expect(answers.at(-1)).toContain(title);
+			expect((await repo.get(group, row.id))?.status).toBe("active");
+			const [ok, cancel] = buttons.at(-1) ?? [];
+			if (!ok || !cancel) throw Error("No choices");
+			return { ok, cancel };
+		};
+		const first = await requestDelete();
+		await click(first.cancel);
+		await click(first.ok);
+		expect(answers.at(-1)).toContain("期限切れ");
+		const second = await requestDelete();
+		await click(second.ok);
+		expect((await repo.get(group, row.id))?.status).toBe("deleted");
+		await click(second.ok);
+		expect(answers.at(-1)).toContain("期限切れ");
+	});
+});
+it("waits for confirmation before handing an ambiguous request to the tool agent", async () => {
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		const title = "架空の図書を返す";
+		await send("図書の返却を通知して", false);
+		expect(run).not.toHaveBeenCalled();
+		expect(answers[0]).toContain("私への依頼");
+		const ok = buttons[0]?.[0];
+		if (!ok) throw Error("No confirmation");
+		run.mockResolvedValueOnce(response("create_reminder", { ...entry, title }));
+		await click(ok);
+		expect(JSON.stringify(run.mock.calls[0])).toContain("図書の返却を通知して");
+		expect(answers.at(-1)).toContain("登録しました");
+	}, 0.7);
+});
+it("does not execute tools when family chat is unrelated or the user declines", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		await send("帰りにパン買ってきて", false);
+		expect(answers).toHaveLength(0);
+		expect(run).not.toHaveBeenCalled();
+	}, 0.05);
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		await send("パン買うの忘れないようにして", false);
+		const cancel = buttons[0]?.[1];
+		if (!cancel) throw Error("No cancellation");
+		await click(cancel);
+		expect(run).not.toHaveBeenCalled();
+		expect(answers.at(-1)).toContain("操作はしません");
+	}, 0.7);
+});
+
+it("rejects a stale list item deletion after a family member edits the list", async () => {
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		const repo = createFamilyLists(db);
+		const state = await repo.load(group);
+		const { manageLists } = await import("../../src/application/lists/manage-lists");
+		await manageLists(
+			repo,
+			group,
+			"seed",
+			{ op: "create", name: "架空の見学先", text: "架空の庭園" },
+			state.version,
+		);
+		const saved = await repo.load(group);
+		const list = saved.lists.find((l) => l.name === "架空の見学先");
+		if (!list?.items[0]) throw Error("Missing item");
+		run
+			.mockResolvedValueOnce(response("list_collections"))
+			.mockResolvedValueOnce(
+				response("manage_collection", { op: "remove", listId: list.id, itemId: list.items[0].id }),
+			);
+		await send("架空の庭園をリストから外して");
+		expect(answers.at(-1)).toContain("架空の庭園");
+		const confirm = buttons.at(-1)?.[0];
+		if (!confirm) throw Error("No confirmation");
+		await manageLists(
+			repo,
+			group,
+			"add",
+			{ op: "add", listId: list.id, text: "架空の池" },
+			saved.version,
+		);
+		await click(confirm);
+		expect(answers.at(-1)).toContain("更新されました");
+		expect((await repo.load(group)).lists.find((l) => l.id === list.id)?.items).toHaveLength(2);
+	});
+});
+
+it("answers an alias even with low routing scores and leaves third-person references alone", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		const call = assistantConfig.aliases.at(0) ?? assistantConfig.name;
+		await send(`${call}の返事、見た？`, false);
+		expect(run).not.toHaveBeenCalled();
+		expect(answers).toHaveLength(0);
+		run.mockResolvedValueOnce(
+			Response.json({
+				candidates: [
+					{ finishReason: "STOP", content: { role: "model", parts: [{ text: "こんにちは！" }] } },
+				],
+			}),
+		);
+		await send(`${call}、こんにちは`, false);
+		expect(answers[0]).toContain("こんにちは");
+		const system = run.mock.calls[0]?.[0].query.systemInstruction.parts[0].text;
+		expect(system).toContain(assistantConfig.name);
+		expect(system).toContain(call);
+	}, 0.01);
 });

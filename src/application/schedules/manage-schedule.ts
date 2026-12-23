@@ -1,30 +1,12 @@
-import { type Recurrence, formatJst } from "../../domain/reminders/recurrence";
+import { formatJst } from "../../domain/reminders/recurrence";
 import type { FamilyProfile, FamilyProfiles } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { ReminderRepository } from "../ports/reminder-repository";
+import type { ScheduleCommand } from "../ports/schedule-command";
 import { describeReminder, manageReminders } from "../reminders/manage-reminders";
 import { manageTasks, taskInventory } from "../tasks/manage-tasks";
 
-type Entry = {
-	kind: Recurrence["kind"];
-	title: string;
-	at: string;
-	interval: number;
-	day?: number;
-	month?: number;
-};
-type Change = { id: string; version: number };
-type Status = { op: "pause" | "resume" | "delete" };
-export type ScheduleCommand =
-	| { type: "tasks" | "reminders" }
-	| ({ key: string } & (
-			| { type: "create_task"; entry: Entry; names: string[] }
-			| { type: "create_reminder"; entry: Entry }
-			| ({ type: "update_reminder"; entry: Entry } & Change)
-			| ({ type: "change_reminder" } & Change & Status)
-			| ({ type: "change_task" } & Change & Status)
-			| ({ type: "complete_task"; due: string } & Change)
-	  ));
+export type { ScheduleCommand } from "../ports/schedule-command";
 export interface ScheduleContext {
 	channel?: "line" | "mcp";
 	group: string;

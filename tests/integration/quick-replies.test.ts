@@ -7,7 +7,7 @@ import { SessionConversationStore } from "../../src/infrastructure/memory/sessio
 const namespace = (
 	env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> }
 ).CONVERSATIONS;
-it("binds answers to the question and speaker, consumes siblings and expires tokens", async () => {
+it("shares answers within the group, consumes siblings and expires tokens", async () => {
 	await runInDurableObject(
 		namespace.get(namespace.idFromName(crypto.randomUUID())),
 		async (_instance, state) => {
@@ -28,10 +28,30 @@ it("binds answers to the question and speaker, consumes siblings and expires tok
 					100,
 				);
 			const buttons = issue();
-			expect(replies.consume(buttons[0]?.data ?? "", "other", 101)).toBeNull();
-			expect(replies.consume(buttons[0]?.data ?? "", "speaker", 101)).toEqual(choice);
+			expect(replies.consume(buttons[0]?.data ?? "", undefined, 101)).toBeNull();
+			expect(replies.consume(buttons[0]?.data ?? "", "other", 101)).toEqual(choice);
 			expect(replies.consume(buttons[1]?.data ?? "", "speaker", 101)).toBeNull();
 			expect(replies.consume(issue()[0]?.data ?? "", "speaker", 200)).toBeNull();
+			const task = replies.issue(
+				[
+					{
+						label: "完了",
+						choice: {
+							kind: "task_complete",
+							owner: "speaker",
+							taskId: "task",
+							occurrenceId: "due",
+						},
+					},
+				],
+				"speaker",
+				201,
+			)[0];
+			const pending = replies.issue([{ label: "はい", choice }], "speaker", 201)[0]?.data ?? "";
+			replies.clearConversation("speaker");
+			expect(replies.consume(pending, "other", 202)).toBeNull();
+			expect(replies.consume(task?.data ?? "", "other", 202)).toBeNull();
+			expect(replies.consume(task?.data ?? "", "speaker", 202)?.kind).toBe("task_complete");
 			const data = issue()[0]?.data ?? "";
 			replies.clear();
 			expect(replies.consume(data, "speaker", 101)).toBeNull();
@@ -68,7 +88,7 @@ it("queues a selected answer without a mention and keeps original question conte
 			await instance.receive({
 				chatType: "group",
 				groupId: "group",
-				speaker: "speaker",
+				speaker: "other",
 				mentioned: false,
 				text: "",
 				replyToken: "reply",

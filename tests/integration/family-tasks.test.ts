@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import reminders from "../../migrations/0003_reminders.sql?raw";
+import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
 import profilesMigration from "../../migrations/0007_family_profiles.sql?raw";
 import migration from "../../migrations/0009_family_tasks.sql?raw";
@@ -11,6 +12,7 @@ import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
+import { toolCall } from "./gemini-fixtures";
 const db = (env as unknown as { DB: D1Database }).DB;
 const ns = (env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> })
 	.CONVERSATIONS;
@@ -27,6 +29,7 @@ const profiles = [A, B].map((speaker, i) => ({
 }));
 const at = Date.parse("2026-10-27T18:00:00+09:00");
 beforeAll(async () => {
+	await db.exec(memorySchema.replace(/\n/g, " "));
 	for (const m of [migration, reminders, calendar, profilesMigration])
 		await db.exec(m.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
@@ -106,28 +109,11 @@ it("routes natural requests into tasks without creating reminders, and keeps com
 			.replace("Z", "+09:00")
 			.replace(/:\d\d\.\d{3}\+/, ":00+");
 		const run = vi.fn(async () =>
-			Response.json({
-				candidates: [
-					{
-						finishReason: "STOP",
-						content: {
-							parts: [
-								{
-									text: JSON.stringify({
-										action: "task",
-										task: {
-											op: "create",
-											title: "銀行振込",
-											assignees: [A, B],
-											kind: "once",
-											at: atString,
-										},
-									}),
-								},
-							],
-						},
-					},
-				],
+			toolCall("create_task", {
+				names: ["架空A", "架空B"],
+				title: "銀行振込",
+				kind: "once",
+				at: atString,
 			}),
 		);
 		const jobs: GenerationJob[] = [];

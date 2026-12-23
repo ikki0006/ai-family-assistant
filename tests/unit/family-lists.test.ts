@@ -4,12 +4,9 @@ import {
 	parseListAction,
 	renderLists,
 } from "../../src/application/lists/manage-lists";
-import { parseReminderAction } from "../../src/application/reminders/manage-reminders";
+
 it("normalizes clear variants and validates list operations separately from reminders", () => {
 	expect(listNameKey("言ってみたいお店")).toBe(listNameKey("行きたいお店"));
-	expect(
-		parseReminderAction('{"action":"collection","collection":{"op":"show"}}').collection?.op,
-	).toBe("show");
 	for (const v of [
 		{ op: "execute" },
 		{ op: "add", text: "x".repeat(101) },

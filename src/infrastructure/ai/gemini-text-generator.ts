@@ -112,7 +112,9 @@ export function createGeminiToolAgent(
 			return await runTurns(request, history, tools, commands, diagnostics);
 		} catch (error) {
 			if (error instanceof AiUsageLimitError) throw error;
-			diagnostics?.failure(signal.aborted ? "llm_timeout" : "llm_generation_failed");
+			if (error instanceof z.ZodError || error instanceof SyntaxError)
+				diagnostics?.failure("llm_invalid_response");
+			else diagnostics?.failure(signal.aborted ? "llm_timeout" : "llm_generation_failed");
 			// Provider exceptions and response bodies may contain private data.
 			throw new Error("Gemini generation failed");
 		}
@@ -192,7 +194,7 @@ async function runTurns(
 	if (!declarations.length) return { text: readCompletion(raw) };
 	const command = selectedCommand(raw, initial);
 	if (command) return command;
-	const followup = await readCalls(raw, tools);
+	const followup = await readCalls(raw, tools, diagnostics);
 	if (!followup) return { text: readCompletion(raw) };
 	const allowed = commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
 	const final = await readResponse(
@@ -206,7 +208,7 @@ async function runTurns(
 	return { text: readCompletion(final) };
 }
 
-async function readCalls(raw: unknown, tools: ReadTool[]) {
+async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnostics) {
 	const turn = calls.parse(raw).candidates[0]?.content;
 	if (!turn) throw new Error("Missing model turn");
 	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
@@ -223,7 +225,12 @@ async function readCalls(raw: unknown, tools: ReadTool[]) {
 			functionResponse: {
 				name: tool.name,
 				...(call.id ? { id: call.id } : {}),
-				response: { output: await tool.read() },
+				response: {
+					output: await tool.read().catch(() => {
+						diagnostics?.failure("conversation_tool_read_failed");
+						throw new Error("Tool read failed");
+					}),
+				},
 			},
 		})),
 	);

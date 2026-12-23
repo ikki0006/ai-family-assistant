@@ -3,6 +3,7 @@ import {
 	decisionRequest,
 	routeConversation,
 } from "../../src/application/decisions/route-conversation";
+import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import { createDecisionEngine } from "../../src/infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../../src/infrastructure/ai/gemini-text-generator";
 const message = {
@@ -56,13 +57,22 @@ it("scores independent questions once via Gateway without sending internal ident
 		skipCache: true,
 	});
 });
-it("never grants mutation rights from inferred participation or untrusted thread IDs", async () => {
+it("distinguishes direct and ambiguous requests and rejects untrusted thread IDs", async () => {
 	const decide = vi.fn().mockResolvedValue({
 		...result,
 		directed_to_bot: yes,
 		thread: { choice: "internal-thread", confidence: 1 },
 	});
-	expect(await routeConversation(input, { decide })).toEqual({ mode: "read" });
+	expect(await routeConversation(input, { decide })).toEqual({ mode: "respond" });
+	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.94, confidence: 1 } });
+	expect(await routeConversation(input, { decide })).toEqual({
+		mode: "confirm",
+		thread: "internal-thread",
+	});
+	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.95, confidence: 0.9 } });
+	expect(await routeConversation(input, { decide })).toMatchObject({ mode: "respond" });
+	decide.mockResolvedValue({ ...result, directed_to_bot: yes, schedule_read: yes });
+	expect(await routeConversation(input, { decide })).toMatchObject({ mode: "read" });
 	decide.mockResolvedValue({
 		...result,
 		should_participate: yes,
@@ -168,4 +178,9 @@ it("stops further model turns after a single tool round", async () => {
 	).rejects.toThrow("Gemini generation failed");
 	expect(run).toHaveBeenCalledTimes(2);
 	expect(read).toHaveBeenCalledOnce();
+});
+
+it("uses only the configured names for routing", () => {
+	const { name, aliases } = assistantConfig;
+	expect(JSON.parse(decisionRequest(input).input).assistant).toEqual({ name, aliases });
 });

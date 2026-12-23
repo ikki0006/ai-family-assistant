@@ -1,3 +1,12 @@
+export type ListAction = {
+	op: "show" | "create" | "rename" | "delete" | "add" | "edit" | "remove";
+	listId?: string;
+	itemId?: string;
+	name?: string;
+	text?: string;
+	note?: string;
+	page?: number;
+};
 export interface ListItem {
 	id: string;
 	text: string;

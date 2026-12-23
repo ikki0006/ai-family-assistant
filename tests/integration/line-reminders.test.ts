@@ -10,6 +10,7 @@ import { deliverReminder } from "../../src/application/reminders/deliver-reminde
 import { manageReminders } from "../../src/application/reminders/manage-reminders";
 import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+import { decision, modelText, toolCall } from "./gemini-fixtures";
 const db = (env as unknown as { DB: D1Database }).DB;
 const group = `C${"1".repeat(32)}`;
 const repo = createReminderRepository(db);
@@ -217,19 +218,10 @@ it("executes a model plan before confirming and prevents passive implicit creati
 		async (instance, state) => {
 			const time = Date.now();
 			const at = `${new Date(time + 3600000 + 9 * 3600000).toISOString().slice(0, 16)}:00+09:00`;
-			const run = vi.fn().mockImplementation(async () =>
-				Response.json({
-					candidates: [
-						{
-							finishReason: "STOP",
-							content: {
-								parts: [
-									{ text: JSON.stringify({ action: "create", title: "夕飯", kind: "once", at }) },
-								],
-							},
-						},
-					],
-				}),
+			const run = vi.fn(async ({ endpoint }) =>
+				endpoint === "v1beta/decisions"
+					? decision("new", true)
+					: toolCall("create_reminder", { title: "夕飯", kind: "once", at }),
 			);
 			Object.defineProperty(instance, "env", {
 				value: {
@@ -272,7 +264,7 @@ it("executes a model plan before confirming and prevents passive implicit creati
 						text: "",
 						replyToken: "reply",
 						receivedAt: current,
-						passive: true,
+						passive: id === "implicit",
 						memory: ref ?? { messageId: "missing", epoch: -1 },
 					});
 					if (id === "implicit") expect(await repo.list(group)).toEqual([]);
@@ -432,6 +424,21 @@ it("loads collection rules only for the read-only inspect tool and includes them
 			}),
 		)
 		.run();
+	// Optional context can saturate both the schedule and memory limits.
+	for (let i = 0; i < 8; i++) {
+		await db
+			.prepare("INSERT INTO long_term_memories VALUES (?, ?, 'family', ?, ?, '[]', NULL, ?)")
+			.bind(`fact-${i}`, group, `key-${i}`, "架空".repeat(28), i)
+			.run();
+	}
+	for (let i = 0; i < 22; i++) {
+		await db
+			.prepare(
+				"INSERT INTO reminders (id,group_id,title,kind,anchor_at,next_at,status,version,last_event) VALUES (?, ?, ?, 'once', 1, 2, 'active', 1, ?)",
+			)
+			.bind(`example-${i}`, group, "架空の予定です。".repeat(3), `event-${i}`)
+			.run();
+	}
 	for (const action of ["none", "inspect"])
 		await runInDurableObject(
 			namespace.get(namespace.idFromName(crypto.randomUUID())),
@@ -439,10 +446,9 @@ it("loads collection rules only for the read-only inspect tool and includes them
 				const requests: string[] = [];
 				const run = vi.fn().mockImplementation(async (input) => {
 					requests.push(JSON.stringify(input));
-					const text = requests.length === 1 ? JSON.stringify({ action }) : "確認しました。";
-					return Response.json({
-						candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
-					});
+					if (requests.length === 1 && action === "inspect")
+						return toolCall("get_garbage_schedule");
+					return modelText("確認しました。");
 				});
 				Object.defineProperty(instance, "env", {
 					value: {
@@ -479,12 +485,12 @@ it("loads collection rules only for the read-only inspect tool and includes them
 						receivedAt: now,
 						memory: ref ?? { messageId: "q", epoch: -1 },
 					});
-					expect(requests).toHaveLength(2);
+					expect(requests).toHaveLength(action === "inspect" ? 2 : 1);
 					expect(requests[0]).toContain("架空太郎");
-					expect(requests[1]).toContain("架空太郎");
+					expect(requests.at(-1)).toContain("架空太郎");
 					if (action === "inspect") expect(requests[1]).toContain("不燃ごみ");
-					else expect(requests[1]).not.toContain("不燃ごみ");
-					expect(await repo.list(group)).toEqual([]);
+					else expect(requests[0]).not.toContain("不燃ごみ");
+					expect(await repo.list(group)).toHaveLength(22);
 				} finally {
 					globalThis.fetch = original;
 				}
@@ -510,30 +516,22 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 		await runInDurableObject(
 			ns.get(ns.idFromName(crypto.randomUUID())),
 			async (instance, state) => {
-				let aiCalls = 0;
-				const run = vi.fn(async () =>
-					Response.json({
-						candidates: [
-							{
-								finishReason: "STOP",
-								content: {
-									parts: [
-										{
-											text: JSON.stringify(
-												++aiCalls === 2
-													? ["src/application/prompts/reminders.ts"]
-													: {
-															action: "improve",
-															specification: "通知の確認を短いボタンで回答できるようにする",
-														},
-											),
-										},
-									],
-								},
-							},
-						],
-					}),
-				);
+				const run = vi
+					.fn()
+					.mockImplementationOnce(async () =>
+						passive ? decision() : toolCall("propose_improvement"),
+					)
+					.mockImplementationOnce(async () =>
+						modelText(JSON.stringify(["src/application/prompts/tool-agent.ts"])),
+					)
+					.mockImplementationOnce(async () =>
+						modelText(
+							JSON.stringify({
+								action: "improve",
+								specification: "通知の確認を短いボタンで回答できるようにする",
+							}),
+						),
+					);
 				Object.defineProperty(instance, "env", {
 					value: {
 						DB: db,
@@ -574,7 +572,7 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 						if (String(url).includes("git/trees/"))
 							return Response.json({
 								tree: [
-									{ path: "src/application/prompts/reminders.ts", mode: "100644", type: "blob" },
+									{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" },
 								],
 							});
 						return new Response("reference source");
@@ -623,25 +621,12 @@ it("executes shared list requests through the conversation planner without creat
 		}
 	).CONVERSATIONS;
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
-		const run = vi.fn(async () =>
-			Response.json({
-				candidates: [
-					{
-						finishReason: "STOP",
-						content: {
-							parts: [
-								{
-									text: JSON.stringify({
-										action: "collection",
-										collection: { op: "create", name: "行きたい公園", text: "架空公園" },
-									}),
-								},
-							],
-						},
-					},
-				],
-			}),
-		);
+		const run = vi
+			.fn()
+			.mockImplementationOnce(async () => toolCall("list_collections"))
+			.mockImplementationOnce(async () =>
+				toolCall("manage_collection", { op: "create", name: "行きたい公園", text: "架空公園" }),
+			);
 		Object.defineProperty(instance, "env", {
 			value: {
 				DB: db,
@@ -734,7 +719,7 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 			configurable: true,
 			value: {
 				DB: db,
-				CONVERSATION_THREADS: "true",
+
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				AI_GATEWAY_ID: "test",
@@ -769,7 +754,7 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 			await turn("one", "架空の公園に行こう");
 			await turn("two", "別件の献立");
 			expect(sent).toHaveLength(0);
-			await turn("three", "くろひつじ、公園の通知を削除して");
+			await turn("three", "公園の通知を削除して");
 			expect(sent).toHaveLength(1);
 			expect(prompts[0]).toContain("架空の公園");
 			expect(prompts.join("")).not.toContain("別件の献立");

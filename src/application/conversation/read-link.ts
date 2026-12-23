@@ -45,7 +45,6 @@ export async function readLink(
 
 	const result = parseReplyChoices(
 		await generator.generate({
-			purpose: "conversation",
 			system: `${identityPrompt}\n${linkPrompt}`,
 			messages: [{ role: "user", content: JSON.stringify({ latest: text, history, page }) }],
 		}),

@@ -89,5 +89,5 @@ export function buildContext(
 		}
 	}
 	if (memories) messages.unshift({ role: "user", content: memories });
-	return { purpose: "conversation", system, messages };
+	return { system, messages };
 }

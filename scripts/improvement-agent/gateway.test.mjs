@@ -20,18 +20,13 @@ test("counts cached input once, OpenAI reasoning within output and Gemini though
 	const result = {
 		usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 80, thoughtsTokenCount: 20 },
 	};
-	const before = usageRow(
-		REVIEW_MODEL,
-		"review",
-		result,
-		rates(REVIEW_MODEL, Date.UTC(2026, 11, 31)),
-	);
-	assert.equal(before.output, 100);
-	assert.equal(before.estimatedUsd, 0.001125);
+	const review = usageRow(REVIEW_MODEL, "review", result, rates(REVIEW_MODEL));
+	assert.equal(review.output, 100);
+	assert.equal(review.estimatedUsd, 0.00225);
+	result.usageMetadata.cachedContentTokenCount = 500;
 	assert.equal(
-		usageRow(REVIEW_MODEL, "review", result, rates(REVIEW_MODEL, Date.UTC(2027, 0, 1)))
-			.estimatedUsd,
-		0.00225,
+		usageRow(REVIEW_MODEL, "review", result, rates(REVIEW_MODEL)).estimatedUsd,
+		0.0015375,
 	);
 	assert.equal(usageRow(EDIT_MODEL, "generate", {}, rates(EDIT_MODEL)).estimatedUsd, null);
 });
@@ -46,7 +41,7 @@ test("selection records only counters even if model output is rejected", async (
 	};
 	await assert.rejects(
 		selectSources(config, ["src/core/example.ts"], async (url) => {
-			assert.match(url, /ai-family-assistant\/google-ai-studio.*gemini-3\.8-flash/);
+			assert.match(url, /ai-family-assistant\/google-ai-studio.*gemini-helium/);
 			return Response.json({
 				usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 5 },
 				candidates: [{ finishReason: "MAX_TOKENS" }],

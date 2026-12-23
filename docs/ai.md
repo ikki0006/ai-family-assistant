@@ -5,9 +5,9 @@
 ## 接続とモデル
 
 実装は[gemini-text-generator.ts](../src/infrastructure/ai/gemini-text-generator.ts)、設定は[infra/ai.tf](../infra/ai.tf)を正とする。
-LINEの会話には `gemini-helium` を使う。通常返信、ツール選択と参照後の回答、URLや検索結果を使う回答、検索要否の判定が対象。追質問の判定、写真解析、記憶整理、改善相談などの補助処理は `gemini-3.8-flash` を使う。話題・宛先の判定は別のDecisions API、承認後の改修は[自己改善](improvements.md)を参照する。
+LINEの通常返信、ツール選択、検索判定、URL参照、写真解析、記憶整理、改善相談はすべて `gemini-helium` を使う。話題・宛先の判定は別のDecisions API、承認後の改修は[自己改善](improvements.md)を参照する。
 
-どちらの生成モデルも `AI.gateway(id).run()` からGoogle AI Studioの `generateContent` へ送る。推論設定はlow、最大出力は2048トークン。モデル切替後はGatewayでHeliumの利用量と[Googleの料金](https://aistudio.google.com/docs/pricing#gemini-helium)が予算に反映されることを確認する。
+Workerは `AI.gateway(id).run()` からGoogle AI Studioの `generateContent` へ送る。推論設定はlow、最大出力は2048トークン。モデル切替後はGatewayでHeliumの利用量と[Googleの料金](https://aistudio.google.com/docs/pricing#gemini-helium)が予算に反映されることを確認する。
 
 Google AI StudioキーはAI GatewayのStored Keysにprovider `google-ai-studio`・alias `default`で登録する。WorkerにはAI bindingと`AI_GATEWAY_ID`を渡し、GoogleキーをWorkerやTerraformへ複製しない。
 GatewayはBYOK専用・認証必須・本文ログとキャッシュ無効。Fuguや他プロバイダーへの自動fallbackはない。過去の試行経路は[ADR-0016](adr/0016-gemini-flash.md)に残す。

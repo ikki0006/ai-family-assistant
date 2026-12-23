@@ -22,7 +22,7 @@ function mock(...values) {
 			const body = JSON.parse(options.body);
 			const editing = calls.length % 2 === 0;
 			if (editing) assert.equal(body.model, "gpt-6.3-astra");
-			else assert.match(_url, /google-ai-studio.*gemini-3\.8-flash/);
+			else assert.match(_url, /google-ai-studio.*gemini-helium/);
 			calls.push(JSON.parse(editing ? body.input : body.contents[0].parts[0].text));
 			const value = values.shift();
 			if (value === 429) return new Response(null, { status: 429 });

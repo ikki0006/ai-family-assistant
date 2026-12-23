@@ -56,7 +56,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0013](0013-shared-core.md) | 層に依存しないcore | 採用 |
 | [0014](0014-conversation-sessions.md) | Sessionsの短期履歴 | 保存基盤は継続。要約タイミング・長期記憶・削除範囲は0019へ |
 | [0015](0015-line-reminders.md) | LINE通知管理と5分Cron | 周期は0020、参照は0021で更新 |
-| [0016](0016-gemini-flash.md) | GeminiをBYOKで呼ぶ | 採用 |
+| [0016](0016-gemini-flash.md) | GeminiをBYOKで呼ぶ | 接続方式は継続。現行モデルは[AI運用](../ai.md)を参照 |
 | [0017](0017-tavily-search.md) | 必要時だけTavily検索 | 採用 |
 | [0018](0018-approved-improvements.md) | 承認した改善をDraft PRにする | 隔離・承認は継続。受付は0021・0024、レビューは0036へ |
 | [0019](0019-background-memory.md) | 非同期整理・長期記憶・一覧 | 採用 |

@@ -96,7 +96,6 @@ async function respondImmediately(
 	try {
 		answer = (
 			await generator.generate({
-				purpose: "conversation",
 				system: secretaryPrompt(now(), false),
 				messages: [{ role: "user", content: text }],
 			})

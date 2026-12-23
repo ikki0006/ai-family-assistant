@@ -30,9 +30,9 @@
 1. 家族LINEと同じ `ai-family-assistant` のStored Keysで既存の `google-ai-studio`（alias `default`）を維持し、`openai`（alias `default`）を追加する。OpenAIは[APIクレジット特典](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)を受け取った組織のプロジェクトキーで、Responses APIと `gpt-6.3-astra` の利用権限を確認する。キーはGitHubに渡さない。
 2. マージ後、架空の小さな依頼で両モデルの利用量とGateway側の費用集計を照合する。[会話と共有する予算](ai.md)に達すると両方の推論が制限される。OpenAIの特典残高とは別に集計される。
 
-Gemini 3.8 Flash（low）が対象選択とレビュー、GPT-6.3 Astra（high、保存無効）が実装と指摘対応を行う。Actionsの実行サマリーと1日保存の `improvement-usage.json` に、工程・モデル・入出力トークン数と概算USDを記録する。API応答を取得できた呼び出しのみ集計し、使用量が欠ける場合は不明とする。推論分はGeminiでは別途加算し、OpenAIでは出力に含める。
+Gemini Helium（low）が対象選択とレビュー、GPT-6.3 Astra（high、保存無効）が実装と指摘対応を行う。Actionsの実行サマリーと1日保存の `improvement-usage.json` に、工程・モデル・入出力トークン数と概算USDを記録する。API応答を取得できた呼び出しのみ集計し、使用量が欠ける場合は不明とする。推論分はGeminiでは別途加算し、OpenAIでは出力に含める。
 
-[OpenAI](https://developers.openai.com/api/docs/models/gpt-6.3-astra)と[Google](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash)の標準単価を[料金計算](../scripts/improvement-agent/gateway.mjs)と[Gatewayの単価指定](https://developers.cloudflare.com/ai-gateway/configuration/custom-costs/)で共有する。Googleの単価切替は2027年1月1日UTCと仮定。金額は特典適用前の目安で、残高ではない。購入済みクレジットがあれば特典消尽後も消費される。
+[OpenAI](https://developers.openai.com/api/docs/models/gpt-6.3-astra)と[Google](https://ai.google.dev/gemini-api/docs/pricing#gemini-helium)の標準単価を[料金計算](../scripts/improvement-agent/gateway.mjs)と[Gatewayの単価指定](https://developers.cloudflare.com/ai-gateway/configuration/custom-costs/)で共有する。Heliumは100万トークンあたり入力1.50 USD、出力7.50 USD、キャッシュ読み取り0.075 USDで計算する。金額は特典適用前の目安で、残高ではない。購入済みクレジットがあれば特典消尽後も消費される。
 
 ## 実行と結果の確認
 

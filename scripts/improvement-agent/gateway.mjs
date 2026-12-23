@@ -1,13 +1,9 @@
 export const EDIT_MODEL = "gpt-6.3-astra";
-export const REVIEW_MODEL = "gemini-3.8-flash";
+export const REVIEW_MODEL = "gemini-helium";
 
-export function rates(model, now = Date.now()) {
+export function rates(model) {
 	const [input, output, read, write] =
-		model === EDIT_MODEL
-			? [8, 40, 0.4, 10]
-			: now < Date.UTC(2027, 0, 1)
-				? [0.75, 3.75, 0.075, 0.75]
-				: [1.5, 7.5, 0.15, 1.5];
+		model === EDIT_MODEL ? [8, 40, 0.4, 10] : [1.5, 7.5, 0.075, 1.5];
 	return {
 		per_token_in: input / 1e6,
 		per_token_out: output / 1e6,

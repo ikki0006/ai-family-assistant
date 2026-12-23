@@ -25,7 +25,7 @@ it("always routes inference through the budget gateway with no logs, cache, retr
 	expect(run).toHaveBeenCalledExactlyOnceWith(
 		{
 			provider: "google-ai-studio",
-			endpoint: "v1beta/models/gemini-3.8-flash:generateContent",
+			endpoint: "v1beta/models/gemini-helium:generateContent",
 			headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
 			query: {
 				systemInstruction: { parts: [{ text: "test" }] },

@@ -8,7 +8,6 @@ export interface ConversationMessage {
 	day: string;
 }
 export interface GenerationInput {
-	purpose?: "conversation" | "auxiliary";
 	system: string;
 	messages: { role: "user" | "assistant"; content: string; image?: ImageContent }[];
 }

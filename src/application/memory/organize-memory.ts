@@ -4,6 +4,7 @@ import type { FamilyProfile } from "../ports/family-profiles";
 import type { MemoryFact, MemoryUpdate } from "../ports/long-term-memory";
 import type { TextGenerator } from "../ports/text-generator";
 import { ORGANIZE_MEMORY_PROMPT } from "../prompts/organize-memory";
+import { threadPrompt, threadProposal } from "../threads/organize-thread";
 import { parseProfileProposals } from "./profile-proposals";
 export async function organizeMemory(
 	batch: MemoryBatch,
@@ -13,13 +14,14 @@ export async function organizeMemory(
 	profiles: FamilyProfile[] = [],
 ) {
 	const raw = await generator.generate({
-		system: ORGANIZE_MEMORY_PROMPT,
+		system: ORGANIZE_MEMORY_PROMPT + (batch.thread ? threadPrompt : ""),
 		messages: [
 			{
 				role: "user",
 				content: JSON.stringify({
 					now: new Date(now).toISOString(),
 					previousSummary: batch.previousSummary,
+					summaryOnly: batch.summaryOnly,
 					profiles: profiles.map(({ speaker, names, pending }) => ({ speaker, names, pending })),
 					messages: batch.messages,
 					existing: existing.map(({ id, subject, key, text }) => ({ id, subject, key, text })),
@@ -28,6 +30,8 @@ export async function organizeMemory(
 		],
 	});
 	const value = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as {
+		title?: unknown;
+		status?: unknown;
 		profiles?: unknown;
 		summary?: unknown;
 		updates?: unknown;
@@ -43,6 +47,14 @@ export async function organizeMemory(
 		value.retire.length > 8
 	)
 		throw new Error("Invalid memory proposal");
+	if (batch.summaryOnly && batch.thread)
+		return {
+			summary: value.summary,
+			topic: threadProposal(value),
+			updates: [],
+			retire: [],
+			profiles: [],
+		};
 	const users = batch.messages.filter((m) => m.role === "user");
 	const sources = (input: unknown): string[] => {
 		if (
@@ -96,6 +108,7 @@ export async function organizeMemory(
 	});
 	return {
 		summary: value.summary,
+		topic: batch.thread ? threadProposal(value) : undefined,
 		updates,
 		retire,
 		profiles: parseProfileProposals(value.profiles, batch.messages),

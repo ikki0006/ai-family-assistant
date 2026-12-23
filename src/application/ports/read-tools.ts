@@ -1,7 +1,8 @@
 export interface ReadTool {
 	name: string;
 	description: string;
-	read(): Promise<string>;
+	parametersJsonSchema?: Record<string, unknown>;
+	read(args?: Record<string, unknown>): Promise<string>;
 }
 
 export interface CommandTool {

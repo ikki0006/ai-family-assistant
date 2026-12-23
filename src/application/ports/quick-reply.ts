@@ -10,6 +10,7 @@ export type ConfirmedChange =
 	  }
 	| { type: "item"; collection: ListAction; version: number };
 export type ReplyChoice =
+	| { kind: "delete_thread"; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }
 	| { kind: "erase"; text: string; approve: boolean; personal: boolean }
 	| { kind: "dismiss"; anchor: string }

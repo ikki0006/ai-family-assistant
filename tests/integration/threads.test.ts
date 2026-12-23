@@ -1,0 +1,255 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { expect, it, vi } from "vitest";
+import { conversationTools } from "../../src/application/agent/conversation-tools";
+import { buildContext } from "../../src/application/conversation/build-context";
+import { organizeMemory } from "../../src/application/memory/organize-memory";
+import { threadCommand } from "../../src/application/threads/manage-threads";
+import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
+import { routeThread } from "../../src/bootstrap/route-thread";
+import { createGeminiToolAgent } from "../../src/infrastructure/ai/gemini-text-generator";
+import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
+import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
+import { decision } from "./gemini-fixtures";
+
+const day = 86400000;
+const now = Date.now() - 1000;
+const ns = (env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> })
+	.CONVERSATIONS;
+const stub = () => ns.get(ns.idFromName(crypto.randomUUID()));
+async function add(
+	store: SessionConversationStore,
+	id: string,
+	at: number,
+	text: string,
+	thread?: string,
+) {
+	await store.append(
+		{
+			id,
+			occurredAt: at,
+			day: new Date(at + 9 * 3600000).toISOString().slice(0, 10),
+			role: "user",
+			speaker: "person",
+			text,
+		},
+		id,
+		now,
+	);
+	if (thread) store.threads.link(id, thread);
+}
+it("migrates prior links once, isolates topics, resumes an archived topic after raw expiry and expires at 180 days", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const old = new SessionConversationStore(sql, instance.sessions);
+		await add(old, "legacy", now - day, "架空の灯台");
+		sql.exec("INSERT INTO thread_members VALUES('legacy','abcd1234',NULL,NULL)");
+		sql.exec("INSERT INTO memory_processed VALUES('legacy',?)", now - day);
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const index = store.threads;
+		expect(index.sources("abcd1234")).toEqual(["legacy"]);
+		for (let i = 0; i < 6; i++) await add(store, `other${i}`, now - 100 + i, "別件", `other${i}`);
+		const token = store.claimMemory(now, true);
+		const batch = await store.memoryBatch(token ?? "", now);
+		if (!batch) throw Error("Missing batch");
+		expect(batch.messages.map((m) => m.id)).toEqual(["legacy"]);
+		expect(batch.summaryOnly).toBe(true);
+		const generate = vi.fn().mockResolvedValue(
+			JSON.stringify({
+				title: "灯台",
+				status: "waiting",
+				summary: "灯台の予約待ち",
+				updates: [{ key: "ignored" }],
+				retire: [],
+			}),
+		);
+		const result = await organizeMemory(batch, [], { generate }, now);
+		expect(result.updates).toEqual([]);
+		await store.completeMemory(batch, result.summary, result.topic);
+		expect((await store.memoryBatch(token ?? "", now))?.thread).toBe("other0");
+		expect(index.get("abcd1234")?.status).toBe("waiting");
+		expect(index.recent(now)).not.toContain("abcd1234");
+		expect((await store.threadCandidates(now, "灯台の続き")).at(-1)?.summary).toBe(
+			"灯台の予約待ち",
+		);
+		const reloaded = new SessionConversationStore(sql, instance.sessions);
+		expect(reloaded.threads.get("abcd1234")?.summary).toBe("灯台の予約待ち");
+		await store.prune(now + 31 * day);
+		expect(await store.threadHistory("abcd1234", now)).toEqual([]);
+		expect(index.get("abcd1234")?.status).toBe("archived");
+		const at = now + 32 * day;
+		await store.append(
+			{
+				id: "again",
+				occurredAt: at,
+				role: "user",
+				text: "灯台は？",
+				day: new Date(at).toISOString().slice(0, 10),
+				speaker: "person",
+			},
+			"again",
+			at,
+		);
+		index.link("again", "abcd1234");
+		expect(index.get("abcd1234")?.status).toBe("active");
+		expect(index.summaryBefore("abcd1234", at)).toContain("予約待ち");
+		await store.prune(at + 180 * day + 1);
+		expect(index.get("abcd1234")).toBeUndefined();
+		expect(index.sources("abcd1234")).toEqual([]);
+	});
+});
+it("invalidates summaries on unsend after raw expiry, rejects stale deletes and retains unrelated history", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const topics = store.threads;
+		const id = "abcd1234-1111";
+		await add(store, "a", now - 3, "架空の遠足", id);
+		topics.organize(id, "遠足の記録", "遠足", "resolved", now - 3);
+		const proposal = threadCommand("話題削除 #abcd1234", topics);
+		expect(proposal?.text).toContain("遠足の記録");
+		await add(store, "b", now - 2, "延期", id);
+		await add(store, "c", now - 1, "図書館", "00000000");
+		expect(await store.deleteThread(id, proposal?.target?.version ?? 0, now)).toBe(false);
+		await store.prune(now + 31 * day);
+		await store.forget("a", now + 31 * day);
+		expect(topics.list("遠足", 5)).toEqual([]);
+		expect(await store.deleteThread(id, topics.get(id)?.version ?? 0, now + 31 * day)).toBe(true);
+		expect(store.pendingMemoryDeletions()).toContain("topic:b");
+		expect(topics.get(id)).toBeUndefined();
+		expect(topics.get("00000000")).toBeDefined();
+		await store.reset("reset", now + 31 * day, now + 31 * day);
+		expect(topics.list("", 5)).toEqual([]);
+	});
+});
+it("searches only prior texts and uses bounded read-only history rounds", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await add(store, "a", now - day, "架空の灯台まで徒歩", "abcd1234");
+		store.threads.organize("abcd1234", "灯台へ", "灯台", "active", now - day);
+		await add(store, "b", now - 3, "別の会話", "other");
+		await add(store, "q", now, "灯台の話は？", "abcd1234");
+		const tools = conversationTools(store, now);
+		const read = tools.find((t) => t.name === "search_conversations");
+		if (!read) throw Error();
+		await expect(read.read({ query: "灯台", limit: 11 })).rejects.toThrow();
+		await expect(read.read({ query: "灯台", group: "other" })).rejects.toThrow();
+		expect(await read.read({ query: "灯台", speaker: "someone" })).toBe("[]");
+		const date = new Date(now - day + 9 * 3600000).toISOString().slice(0, 10);
+		expect(JSON.parse(await read.read({ query: "灯台", from: date, to: date }))).toHaveLength(1);
+		const turn = (part: unknown) =>
+			Response.json({
+				candidates: [{ finishReason: "STOP", content: { role: "model", parts: [part] } }],
+			});
+		const run = vi.fn();
+		for (const [name, args] of [
+			["search_threads", { query: "灯台" }],
+			["get_thread", { thread: "abcd1234" }],
+			["search_conversations", { query: "灯台" }],
+		])
+			run.mockResolvedValueOnce(turn({ functionCall: { name, args } }));
+		run.mockResolvedValueOnce(turn({ text: "徒歩です" }));
+		const agent = createGeminiToolAgent(
+			{ gateway: () => ({ run }) } as unknown as Ai,
+			"test",
+			undefined,
+			5000,
+		);
+		expect(
+			await agent({ system: "test", messages: [] }, tools, [
+				{ name: "write", description: "test" },
+			]),
+		).toEqual({
+			text: "徒歩です",
+		});
+		expect(JSON.stringify(run.mock.calls[1]?.[0].query.tools)).not.toContain("write");
+		const last = run.mock.calls[3]?.[0].query;
+		expect(last.tools).toBeUndefined();
+		const body = JSON.stringify(last.contents);
+		expect(body).toContain("灯台まで徒歩");
+		expect(body).not.toMatch(/別の会話|灯台の話は/);
+		expect(
+			await store.deleteThread("abcd1234", store.threads.get("abcd1234")?.version ?? 0, now),
+		).toBe(true);
+		expect(await read.read({ query: "灯台" })).toBe("[]");
+		expect(await read.read({ query: "別の会話" })).toContain("別の会話");
+	});
+});
+it("keeps a topic summary and latest question under context pressure", () => {
+	const messages = Array.from({ length: 24 }, (_, i) => ({
+		id: String(i),
+		day: "2026-01-01",
+		occurredAt: i,
+		speaker: "a",
+		role: "user" as const,
+		text: "あ".repeat(300) + i,
+	}));
+	const input = buildContext(
+		{ messages, threadSummary: "旅行の条件", summaries: [], revision: 0, epoch: 0 },
+		now,
+	);
+	expect(input.messages[0]?.content).toContain("旅行の条件");
+	expect(input.messages.at(-1)?.content).toContain("あ23");
+	expect(input.messages.length).toBeLessThan(24);
+});
+it("ignores a malformed status and never commits a summary after an unsend", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await add(store, "first", now - 100, "海の話", "topic");
+		await add(store, "second", now - 50, "追加", "topic");
+		const token = store.claimMemory(now, true);
+		const batch = await store.memoryBatch(token ?? "", now);
+		if (!batch) throw Error("No batch");
+		expect(batch.summaryOnly).toBe(false);
+		const generate = vi
+			.fn()
+			.mockResolvedValue(
+				JSON.stringify({ title: "海", status: "archived", updates: [], retire: [], summary: "海" }),
+			);
+		await expect(organizeMemory(batch, [], { generate }, now)).rejects.toThrow("Invalid thread");
+		await store.forget("first", now);
+		expect(store.memoryLeaseValid(token ?? "", now)).toBe(false);
+		await store.completeMemory(batch, "取消前の内容", { title: "海", status: "active" });
+		expect(store.threads.get("topic")?.summary).toBe("");
+	});
+});
+
+it("routes an old sixth topic by summary even when all original messages have expired", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const at = now - 29 * day;
+		await add(store, "legacy", at, "架空の宿", "trip");
+		store.threads.organize("trip", "星空観察は山小屋で", "星空観察", "resolved", at);
+		const later = now + 2 * day;
+		await store.prune(later);
+		for (let i = 0; i < 6; i++) await add(store, `book${i}`, now - 100 + i, "読書会", `book${i}`);
+		const reference = await store.append(
+			{
+				id: "question",
+				role: "user",
+				text: "星空観察の件は？",
+				speaker: "another",
+				day: new Date(later).toISOString().slice(0, 10),
+				occurredAt: later,
+			},
+			"question",
+			later,
+		);
+		if (!reference) throw Error("missing reference");
+		const snapshot = await store.snapshot(reference, later);
+		if (!snapshot) throw Error("missing snapshot");
+		const run = vi.fn().mockResolvedValue(decision("t5"));
+		const routed = await routeThread(
+			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
+			store,
+			{ eventId: "e", groupId: "g", text: "", replyToken: "token", receivedAt: later },
+			snapshot,
+			(fn) => fn(),
+			conversationLog(),
+		);
+		expect(routed?.thread).toBe("trip");
+		expect(store.threads.get("trip")?.status).toBe("active");
+		expect(routed?.snapshot.threadSummary).toBe("星空観察は山小屋で");
+		expect(routed?.snapshot.messages.map((m) => m.id)).toEqual(["question"]);
+		expect(JSON.stringify(run.mock.calls[0]?.[0].query)).not.toContain("架空の宿");
+	});
+});

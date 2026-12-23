@@ -1,12 +1,15 @@
 // Only references. Removing a Sessions message (including unsend and reset)
 // also removes its memberships and reply anchors.
-export class ThreadIndex {
-	constructor(private readonly sql: SqlStorage) {
+import { ThreadRepository } from "./thread-repository";
+export class ThreadIndex extends ThreadRepository {
+	constructor(sql: SqlStorage) {
+		super(sql);
 		sql.exec("CREATE TABLE IF NOT EXISTS decision_scans(at INTEGER NOT NULL)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS thread_members(message_id TEXT PRIMARY KEY REFERENCES family_messages(id) ON DELETE CASCADE, thread TEXT NOT NULL, line_id TEXT UNIQUE, question_id TEXT UNIQUE)",
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS thread_by_topic ON thread_members(thread)");
+		this.migrate();
 	}
 	reserveScan(now: number) {
 		this.sql.exec("DELETE FROM decision_scans WHERE at<=?", now - 60000);
@@ -15,13 +18,14 @@ export class ThreadIndex {
 		return true;
 	}
 	link(id: string, thread: string, lineId?: string, questionId?: string) {
-		this.sql.exec(
+		const inserted = this.sql.exec(
 			"INSERT OR IGNORE INTO thread_members SELECT id,?,?,? FROM family_messages WHERE id=?",
 			thread,
 			lineId ?? null,
 			questionId ?? null,
 			id,
 		);
+		if (inserted.rowsWritten) this.attach(id, thread);
 	}
 	questionFor(quote: string) {
 		return this.sql
@@ -42,15 +46,6 @@ export class ThreadIndex {
 				question ?? null,
 			)
 			.toArray()[0]?.thread;
-	}
-	recent(before: number) {
-		return this.sql
-			.exec<{ thread: string }>(
-				"SELECT thread FROM thread_members JOIN family_messages ON message_id=id WHERE at<=? GROUP BY thread ORDER BY max(at) DESC,thread LIMIT 5",
-				before,
-			)
-			.toArray()
-			.map((r) => r.thread);
 	}
 	rows(thread: string, before: number, limit: number) {
 		return this.sql

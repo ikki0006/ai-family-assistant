@@ -299,3 +299,69 @@ it("serves memory inventory and explicit save/delete from persisted data without
 		}
 	});
 });
+
+it("requires a fresh one-use LINE confirmation and removes only facts sourced from the deleted topic", async () => {
+	await runInDurableObject(actor(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const thread = "1234abcd-1234";
+		await store.append(message("one"), "e1", now);
+		store.threads.link("one", thread);
+		store.threads.organize(thread, "架空の話題の要約", "架空の話題", "waiting", now);
+		await repo.apply(
+			"g",
+			["one", "other"].map((key) => ({
+				subject: "family",
+				key,
+				text: key,
+				sourceIds: [key],
+				expiresAt: null,
+			})),
+			[],
+			now,
+		);
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: { DB: bindings.DB, LINE_ALLOWED_GROUP_ID: "g" },
+		});
+		const original = globalThis.fetch;
+		const sent: { text: string; quickReply?: { items: { action: { data: string } }[] } }[] = [];
+		globalThis.fetch = async (_url, init) => {
+			sent.push(JSON.parse(String(init?.body)).messages[0]);
+			return Response.json({ sentMessages: [] });
+		};
+		async function send(text: string, postback?: string) {
+			await instance.receive({
+				chatType: "group",
+				groupId: "g",
+				speaker: postback ? "family-b" : "family-a",
+				mentioned: !postback,
+				...(postback ? { postback } : {}),
+				text,
+				replyToken: "r",
+				eventId: crypto.randomUUID(),
+			});
+			return sent.at(-1);
+		}
+		const remove = async () => {
+			const token = (await send("話題削除 #1234abcd"))?.quickReply?.items[0]?.action.data;
+			if (!token) throw Error("Missing confirmation");
+			return token;
+		};
+		try {
+			expect((await send("話題一覧"))?.text).toContain("架空の話題");
+			expect((await send("話題詳細 #1234abcd"))?.text).toContain("要約");
+			const stale = await remove();
+			await store.append(message("two", now - 1), "e2", now);
+			store.threads.link("two", thread);
+			expect((await send("", stale))?.text).toContain("更新");
+			const token = await remove();
+			expect(store.threads.get(thread)).toBeDefined();
+			expect((await send("", token))?.text).toContain("削除しました");
+			expect((await send("", token))?.text).toContain("期限切れ");
+			expect(store.threads.get(thread)).toBeUndefined();
+			expect((await repo.list("g", now)).map((f) => f.key)).toEqual(["other"]);
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+});

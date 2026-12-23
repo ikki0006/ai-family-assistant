@@ -16,6 +16,7 @@ export interface MemoryReference {
 	epoch: number;
 }
 export interface ConversationSnapshot {
+	threadSummary?: string;
 	revision: number;
 	epoch: number;
 	messages: ConversationMessage[];
@@ -23,6 +24,8 @@ export interface ConversationSnapshot {
 }
 
 export interface MemoryBatch {
+	summaryOnly?: boolean;
+	thread?: string;
 	messages: ConversationMessage[];
 	previousSummary: string;
 	day: string;

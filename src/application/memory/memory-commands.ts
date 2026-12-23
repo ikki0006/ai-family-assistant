@@ -28,7 +28,7 @@ export function memoryCommand(text: string): MemoryCommand | null {
 export function memoryInventory(facts: MemoryFact[], page: number): string {
 	const pages = Math.max(1, Math.ceil(facts.length / 4));
 	const selected = facts.slice((page - 1) * 4, page * 4);
-	return `長期記憶：${facts.length}件（${page}/${pages}ページ）\n${selected.map((f) => `・${f.text}\nID: ${f.id}${f.expiresAt ? `\n期限: ${formatJst(f.expiresAt)}` : ""}`).join("\n\n") || "このページに記憶はありません。"}\n\n会話原文は別に7日間保持します。自動整理前の発言はこの一覧に含まれません。\n「記憶一覧 2」で次のページ、「記憶削除 ID」で削除できます。`;
+	return `長期記憶：${facts.length}件（${page}/${pages}ページ）\n${selected.map((f) => `・${f.text}\nID: ${f.id}${f.expiresAt ? `\n期限: ${formatJst(f.expiresAt)}` : ""}`).join("\n\n") || "このページに記憶はありません。"}\n\n会話原文は別に30日間保持します。自動整理前の発言はこの一覧に含まれません。\n「記憶一覧 2」で次のページ、「記憶削除 ID」で削除できます。`;
 }
 export function scheduleInventory(
 	reminders: Reminder[],

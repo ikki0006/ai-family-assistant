@@ -22,7 +22,9 @@ export async function routeThread(
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
 		const quotedThread = threads.anchor(job.quotedMessageId, job.followupId);
-		const candidates = quotedThread ? [] : await store.threadCandidates(latest.occurredAt);
+		const candidates = quotedThread
+			? []
+			: await store.threadCandidates(latest.occurredAt, latest.text);
 		return {
 			passive,
 			recent: snapshot.messages,
@@ -43,6 +45,12 @@ export async function routeThread(
 		log.failure("conversation_decision_failed");
 		route = { mode: passive ? "observe" : "respond" };
 	}
+	log.routing(
+		route.mode,
+		input.candidates.length,
+		Boolean(route.thread),
+		Boolean(input.quotedThread),
+	);
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
@@ -52,6 +60,7 @@ export async function routeThread(
 		}
 		const thread = route.thread ?? crypto.randomUUID();
 		const history = route.thread ? await store.threadHistory(thread, latest.occurredAt) : [];
+		const summary = threads.summaryBefore(thread, latest.occurredAt);
 		threads.link(latest.id, thread);
 		return {
 			thread,
@@ -59,6 +68,7 @@ export async function routeThread(
 			snapshot: {
 				...snapshot,
 				summaries: [],
+				...(summary ? { threadSummary: summary } : {}),
 				messages: [...history.filter((m) => m.id !== latest.id), latest],
 			},
 		};

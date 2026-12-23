@@ -30,6 +30,7 @@ export interface AgentTurn {
 	latest: ConversationMessage;
 	event: string;
 	input: GenerationInput;
+	historyTools?: ReadTool[];
 
 	search?: () => Promise<string>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
@@ -53,10 +54,10 @@ export async function runAgent(
 		now: Date.now(),
 	};
 	const inventory = lineInventory(ctx, latest.text);
-	const result = await select(
-		{ ...input, system: `${input.system}\n${agentPrompt}` },
-		inventory.reads,
-	);
+	const result = await select({ ...input, system: `${input.system}\n${agentPrompt}` }, [
+		...inventory.reads,
+		...(turn.historyTools ?? []),
+	]);
 	if ("text" in result) return answer(result.text);
 	const { selected } = result;
 	switch (selected.kind) {

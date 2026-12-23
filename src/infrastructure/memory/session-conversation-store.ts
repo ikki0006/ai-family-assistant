@@ -6,9 +6,16 @@ import type {
 	MemoryReference,
 } from "../../application/conversation/conversation";
 import type { ConversationStore } from "../../application/ports/conversation-store";
+import type { HistoryEntry, HistoryFilter } from "../../application/ports/thread-repository";
+import { type OpenStatus, rawLifetime } from "../../domain/threads/thread";
 import { ThreadIndex } from "./thread-index";
 
-export const RETENTION_MS = 7 * 86400000;
+export const RETENTION_MS = rawLifetime;
+// Existing facts are never re-applied when rebuilding a migrated or invalidated summary.
+const pendingMessages = `SELECT m.*, s.thread, p.id IS NOT NULL AS replay
+ FROM family_messages m LEFT JOIN thread_sources s ON s.message_id=m.id
+ LEFT JOIN memory_processed p ON p.id=m.id
+ WHERE p.id IS NULL OR s.summarized=0`;
 type IndexRow = {
 	id: string;
 	event_id: string;
@@ -43,6 +50,9 @@ export class SessionConversationStore implements ConversationStore {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_messages (id TEXT PRIMARY KEY,event_id TEXT UNIQUE NOT NULL,day TEXT NOT NULL,at INTEGER NOT NULL,role TEXT NOT NULL)",
 		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS thread_tombstones(id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
+		);
 		this.threads = new ThreadIndex(sql);
 		sql.exec("CREATE INDEX IF NOT EXISTS family_messages_time ON family_messages(at)");
 		sql.exec(
@@ -68,9 +78,7 @@ export class SessionConversationStore implements ConversationStore {
 			.toArray()[0];
 		if (lease && lease.until_at > now) return null;
 		const pending = this.sql
-			.exec<{ first_at: number | null }>(
-				"SELECT MIN(at) AS first_at FROM family_messages WHERE id NOT IN (SELECT id FROM memory_processed)",
-			)
+			.exec<{ first_at: number | null }>(`SELECT MIN(at) AS first_at FROM (${pendingMessages})`)
 			.one().first_at;
 		const last = this.sql
 			.exec<{ last_at: number | null }>("SELECT MAX(at) AS last_at FROM family_messages")
@@ -112,31 +120,36 @@ export class SessionConversationStore implements ConversationStore {
 	async memoryBatch(token: string, now: number): Promise<MemoryBatch | null> {
 		await this.prune(now);
 		if (!this.memoryLeaseValid(token, now)) return null;
+		const first = this.sql
+			.exec<{ thread: string | null; day: string; replay: number }>(
+				`${pendingMessages} ORDER BY at,id LIMIT 1`,
+			)
+			.toArray()[0];
+		if (!first) return null;
+		const { thread, day, replay } = first;
 		const rows = this.sql
 			.exec<IndexRow>(
-				"SELECT * FROM family_messages WHERE id NOT IN (SELECT id FROM memory_processed) ORDER BY at,id LIMIT 100",
+				`SELECT * FROM (${pendingMessages}) WHERE thread IS ? AND day=? AND replay=? ORDER BY at,id LIMIT 100`,
+				thread,
+				day,
+				replay,
 			)
 			.toArray();
-		const day = rows[0]?.day;
-		if (!day) return null;
 		const selected = await this.selectMemoryMessages(rows, day);
 		if (!selected.length) return null;
-		// LIMIT must not hide additional messages with the last timestamp.
-		const through = selected.at(-1)?.occurredAt ?? 0;
-		const atCount = this.sql
-			.exec<{ n: number }>(
-				"SELECT COUNT(*) AS n FROM family_messages WHERE at=? AND id NOT IN (SELECT id FROM memory_processed)",
-				through,
-			)
-			.one().n;
-		if (atCount > selected.filter((m) => m.occurredAt === through).length)
-			while (selected.at(-1)?.occurredAt === through) selected.pop();
-		if (!selected.length) return null;
-		const previous =
-			this.sql
-				.exec<{ text: string }>("SELECT text FROM family_summaries WHERE day=?", day)
-				.toArray()[0]?.text ?? "";
-		return { messages: selected, previousSummary: previous, day, ...this.meta() };
+		const previous = thread
+			? this.threads.get(thread)?.summary
+			: this.sql
+					.exec<{ text: string }>("SELECT text FROM family_summaries WHERE day=?", day)
+					.toArray()[0]?.text;
+		return {
+			messages: selected,
+			previousSummary: previous ?? "",
+			summaryOnly: Boolean(replay),
+			day,
+			...(thread ? { thread } : {}),
+			...this.meta(),
+		};
 	}
 	private async selectMemoryMessages(
 		rows: IndexRow[],
@@ -146,40 +159,47 @@ export class SessionConversationStore implements ConversationStore {
 		let size = 0;
 		for (const row of rows) {
 			if (row.day !== day) break;
-			const stored = await this.session(day).getMessage(row.id);
-			if (!stored) continue;
-			const text = stored.parts
-				.filter((p) => p.type === "text")
-				.map((p) => p.text ?? "")
-				.join("\n");
-			size += new TextEncoder().encode(text).length + 200;
-			if (size > 12000 && selected.length) {
-				// Never mark a summary through a partially selected timestamp.
-				while (selected.at(-1)?.occurredAt === row.at) selected.pop();
-				break;
-			}
-			selected.push({
-				id: row.id,
-				day,
-				occurredAt: row.at,
-				role: row.role,
-				text,
-				speaker: (stored.metadata as { speaker?: string } | undefined)?.speaker ?? "unknown",
-			});
+			const message = await this.readMessage(row);
+			if (!message) continue;
+			size += new TextEncoder().encode(message.text).length + 200;
+			if (size > 12000 && selected.length) break;
+			selected.push(message);
 		}
 
 		return selected;
 	}
 
-	async completeMemory(batch: MemoryBatch, summary: string) {
-		await this.saveSummary(
-			batch.day,
-			summary,
-			batch.messages.at(-1)?.occurredAt ?? 0,
-			batch.revision,
-		);
-		for (const m of batch.messages)
+	async completeMemory(
+		batch: MemoryBatch,
+		summary: string,
+		topic?: { title: string; status: OpenStatus },
+	) {
+		if (batch.revision !== this.meta().revision || batch.epoch !== this.meta().epoch) return;
+		if (batch.thread) {
+			if (!topic) return;
+			this.threads.organize(
+				batch.thread,
+				summary,
+				topic.title,
+				topic.status,
+				batch.messages.at(-1)?.occurredAt ?? 0,
+			);
+		} else
+			await this.saveSummary(
+				batch.day,
+				summary,
+				batch.messages.at(-1)?.occurredAt ?? 0,
+				batch.revision,
+			);
+		for (const m of batch.messages) {
+			if (batch.thread)
+				this.sql.exec(
+					"UPDATE thread_sources SET summarized=1 WHERE message_id=? AND thread=?",
+					m.id,
+					batch.thread,
+				);
 			this.sql.exec("INSERT OR IGNORE INTO memory_processed VALUES (?,?)", m.id, m.occurredAt);
+		}
 	}
 
 	recordOutgoing(id: string, text: string, now: number) {
@@ -225,7 +245,13 @@ export class SessionConversationStore implements ConversationStore {
 			message.occurredAt <= meta.reset_at ||
 			message.occurredAt < now - RETENTION_MS ||
 			message.occurredAt > now + 60000 ||
-			this.sql.exec("SELECT id FROM family_tombstones WHERE id=?", message.id).toArray().length
+			this.sql
+				.exec(
+					"SELECT id FROM family_tombstones WHERE id=? UNION SELECT id FROM thread_tombstones WHERE id=?",
+					message.id,
+					message.id,
+				)
+				.toArray().length
 		)
 			return null;
 		const duplicate = this.sql
@@ -285,12 +311,58 @@ export class SessionConversationStore implements ConversationStore {
 		const messages = await Promise.all(rows.map((row) => this.readMessage(row)));
 		return messages.filter((m) => m !== undefined);
 	}
-	async threadCandidates(before: number) {
+	async threadCandidates(before: number, text = "") {
 		return Promise.all(
-			this.threads
-				.recent(before)
-				.map(async (id) => ({ id, messages: await this.threadHistory(id, before, 3) })),
+			this.threads.candidates(before, text).map(async ({ id, title, summary, status }) => ({
+				id,
+				title,
+				summary,
+				status,
+				messages: await this.threadHistory(id, before, 3),
+			})),
 		);
+	}
+	private async excerpt(row: IndexRow, filter: HistoryFilter, query: string) {
+		const m = await this.readMessage(row);
+		if (!m || (filter.speaker && filter.speaker !== m.speaker)) return;
+		const pos = m.text.normalize("NFKC").toLowerCase().indexOf(query);
+		if (pos < 0) return;
+		return {
+			role: m.role,
+			at: m.occurredAt,
+			speaker: m.speaker,
+			text: m.text.slice(Math.max(0, pos - 100), pos + 300),
+		};
+	}
+	async search(filter: HistoryFilter, before: number): Promise<HistoryEntry[]> {
+		const result: HistoryEntry[] = [];
+		const query = filter.query.normalize("NFKC").toLowerCase();
+		const start = Math.max(filter.from ?? 0, Date.now() - RETENTION_MS);
+		const end = Math.min(filter.to ?? before, before);
+		let cursor = end;
+		let last = "";
+		while (result.length < filter.limit) {
+			const rows = this.sql
+				.exec<IndexRow>(
+					"SELECT family_messages.* FROM family_messages LEFT JOIN thread_members ON message_id=id WHERE at>=? AND (at<? OR (at=? AND id<?)) AND (? IS NULL OR thread=?) ORDER BY at DESC,id DESC LIMIT 64",
+					start,
+					cursor,
+					cursor,
+					last,
+					filter.thread ?? null,
+					filter.thread ?? null,
+				)
+				.toArray();
+			if (!rows.length) break;
+			for (const row of rows) {
+				cursor = row.at;
+				last = row.id;
+				const entry = await this.excerpt(row, filter, query);
+				if (entry) result.push(entry);
+				if (result.length >= filter.limit) break;
+			}
+		}
+		return result;
 	}
 	async snapshot(reference: MemoryReference, now: number): Promise<ConversationSnapshot | null> {
 		await this.prune(now);
@@ -345,10 +417,41 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("UPDATE family_meta SET revision=revision+1 WHERE id=1");
 		this.sql.exec("DELETE FROM family_summaries");
 	}
+	async deleteThread(id: string, version: number, now: number) {
+		await this.prune(now);
+		if (this.threads.get(id)?.version !== version) return false;
+		this.invalidate();
+		this.sql.exec(
+			"INSERT OR IGNORE INTO memory_deletions SELECT 'topic:'||message_id FROM thread_sources WHERE thread=?",
+			id,
+		);
+		this.sql.exec(
+			"INSERT OR REPLACE INTO thread_tombstones SELECT message_id,? FROM thread_sources WHERE thread=?",
+			now,
+			id,
+		);
+		this.sql.exec(
+			"DELETE FROM family_outgoing WHERE id IN (SELECT line_id FROM thread_members WHERE thread=?)",
+			id,
+		);
+		const rows = this.sql
+			.exec<IndexRow>(
+				"SELECT family_messages.* FROM family_messages JOIN thread_members ON message_id=id WHERE thread=?",
+				id,
+			)
+			.toArray();
+		for (const row of rows) {
+			await this.session(row.day).deleteMessages([row.id]);
+			this.sql.exec("DELETE FROM family_messages WHERE id=?", row.id);
+		}
+		this.threads.remove(id);
+		return true;
+	}
 	async forget(messageId: string, now: number): Promise<void> {
 		this.sql.exec("INSERT OR IGNORE INTO memory_deletions VALUES (?)", messageId);
 		this.sql.exec("INSERT OR REPLACE INTO family_tombstones VALUES (?,?)", messageId, now);
 		this.invalidate();
+		this.threads.invalidateSource(messageId);
 		this.sql.exec("DELETE FROM family_outgoing");
 		// All assistant messages could contain information derived from the removed message.
 		const rows = this.sql
@@ -366,6 +469,7 @@ export class SessionConversationStore implements ConversationStore {
 		if (this.sql.exec("SELECT id FROM family_resets WHERE id=?", eventId).toArray().length) return;
 		this.sql.exec("INSERT INTO family_resets VALUES (?,?)", eventId, now);
 		this.sql.exec("INSERT OR IGNORE INTO memory_deletions VALUES ('*')");
+		this.sql.exec("DELETE FROM threads");
 		this.sql.exec("DELETE FROM memory_processed");
 		this.sql.exec("DELETE FROM memory_lease");
 		this.sql.exec(
@@ -381,11 +485,12 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("DELETE FROM family_summaries");
 	}
 	async prune(now: number): Promise<void> {
+		this.threads.pruneThreads(now);
 		this.sql.exec("DELETE FROM memory_processed WHERE at<?", now - RETENTION_MS);
 		this.sql.exec("DELETE FROM family_outgoing WHERE at<?", now - RETENTION_MS);
 		const rows = this.sql
 			.exec<IndexRow>(
-				"SELECT * FROM family_messages WHERE at<? OR at<=(SELECT reset_at FROM family_meta WHERE id=1) OR id IN (SELECT id FROM family_tombstones) OR (role='assistant' AND at<=(SELECT MAX(at) FROM family_tombstones))",
+				"SELECT * FROM family_messages WHERE at<? OR at<=(SELECT reset_at FROM family_meta WHERE id=1) OR id IN (SELECT id FROM family_tombstones UNION SELECT id FROM thread_tombstones) OR (role='assistant' AND at<=(SELECT MAX(at) FROM family_tombstones))",
 				now - RETENTION_MS,
 			)
 			.toArray();
@@ -395,6 +500,7 @@ export class SessionConversationStore implements ConversationStore {
 			this.sql.exec("DELETE FROM family_messages WHERE id=?", row.id);
 		}
 		this.sql.exec("DELETE FROM family_tombstones WHERE at<?", now - RETENTION_MS - 86400000);
+		this.sql.exec("DELETE FROM thread_tombstones WHERE at<?", now - RETENTION_MS - 86400000);
 		this.sql.exec("DELETE FROM family_resets WHERE at<?", now - RETENTION_MS - 86400000);
 	}
 }

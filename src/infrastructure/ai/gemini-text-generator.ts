@@ -196,6 +196,9 @@ async function runTurns(
 	if (command) return command;
 	const followup = await readCalls(raw, tools, diagnostics);
 	if (!followup) return { text: readCompletion(raw) };
+	const historyTools = tools.filter((t) => t.parametersJsonSchema);
+	if (historyTools.some((t) => followup.names.includes(t.name)))
+		return historyAnswer(request, [...history, ...followup.turns], historyTools, diagnostics);
 	const allowed = commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
 	const final = await readResponse(
 		await request([...history, ...followup.turns], allowed),
@@ -208,6 +211,22 @@ async function runTurns(
 	return { text: readCompletion(final) };
 }
 
+// A history lookup may need search → topic → exact quote. Never offer writes after reading history.
+async function historyAnswer(
+	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
+	history: unknown[],
+	tools: ReadTool[],
+	diagnostics?: Diagnostics,
+): Promise<AgentResult> {
+	for (let i = 0; i < 2; i++) {
+		const raw = await readResponse(await request(history, tools), diagnostics);
+		const next = await readCalls(raw, tools, diagnostics);
+		if (!next) return { text: readCompletion(raw) };
+		history.push(...next.turns);
+	}
+	return { text: readCompletion(await readResponse(await request(history, []), diagnostics)) };
+}
+
 async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnostics) {
 	const turn = calls.parse(raw).candidates[0]?.content;
 	if (!turn) throw new Error("Missing model turn");
@@ -217,7 +236,8 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 		throw new Error("Tool limit");
 	const validated = requested.map((call) => {
 		const tool = tools.find((t) => t.name === call.name);
-		if (!tool || Object.keys(call.args ?? {}).length) throw new Error("Unknown tool");
+		if (!tool || (!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length))
+			throw new Error("Unknown tool");
 		return { tool, call };
 	});
 	const parts = await Promise.all(
@@ -226,10 +246,12 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 				name: tool.name,
 				...(call.id ? { id: call.id } : {}),
 				response: {
-					output: await tool.read().catch(() => {
-						diagnostics?.failure("conversation_tool_read_failed");
-						throw new Error("Tool read failed");
-					}),
+					output: await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read()).catch(
+						() => {
+							diagnostics?.failure("conversation_tool_read_failed");
+							throw new Error("Tool read failed");
+						},
+					),
 				},
 			},
 		})),

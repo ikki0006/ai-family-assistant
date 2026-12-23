@@ -29,6 +29,16 @@ export function conversationLog() {
 			);
 		},
 	};
-	return { ...log, reference };
+	function routing(
+		mode: "observe" | "respond" | "suggest" | "read" | "confirm",
+		candidates: number,
+		matched: boolean,
+		anchored: boolean,
+	) {
+		console.info(
+			JSON.stringify({ event: "thread_routing", reference, mode, candidates, matched, anchored }),
+		);
+	}
+	return { ...log, reference, routing };
 }
 export type ConversationLog = ReturnType<typeof conversationLog>;

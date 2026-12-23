@@ -42,6 +42,7 @@ import { deliverReminder } from "../application/reminders/deliver-reminder";
 import { type ScheduleCommand, manageSchedule } from "../application/schedules/manage-schedule";
 import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { manageTasks } from "../application/tasks/manage-tasks";
+import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
@@ -161,6 +162,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				);
 				return;
 			}
+			if (await this.handleThreadCommand(message, now)) return;
 			if (await this.askBeforeErase(incoming, now, sender)) return;
 			if (await this.handleProfileCommand(incoming, group, now, sender)) return;
 			if (await this.handleMemoryCommand(incoming, group, now, sender)) return;
@@ -233,6 +235,39 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			response,
 		);
 	}
+	private async handleThreadCommand(message: IncomingText, now: number) {
+		if (
+			!message.mentioned ||
+			message.unsend ||
+			message.postback ||
+			!message.speaker ||
+			message.speaker === "unknown"
+		)
+			return false;
+		if (!/^(話題|スレッド)/.test(message.text.trim())) return false;
+		await this.store.prune(now);
+		const command = threadCommand(message.text, this.store.threads);
+		if (!command) return false;
+		const { text, target } = command;
+		const buttons = target
+			? this.quickReplies.issue(
+					confirmOptions("削除する", (approve) => ({
+						kind: "delete_thread",
+						id: target.id,
+						version: target.version,
+						approve,
+					})),
+					message.speaker,
+					now,
+				)
+			: undefined;
+		await createLineReplySender(this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "", fetch, diagnostics).reply(
+			message.replyToken,
+			text,
+			buttons,
+		);
+		return true;
+	}
 	private async askBeforeErase(incoming: IncomingText, now: number, sender: ReplySender) {
 		if (!incoming.mentioned || incoming.unsend) return false;
 		const request = eraseRequest(incoming.text);
@@ -304,26 +339,60 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			}
 			const now = Date.now();
 			if (choice.kind === "erase") return this.confirmErase(message, group, choice.text, sender);
-			const { change } = choice;
-			const answer =
-				change.type === "schedule"
-					? await manageSchedule(
-							{ ...scheduleRepositories(db), group, actor: message.speaker, now, channel: "line" },
-							change.command,
-						)
-					: (
-							await manageLists(
-								createFamilyLists(db),
-								group,
-								message.eventId,
-								change.collection,
-								change.version,
-							)
-						).text;
-			await sender.reply(message.replyToken, answer);
+			await sender.reply(
+				message.replyToken,
+				await this.applyChange(db, group, message.speaker, message.eventId, choice.change, now),
+			);
 		});
 	}
-
+	private async applyChange(
+		db: D1Database,
+		group: string,
+		actor: string,
+		eventId: string,
+		change: Extract<ReplyChoice, { kind: "change" }>["change"],
+		now: number,
+	) {
+		return change.type === "schedule"
+			? await manageSchedule(
+					{ ...scheduleRepositories(db), group, actor, now, channel: "line" },
+					change.command,
+				)
+			: (
+					await manageLists(
+						createFamilyLists(db),
+						group,
+						eventId,
+						change.collection,
+						change.version,
+					)
+				).text;
+	}
+	private async replyDeleteTopic(
+		group: string,
+		choice: Extract<ReplyChoice, { kind: "delete_thread" }>,
+		replyToken: string,
+	) {
+		await this.locked(async () => {
+			const result = await this.deleteTopic(group, choice);
+			await createLineReplySender(
+				this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
+				fetch,
+				diagnostics,
+			).reply(replyToken, result);
+		});
+	}
+	private async deleteTopic(
+		group: string,
+		choice: Extract<ReplyChoice, { kind: "delete_thread" }>,
+	) {
+		if (!choice.approve) return "キャンセルしました。";
+		if (!this.env.DB) return "記憶の保存先を確認できませんでした。";
+		if (!(await this.store.deleteThread(choice.id, choice.version, Date.now())))
+			return "話題が更新または削除されました。一覧から選び直してください。";
+		await this.flushMemoryDeletions(group);
+		return "話題を削除しました。";
+	}
 	private async resolvePostback(
 		message: IncomingText,
 		group: string,
@@ -340,6 +409,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				message.replyToken,
 				"この選択は期限切れ・処理済み、または別の人への質問です。もう一度話しかけてください。",
 			);
+			return null;
+		}
+		if (choice.kind === "delete_thread") {
+			await this.replyDeleteTopic(group, choice, message.replyToken);
 			return null;
 		}
 		if (isConfirmation(choice)) {
@@ -370,6 +443,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await this.deleteCollectionChoice(message, group, choice);
 			return null;
 		}
+		return this.choiceMessage(message, choice);
+	}
+	private choiceMessage(
+		message: IncomingText,
+		choice: Extract<ReplyChoice, { kind: "conversation" | "improvement" }>,
+	): IncomingText {
 		return {
 			...message,
 			...(choice.kind === "conversation" && choice.anchor
@@ -449,7 +528,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			Date.now,
 			async (id, text) => {
 				sentId = id;
-				this.store.recordOutgoing(id, text, Date.now());
+				this.store.recordOutgoing(id, planner.storedAnswer(text), Date.now());
 			},
 		);
 		const planner = new ConversationPlanner(
@@ -497,17 +576,22 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const text = Array.from(answer).slice(0, 2000).join("");
 			// Serialize the final check, delivery, and recording against deletion.
 			const speaker = snapshot.messages.at(-1)?.speaker;
-			const buttons = this.conversationButtons(choices, speaker, text, `answer:${job.eventId}`);
+			const buttons = this.conversationButtons(
+				choices,
+				speaker,
+				planner.storedAnswer(text),
+				`answer:${job.eventId}`,
+			);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
 			const questionId = this.trackQuestion(
 				owner,
-				text,
+				planner.storedAnswer(text),
 				generated,
 				proposalButtons,
 				operation,
 				choices,
 			);
-			await this.recordAnswer(job, text, generated).catch(() => {
+			await this.recordAnswer(job, planner.storedAnswer(text), generated).catch(() => {
 				log.failure("conversation_record_failed");
 				throw new Error("Answer recording failed");
 			});
@@ -583,7 +667,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (pending.includes("profiles:*")) await createFamilyProfiles(this.env.DB).clear(group);
 		if (pending.includes("*")) await repo.clear(group);
 		else {
-			await repo.removeSources(group, pending);
+			await repo.removeSources(
+				group,
+				pending.map((id) => id.replace(/^topic:/, "")),
+			);
 			await createFamilyProfiles(this.env.DB).removeSources(group, pending);
 		}
 		for (const id of pending) this.store.finishMemoryDeletion(id);
@@ -644,7 +731,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await this.flushMemoryDeletions(group);
 			await repo.apply(group, result.updates, result.retire, Date.now());
 			for (const p of result.profiles) await profileRepo.propose(group, p);
-			await this.store.completeMemory(batch, result.summary);
+			await this.store.completeMemory(batch, result.summary, result.topic);
 			this.store.releaseMemory(token);
 		});
 	}

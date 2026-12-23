@@ -1,3 +1,4 @@
+import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
 import { scheduleReadTools } from "../application/agent/schedule-tools";
 import { answerWithSearch } from "../application/conversation/answer-with-search";
@@ -47,6 +48,13 @@ export class ConversationPlanner {
 		) => import("../application/ports/text-generator").TextGenerator,
 		private readonly reserve: () => Promise<boolean>,
 	) {}
+	private usedHistory = false;
+	// Do not persist copies of potentially unrelated history search results into another topic.
+	storedAnswer(text: string) {
+		return this.usedHistory
+			? "過去の会話を検索して回答しました。詳細は必要に応じて再検索してください。"
+			: text;
+	}
 	async prepareAnswer(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
@@ -145,6 +153,15 @@ export class ConversationPlanner {
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
 			throw new Error("Invalid agent context");
 		return planToolTurn({
+			historyTools: conversationTools(this.store, latest.occurredAt).map((tool) => ({
+				...tool,
+				read: async (args) => {
+					this.usedHistory = true;
+					const result = await tool.read(args);
+					if (this.store.meta().revision !== snapshot.revision) throw Error("Stale history");
+					return result;
+				},
+			})),
 			log: this.log,
 			db,
 			ai,

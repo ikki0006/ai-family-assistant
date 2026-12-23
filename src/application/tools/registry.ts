@@ -67,6 +67,10 @@ export function scheduleHelp(all = false, search = false) {
 }
 
 export const lineTools = {
+	search_threads: "過去の話題をタイトル・要約から単語検索。省略で最近の一覧。",
+	get_thread: "指定した話題の要約と直近の原文を取得。",
+	search_conversations: "過去30日間の発言を単語で検索。日時・話者・話題で絞り込み可能。",
+
 	list_collections:
 		"共有リストの名前、別名と項目を確認する。新規登録の前にも同じリストがないか確認する。",
 	manage_collection:

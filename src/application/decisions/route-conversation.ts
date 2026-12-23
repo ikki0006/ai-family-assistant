@@ -4,6 +4,9 @@ import { routingQuestions } from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
+	title?: string;
+	summary?: string;
+	status?: string;
 	id: string;
 	messages: ConversationMessage[];
 }
@@ -29,10 +32,16 @@ export function decisionRequest({ recent, candidates }: RoutingInput): DecisionR
 		};
 	}
 	const criteria: Record<string, string> = { new: "新規の話題", unrelated: "無関係・判別不能" };
-	const threads = candidates.map(({ messages }, i) => {
+	const threads = candidates.map(({ messages, title, summary, status }, i) => {
 		const key = `t${i}`;
 		criteria[key] = `threadsの${key}の続き`;
-		return { key, history: messages.slice(-3).map(excerpt) };
+		return {
+			key,
+			title,
+			summary: summary?.slice(0, 240),
+			status,
+			history: messages.slice(-3).map(excerpt),
+		};
 	});
 	const latest = recent.at(-1);
 	if (!latest) throw new Error("Missing latest message");

@@ -375,6 +375,7 @@ it("answers an alias even with low routing scores and leaves third-person refere
 		);
 		await send(`${call}、こんにちは`, false);
 		expect(answers[0]).toContain("こんにちは");
+		expect(run.mock.calls[0]?.[0].endpoint).toBe("v1beta/models/gemini-helium:generateContent");
 		const system = run.mock.calls[0]?.[0].query.systemInstruction.parts[0].text;
 		expect(system).toContain(assistantConfig.name);
 		expect(system).toContain(call);

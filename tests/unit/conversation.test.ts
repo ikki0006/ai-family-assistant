@@ -28,6 +28,7 @@ it("sends only the current trimmed text to the model", async () => {
 	const generate = vi.fn().mockResolvedValue("  カレーはいかがですか？  ");
 	await createRespondToMention({ reply }, "family", { generate })(incoming);
 	expect(generate).toHaveBeenCalledExactlyOnceWith({
+		purpose: "conversation",
 		system: expect.any(String),
 		messages: [{ role: "user", content: "今日のおすすめ料理は？" }],
 	});

@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-	GEMINI_MODEL,
-	createGeminiTextGenerator,
-} from "../../src/infrastructure/ai/gemini-text-generator";
+import { answerWithSearch } from "../../src/application/conversation/answer-with-search";
+import { createGeminiTextGenerator } from "../../src/infrastructure/ai/gemini-text-generator";
 import { diagnostics } from "../../src/infrastructure/observability/diagnostics";
 
 afterEach(() => vi.restoreAllMocks());
@@ -27,7 +25,7 @@ it("always routes inference through the budget gateway with no logs, cache, retr
 	expect(run).toHaveBeenCalledExactlyOnceWith(
 		{
 			provider: "google-ai-studio",
-			endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
+			endpoint: "v1beta/models/gemini-3.8-flash:generateContent",
 			headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
 			query: {
 				systemInstruction: { parts: [{ text: "test" }] },
@@ -147,4 +145,25 @@ it("maps assistant history to Gemini model turns and excludes thought parts", as
 		{ role: "user", parts: [{ text: "question" }] },
 	]);
 	expect(JSON.stringify(run.mock.calls)).not.toContain("/no_think");
+});
+
+it("uses Helium throughout a web search turn", async () => {
+	const response = (text: string) =>
+		Response.json({
+			candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
+		});
+	const { run, ai } = binding(response("回答"));
+	run.mockResolvedValueOnce(response('{"query":"施設"}'));
+	const answer = await answerWithSearch(
+		{ system: "rules", messages: [{ role: "user", content: "営業時間は？" }] },
+		createGeminiTextGenerator(ai, "family"),
+		{ search: async () => [{ title: "施設", url: "https://example.com", content: "営業中" }] },
+		async () => true,
+		0,
+	);
+	expect(answer).toContain("回答");
+	expect(run.mock.calls.map(([request]) => request.endpoint)).toEqual([
+		"v1beta/models/gemini-helium:generateContent",
+		"v1beta/models/gemini-helium:generateContent",
+	]);
 });

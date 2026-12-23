@@ -5,7 +5,10 @@ import type { AgentResult, CommandTool, ReadTool } from "../../application/ports
 import type { TextGenerator } from "../../application/ports/text-generator";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 
-export const GEMINI_MODEL = "gemini-3.8-flash";
+const models = {
+	conversation: "gemini-helium",
+	auxiliary: "gemini-3.8-flash",
+} as const;
 
 const completion = z.object({
 	candidates: z
@@ -52,6 +55,7 @@ export function createGeminiToolAgent(
 		commands: CommandTool[],
 	): Promise<AgentResult> => {
 		const signal = AbortSignal.timeout(timeoutMs);
+		const model = models[input.purpose ?? "auxiliary"];
 		try {
 			const history = input.messages.map((message) => ({
 				role: message.role === "assistant" ? "model" : "user",
@@ -73,7 +77,7 @@ export function createGeminiToolAgent(
 				ai.gateway(gatewayId).run(
 					{
 						provider: "google-ai-studio",
-						endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
+						endpoint: `v1beta/models/${model}:generateContent`,
 						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
 						query: {
 							systemInstruction: { parts: [{ text: input.system }] },

@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { loadSources, selectSources } from "./context.mjs";
 import { allowedPath } from "./files.mjs";
 import { improve } from "./review.mjs";
 
+const usage = [];
 async function main() {
 	if (!/^[a-f0-9-]{36}$/.test(process.env.IMPROVEMENT_ID ?? ""))
 		throw new Error("Invalid request ID");
@@ -13,6 +14,7 @@ async function main() {
 		.split("\n")
 		.filter(allowedPath);
 	const config = {
+		recordUsage: (row) => usage.push(row),
 		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
 		gatewayId: process.env.AI_GATEWAY_ID,
 		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
@@ -30,9 +32,30 @@ async function main() {
 	if (!files) throw new Error("Blocking findings remain after one repair");
 	await writeFile("improvement-files.json", JSON.stringify(files));
 }
-await main().catch((error) => {
-	process.stderr.write(
-		`${error instanceof Error ? error.message : "Improvement generation failed"}\n`,
-	);
-	process.exitCode = 1;
-});
+await main()
+	.finally(async () => {
+		await writeFile("improvement-usage.json", JSON.stringify(usage));
+		if (process.env.GITHUB_STEP_SUMMARY)
+			await appendFile(
+				process.env.GITHUB_STEP_SUMMARY,
+				[
+					"## 改修の推論使用量",
+					"",
+					"|工程|モデル|入力|出力（推論含む）|概算 USD|",
+					"|---|---|---:|---:|---:|",
+					...usage.map(
+						(r) =>
+							`|${r.phase}|${r.model}|${r.input ?? "-"}|${r.output ?? "-"}|${r.estimatedUsd ?? "不明"}|`,
+					),
+					"",
+					"応答を取得できた分のみ。特典・割引適用前の推定額。",
+					"",
+				].join("\n"),
+			);
+	})
+	.catch((error) => {
+		process.stderr.write(
+			`${error instanceof Error ? error.message : "Improvement generation failed"}\n`,
+		);
+		process.exitCode = 1;
+	});

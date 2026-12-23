@@ -18,11 +18,11 @@ GatewayはBYOK専用・認証必須・本文ログとキャッシュ無効。Fug
 | Gatewayリクエスト数 | 60秒あたり10回、sliding | `infra/ai.tf` |
 | 家族の検索回数 | UTC暦月900回 | `reserveSearch` |
 
-会話、検索要否判定、通知操作判定、記憶整理、自己改善の推論は同じGateway予算を共有する。月初リセットではなくsliding window。制限時に別経路へ迂回しない。
+会話、検索要否判定、通知操作判定、記憶整理、承認前の相談は会話用Gateway予算を共有する。[承認後のActions](improvements.md)は専用Gatewayで直近24時間3 USD、31日10 USDの別枠を使う。2つの枠は合算で31日50 USDとなる。月初リセットではなくsliding window。制限時に別経路へ迂回しない。
 
-推論はGoogle側への課金、Worker・D1・Queues・DOはCloudflare側、検索はTavily側、自己改善の実行時間はGitHub側で確認する。このBYOK経路はCloudflare AI Gateway Creditsを使わない。Workersプラン代にGoogleの推論代を含めて扱わない。
+推論はGoogleおよびOpenAI側への課金、Worker・D1・Queues・DOはCloudflare側、検索はTavily側、自己改善の実行時間はGitHub側で確認する。このBYOK経路はCloudflare AI Gateway Creditsを使わない。Workersプラン代にGoogleの推論代を含めて扱わない。
 
-月1万円という運用目標に対し余裕を残した設定であり、税・為替・インフラ料金まで含めた厳密な上限ではない。Gatewayの費用集計や実行中の呼び出しによる超過も考慮する。予算変更はTerraformのplan/applyで反映する。
+月1万円の運用目標に対して、税・為替・インフラ料金まで含めた厳密な上限ではない。Gatewayの費用集計や実行中の呼び出しによる超過も考慮する。予算変更はTerraformのplan/applyで反映する。
 
 ## 回答の実行制限
 

@@ -83,7 +83,7 @@ coreは他層や外部パッケージに依存しない。domainはcoreを参照
 整理結果はコードで検証してから反映する。LLM待ちの間は会話のロックを保持しない。
 記憶一覧と予定一覧はDBから直接作成する。期限・削除・容量は[記憶仕様](memory.md)を参照する。
 
-自己改善は明示メンションの要望・承認からGitHub Actionsへ渡す独立した経路。Geminiによる生成、隔離した検証、Draft PR作成までを行う。通常会話の履歴や本番Secretsは実装AIへ渡さない。現在の受付・修正範囲は[自己改善](improvements.md)、判断の履歴は[ADR-0018](adr/0018-approved-improvements.md)と[ADR-0021](adr/0021-conversation-tools-and-improvements.md)。
+自己改善は明示メンションの要望・承認からGitHub Actionsへ渡す独立した経路。GPT-6.3 Astraによる実装とGeminiによるレビュー、隔離した検証、Draft PR作成までを行う。通常会話の履歴や本番Secretsは実装AIへ渡さない。現在の受付・修正範囲は[自己改善](improvements.md)、判断の履歴は[ADR-0018](adr/0018-approved-improvements.md)と[ADR-0021](adr/0021-conversation-tools-and-improvements.md)。
 
 ## 記憶とツールの分担
 

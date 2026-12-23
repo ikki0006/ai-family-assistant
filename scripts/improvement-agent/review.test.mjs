@@ -5,7 +5,7 @@ import { checkReview, improve } from "./review.mjs";
 const path = "src/application/agent/example.ts";
 const config = {
 	accountId: "a".repeat(32),
-	gatewayId: "test",
+	gatewayId: "ai-family-assistant-improvements",
 	token: "fictional",
 	specification: "Confirm before writing",
 	guidance: "repository rules",
@@ -20,9 +20,23 @@ function mock(...values) {
 		calls,
 		fetch: async (_url, options) => {
 			const body = JSON.parse(options.body);
-			calls.push(JSON.parse(body.contents[0].parts[0].text));
+			const editing = calls.length % 2 === 0;
+			if (editing) assert.equal(body.model, "gpt-6.3-astra");
+			else assert.match(_url, /google-ai-studio.*gemini-3\.8-flash/);
+			calls.push(JSON.parse(editing ? body.input : body.contents[0].parts[0].text));
 			const value = values.shift();
 			if (value === 429) return new Response(null, { status: 429 });
+			if (editing)
+				return Response.json({
+					status: "completed",
+					output: [
+						{
+							type: "message",
+							status: "completed",
+							content: [{ type: "output_text", text: JSON.stringify(value) }],
+						},
+					],
+				});
 			return Response.json({
 				candidates: [
 					{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(value) }] } },

@@ -4,7 +4,7 @@
 
 `@bot 回答をもっと短くするようにして`で仕様を確認し、家族グループのメンバーが「承認してPR作成」ボタンを選ぶとGitHub Actionsを起動する。
 通常会話・会話記憶はGitHubに渡さず、承認した仕様だけを渡す。個人情報を仕様に含めないこと。
-変更対象は`src/{application,domain,core,bootstrap,infrastructure}/`のTSと`tests/{unit,integration}/`のテスト、最大5ファイル。Geminiが既存の予算Gateway経由で生成・自己レビューし、検証を通った場合のみDraft PRを作る。機能全般の自動実装や自動mergeは行わない。
+変更対象は`src/{application,domain,core,bootstrap,infrastructure}/`のTSと`tests/{unit,integration}/`のテスト、最大5ファイル。GPT-6.3 Astraが実装し、Geminiがレビューして、検証を通った場合のみDraft PRを作る。機能全般の自動実装や自動mergeは行わない。
 
 メンションまたはbotへの引用返信で「それ作れる？」「こういう機能がほしい」と依頼できる。直近の文脈から変更内容を判断し、確認文と承認ボタンを出す。対象が不明なら聞き返す。固定の「改善:」は不要だが互換用に残す。単なる「OK」ではActionsを起動せず、確認した内容のボタンで承認する。通常発言への自発参加では改善依頼を作らない。
 
@@ -21,9 +21,19 @@
 1. `migrations/0004_improvements.sql`を含むD1 migrationを配備する。
 2. GitHubのSettings → Developer settings → Personal access tokens → Fine-grained tokensで対象リポジトリだけを選び、ActionsをRead and writeにする。
 3. Worker Secret `GH_IMPROVEMENT_TOKEN`にそのトークンを登録する。個人IDによる承認者制限は行わず、既存の許可済み家族グループに限定する。ローカルでは同名の`.dev.vars`を使う。
-4. Cloudflareで対象アカウントの`AI Gateway → Run`だけを持つ専用APIトークンを発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。Googleキーは既存GatewayのStored Keys/defaultを使う。Terraform管理トークンはActionsに渡さない。
+4. Cloudflareで対象アカウントの`AI Gateway → Run`だけを持つ専用APIトークンを発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。下記の改修専用Gatewayに両社のキーを登録する。Terraform管理トークンはActionsに渡さない。
 5. Settings → Actions → General → Workflow permissionsでGitHub ActionsによるPR作成を許可する。PR公開jobだけが`contents: write`と`pull-requests: write`を使う。
 6. `.github/workflows/improvement.yml`をmainへ反映してから利用する。Workflow/ref/repositoryはコードで固定し、LINEから変更できない。
+
+## マージ前のGateway設定
+
+1. [Terraform定義](../infra/ai.tf)をplanで確認し、改修専用の `ai-family-assistant-improvements` を作成する。既存の会話用Gatewayはそのまま使う。
+2. 新しいGatewayのStored Keysに `openai` と `google-ai-studio` を各alias `default` で登録する。OpenAIは[APIクレジット特典](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)を受け取った組織のプロジェクトキーで、Responses APIと `gpt-6.3-astra` の利用権限を確認する。キーはGitHubに渡さない。
+3. マージ後、架空の小さな依頼で両モデルの利用量とGateway側の費用集計を照合する。設定漏れや予算超過時は停止し、会話用Gatewayに切り替えない。
+
+Gemini 3.8 Flash（low）が対象選択とレビュー、GPT-6.3 Astra（high、保存無効）が実装と指摘対応を行う。Actionsの実行サマリーと1日保存の `improvement-usage.json` に、工程・モデル・入出力トークン数と概算USDを記録する。API応答を取得できた呼び出しのみ集計し、使用量が欠ける場合は不明とする。推論分はGeminiでは別途加算し、OpenAIでは出力に含める。
+
+[OpenAI](https://developers.openai.com/api/docs/models/gpt-6.3-astra)と[Google](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash)の標準単価を[料金計算](../scripts/improvement-agent/gateway.mjs)と[Gatewayの単価指定](https://developers.cloudflare.com/ai-gateway/configuration/custom-costs/)で共有する。Googleの単価切替は2027年1月1日UTCと仮定。金額は特典適用前の目安で、残高ではない。購入済みクレジットがあれば特典消尽後も消費される。
 
 ## 実行と結果の確認
 
@@ -32,7 +42,7 @@
 
 ## 実行制限
 
-モデルは[AI運用](ai.md)のGeminiを使う。ソース選択1回・30秒・出力2,000 tokenまで。入力コード80,000文字まで、生成・レビューは各120秒・出力8,000 tokenまで。検証失敗では停止し、自動修正・再試行・他モデルへのfallbackはしない。生成jobは11分、検証jobは10分、公開jobは5分で停止する。費用の共有範囲は[AI運用](ai.md)を参照する。専用トークンでもAI Gateway Run権限はアカウント内の全Gatewayに及ぶため、生成jobのみに渡す。
+ソース選択1回・30秒・出力2,000 tokenまで。入力コード80,000文字まで、GPT-6.3 Astraの生成と修正は各240秒・推論込み16,000 token、Geminiのレビューは各120秒・8,000 tokenまで。検証失敗では停止し、自動修正・再試行・他モデルへのfallbackはしない。生成jobは16分、検証jobは10分、公開jobは5分で停止する。費用の共有範囲は[AI運用](ai.md)を参照する。専用トークンでもAI Gateway Run権限はアカウント内の全Gatewayに及ぶため、生成jobのみに渡す。
 
 改善workflowの起動イベントは`workflow_dispatch`のみ。push・PR・scheduleでは起動しない。GitHubの仕様上、Actions権限付きAPIに加え、リポジトリ書込権限を持つユーザーの手動起動も可能。PAT単体でLINE由来を証明するものではない。main保護は別途設定する運用要件。設定済みとは仮定せず、[残タスク](remaining-tasks.md)で確認する。
 

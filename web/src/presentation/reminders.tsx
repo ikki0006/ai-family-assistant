@@ -1,20 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import {
-	Bell,
-	BellRing,
-	CalendarClock,
-	Check,
-	Clock3,
-	Moon,
-	Pause,
-	RefreshCw,
-	Repeat2,
-	Search,
-	Sun,
-	X,
-} from "lucide-react";
+import { Bell, BellRing, CalendarClock, Check, Pause, Repeat2, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type LoadReminders, SignInRequired, listView } from "../application/list";
+import { listView } from "../application/list";
 import { type Reminder, type Status, calendar, clock, startText } from "../domain/reminder";
 import { Mascot } from "./mascot";
 import { Button } from "./ui/button";
@@ -25,32 +11,6 @@ const empty = {
 	paused: "停止中のリマインダーはありません。",
 	done: "終了したリマインダーはありません。",
 };
-
-function Header() {
-	const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
-	useEffect(() => {
-		document.documentElement.classList.toggle("dark", dark);
-	}, [dark]);
-	return (
-		<header className="border-b bg-card">
-			<div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-5 sm:h-18 sm:px-8">
-				<div className="flex items-center gap-2 text-lg font-bold tracking-wider">
-					<Mascot pose="face" className="size-10" />
-					くろひつじ
-				</div>
-				<Button
-					variant="ghost"
-					size="icon"
-					className="-mr-2"
-					aria-label={dark ? "ライトモードに切り替え" : "ダークモードに切り替え"}
-					onClick={() => setDark(!dark)}
-				>
-					{dark ? <Sun size={21} /> : <Moon size={21} />}
-				</Button>
-			</div>
-		</header>
-	);
-}
 
 function Next({ item, now }: { item: Reminder; now: number }) {
 	const day = calendar(item.notificationAt, now);
@@ -136,7 +96,7 @@ function Row({ item }: { item: Reminder }) {
 	);
 }
 
-function Schedule({ items }: { items: Reminder[] }) {
+export function Schedule({ items }: { items: Reminder[] }) {
 	const [status, setStatus] = useState<Status>("active");
 	const [search, setSearch] = useState("");
 	const [searching, toggle] = useState(false);
@@ -218,55 +178,6 @@ function Schedule({ items }: { items: Reminder[] }) {
 					</ul>
 				</section>
 			))}
-		</>
-	);
-}
-
-export function Reminders({ load }: { load: LoadReminders }) {
-	const query = useQuery({
-		queryKey: ["family", "reminders"],
-		queryFn: load,
-		retry: false,
-		refetchInterval: 60000,
-		gcTime: 0,
-	});
-	const login = query.error instanceof SignInRequired;
-	return (
-		<>
-			<Header />
-			<main className="mx-auto max-w-4xl px-4 pt-7 pb-14 sm:px-8 sm:pt-10">
-				<div className="mb-4 flex items-center justify-between sm:mb-6">
-					<h1 className="text-2xl font-bold tracking-tight sm:text-3xl">リマインダー</h1>
-					<Button variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>
-						<RefreshCw size={16} className={query.isFetching ? "animate-spin" : ""} />
-						更新
-					</Button>
-				</div>
-				{query.isPending && (
-					<output className="block py-14 text-center text-sm text-muted-foreground">
-						<Mascot pose="thinking" className="mx-auto mb-4 size-28" />
-						読み込み中…
-					</output>
-				)}
-				{query.isError && (
-					<div role="alert" className="space-y-4 rounded-2xl border bg-card p-6 text-center">
-						<Mascot pose="sorry" className="mx-auto size-28" />
-						<p>
-							{login
-								? "ログイン状態とアクセス権を確認してください。"
-								: "リマインダーを取得できませんでした。"}
-						</p>
-						<Button onClick={() => (login ? location.reload() : query.refetch())}>
-							{login ? "再ログイン" : "もう一度試す"}
-						</Button>
-					</div>
-				)}
-				{query.isSuccess && <Schedule items={query.data} />}
-				<footer className="mt-7 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-					<Clock3 size={14} />
-					日本時間（JST）<span>·</span>登録や変更はLINEから
-				</footer>
-			</main>
 		</>
 	);
 }

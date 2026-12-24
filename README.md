@@ -3,7 +3,7 @@
 家族のLINEグループで会話、記憶、予定の参照・通知を扱うCloudflare Worker。
 TypeScript / Hono / Agents Sessions / D1 / Queuesを使用する。
 
-家族のリマインダーは [Web画面](docs/web.md)（`/app/`）からも確認できる。初回はWeb用Cloudflare Accessの設定が必要。
+家族のリマインダー・定期通知・タスク・共有リスト・ごみ収集予定は [Web画面](docs/web.md)（`/app/`）からも確認できる。初回はWeb用Cloudflare Accessの設定が必要。
 
 ## ローカル開発
 

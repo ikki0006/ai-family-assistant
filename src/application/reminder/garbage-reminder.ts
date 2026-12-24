@@ -9,6 +9,26 @@ const DAY = 86_400_000;
 export const REMINDER_HOURS_JST = { evening: 23, morning: 8 } as const;
 const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
 
+// The target is a JST calendar date represented by its UTC components.
+export function collectionOn(schedule: GarbageSchedule, target: Date) {
+	const date = target.toISOString().slice(0, 10);
+	if (date < schedule.validFrom || date > schedule.validThrough) return null;
+	const override = schedule.overrides[date];
+	const specialPeriod =
+		date.slice(5) === "12-31" || (target.getUTCMonth() === 0 && target.getUTCDate() <= 3);
+	if (specialPeriod && override === undefined) return { labels: [], unconfirmed: true };
+	const labels =
+		override ??
+		schedule.rules
+			.filter(
+				(rule) =>
+					rule.weekday === target.getUTCDay() &&
+					(!rule.weeks || rule.weeks.includes(Math.ceil(target.getUTCDate() / 7))),
+			)
+			.map((rule) => rule.label);
+	return { labels: [...new Set(labels)], unconfirmed: false };
+}
+
 export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: number) {
 	const local = new Date(scheduledTime + 9 * 60 * 60 * 1000);
 	const hour = local.getUTCHours();
@@ -20,31 +40,21 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 	const evening = hour === REMINDER_HOURS_JST.evening;
 	const target = new Date(local.getTime() + (evening ? DAY : 0));
 	const date = target.toISOString().slice(0, 10);
-	if (date < schedule.validFrom || date > schedule.validThrough) return null;
+	const collection = collectionOn(schedule, target);
+	if (!collection) return null;
 	const title = `${evening ? "明日" : "今日"}（${target.getUTCMonth() + 1}/${target.getUTCDate()}）のごみ・資源`;
 	const key = `garbage:${date}:${evening ? "evening" : "morning"}`;
-	const override = schedule.overrides[date];
-	const specialPeriod =
-		date.slice(5) === "12-31" || (target.getUTCMonth() === 0 && target.getUTCDate() <= 3);
-	if (specialPeriod && override === undefined) {
+	if (collection.unconfirmed) {
 		return {
 			key,
 			text: `${title}\n年末年始の特別日程が未確認です。通常の収集曜日では判断せず、区のお知らせを確認してください。\n${CALENDAR_URL}`,
 		};
 	}
-	const labels =
-		override ??
-		schedule.rules
-			.filter(
-				(rule) =>
-					rule.weekday === target.getUTCDay() &&
-					(!rule.weeks || rule.weeks.includes(Math.ceil(target.getUTCDate() / 7))),
-			)
-			.map((rule) => rule.label);
+	const { labels } = collection;
 	if (labels.length === 0) return null;
 	return {
 		key,
-		text: `${title}\n${[...new Set(labels)].map((label) => `・${label}`).join("\n")}\n${evening ? "今夜は準備の確認を。出すのは収集日の朝です。" : "出し忘れがないか確認してください。"}`,
+		text: `${title}\n${labels.map((label) => `・${label}`).join("\n")}\n${evening ? "今夜は準備の確認を。出すのは収集日の朝です。" : "出し忘れがないか確認してください。"}`,
 	};
 }
 

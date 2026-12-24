@@ -2,11 +2,13 @@ import type { ReminderRepository } from "../../../application/ports/reminder-rep
 import type { Reminder } from "../../../domain/reminders/recurrence";
 export function createReminderRepository(db: D1Database): ReminderRepository {
 	return {
-		async list(group) {
+		async list(group, recurringOnly = false) {
 			return (
 				await db
 					.prepare(
-						"SELECT * FROM reminders WHERE group_id=? AND status!='deleted' ORDER BY next_at LIMIT 100",
+						recurringOnly
+							? "SELECT * FROM reminders WHERE group_id=? AND kind!='once' AND status IN ('active','paused') ORDER BY next_at LIMIT 100"
+							: "SELECT * FROM reminders WHERE group_id=? AND status!='deleted' ORDER BY next_at LIMIT 100",
 					)
 					.bind(group)
 					.all<Reminder>()

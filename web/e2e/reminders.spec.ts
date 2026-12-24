@@ -83,3 +83,93 @@ test("switches from checking to finished when only past reminders exist", async 
 	await expect(page.getByText(/次の通知をLINE/)).toBeVisible();
 	await expect(mascot).toHaveAttribute("src", /\/success-.*\.webp$/);
 });
+
+test("family views keep schedules, assignments, lists and collections separate", async ({
+	page,
+}, info) => {
+	await page.clock.setFixedTime(date + 9 * hour);
+	const data = {
+		reminders,
+		recurring: reminders.filter((r) => r.recurring),
+		tasks: [
+			{
+				title: "旅行の荷造り",
+				status: "active",
+				recurrence: "単発",
+				members: [
+					{ name: "ハル", pending: 1, dueAt: date + 8 * hour },
+					{ name: "ナツ", pending: 0, dueAt: null },
+				],
+			},
+			{
+				title: "ベランダの掃除",
+				status: "active",
+				recurrence: "毎週",
+				members: [{ name: "ナツ", pending: 0, dueAt: date + day + 10 * hour }],
+			},
+			{
+				title: "花の水やり",
+				status: "paused",
+				recurrence: "毎日",
+				members: [{ name: "ハル", pending: 0, dueAt: date + 18 * hour }],
+			},
+		],
+		lists: [
+			{
+				name: "買い物",
+				items: [
+					{ text: "牛乳", note: "1リットル" },
+					{ text: "トマト", note: "" },
+					{ text: "パン", note: "朝食用" },
+				],
+			},
+			{ name: "行きたい場所", items: [{ text: "水族館", note: "イルカショー" }] },
+		],
+		collections: {
+			today: "2026-05-16",
+			validFrom: "2026-04-01",
+			validThrough: "2027-03-31",
+			hours: { evening: 23, morning: 8 },
+			rules: [
+				{ weekday: 6, label: "古紙", weeks: [1, 3] },
+				{ weekday: 2, label: "びん・缶" },
+			],
+			days: [
+				{ date: "2026-05-16", labels: ["古紙"] },
+				{ date: "2026-05-19", labels: ["びん・缶"] },
+				{ date: "2026-05-26", labels: [] },
+			].map((d) => ({ ...d, unconfirmed: false })),
+		},
+	};
+	for (const [key, value] of Object.entries(data))
+		await page.route(`**/app/api/${key}`, (route) => route.fulfill({ json: { [key]: value } }));
+	await page.goto("/app/");
+	for (const [label, key, expected] of [
+		["定期通知", "recurring", "朝の散歩"],
+		["タスク", "tasks", "未完了 1件"],
+		["リスト", "lists", "1リットル"],
+		["ごみ", "collections", "収集なし"],
+	] as const) {
+		await page.getByRole("link", { name: label, exact: true }).click();
+		await expect(page.getByText(expected, { exact: true })).toBeVisible();
+		await expect(page.getByText("ピアノの発表会に出発")).toHaveCount(0);
+		await expect(page).toHaveURL(new RegExp(`view=${key}`));
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+			true,
+		);
+		await page.screenshot({ path: info.outputPath(`${key}.png`), fullPage: true });
+		const violations = (
+			await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()
+		).violations;
+		expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+		if (key === "lists") {
+			await page.getByText("行きたい場所").click();
+			await expect(page.getByText("イルカショー")).toBeVisible();
+		}
+	}
+	await expect(page.getByText("第1・3土曜日")).toBeVisible();
+	await page.reload();
+	await expect(page.getByText("収集なし")).toBeVisible();
+	await page.goBack();
+	await expect(page.getByText("1リットル")).toBeVisible();
+});

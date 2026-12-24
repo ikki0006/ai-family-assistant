@@ -29,8 +29,18 @@ Settings → Secrets and variables → Actions のRepository secretsを使用す
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | R2と管理対象のCloudflareアカウントID |
 | `CLOUDFLARE_API_TOKEN` | 下記のTerraform用権限とWorkers R2 Storage Editを持つUser API Token |
-| `TF_WEB_ACCESS` | [家族用Web](web.md)のAccessを管理する場合。Google IdPと家族の許可メール一覧を持つJSON |
-| `TF_BALANCE_ACCESS` | TerraformでMCPのAccessを管理する場合のみ。ローカルの `balance_access` と同じ `google_idp_id`、`email`、`redirect_uri` を持つJSONオブジェクト。Accessアプリとポリシーの編集権限も必要 |
+| `TF_ACCESS_COMMON` | 共通のGoogle IdPとZero Trustチーム名。例 `{"google_idp_id":"00000000-0000-0000-0000-000000000000","team":"example"}` |
+| `TF_MCP_ACCESS` | MCPを管理する場合の本人とChatGPTの実際のコールバック。例 `{"email":"owner@example.test","redirect_uri":"https://chatgpt.com/connector/oauth/example"}` |
+| `TF_WEB_ACCESS` | [家族用Web](web.md)を管理する場合の許可リスト。例 `{"emails":["owner@example.test","other@example.test"]}` |
+
+### Access設定の移行と同期
+
+1. 既存のGoogle IdPのUUIDとチーム名（`example.cloudflareaccess.com` なら `example`）で共通設定を登録する。トークンにはAccessアプリ・ポリシーとWorkers Scriptsの編集権限が必要。
+2. MCPの旧 `TF_BALANCE_ACCESS` は `TF_MCP_ACCESS` が空の間だけ使われる。旧設定の `email` と `redirect_uri` を新設定に移し、Web用には `emails` を設定する。旧形式の `google_idp_id` が残っていれば共通値との一致を確認する。共通設定なしの旧形式では従来どおり自動同期しない。
+3. mainからplanし、対象と意図しない削除がないことを確認してapplyする。成功後に旧Secretを削除する。古い値を残すと新設定を外したときに再利用される。
+4. 共通設定があればActionsのapplyは差分ゼロでも対象アプリのWorker Secretsを一括更新する。MCPは `MCP_ACCESS_TEAM`、`MCP_ACCESS_AUD`、`MCP_ACCESS_EMAIL`、Webは `WEB_ACCESS_TEAM`、`WEB_ACCESS_AUD`、`WEB_ACCESS_EMAILS`。AUDはアプリ別のTerraform出力を使う。Workerの新バージョンが作られるためコード公開と重ねない。同期に失敗した場合、適用済みのインフラ変更は残る。権限とWorkerの公開状況を確認してapplyを再実行する。
+
+ローカルTerraformはWorker Secretsを同期しない。既存の `balance_access` と `web_access` にはそれぞれ共通の `google_idp_id` も含め、Actionsと同じ値を維持する。管理中の設定を外すとアプリが削除対象になる。
 
 R2用の鍵は実行時に生成する。本番stateにWorkerとD1がない場合や、管理中のAccess設定がSecretにない場合は停止する。GitHub上の実行は直列化し、ローカルとの競合にはR2のロックを使う。過去の実行を再利用せず、mainの最新コミットから起動する。失敗時は下記のローカル手順で詳細を確認する。
 

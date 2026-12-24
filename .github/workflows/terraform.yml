@@ -45,6 +45,8 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCESS_COMMON: ${{ secrets.TF_ACCESS_COMMON }}
+          MCP_ACCESS: ${{ secrets.TF_MCP_ACCESS }}
           BALANCE_ACCESS: ${{ secrets.TF_BALANCE_ACCESS }}
           WEB_ACCESS: ${{ secrets.TF_WEB_ACCESS }}
         run: node scripts/terraform.mjs

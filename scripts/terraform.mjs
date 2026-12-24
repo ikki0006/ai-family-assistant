@@ -4,8 +4,9 @@ import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { accessInputs, syncAccess } from "./access-sync.mjs";
 
-async function credentials(env) {
+async function credentials(env, inputs) {
 	const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
 	if (!/^[a-f0-9]{32}$/i.test(account ?? "") || !token)
 		throw new Error("CLOUDFLARE_ACCOUNT_ID と CLOUDFLARE_API_TOKEN を確認してください。");
@@ -24,8 +25,8 @@ async function credentials(env) {
 		TF_IN_AUTOMATION: "1",
 		TF_INPUT: "0",
 		TF_VAR_account_id: account,
-		...(env.BALANCE_ACCESS ? { TF_VAR_balance_access: env.BALANCE_ACCESS } : {}),
-		...(env.WEB_ACCESS ? { TF_VAR_web_access: env.WEB_ACCESS } : {}),
+		...(inputs.balance ? { TF_VAR_balance_access: inputs.balance } : {}),
+		...(inputs.web ? { TF_VAR_web_access: inputs.web } : {}),
 		AWS_ACCESS_KEY_ID: result.id,
 		AWS_SECRET_ACCESS_KEY: secret,
 		AWS_SESSION_TOKEN: undefined,
@@ -63,7 +64,7 @@ export function execute(env, terraform, report) {
 		resources.includes("cloudflare_zero_trust_access_application.balances[0]")
 	)
 		throw new Error(
-			"既存のAccess設定を維持するため、TF_BALANCE_ACCESS に現在の設定を登録してください。",
+			"既存のAccess設定を維持するため、TF_MCP_ACCESS に現在の設定を登録してください。",
 		);
 	if (
 		!env.TF_VAR_web_access &&
@@ -96,14 +97,14 @@ function run(env, ...args) {
 
 if (import.meta.main) {
 	process.umask(0o077);
-	const env = await credentials(process.env);
+	const inputs = accessInputs(process.env);
+	const env = await credentials(process.env, inputs);
 	env.TF_DATA_DIR = mkdtempSync(join(tmpdir(), "terraform-"));
 	try {
-		execute(
-			env,
-			(...args) => run(env, ...args),
-			(text) => appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n\n`),
-		);
+		const terraform = (...args) => run(env, ...args);
+		const report = (text) => appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n\n`);
+		execute(env, terraform, report);
+		await syncAccess(env, inputs, terraform, report);
 	} finally {
 		rmSync(env.TF_DATA_DIR, { recursive: true, force: true });
 	}

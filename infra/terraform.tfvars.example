@@ -6,3 +6,7 @@ account_id        = "your-cloudflare-account-id"
 #   email         = "owner@example.test"
 #   redirect_uri  = "https://chatgpt.com/connector/oauth/REPLACE_WITH_ACTUAL_CALLBACK"
 # }
+# web_access = {
+#   google_idp_id = "00000000-0000-0000-0000-000000000000"
+#   emails        = ["owner@example.test", "other@example.test"]
+# }

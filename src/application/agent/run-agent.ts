@@ -6,7 +6,7 @@ import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
 import { agentPrompt } from "../prompts/tool-agent";
 import { type ScheduleCommand, manageSchedule } from "../schedules/manage-schedule";
-import { confirmChange, scheduleConfirmation } from "./approval-policy";
+import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval-policy";
 import { type Repositories, lineInventory } from "./line-tools";
 
 export type ConversationOperation =
@@ -63,7 +63,7 @@ export async function runAgent(
 	const { selected } = result;
 	switch (selected.kind) {
 		case "schedule": {
-			const { command } = selected;
+			const command = prepareSchedule(selected.command, ctx.now);
 			const confirmation = scheduleConfirmation(
 				command,
 				inventory.validate(command),

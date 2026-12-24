@@ -7,6 +7,7 @@ import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import lists from "../../migrations/0008_family_lists.sql?raw";
 import tasks from "../../migrations/0009_family_tasks.sql?raw";
+import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
@@ -26,7 +27,7 @@ const speaker = `U${"a".repeat(32)}`;
 const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(0, 16)}:00+09:00`;
 const entry = { title: "架空の風船を準備する", kind: "weekly", at };
 beforeAll(async () => {
-	for (const sql of [reminders, memory, calendar, profiles, lists, tasks])
+	for (const sql of [reminders, memory, calendar, eventTimeMigration, profiles, lists, tasks])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 function response(name: string, args: Record<string, unknown> = {}) {

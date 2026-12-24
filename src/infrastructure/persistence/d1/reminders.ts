@@ -21,7 +21,7 @@ export function createReminderRepository(db: D1Database): ReminderRepository {
 		async create(group, event, title, schedule) {
 			await db
 				.prepare(
-					"INSERT OR IGNORE INTO reminders (id,group_id,title,kind,anchor_at,next_at,status,version,last_event,interval,day,month) VALUES (?,?,?,?,?,?,'active',1,?,?,?,?)",
+					"INSERT OR IGNORE INTO reminders (id,group_id,title,kind,anchor_at,next_at,status,version,last_event,interval,day,month,event_at) VALUES (?,?,?,?,?,?,'active',1,?,?,?,?,?)",
 				)
 				.bind(
 					event,
@@ -34,6 +34,7 @@ export function createReminderRepository(db: D1Database): ReminderRepository {
 					schedule.interval ?? 1,
 					schedule.day ?? null,
 					schedule.month ?? null,
+					schedule.eventAt ?? null,
 				)
 				.run();
 			const result = await this.get(group, event);
@@ -43,7 +44,7 @@ export function createReminderRepository(db: D1Database): ReminderRepository {
 		async change(group, event, previous, next) {
 			const result = await db
 				.prepare(
-					"UPDATE reminders SET title=?,kind=?,interval=?,day=?,month=?,anchor_at=?,next_at=?,status=?,version=version+1,last_event=? WHERE group_id=? AND id=? AND version=?",
+					"UPDATE reminders SET title=?,kind=?,interval=?,day=?,month=?,event_at=?,anchor_at=?,next_at=?,status=?,version=version+1,last_event=? WHERE group_id=? AND id=? AND version=?",
 				)
 				.bind(
 					next.title,
@@ -51,6 +52,7 @@ export function createReminderRepository(db: D1Database): ReminderRepository {
 					next.interval ?? 1,
 					next.day ?? null,
 					next.month ?? null,
+					next.event_at ?? null,
 					next.anchor_at,
 					next.next_at,
 					next.status,

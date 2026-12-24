@@ -1,3 +1,4 @@
+import { eventDetails, splitEventTitle } from "../../domain/reminders/event-time";
 import {
 	describeRecurrence,
 	formatJst,
@@ -14,9 +15,10 @@ export type ReminderAction = Partial<Recurrence> & {
 	version?: number;
 	title?: string;
 	at?: string;
+	eventAt?: string;
 };
 export function describeReminder(r: Reminder) {
-	return `${r.title}［${describeRecurrence(r)}・${r.status === "active" ? "有効" : r.status === "paused" ? "停止中" : "終了"}］\n次回: ${formatJst(r.next_at)}（日本時間）`;
+	return `${r.title}［${describeRecurrence(r)}・${r.status === "active" ? "有効" : r.status === "paused" ? "停止中" : "終了"}］\n次回通知: ${formatJst(r.next_at)}（日本時間）${eventDetails(r)}`;
 }
 function previousReminderError(previous: Reminder | null, action: ReminderAction, event: string) {
 	if (!previous || previous.status === "deleted")
@@ -27,24 +29,37 @@ function previousReminderError(previous: Reminder | null, action: ReminderAction
 	return null;
 }
 
+type ReminderSchedule = Schedule & { eventAt: number | null };
+function resolveEvent(action: ReminderAction, previous: Reminder | null, at: number) {
+	if (action.eventAt !== undefined) return parseJst(action.eventAt);
+	if (previous?.event_at == null) return null;
+	return previous.kind === "once"
+		? previous.event_at
+		: at + (previous.event_at - previous.anchor_at);
+}
 function actionSchedule(
 	action: ReminderAction,
 	previous: Reminder | null,
 	now: number,
-): { title: string; schedule: Schedule } | { error: string } {
+): { title: string; schedule: ReminderSchedule } | { error: string } {
 	if (!action.title?.trim() || action.title.length > 200 || !action.kind || !action.at)
 		return { error: "通知の内容と日時を確認させてください。" };
-	let schedule: Schedule;
+	const parsed = splitEventTitle(action.title.trim(), now);
+	let schedule: ReminderSchedule;
 	try {
 		const inherited = previous?.kind === action.kind ? previous : null;
+		const at = parseJst(action.at);
 		schedule = {
 			kind: action.kind,
-			at: parseJst(action.at),
+			at,
+			eventAt: resolveEvent({ ...parsed, ...action }, previous, at),
 			interval: action.interval ?? inherited?.interval ?? 1,
 			day: action.day ?? inherited?.day ?? null,
 			month: action.month ?? inherited?.month ?? null,
 		};
 		validateSchedule(schedule);
+		if (schedule.eventAt !== null && schedule.eventAt < at)
+			return { error: "予定の開始が通知より前です。通知日時と開始日時を確認してください。" };
 	} catch {
 		return {
 			error: "通知日時・繰り返し条件を確認させてください。周期、日付と時刻を指定してください。",
@@ -52,7 +67,7 @@ function actionSchedule(
 	}
 	if (schedule.at <= now || schedule.at > now + 366 * 86400000 * (schedule.interval ?? 1))
 		return { error: "通知日時は未来を指定してください（初回は周期の間隔×1年以内）。" };
-	return { title: action.title.trim(), schedule };
+	return { title: parsed.title, schedule };
 }
 
 async function saveSchedule(
@@ -81,6 +96,7 @@ async function saveSchedule(
 		day: schedule.day ?? null,
 		month: schedule.month ?? null,
 		anchor_at: schedule.at,
+		event_at: schedule.eventAt,
 		next_at: schedule.at,
 	};
 	return (await repo.change(group, event, previous, next))
@@ -101,6 +117,7 @@ async function changeStatus(
 	if (action.action === "delete") {
 		next.status = "deleted";
 		next.title = "";
+		next.event_at = null;
 	}
 	if (action.action === "resume") {
 		const at = nextOccurrence({ ...previous, at: previous.anchor_at }, now);

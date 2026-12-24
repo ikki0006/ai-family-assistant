@@ -11,10 +11,23 @@ const schedule = {
 	day: z.number().int().min(1).max(31).optional().describe("毎月・毎年で必須。月末は31"),
 	month: z.number().int().min(1).max(12).optional().describe("毎年のみ必須"),
 };
-const entrySchema = z.object(schedule);
-function fields({ day, month, ...rest }: z.infer<typeof entrySchema>) {
+const reminder = {
+	...schedule,
+	title: schedule.title.describe(
+		"通知時にそのまま送る行動や予定の内容。登録時の相対日付や開始時刻は含めない",
+	),
+	at: schedule.at.describe("初回通知日時（日本時間 YYYY-MM-DDTHH:mm:00+09:00）"),
+	eventAt: schedule.at
+		.optional()
+		.describe(
+			"予定の初回開始日時。通知とは別に判明した場合のみ日本時間で指定。繰り返しは通知からの時間差を保つ",
+		),
+};
+const entrySchema = z.object(reminder);
+function fields({ day, month, eventAt, ...rest }: z.infer<typeof entrySchema>) {
 	return {
 		...rest,
+		...(eventAt === undefined ? {} : { eventAt }),
 		...(day === undefined ? {} : { day }),
 		...(month === undefined ? {} : { month }),
 	};
@@ -35,8 +48,8 @@ export const scheduleInputs = {
 		...schedule,
 		names: z.array(z.string().trim().min(1).max(80)).min(1).max(6),
 	}),
-	create_reminder: z.strictObject(schedule),
-	update_reminder: z.strictObject({ ...target, ...schedule }),
+	create_reminder: z.strictObject(reminder),
+	update_reminder: z.strictObject({ ...target, ...reminder }),
 	change_task: status,
 	change_reminder: status,
 	complete_task: z.strictObject({

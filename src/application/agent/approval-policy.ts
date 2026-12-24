@@ -1,8 +1,17 @@
+import { splitEventTitle } from "../../domain/reminders/event-time";
 import { describeRecurrence } from "../../domain/reminders/recurrence";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ScheduleCommand } from "../ports/schedule-command";
 export function confirmChange(question: string, change: ConfirmedChange) {
 	return { operation: { action: "confirm_change" as const, question, change } };
+}
+
+// Resolve relative dates before a confirmation can cross midnight.
+export function prepareSchedule(command: ScheduleCommand, now: number): ScheduleCommand {
+	if (command.type !== "create_reminder" && command.type !== "update_reminder") return command;
+	const { entry } = command;
+	const parsed = splitEventTitle(entry.title, now);
+	return { ...command, entry: { ...parsed, ...entry, title: parsed.title } };
 }
 
 export function scheduleConfirmation(
@@ -40,5 +49,9 @@ export function scheduleConfirmation(
 	}
 }
 function details(entry: Extract<ScheduleCommand, { type: "create_reminder" }>["entry"]) {
-	return `${entry.at.slice(0, 16).replace("T", " ")} 日本時間、${describeRecurrence(entry)}`;
+	const at = entry.at.slice(0, 16).replace("T", " ");
+	const recurrence = describeRecurrence(entry);
+	if (!entry.eventAt) return `${at} 日本時間、${recurrence}`;
+	const start = entry.eventAt.slice(0, 16).replace("T", " ");
+	return `通知 ${at}、予定開始 ${start}（日本時間）、${recurrence}`;
 }

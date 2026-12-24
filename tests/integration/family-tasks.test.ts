@@ -6,6 +6,7 @@ import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
 import profilesMigration from "../../migrations/0007_family_profiles.sql?raw";
 import migration from "../../migrations/0009_family_tasks.sql?raw";
+import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
 import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
@@ -30,7 +31,7 @@ const profiles = [A, B].map((speaker, i) => ({
 const at = Date.parse("2026-10-27T18:00:00+09:00");
 beforeAll(async () => {
 	await db.exec(memorySchema.replace(/\n/g, " "));
-	for (const m of [migration, reminders, calendar, profilesMigration])
+	for (const m of [migration, reminders, calendar, eventTimeMigration, profilesMigration])
 		await db.exec(m.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {

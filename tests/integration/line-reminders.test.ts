@@ -6,6 +6,7 @@ import memoryMigration from "../../migrations/0005_long_term_memories.sql?raw";
 import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw";
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
+import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import { deliverReminder } from "../../src/application/reminders/deliver-reminder";
 import { manageReminders } from "../../src/application/reminders/manage-reminders";
 import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
@@ -26,7 +27,9 @@ beforeAll(async () => {
 		.run();
 	await db.prepare("INSERT INTO line_reminder_deliveries VALUES ('legacy-key',1)").run();
 	await db.exec(calendarMigration.replace(/\n/g, " "));
+	await db.exec(eventTimeMigration.replace(/\n/g, " "));
 	expect(await repo.get("g", "legacy")).toMatchObject({
+		event_at: null,
 		kind: "weekly",
 		status: "paused",
 		version: 4,
@@ -779,4 +782,74 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 			globalThis.fetch = original;
 		}
 	});
+});
+
+it("renders the event day at delivery instead of registration and keeps the notification time distinct", async () => {
+	const at = "2026-10-05T18:30:00+09:00";
+	const eventAt = "2026-10-05T19:00:00+09:00";
+	for (const [id, fields] of [
+		["explicit", { eventAt, title: "展示会へ出発しましょう。" }],
+		["inline", { title: "明日19時からの展示会へ出発しましょう。" }],
+	] as const) {
+		const result = await manageReminders(
+			repo,
+			group,
+			id,
+			{ action: "create", kind: "once", at, ...fields },
+			now,
+		);
+		expect(result).toContain("18:30");
+		expect(result).toContain("開始: 2026-10-05 19:00");
+		const r = await repo.get(group, id);
+		expect(r).toMatchObject({
+			title: "展示会へ出発しましょう。",
+			event_at: Date.parse(eventAt),
+			next_at: Date.parse(at),
+		});
+		const push = vi.fn();
+		await deliverReminder(
+			repo,
+			{ push },
+			{ type: "reminder", groupId: group, id, version: 1, at: Date.parse(at) },
+			group,
+			Date.parse(at) + 60000,
+		);
+		expect(push).toHaveBeenCalledExactlyOnceWith(
+			group,
+			"🔔 今日19時からの予定です。\n展示会へ出発しましょう。",
+			expect.any(String),
+		);
+	}
+});
+it("preserves the event when moving a notice and rejects a start before the notification", async () => {
+	const entry = {
+		kind: "once" as const,
+		title: "集合",
+		at: "2026-10-05T18:30:00+09:00",
+		eventAt: "2026-10-05T19:00:00+09:00",
+	};
+	await manageReminders(repo, group, "plan", { action: "create", ...entry }, now);
+	const edit = {
+		action: "update" as const,
+		id: "plan",
+		version: 1,
+		title: entry.title,
+		kind: entry.kind,
+	};
+	expect(
+		await manageReminders(
+			repo,
+			group,
+			"too-late",
+			{ ...edit, at: "2026-10-05T20:00:00+09:00" },
+			now,
+		),
+	).toContain("通知より前");
+	await manageReminders(repo, group, "move", { ...edit, at: "2026-10-05T18:00:00+09:00" }, now);
+	expect(await repo.get(group, "plan")).toMatchObject({
+		event_at: Date.parse(entry.eventAt),
+		version: 2,
+	});
+	await manageReminders(repo, group, "remove", { action: "delete", id: "plan", version: 2 }, now);
+	expect((await repo.get(group, "plan"))?.event_at).toBeNull();
 });

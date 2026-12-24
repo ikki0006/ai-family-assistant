@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ScheduleCommand } from "../../application/schedules/manage-schedule";
 import { type ScheduleTool, scheduleReads, scheduleTools } from "../../application/tools/registry";
+import { registerResearch } from "./research-mcp";
 
 import { type WriteName, key, scheduleCommand, scheduleInputs } from "../tools/schedule-input";
 function options(name: ScheduleTool) {
@@ -20,6 +21,7 @@ export function scheduleServer(
 	run: (command: ScheduleCommand) => Promise<string>,
 	write: boolean,
 	linked: boolean,
+	research?: import("../../application/ports/research").ResearchHandler,
 ) {
 	const server = new McpServer({ name: "family-schedules", version: "1.0.0" });
 	async function call(command: ScheduleCommand) {
@@ -49,5 +51,6 @@ export function scheduleServer(
 				call(scheduleCommand(name, args, key)),
 			);
 		}
+	if (research) registerResearch(server, research, write);
 	return server;
 }

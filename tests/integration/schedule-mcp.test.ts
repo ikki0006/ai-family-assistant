@@ -41,12 +41,22 @@ beforeEach(async () => {
 		.bind(group, other, JSON.stringify(["架空B"]))
 		.run();
 });
-async function connect(write = true, linked = true) {
+async function connect(write = true, linked = true, research = false) {
 	const bindings = {
 		DB: db,
 		CONVERSATIONS: ns,
 		LINE_ALLOWED_GROUP_ID: group,
 		MCP_MODE: "schedules",
+		...(research
+			? {
+					MCP_AGENT_JOBS: "true",
+					TAVILY_API_KEY: "fake",
+					LINE_CHANNEL_ACCESS_TOKEN: "fake",
+					AI: {},
+					AI_GATEWAY_ID: "fake",
+					JOBS_QUEUE: {},
+				}
+			: {}),
 		MCP_RESOURCE: resource,
 		MCP_ACCESS_TEAM: "example",
 		MCP_ACCESS_AUD: "fake",
@@ -193,6 +203,68 @@ it("requires a linked LINE identity for self and completion, and rejects ambiguo
 				await call(c, "create_task", { ...entry, names: [name], key: "unknown-task" }),
 			).toContain("特定できません");
 		expect((await taskRepo.load(group)).tasks).toHaveLength(0);
+	} finally {
+		await c.close();
+	}
+});
+
+it("requires opt-in and write permission for research and shares only thread summaries and job projections", async () => {
+	const reader = await connect(false, true, true);
+	try {
+		const names = (await reader.listTools()).tools.map((t) => t.name);
+		expect(names).toContain("list_threads");
+		expect(names).toContain("get_thread");
+		expect(names).toContain("list_agent_jobs");
+		expect(names).not.toContain("create_agent_job");
+		expect(names).not.toContain("cancel_agent_job");
+	} finally {
+		await reader.close();
+	}
+	const c = await connect(true, true, true);
+	try {
+		const request = {
+			goal: "架空の公園の開園情報",
+			query: "架空の検索語",
+			days: 3,
+			at,
+			key: "research_001",
+		};
+		const created = JSON.parse(await call(c, "create_agent_job", request));
+		expect(JSON.parse(await call(c, "create_agent_job", request))).toEqual(created);
+		expect(
+			(await c.callTool({ name: "create_agent_job", arguments: { ...request, days: 1 } })).isError,
+		).toBe(true);
+		expect(
+			(
+				await c.callTool({
+					name: "create_agent_job",
+					arguments: { ...request, key: "research_002", thread: crypto.randomUUID() },
+				})
+			).isError,
+		).toBe(true);
+		expect(
+			(await c.callTool({ name: "list_threads", arguments: { group: "other" } })).isError,
+		).toBe(true);
+		const topics = JSON.parse(await call(c, "list_threads", { query: "架空の公園" }));
+		expect(topics).toHaveLength(1);
+		expect(topics[0].id).toBe(created.thread);
+		const topic = JSON.parse(await call(c, "get_thread", { id: created.thread }));
+		expect(topic.jobs).toHaveLength(1);
+		expect(JSON.stringify(topic)).not.toMatch(/source|pending|架空の検索語|research_001/);
+		const jobs = JSON.parse(await call(c, "list_agent_jobs", { thread: created.thread }));
+		expect(jobs[0].id).toBe(created.id);
+		expect(
+			(
+				await c.callTool({
+					name: "cancel_agent_job",
+					arguments: { id: created.id, version: jobs[0].version + 1 },
+				})
+			).isError,
+		).toBe(true);
+		expect(
+			JSON.parse(await call(c, "cancel_agent_job", { id: created.id, version: jobs[0].version })),
+		).toEqual({ cancelled: true });
+		expect(JSON.parse(await call(c, "list_agent_jobs"))[0].status).toBe("cancelled");
 	} finally {
 		await c.close();
 	}

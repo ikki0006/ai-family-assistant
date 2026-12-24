@@ -3,18 +3,7 @@ import type { CommandTool, ToolCall } from "../../application/ports/read-tools";
 import { lineTools, scheduleTools } from "../../application/tools/registry";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
-const field = z
-	.string()
-	.trim()
-	.min(1)
-	.max(140)
-	.regex(/^[^\p{Cc}\p{Cf}]+$/u);
-export const researchPlan = z.strictObject({
-	goal: field,
-	query: field,
-	at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+09:00$/),
-	days: z.number().int().min(1).max(30),
-});
+import { researchPlan } from "./research-input";
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
 const collection = z.strictObject({
 	op: z.enum(["show", "create", "rename", "delete", "add", "edit", "remove"]),

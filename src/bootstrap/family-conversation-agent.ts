@@ -44,6 +44,7 @@ import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
+import { describePlan, validPlan } from "../domain/jobs/research";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
 import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
@@ -68,8 +69,10 @@ import { ConversationPlanner } from "./conversation-planner";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { routeThread } from "./route-thread";
+import { runResearch } from "./run-research";
 
 interface OperationContext {
+	thread: string;
 	job: GenerationJob;
 	owner: string;
 	listVersion: number;
@@ -390,6 +393,17 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		if (choice.origin)
 			message = { ...message, quotedMessageId: choice.origin, text: choice.label ?? "" };
+		if (choice.kind === "research") {
+			await this.locked(async () => {
+				const thread = choice.origin && this.store.threads.anchor(choice.origin);
+				const answer =
+					choice.approve && thread
+						? this.confirmResearch(thread, choice.request)
+						: "調査の変更はありません。";
+				await this.immediateSender(message).reply(message.replyToken, answer);
+			});
+			return null;
+		}
 		if (choice.kind === "delete_thread") {
 			await this.replyDeleteTopic(group, choice, message);
 			return null;
@@ -536,7 +550,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 			const outcome = await this.applyOperation(
 				operation,
-				{ job, owner, listVersion },
+				{ job, owner, listVersion, thread: routed.thread },
 				choices,
 				commit,
 			).catch(() => {
@@ -691,6 +705,28 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await createFamilyProfiles(this.env.DB).removeSources(group, pending);
 		}
 		for (const id of pending) this.store.finishMemoryDeletion(id);
+	}
+	async runResearch(id: string, version: number) {
+		await runResearch(
+			{
+				store: this.store,
+				env: this.env,
+				locked: (fn) => this.locked(fn),
+				generator: () => this.generator(60000),
+				reserve: () => reserveSearch(this.ctx.storage.sql, Date.now()),
+			},
+			id,
+			version,
+		);
+	}
+	async scheduleResearch(now: number) {
+		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
+		if (!group || !this.env.JOBS_QUEUE) return;
+		const jobs = await this.locked(async () => this.store.threads.jobs.due(now));
+		if (jobs.length)
+			await this.env.JOBS_QUEUE.sendBatch(
+				jobs.map((job) => ({ body: { type: "research", groupId: group, ...job } })),
+			);
 	}
 	async scheduleMemory(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -956,6 +992,55 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now());
 	}
 
+	private confirmResearch(
+		thread: string,
+		request: import("../application/ports/quick-reply").ResearchAction,
+	) {
+		const jobs = this.store.threads.jobs;
+		if ("plan" in request) return jobs.create(thread, request.source, request.plan, Date.now());
+		return jobs.cancel(request.cancel, request.version)
+			? "調査を停止しました。"
+			: "状態が変わりました。もう一度確認してください。";
+	}
+	private proposeResearch(
+		request: import("../application/ports/quick-reply").ResearchAction,
+		context: OperationContext,
+	) {
+		const target =
+			"cancel" in request
+				? this.store.threads.jobs
+						.list(context.thread)
+						.find(
+							(j) =>
+								j.id === request.cancel &&
+								j.version === request.version &&
+								["scheduled", "running"].includes(j.status),
+						)
+				: undefined;
+		const text =
+			"plan" in request
+				? validPlan(request.plan, Date.now())
+					? `${describePlan(request.plan)}\nこの内容で調査を予約しますか？`
+					: ""
+				: target
+					? `「${target.goal}」の調査を停止しますか？`
+					: "";
+		if (!text || context.owner === "unknown")
+			return {
+				text: "対象の調査や開始日時を確認して、もう一度お知らせください。",
+				choices: [],
+				buttons: undefined,
+			};
+		return {
+			text,
+			choices: [],
+			buttons: this.quickReplies.issue(
+				confirmOptions("実行する", (approve) => ({ kind: "research", request, approve })),
+				context.owner,
+				Date.now(),
+			),
+		};
+	}
 	private async applyOperation(
 		operation: ConversationOperation | undefined,
 		context: OperationContext,
@@ -966,6 +1051,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (!operation) return null;
 		const db = this.env.DB;
 		if (!db) return null;
+		if (operation.action === "research") return this.proposeResearch(operation.request, context);
 		if (operation.action === "confirm_change") {
 			const buttons = this.quickReplies.issue(
 				confirmOptions("実行する", (approve) => ({

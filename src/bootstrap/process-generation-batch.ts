@@ -19,9 +19,23 @@ async function processMemory(body: Record<string, unknown>, env: Bindings) {
 	await conversation(env, body.groupId).organize(body.token);
 }
 
+async function processResearch(body: Record<string, unknown>, env: Bindings) {
+	if (
+		typeof body.groupId !== "string" ||
+		!body.groupId ||
+		body.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() ||
+		typeof body.id !== "string" ||
+		typeof body.version !== "number"
+	)
+		return true;
+	await conversation(env, body.groupId).runResearch?.(body.id, body.version);
+	return true;
+}
 async function processTypedJob(body: unknown, env: Bindings): Promise<boolean> {
 	if (typeof body !== "object" || body === null || !("type" in body)) return false;
 	switch (body.type) {
+		case "research":
+			return processResearch(body, env);
 		case "memory":
 			await processMemory(body, env);
 			return true;

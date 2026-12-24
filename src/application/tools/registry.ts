@@ -60,7 +60,7 @@ export function scheduleHelp(all = false, search = false) {
 		...[...Object.values(scheduleTools), garbageTool].map((tool) => `・${tool.description}`),
 		...(all
 			? Object.entries(lineTools)
-					.filter(([name]) => name !== "search_web" || search)
+					.filter(([name]) => !["search_web", "schedule_research"].includes(name) || search)
 					.map(([, description]) => `・${description}`)
 			: []),
 	].join("\n");
@@ -77,6 +77,8 @@ export const lineTools = {
 		"共有リストや項目の追加、編集、削除、ページ表示。リスト全体の削除は確認を出す。",
 	list_memories: "家族の長期記憶を確認する。",
 	remember: "明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。",
+	schedule_research: "日時と検索語を確認して、単発または毎日のWeb調査を予約する。",
+	stop_research: "同じ話題の調査を確認後に停止する。",
 	search_web: "最新情報や公開情報をWeb検索する。検索語は別処理で今回の発言から作る。",
 	inspect_code: "このbotの機能やソースコードについて調べる。",
 	propose_improvement:

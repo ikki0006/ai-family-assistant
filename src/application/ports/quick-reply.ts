@@ -6,7 +6,11 @@ export type ConfirmedChange =
 			command: Extract<ScheduleCommand, { key: string }>;
 	  }
 	| { type: "item"; collection: ListAction; version: number };
+export type ResearchAction =
+	| { plan: import("../../domain/jobs/research").ResearchPlan; source: string }
+	| { cancel: string; version: number };
 export type ReplyChoice =
+	| { kind: "research"; request: ResearchAction; approve: boolean }
 	| { kind: "delete_thread"; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }
 	| { kind: "erase"; text: string; approve: boolean; personal: boolean }

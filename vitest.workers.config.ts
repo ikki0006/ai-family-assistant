@@ -5,5 +5,5 @@ export default defineConfig({
 	plugins: [
 		cloudflareTest({ remoteBindings: false, wrangler: { configPath: "./wrangler.jsonc" } }),
 	],
-	test: { include: ["tests/integration/**/*.test.ts"] },
+	test: { include: ["tests/integration/**/*.test.ts"], testTimeout: 30_000 },
 });

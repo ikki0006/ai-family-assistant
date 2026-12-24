@@ -146,6 +146,22 @@ BuildではTerraform applyやDB migrationを行わない。push後はBuild履歴
 
 ## DB更新・旧版からの移行
 
+### GitHub Actionsから本番D1を更新する
+
+初回はリポジトリの Settings → Environments で `production-d1` を作り、Deployment branches and tags でブランチ `main` だけを許可する。Environment secrets に次の2件を登録する。
+
+- `CLOUDFLARE_ACCOUNT_ID` は対象アカウントのID。
+- `CLOUDFLARE_D1_API_TOKEN` は対象アカウントの D1 Edit 権限に絞った専用トークン。Worker配備やTerraform用のトークンは流用しない。list と apply は同じ認証情報を使う。
+
+1. Actions → 本番D1マイグレーション → Run workflow でブランチ `main`、operation `list`、confirmation 空欄で実行する。既存の `d1_migrations` を SELECT し、実行結果の Summary に未適用のSQLファイル名を表示する。管理テーブルがない新規DBは下のWrangler手順を使う。
+2. 未適用が0件なら終了する。対象のSQLをすべて確認し、稼働中のWorkerと互換性があることを確かめる。例として `0011_reminder_event_time.sql` は既存の通知に影響しないNULL許容列を追加する。ほかの未適用ファイルも一緒に適用される。
+3. Summary の `APPLY` から始まる確認文字列をコピーする。もう一度 Run workflow で `main`、`apply` を選び、confirmation に貼り付ける。入力欄にトークンは書かない。これは実行者本人による確認で、別の担当者の承認が必要な場合はEnvironmentのRequired reviewersも設定する。
+4. コミットや未適用一覧が変わった場合は `list` からやり直す。成功時は Summary で適用後の残りが0件と確認できる。失敗時は一部だけ適用済みの可能性があるため、再度 `list` で状態を確認する。Actionsの実行中は別経路で同じDBを更新しない。
+
+pushやPRのマージではこの処理は動かない。新しい列を使うWorkerは、先に互換性のあるSQLだけをmainへ入れて適用してから配備する。
+
+### Wranglerから更新する
+
 ```sh
 pnpm exec wrangler d1 migrations list DB --remote
 pnpm exec wrangler d1 migrations apply DB --remote

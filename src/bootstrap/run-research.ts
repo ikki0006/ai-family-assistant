@@ -1,21 +1,13 @@
 import { investigate } from "../application/jobs/research";
-import type { TextGenerator } from "../application/ports/text-generator";
 import { type ResearchJob, nextRun } from "../domain/jobs/research";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
-import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
-import type { Bindings } from "./create-app";
 
-interface Runtime {
-	env: Bindings;
-	store: SessionConversationStore;
-	locked: <T>(fn: () => Promise<T>) => Promise<T>;
-	reserve: () => boolean;
-	generator: (tools: import("../application/ports/read-tools").ReadTool[]) => TextGenerator;
-}
+import { type Runtime, advanceWorkflow } from "./workflow";
 async function runStep(runtime: Runtime, job: ResearchJob) {
 	if (job.pending !== null) return { summary: job.pending, notify: true };
+	if (job.workflow) return advanceWorkflow(runtime, job, job.workflow);
 	const key = runtime.env.TAVILY_API_KEY?.trim();
 	if (!key || !runtime.reserve()) throw new Error("Research unavailable");
 	const repo = runtime.store.threads.jobs;
@@ -50,7 +42,9 @@ export async function runResearch(runtime: Runtime, id: string, version: number)
 	const job = await locked(async () => repo.claim(id, version, Date.now()));
 	if (!job) return;
 	try {
-		const { summary, notify } = await runStep(runtime, job);
+		const result = await runStep(runtime, job);
+		if (!result) return;
+		const { summary, notify } = result;
 		await locked(async () => {
 			if (notify || !nextRun(job, Date.now()).remaining) {
 				if (!repo.stage(job, summary)) return;

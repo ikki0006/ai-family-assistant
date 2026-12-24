@@ -198,6 +198,7 @@ export function Collections({ schedule }: { schedule: CollectionCalendar | null 
 }
 
 const jobLabels = {
+	waiting: "回答待ち",
 	scheduled: "予約中",
 	running: "調査中",
 	failed: "要確認",
@@ -224,6 +225,20 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 						<h2 className="font-bold">{job.goal}</h2>
 						<span className={badge}>{jobLabels[job.status]}</span>
 					</div>
+					{job.progress && (
+						<ol className={hint}>
+							{job.progress.steps.map((title, i) => (
+								<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
+									{i < (job.progress?.done ?? 0) || job.status === "completed"
+										? "✓"
+										: i === job.progress?.done
+											? "→"
+											: "・"}{" "}
+									{title}
+								</li>
+							))}
+						</ol>
+					)}
 					{job.next !== null && (
 						<p className="text-sm">
 							次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>

@@ -1,5 +1,7 @@
+import { type Step, stepLabel } from "./workflow";
 export const day = 86400000;
 export type ResearchPlan = {
+	steps?: Step[];
 	query: string;
 	extraQuery?: string | undefined;
 	goal: string;
@@ -14,16 +16,30 @@ export type ResearchJob = {
 	extra_query: string | null;
 	due: number;
 	remaining: number;
-	status: "scheduled" | "running" | "completed" | "cancelled" | "failed";
+	status: "scheduled" | "running" | "waiting" | "completed" | "cancelled" | "failed";
 	version: number;
 	attempts: number;
 	available: number;
 	last: string;
 	checked: number | null;
 	pending: string | null;
+	workflow: string | null;
 };
 
 export function validPlan(plan: ResearchPlan, now: number) {
+	if (plan.steps) {
+		let previous = now;
+		for (const step of plan.steps) {
+			if (step.kind !== "wait") continue;
+			if (
+				!validPlan({ query: "", goal: "", at: step.at, days: 1 }, now) ||
+				Date.parse(step.at) <= previous
+			)
+				return false;
+			previous = Date.parse(step.at);
+		}
+		return plan.steps.length > 0 && plan.steps.length <= 6;
+	}
 	const time = Date.parse(plan.at);
 	return (
 		time > now &&
@@ -32,6 +48,12 @@ export function validPlan(plan: ResearchPlan, now: number) {
 	);
 }
 export function describePlan(plan: ResearchPlan) {
+	if (plan.steps)
+		return [
+			plan.goal,
+			...plan.steps.map((s, i) => `${i + 1}. ${stepLabel(s)}`),
+			"結果をまとめて家族に報告します。",
+		].join("\n");
 	return `調査内容：${plan.goal}\n外部検索に送る語句：${plan.query}${plan.extraQuery ? `\n必要時の追加検索：${plan.extraQuery}` : ""}\n${plan.at.slice(0, 16).replace("T", " ")}（日本時間）から${plan.days === 1 ? "1回" : `毎日、計${plan.days}日間（条件に合う変化と最終結果を通知）`}`;
 }
 export function nextRun(job: ResearchJob, now: number) {

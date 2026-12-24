@@ -25,6 +25,7 @@ import { AiUsageLimitError } from "../application/ports/text-generator";
 import { readToolsPrompt } from "../application/prompts/read-tools";
 import { proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
+import { progress } from "../domain/jobs/workflow";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
@@ -116,12 +117,13 @@ export class ConversationPlanner {
 			const jobs = this.store.threads.jobs
 				.list(topic)
 				.slice(0, 10)
-				.map(({ id, goal, status, version, due, checked, last }) => ({
+				.map(({ id, goal, status, version, available, workflow, checked, last }) => ({
 					id,
 					goal,
 					status,
 					version,
-					due: new Date(due).toISOString(),
+					next: status === "scheduled" ? new Date(available).toISOString() : null,
+					...(workflow ? { progress: progress(workflow) } : {}),
 					checked,
 					last: last.slice(0, 180),
 				}));

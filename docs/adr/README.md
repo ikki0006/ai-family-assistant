@@ -36,6 +36,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0005](0005-small-application-boundaries.md) | bootstrap ports | アプリケーションを実行環境から分離し、具象実装はbootstrapで配線する。 |
 | [0041](0041-access-sync.md) | terraform access sync | 手動applyでAccessの認証設定をWorkerへ同期。MCPとWebの許可メールとAUDは分離。 |
 | [0042](0042-research-jobs.md) | research jobs | 家族DO内で話題と予約調査を管理する。LINEで承認し、稼働中の話題要約を保持する。 |
+| [0043](0043-family-agent.md) | workflow mcp | familyとschedulesで仕事・話題を共有。承認した計画を保存し、回答や指定日時で再開する。 |
 | [0040](0040-web-reminders.md) | web app presentation reminders | 家族用WebのAccessをMCPと分離。ブラウザからサーバーへの依存はRPCの公開型のみ。 |
 | [0039](0039-terraform-dispatch.md) | infra terraform dispatch | Terraformの本番操作はローカルとmainからの手動Actionsで行い、R2のstateを共有する。 |
 | [0008](0008-workers-builds-and-provisioned-resources.md) | infra terraform wrangler | Terraformの管理範囲とWorkers Buildsによる配備を分ける。 |
@@ -89,6 +90,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0040](0040-web-reminders.md) | 家族用Webと認証境界 | 採用 |
 | [0041](0041-access-sync.md) | AccessとWorkerの認証設定同期 | 採用 |
 | [0042](0042-research-jobs.md) | 話題に紐づく予約調査の実行と保持 | 採用 |
+| [0043](0043-family-agent.md) | 話題別の計画実行と家族MCP | 採用 |
 
 ## 新規ADRの基準
 

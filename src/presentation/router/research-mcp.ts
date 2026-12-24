@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ResearchCommand, ResearchHandler } from "../../application/ports/research";
-import { researchPlan } from "../tools/research-input";
+import { researchPlan, workflowInput, workflowPlan } from "../tools/research-input";
 import { key } from "../tools/schedule-input";
 
 function options(description: string, write = false) {
@@ -58,6 +58,18 @@ export function registerResearch(server: McpServer, run: ResearchHandler, write:
 		(args) => call({ type: "list_agent_jobs", ...args }),
 	);
 	if (!write) return;
+	server.registerTool(
+		"plan_job",
+		{
+			...options(
+				"家族LINE向けに最大6工程を本人確認後に登録。askはLINEで質問、waitは指定時刻まで待機、searchのqueryは外部送信。最後に家族へ報告。",
+				true,
+			),
+			inputSchema: z.strictObject({ ...workflowInput.shape, thread, key }),
+		},
+		({ thread, key, ...input }) =>
+			call({ type: "create_agent_job", thread, key, plan: workflowPlan(input) }),
+	);
 	server.registerTool(
 		"create_agent_job",
 		{

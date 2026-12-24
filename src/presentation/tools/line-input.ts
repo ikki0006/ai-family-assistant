@@ -3,7 +3,7 @@ import type { CommandTool, ToolCall } from "../../application/ports/read-tools";
 import { lineTools, scheduleTools } from "../../application/tools/registry";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
-import { researchPlan } from "./research-input";
+import { researchPlan, workflowInput, workflowPlan } from "./research-input";
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
 const collection = z.strictObject({
 	op: z.enum(["show", "create", "rename", "delete", "add", "edit", "remove"]),
@@ -51,6 +51,11 @@ export function lineCommands(search: boolean): CommandTool[] {
 	for (const name of ["inspect_code", "propose_improvement", "search_web"] as const) {
 		if (name !== "search_web" || search) tools.push({ name, description: lineTools[name] });
 	}
+	tools.push({
+		name: "plan_job",
+		description: lineTools.plan_job,
+		parametersJsonSchema: parameters(workflowInput),
+	});
 	if (search)
 		tools.push({
 			name: "schedule_research",
@@ -67,6 +72,7 @@ export function lineCommands(search: boolean): CommandTool[] {
 }
 
 export function parseLineCommand({ name, args }: ToolCall, event: string) {
+	if (name === "plan_job") return { kind: "research" as const, plan: workflowPlan(args) };
 	if (name === "schedule_research")
 		return { kind: "research" as const, plan: researchPlan.parse(args) };
 	if (name === "stop_research") return { kind: "stop_research" as const, ...stop.parse(args) };

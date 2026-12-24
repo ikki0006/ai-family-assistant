@@ -1,8 +1,10 @@
 import type { ResearchJob } from "../../domain/jobs/research";
+import { progress } from "../../domain/jobs/workflow";
 
 export type RunEvent = { at: number; outcome: "reported" | "quiet" | "retry" | "failed" };
 export function researchOverview(job: ResearchJob, history: RunEvent[]) {
 	return {
+		...(job.workflow ? { progress: progress(job.workflow) } : {}),
 		goal: job.goal,
 		status: job.status,
 		next: job.status === "scheduled" ? job.available : null,

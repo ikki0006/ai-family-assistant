@@ -69,9 +69,11 @@ import { createGenerationQueue } from "../infrastructure/queue/generation-queue"
 import { reserveSearch } from "../infrastructure/search/search-quota";
 import { ConversationPlanner } from "./conversation-planner";
 import type { Bindings } from "./create-app";
+import { familyMode } from "./mcp";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
+import { pendingChoices } from "./workflow";
 
 interface OperationContext {
 	thread: string;
@@ -240,6 +242,19 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			message.speaker === "unknown"
 		)
 			return false;
+		if (message.text.trim() === "回答待ち") {
+			const { text, buttons } = pendingChoices(
+				this.store.threads.jobs.list(),
+				this.quickReplies,
+				now,
+			);
+			await createLineReplySender(
+				this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
+				fetch,
+				diagnostics,
+			).reply(message.replyToken, text, buttons);
+			return true;
+		}
 		if (!/^(話題|スレッド)/.test(message.text.trim())) return false;
 		await this.store.prune(now);
 		const command = threadCommand(message.text, this.store.threads);
@@ -395,6 +410,21 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		if (choice.origin)
 			message = { ...message, quotedMessageId: choice.origin, text: choice.label ?? "" };
+		if (choice.kind === "job_answer") {
+			await this.locked(async () => {
+				const ok = this.store.threads.jobs.resume(
+					choice.id,
+					choice.index,
+					choice.choice,
+					Date.now(),
+				);
+				await this.immediateSender(message).reply(
+					message.replyToken,
+					ok ? "ありがとうございます。続きを進めます。" : "この質問は終了しています。",
+				);
+			});
+			return null;
+		}
 		if (choice.kind === "research") {
 			await this.locked(async () => {
 				const thread = choice.origin && this.store.threads.anchor(choice.origin);
@@ -712,6 +742,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await runResearch(
 			{
 				store: this.store,
+				replies: this.quickReplies,
 				env: this.env,
 				locked: (fn) => this.locked(fn),
 				generator: (tools) => this.generator(60000, tools),
@@ -724,11 +755,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async research(input: import("../application/ports/research").ResearchCommand) {
 		const env = this.env;
 		const command = await researchKey(input);
-		if (
-			!env.LINE_ALLOWED_GROUP_ID?.trim() ||
-			env.MCP_MODE !== "schedules" ||
-			env.MCP_AGENT_JOBS !== "true"
-		)
+		if (!env.LINE_ALLOWED_GROUP_ID?.trim() || !familyMode(env.MCP_MODE))
 			throw new Error("Unavailable");
 		if (
 			(command.type === "create_agent_job" || command.type === "cancel_agent_job") &&
@@ -737,7 +764,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			throw new Error("Read only");
 		if (
 			command.type === "create_agent_job" &&
-			(!env.TAVILY_API_KEY?.trim() ||
+			(((!command.plan.steps || command.plan.steps.some((s) => s.kind === "search")) &&
+				!env.TAVILY_API_KEY?.trim()) ||
 				!env.LINE_CHANNEL_ACCESS_TOKEN ||
 				!env.AI ||
 				!env.AI_GATEWAY_ID ||
@@ -834,8 +862,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async schedule(command: ScheduleCommand): Promise<string> {
 		const { DB: db, MCP_LINE_USER_ID: actor = "" } = this.env;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
-		if (!db || !group || this.env.MCP_MODE !== "schedules")
-			throw new Error("Schedules unavailable");
+		if (!db || !group || !familyMode(this.env.MCP_MODE)) throw new Error("Schedules unavailable");
 		if ("key" in command && this.env.MCP_ALLOW_WRITE !== "true") throw new Error("Read only");
 		return this.locked(() =>
 			manageSchedule(
@@ -1043,6 +1070,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		request: import("../application/ports/quick-reply").ResearchAction,
 		context: OperationContext,
 	) {
+		if (
+			"plan" in request &&
+			request.plan.steps?.some((step) => step.kind === "search") &&
+			!this.env.TAVILY_API_KEY?.trim()
+		)
+			return { text: "外部検索の設定が必要です。", buttons: undefined, choices: [] };
 		const target =
 			"cancel" in request
 				? this.store.threads.jobs
@@ -1051,13 +1084,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 							(j) =>
 								j.id === request.cancel &&
 								j.version === request.version &&
-								["scheduled", "running"].includes(j.status),
+								["scheduled", "running", "waiting"].includes(j.status),
 						)
 				: undefined;
 		const text =
 			"plan" in request
 				? validPlan(request.plan, Date.now())
-					? `${describePlan(request.plan)}\nこの内容で調査を予約しますか？`
+					? `${describePlan(request.plan)}\nこの内容で進めますか？`
 					: ""
 				: target
 					? `「${target.goal}」の調査を停止しますか？`

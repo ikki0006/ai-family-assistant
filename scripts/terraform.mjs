@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { accessInputs, syncAccess } from "./access-sync.mjs";
+import { planSummary } from "./terraform-summary.mjs";
 
 async function credentials(env, inputs) {
 	const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
@@ -32,15 +32,6 @@ async function credentials(env, inputs) {
 		AWS_SESSION_TOKEN: undefined,
 		AWS_PROFILE: undefined,
 	};
-}
-
-function describe({ address, change }) {
-	const before = change.before ?? {};
-	const after = change.after ?? {};
-	const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-		(key) => !isDeepStrictEqual(before[key], after[key]),
-	);
-	return `- \`${address}\` — ${change.actions.join(" → ")} ${keys.join(", ")}`;
 }
 
 export function execute(env, terraform, report) {
@@ -73,8 +64,7 @@ export function execute(env, terraform, report) {
 		throw new Error("既存のWeb設定を維持するため、TF_WEB_ACCESS に現在の設定を登録してください。");
 	terraform("plan", "-lock-timeout=2m", `-out=${env.TF_DATA_DIR}/production.tfplan`);
 	const plan = JSON.parse(terraform("show", "-json", `${env.TF_DATA_DIR}/production.tfplan`));
-	const changes = (plan.resource_changes ?? []).filter((r) => !r.change.actions.includes("no-op"));
-	report(`## Terraform ${OPERATION}\n\n${changes.map(describe).join("\n") || "リソース変更なし"}`);
+	report(planSummary(plan, OPERATION));
 	if (OPERATION === "apply" && plan.applyable) {
 		terraform("apply", "-lock-timeout=2m", `${env.TF_DATA_DIR}/production.tfplan`);
 		report("適用が完了しました。");

@@ -40,6 +40,10 @@ import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-searc
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 
+import { suggestionPrompt } from "../application/prompts/workflow";
+import { validPlan } from "../domain/jobs/research";
+import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
+import { lineCommands, parseLineCommand } from "../presentation/tools/line-input";
 export class ConversationPlanner {
 	constructor(
 		private readonly env: Bindings,
@@ -59,11 +63,59 @@ export class ConversationPlanner {
 			? "過去の会話を検索して回答しました。詳細は必要に応じて再検索してください。"
 			: text;
 	}
+	private async suggest(snapshot: ConversationSnapshot) {
+		const latest = snapshot.messages.at(-1);
+		const { AI, AI_GATEWAY_ID, TAVILY_API_KEY } = this.env;
+		if (!latest || latest.speaker === "unknown" || !AI || !AI_GATEWAY_ID) return;
+		try {
+			const run = createGeminiToolAgent(AI, AI_GATEWAY_ID, this.log, 20000);
+			const history = snapshot.messages
+				.slice(-5)
+				.map(({ role, text }) => ({ role, text: text.slice(0, 800) }));
+			const result = await run(
+				{
+					system: suggestionPrompt,
+					messages: [
+						{ role: "user", content: JSON.stringify({ history, now: new Date().toISOString() }) },
+					],
+				},
+				[],
+				lineCommands(false).filter((t) => t.name === "plan_job"),
+			);
+			if ("text" in result || result.call.name !== "plan_job") return;
+			const cmd = parseLineCommand(result.call, latest.id);
+			if (cmd.kind !== "research" || !("steps" in cmd.plan) || !validPlan(cmd.plan, Date.now()))
+				return;
+			if (!TAVILY_API_KEY?.trim() && cmd.plan.steps.some((s) => s.kind === "search")) return;
+			return preparedTurn(
+				{
+					operation: {
+						action: "research",
+						request: { plan: cmd.plan, source: latest.id, proactive: true },
+					},
+				},
+				latest.speaker,
+			);
+		} catch {
+			this.log.failure("conversation_tool_failed");
+			return;
+		}
+	}
 	async prepareAnswer(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		mode: "respond" | "read" | "suggest",
 		requireApproval = false,
+		proposeJob = false,
+	) {
+		if (proposeJob) return this.suggest(snapshot);
+		return this.prepareReply(job, snapshot, mode, requireApproval);
+	}
+	private async prepareReply(
+		job: GenerationJob,
+		snapshot: ConversationSnapshot,
+		mode: "respond" | "read" | "suggest",
+		requireApproval: boolean,
 	) {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
@@ -93,7 +145,14 @@ export class ConversationPlanner {
 			if (mode !== "read" && this.env.DB) {
 				stage = "conversation_tool_failed";
 				return preparedTurn(
-					await this.planDirect(job, snapshot, input, deadline, requireApproval),
+					await this.planDirect(
+						job,
+						snapshot,
+						input,
+						deadline,
+						requireApproval,
+						mode === "suggest",
+					),
 					owner,
 				);
 			}
@@ -211,6 +270,7 @@ export class ConversationPlanner {
 		input: GenerationInput,
 		deadline: number,
 		requireApproval: boolean,
+		passiveSuggestion: boolean,
 	): Promise<TurnPlan> {
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
@@ -218,6 +278,7 @@ export class ConversationPlanner {
 			throw new Error("Invalid agent context");
 		if (requireApproval) input.system += `\n${proposalPrompt}`;
 		return planToolTurn({
+			passiveSuggestion,
 			requireApproval,
 			historyTools: this.historyTools(snapshot, latest.occurredAt),
 			log: this.log,

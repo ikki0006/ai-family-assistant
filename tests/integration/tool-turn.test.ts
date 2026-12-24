@@ -52,6 +52,7 @@ async function withAgent(
 	) => Promise<void>,
 	directed = 1,
 	threadChoices: string[] = [],
+	propose = false,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -68,6 +69,7 @@ async function withAgent(
 									thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
 									directed_to_bot: { noul: directed, confidence: 1 },
 									schedule_read: { noul: 0, confidence: 1 },
+									should_propose_job: { noul: Number(propose), confidence: 1 },
 									should_participate: { noul: 0, confidence: 1 },
 								},
 							})
@@ -777,4 +779,29 @@ it("plans only after approval, waits for a family choice, and resumes at the sav
 			"午後",
 		);
 	});
+});
+it("offers a plan without executing and respects dismissal", async () => {
+	await withAgent(
+		async (instance, run, send, answers, buttons, click, sql) => {
+			run.mockResolvedValueOnce(
+				response("plan_job", { goal: "展示を比較", steps: [{ kind: "lists" }, { kind: "tasks" }] }),
+			);
+			await send("展示の候補と準備を整理できず困ったな", false);
+			expect(answers[0]).toContain("展示を比較");
+			expect(await instance.researchOverview()).toEqual([]);
+			const decline = buttons[0]?.[1];
+			if (!decline) throw Error("missing");
+			await click(decline);
+			expect(await instance.researchOverview()).toEqual([]);
+			const { until_at } = sql
+				.exec<{ until_at: number }>("SELECT until_at FROM job_suggestions")
+				.one();
+			expect(until_at).toBeGreaterThan(Date.now() + 29 * 86400000);
+			await send("ほかの候補もあるな", false);
+			expect(run).toHaveBeenCalledTimes(1);
+		},
+		0,
+		[],
+		true,
+	);
 });

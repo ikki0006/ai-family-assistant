@@ -37,7 +37,37 @@ export class ResearchJobs {
 				.toArray().length === 1
 		);
 	}
+	canSuggest(thread: string, now: number) {
+		return !this.sql
+			.exec(
+				`SELECT 1 FROM job_suggestions WHERE at>? OR (thread=? AND until_at>?)
+ UNION ALL SELECT 1 FROM research_jobs WHERE thread=? AND status IN ('scheduled','planned','running','working','waiting') LIMIT 1`,
+				now - 86400000,
+				thread,
+				now,
+				thread,
+			)
+			.toArray().length;
+	}
+	suggested(thread: string, now: number) {
+		this.sql.exec(
+			"INSERT OR REPLACE INTO job_suggestions(thread,at,until_at) VALUES(?,?,?)",
+			thread,
+			now,
+			now + 7 * 86400000,
+		);
+	}
+	dismiss(thread: string, now: number) {
+		this.sql.exec(
+			"UPDATE job_suggestions SET until_at=? WHERE thread=?",
+			now + 30 * 86400000,
+			thread,
+		);
+	}
 	constructor(private sql: SqlStorage) {
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS job_suggestions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,at INTEGER NOT NULL,until_at INTEGER NOT NULL)",
+		);
 		sql.exec(`CREATE TABLE IF NOT EXISTS research_jobs(
  id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
  source TEXT UNIQUE REFERENCES thread_sources(message_id) ON DELETE CASCADE,

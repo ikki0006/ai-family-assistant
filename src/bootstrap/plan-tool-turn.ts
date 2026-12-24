@@ -18,6 +18,7 @@ export function scheduleRepositories(db: D1Database) {
 }
 interface Turn extends AgentTurn {
 	allowImprovement?: boolean;
+	passiveSuggestion?: boolean;
 	log: ConversationLog;
 	ai: Pick<Ai, "gateway">;
 	gateway: string;
@@ -42,6 +43,11 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		},
 		async (input, reads) => {
 			const commands = lineCommands(Boolean(turn.search)).filter((tool) => {
+				if (
+					turn.passiveSuggestion &&
+					["plan_job", "schedule_research", "stop_research"].includes(tool.name)
+				)
+					return false;
 				if (tool.name === "remember") return !turn.requireApproval;
 				if (tool.name === "inspect_code" || tool.name === "propose_improvement")
 					return turn.allowImprovement ?? !turn.requireApproval;
@@ -50,6 +56,8 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			const result = await run(input, reads, commands);
 			if ("text" in result) return result;
 			try {
+				if (!commands.some((tool) => tool.name === result.call.name))
+					throw Error("Unexpected command");
 				return { selected: parseLineCommand(result.call, turn.event) };
 			} catch {
 				turn.log.failure("conversation_tool_invalid");

@@ -92,3 +92,37 @@ it("preserves quick replies when an expired reply token falls back to push", asy
 			...choices[0],
 		});
 });
+
+it("preserves the approval card and opaque actions on Reply to Push fallback", async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(new Response("invalid reply token", { status: 400 }))
+		.mockResolvedValueOnce(new Response("{}"));
+	const buttons = ["承認してPR作成", "キャンセル"].map((label) => ({
+		label,
+		displayText: label,
+		data: `qr:${crypto.randomUUID()}`,
+		presentation: "improvement" as const,
+	}));
+	await createLineAnswerSender("token", job, fetcher, undefined, () => 2000).reply(
+		"reply",
+		"確認",
+		buttons,
+	);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	for (const [, init] of fetcher.mock.calls) {
+		const { messages } = JSON.parse(String(init?.body));
+		expect(messages).toHaveLength(1);
+		expect(messages[0]).toMatchObject({ type: "flex", contents: { type: "bubble" } });
+		expect(
+			messages[0].contents.footer.contents.map((button: { action: unknown }) => button.action),
+		).toEqual(
+			buttons.map(({ label, data, displayText }) => ({
+				type: "postback",
+				label,
+				data,
+				displayText,
+			})),
+		);
+	}
+});

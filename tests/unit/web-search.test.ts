@@ -9,7 +9,7 @@ it("skips search and quota for ordinary conversation", async () => {
 	const generate = vi.fn().mockResolvedValueOnce('{"query":null}').mockResolvedValueOnce("回答");
 	const search = vi.fn();
 	const reserve = vi.fn();
-	expect(await answerWithSearch(input, { generate }, { search }, reserve, 0)).toBe("回答");
+	expect((await answerWithSearch(input, { generate }, { search }, reserve, 0)).text).toBe("回答");
 	expect(search).not.toHaveBeenCalled();
 	expect(reserve).not.toHaveBeenCalled();
 });
@@ -17,14 +17,16 @@ it("searches once, attaches actual source URLs, and leaves original context unto
 	const generate = vi
 		.fn()
 		.mockResolvedValueOnce('{"query":"施設 営業時間"}')
-		.mockResolvedValueOnce("営業は9時からです。");
+		.mockResolvedValueOnce('{"text":"営業は9時からです。","choices":["詳細"]}');
 	const search = vi
 		.fn()
 		.mockResolvedValue([{ title: "公式", url: "https://example.com/hours", content: "9時から" }]);
 	const reserve = vi.fn().mockResolvedValue(true);
 	const answer = await answerWithSearch(input, { generate }, { search }, reserve, 0);
-	expect(answer).toContain("https://example.com/hours");
-	expect(answer).toContain("1970-01-01");
+	expect(answer.text).toContain("https://example.com/hours");
+	expect(answer.choices).toEqual(["詳細"]);
+	expect(answer.text).not.toContain("choices");
+	expect(answer.text).toContain("1970-01-01");
 	expect(search).toHaveBeenCalledExactlyOnceWith("施設 営業時間");
 	expect(reserve).toHaveBeenCalledOnce();
 	expect(input.messages).toHaveLength(1);
@@ -32,9 +34,9 @@ it("searches once, attaches actual source URLs, and leaves original context unto
 it("does not call search when the budget is exhausted", async () => {
 	const search = vi.fn();
 	const generate = vi.fn().mockResolvedValue('{"query":"test"}');
-	expect(await answerWithSearch(input, { generate }, { search }, async () => false, 0)).toContain(
-		"上限",
-	);
+	expect(
+		(await answerWithSearch(input, { generate }, { search }, async () => false, 0)).text,
+	).toContain("上限");
 	expect(search).not.toHaveBeenCalled();
 	expect(generate).toHaveBeenCalledOnce();
 });
@@ -42,8 +44,8 @@ it("does not invent a current answer on search failure", async () => {
 	const generate = vi.fn().mockResolvedValue('{"query":"test"}');
 	const search = vi.fn().mockRejectedValue(new Error("secret"));
 	const answer = await answerWithSearch(input, { generate }, { search }, async () => true, 0);
-	expect(answer).toContain("検索に失敗");
-	expect(answer).not.toContain("secret");
+	expect(answer.text).toContain("検索に失敗");
+	expect(answer.text).not.toContain("secret");
 	expect(generate).toHaveBeenCalledOnce();
 });
 it("uses Basic search without auto-upgrades and rejects unsafe URLs", async () => {

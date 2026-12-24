@@ -14,6 +14,7 @@ import { messageUrls } from "../application/conversation/message-url";
 import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
+import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
 import { relevantMemories } from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
 import type { FamilyProfile } from "../application/ports/family-profiles";
@@ -71,6 +72,10 @@ export class ConversationPlanner {
 		let stage: FailureCode = "conversation_context_failed";
 		try {
 			const deadline = Date.now() + 120_000;
+			if (this.directImprovement(job, latest.text)) {
+				const operation = await this.consult(job, snapshot, deadline, true);
+				return preparedTurn({ operation }, owner);
+			}
 			if (mode === "respond" && messageUrls(latest.text).length) {
 				stage = "conversation_link_failed";
 				const result = await this.readConversationLink(latest.text, followup, snapshot);
@@ -86,12 +91,7 @@ export class ConversationPlanner {
 				);
 			}
 			stage = "conversation_answer_failed";
-			const tools = this.readTools(job, latest.text);
-			if (mode === "read") tools.push(...this.historyTools(snapshot, latest.occurredAt));
-			if (tools.length) input.system += `\n${readToolsPrompt}`;
-			const reply = parseReplyChoices(
-				await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
-			);
+			const reply = await this.readAnswer(job, input, snapshot, mode, deadline);
 			return preparedTurn({ answer: reply.text, choices: reply.choices }, owner);
 		} catch (error) {
 			this.log.failure(
@@ -104,6 +104,27 @@ export class ConversationPlanner {
 			};
 		}
 	}
+	private async readAnswer(
+		job: GenerationJob,
+		input: GenerationInput,
+		snapshot: ConversationSnapshot,
+		mode: string,
+		deadline: number,
+	) {
+		const latest = snapshot.messages.at(-1);
+		if (!latest) throw new Error("Missing latest message");
+		const tools = this.readTools(job, latest.text);
+		if (mode === "read") tools.push(...this.historyTools(snapshot, latest.occurredAt));
+		if (tools.length) input.system += `\n${readToolsPrompt}`;
+		return parseReplyChoices(
+			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
+		);
+	}
+
+	private directImprovement(job: GenerationJob, text: string) {
+		return this.env.DB && !job.passive && requestsImprovementProposal(text, this.quoted(job));
+	}
+
 	private async readConversationLink(
 		latest: string,
 		followup: { text: string } | undefined,
@@ -186,19 +207,9 @@ export class ConversationPlanner {
 			...(this.env.TAVILY_API_KEY?.trim()
 				? { search: () => this.searchAnswer(input, deadline) }
 				: {}),
-			consult: (propose) =>
-				consultSource(
-					latest.text,
-					JSON.stringify(
-						snapshot.messages.slice(-6).map((m) => ({ role: m.role, text: m.text.slice(0, 1000) })),
-					),
-					propose,
-					createSourceRepository(),
-					{
-						generate: (request) =>
-							this.generator(Math.max(1, deadline - Date.now())).generate(request),
-					},
-				),
+			allowImprovement:
+				!job.passive && (!requireApproval || !job.followupId || Boolean(this.quoted(job))),
+			consult: (propose) => this.consult(job, snapshot, deadline, propose),
 			remember: (text) =>
 				rememberText(
 					this.store,
@@ -214,6 +225,26 @@ export class ConversationPlanner {
 					createLongTermMemory(db),
 				),
 		});
+	}
+	private consult(
+		job: GenerationJob,
+		snapshot: ConversationSnapshot,
+		deadline: number,
+		propose: boolean,
+	) {
+		const quote = this.quoted(job);
+		const history = snapshot.messages
+			.slice(-6)
+			.map((m) => ({ role: m.role, text: m.text.slice(0, 1000) }));
+		return consultSource(
+			snapshot.messages.at(-1)?.text ?? "",
+			JSON.stringify({ history, quotedBotMessage: quote?.slice(0, 2000) }),
+			propose,
+			createSourceRepository(),
+			{
+				generate: (request) => this.generator(Math.max(1, deadline - Date.now())).generate(request),
+			},
+		);
 	}
 	private async conversationInput(
 		job: GenerationJob,
@@ -252,7 +283,7 @@ export class ConversationPlanner {
 					this.reserve,
 					Date.now(),
 				)
-			: await generator.generate(input);
+			: parseReplyChoices(await generator.generate(input));
 	}
 }
 function generationFailure(error: unknown, reference: string) {

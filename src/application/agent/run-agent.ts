@@ -1,5 +1,5 @@
 import type { ConversationMessage, GenerationInput } from "../conversation/conversation";
-import { parseReplyChoices } from "../conversation/reply-choices";
+import { type ConversationReply, parseReplyChoices } from "../conversation/reply-choices";
 import type { SourceConsultation } from "../improvements/consult-source";
 import { type ListAction, parseListAction } from "../lists/manage-lists";
 import type { ConfirmedChange } from "../ports/quick-reply";
@@ -33,7 +33,7 @@ export interface AgentTurn {
 	historyTools?: ReadTool[];
 	requireApproval?: boolean;
 
-	search?: () => Promise<string>;
+	search?: () => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
 	remember: (text: string) => Promise<string | null>;
 }
@@ -86,8 +86,10 @@ export async function runAgent(
 				return { answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
 			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 		}
-		case "search_web":
-			return answer((await turn.search?.()) ?? "検索は現在利用できません。");
+		case "search_web": {
+			const reply = await turn.search?.();
+			return { answer: reply?.text ?? "検索は現在利用できません。", choices: reply?.choices ?? [] };
+		}
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}

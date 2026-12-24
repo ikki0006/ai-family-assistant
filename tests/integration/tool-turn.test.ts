@@ -198,7 +198,7 @@ it("requires verbatim user provenance and suppresses a write after an unsend", a
 	});
 });
 it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
-	const search = vi.fn(async () => "検索結果");
+	const search = vi.fn(async () => ({ text: "検索結果", choices: ["詳細"] }));
 	const consult = vi.fn(async () => ({
 		action: "clarify" as const,
 		question: "どの機能ですか？",
@@ -230,10 +230,20 @@ it("delegates search and source review without exposing dispatch or taking model
 	await expect(planToolTurn(turn)).rejects.toThrow();
 	expect(search).not.toHaveBeenCalled();
 	run.mockResolvedValueOnce(response("search_web"));
-	expect((await planToolTurn(turn)).answer).toBe("検索結果");
+	const result = await planToolTurn(turn);
+	expect(result.answer).toBe("検索結果");
+	expect(result.choices).toEqual(["詳細"]);
 	run.mockResolvedValueOnce(response("propose_improvement"));
 	expect((await planToolTurn(turn)).operation?.action).toBe("clarify");
 	expect(consult).toHaveBeenCalledWith(true);
+	run.mockResolvedValueOnce(response("propose_improvement"));
+	await planToolTurn({ ...turn, requireApproval: true, allowImprovement: true });
+	expect(consult).toHaveBeenCalledTimes(2);
+	run.mockResolvedValueOnce(response("propose_improvement"));
+	await expect(
+		planToolTurn({ ...turn, requireApproval: true, allowImprovement: false }),
+	).rejects.toThrow();
+	expect(consult).toHaveBeenCalledTimes(2);
 	run.mockResolvedValueOnce(response("approve_improvement"));
 	await expect(planToolTurn(turn)).rejects.toThrow();
 });
@@ -449,4 +459,19 @@ it("does not commit a declined proposal even when its approval button is replaye
 		expect(answers.at(-1)).toContain("期限切れ");
 		expect(await repo.list(group)).toEqual(before);
 	}, 0.7);
+});
+
+it("sends one question and four LINE buttons when the model rewrites its closing question", async () => {
+	await withAgent(async (_, run, send, answers, buttons) => {
+		const intro = "展示会のお知らせです。\n開場は午後です。";
+		const text = `${intro}\n\nいつお知らせしましょうか？`;
+		const choices = ["朝", "昼", "夕方", "今回は不要"];
+		run.mockResolvedValueOnce(
+			modelText(`${intro}\n\nいつ通知しますか？\n\n${JSON.stringify({ text, choices })}`),
+		);
+		await send("展示会の案内です");
+		expect(answers).toEqual([text]);
+		expect(buttons[0]).toHaveLength(4);
+		expect(new Set(buttons[0]).size).toBe(4);
+	});
 });

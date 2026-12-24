@@ -95,15 +95,22 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return createGeminiTextGenerator(this.env.AI, this.env.AI_GATEWAY_ID, log, timeoutMs, tools);
 	}
 	private improvementButtons(request: Improvement): QuickReply[] {
-		return this.quickReplies.issue(
-			[true, false].map((approve) => ({
-				label: approve ? "承認してPR作成" : "キャンセル",
-				choice: { kind: "improvement" as const, id: request.id, version: request.version, approve },
-			})),
-			null,
-			Date.now(),
-			24 * 3600000,
-		);
+		return this.quickReplies
+			.issue(
+				[true, false].map((approve) => ({
+					label: approve ? "承認してPR作成" : "キャンセル",
+					choice: {
+						kind: "improvement" as const,
+						id: request.id,
+						version: request.version,
+						approve,
+					},
+				})),
+				null,
+				Date.now(),
+				24 * 3600000,
+			)
+			.map((button) => ({ ...button, presentation: "improvement" as const }));
 	}
 	async receive(inbound: IncomingText): Promise<void> {
 		let message = inbound;

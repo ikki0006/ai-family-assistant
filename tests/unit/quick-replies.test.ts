@@ -32,3 +32,32 @@ it("sends opaque postback choices and accepts postback webhook events", () => {
 		),
 	).toEqual([]);
 });
+
+it("extracts trailing quick reply JSON once and removes LINE-incompatible emphasis", () => {
+	const payload = JSON.stringify({ text: "確認しますか？", choices: ["はい", "いいえ"] });
+	for (const suffix of [payload, `\x60\x60\x60json\n${payload}\n\x60\x60\x60`])
+		expect(parseReplyChoices(`**確認しますか？**\n${suffix}`)).toEqual({
+			text: "確認しますか？",
+			choices: ["はい", "いいえ"],
+		});
+	expect(parseReplyChoices("## ご案内\n**本文**").text).toBe("ご案内\n本文");
+	expect(parseReplyChoices('例\n{"other":"value"}').text).toBe('例\n{"other":"value"}');
+});
+
+it("keeps a single LINE question when choices precede or follow the visible text", () => {
+	for (const raw of [
+		'{"text":"確認？","choices":["詳細"]}\n**確認？**',
+		'確認？\n{"choices":["詳細"]}',
+	]) {
+		expect(parseReplyChoices(raw)).toEqual({ text: "確認？", choices: ["詳細"] });
+	}
+	expect(parseReplyChoices("[詳細](https://example.com)").text).toBe("詳細\nhttps://example.com");
+});
+
+it("hides a truncated choices envelope without inventing actions", () => {
+	expect(parseReplyChoices('確認？\n{"text":"確認？","choices":["詳細",')).toEqual({
+		text: "確認？",
+		choices: [],
+	});
+	expect(parseReplyChoices('{"choices":["詳細"').text).not.toContain("choices");
+});

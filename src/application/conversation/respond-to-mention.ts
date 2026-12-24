@@ -5,6 +5,7 @@ import type { TextGenerator } from "../ports/text-generator";
 import { AiUsageLimitError } from "../ports/text-generator";
 import { secretaryPrompt } from "../prompts/secretary";
 import type { MemoryReference } from "./conversation";
+import { parseReplyChoices } from "./reply-choices";
 
 export interface IncomingText {
 	eventId?: string;
@@ -94,12 +95,12 @@ async function respondImmediately(
 ) {
 	let answer: string;
 	try {
-		answer = (
-			await generator.generate({
-				system: secretaryPrompt(now(), false),
-				messages: [{ role: "user", content: text }],
-			})
-		).trim();
+		const raw = await generator.generate({
+			system: secretaryPrompt(now(), false),
+			messages: [{ role: "user", content: text }],
+		});
+		const reply = parseReplyChoices(raw);
+		answer = [reply.text, ...reply.choices].join("\n");
 		if (!answer) throw new Error("Empty model response");
 	} catch (error) {
 		await sender.reply(

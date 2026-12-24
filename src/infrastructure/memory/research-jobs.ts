@@ -14,6 +14,28 @@ export class ResearchJobs {
 			)
 			.toArray();
 	}
+	related(job: ResearchJob) {
+		return this.sql
+			.exec<{ goal: string; checked: number; last: string }>(
+				`SELECT goal,checked,last FROM research_jobs
+ WHERE thread=? AND id<>? AND checked IS NOT NULL AND status IN ('scheduled','completed')
+ ORDER BY checked DESC LIMIT 3`,
+				job.thread,
+				job.id,
+			)
+			.toArray();
+	}
+	current(job: ResearchJob) {
+		return (
+			this.sql
+				.exec(
+					"SELECT 1 FROM research_jobs WHERE id=? AND version=? AND status='running'",
+					job.id,
+					job.version,
+				)
+				.toArray().length === 1
+		);
+	}
 	constructor(private sql: SqlStorage) {
 		sql.exec(`CREATE TABLE IF NOT EXISTS research_jobs(
  id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -22,6 +44,12 @@ export class ResearchJobs {
  status TEXT NOT NULL DEFAULT 'scheduled', version INTEGER NOT NULL DEFAULT 1,
  attempts INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL,
  last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT)`);
+		if (
+			!sql
+				.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='extra_query'")
+				.toArray().length
+		)
+			sql.exec("ALTER TABLE research_jobs ADD COLUMN extra_query TEXT");
 		sql.exec("CREATE INDEX IF NOT EXISTS research_due ON research_jobs(status,available)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS research_runs(job TEXT NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE,version INTEGER NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL, PRIMARY KEY(job,version))",
@@ -52,12 +80,13 @@ END`);
 		if (!validPlan(plan, now)) return "開始日時を未来の日本時間で指定し直してください。";
 		const due = Date.parse(plan.at);
 		const result = this.sql.exec(
-			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,due,remaining,available)
- SELECT ?,thread,message_id,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
+			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,due,remaining,available)
+ SELECT ?,thread,message_id,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running'))<10`,
 			crypto.randomUUID(),
 			plan.goal,
 			plan.query,
+			plan.extraQuery ?? null,
 			due,
 			plan.days,
 			due,
@@ -72,7 +101,14 @@ END`);
 	register(key: string, thread: string | undefined, plan: ResearchPlan, now: number) {
 		if (this.sql.exec("SELECT 1 FROM research_deleted_keys WHERE digest=?", key).toArray().length)
 			throw new Error("Deleted request");
-		const request = JSON.stringify([thread, plan.goal, plan.query, plan.at, plan.days]);
+		const request = JSON.stringify([
+			thread,
+			plan.goal,
+			plan.query,
+			plan.at,
+			plan.days,
+			...(plan.extraQuery ? [plan.extraQuery] : []),
+		]);
 		const existing = this.sql
 			.exec<{ id: string; thread: string; request: string }>(
 				"SELECT j.id,j.thread,k.request FROM research_keys k JOIN research_jobs j ON j.id=k.job WHERE k.request_key=?",
@@ -96,12 +132,13 @@ END`);
 		const due = Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const created = this.sql.exec(
-			`INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available)
- SELECT ?,id,?,?,?,?,? FROM threads WHERE id=? AND
+			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,due,remaining,available)
+ SELECT ?,id,?,?,?,?,?,? FROM threads WHERE id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running'))<10`,
 			id,
 			plan.goal,
 			plan.query,
+			plan.extraQuery ?? null,
 			due,
 			plan.days,
 			due,

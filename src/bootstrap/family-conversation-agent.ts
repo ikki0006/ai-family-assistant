@@ -714,7 +714,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				store: this.store,
 				env: this.env,
 				locked: (fn) => this.locked(fn),
-				generator: () => this.generator(60000),
+				generator: (tools) => this.generator(60000, tools),
 				reserve: () => reserveSearch(this.ctx.storage.sql, Date.now()),
 			},
 			id,

@@ -62,7 +62,7 @@ export function registerResearch(server: McpServer, run: ResearchHandler, write:
 		"create_agent_job",
 		{
 			...options(
-				"家族LINEに結果を送る予約調査。目的goal、Tavilyへ公開する個人情報のないquery、開始at（YYYY-MM-DDTHH:mm:00+09:00）、毎日の回数days（単発1）を本人に確認する。thread省略で新規話題。",
+				"家族LINEに結果を送る予約調査。目的goal、Tavilyへ公開する個人情報のないqueryと任意の追加検索語extraQuery、開始at（YYYY-MM-DDTHH:mm:00+09:00）、毎日の回数days（単発1）を本人に確認する。thread省略で新規話題。",
 				true,
 			),
 			inputSchema: z.strictObject({ ...researchPlan.shape, thread, key }),

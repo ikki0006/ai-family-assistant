@@ -1,10 +1,17 @@
 export const day = 86400000;
-export type ResearchPlan = { query: string; goal: string; at: string; days: number };
+export type ResearchPlan = {
+	query: string;
+	extraQuery?: string | undefined;
+	goal: string;
+	at: string;
+	days: number;
+};
 export type ResearchJob = {
 	id: string;
 	thread: string;
 	goal: string;
 	query: string;
+	extra_query: string | null;
 	due: number;
 	remaining: number;
 	status: "scheduled" | "running" | "completed" | "cancelled" | "failed";
@@ -25,7 +32,7 @@ export function validPlan(plan: ResearchPlan, now: number) {
 	);
 }
 export function describePlan(plan: ResearchPlan) {
-	return `調査内容：${plan.goal}\n外部検索に送る語句：${plan.query}\n${plan.at.slice(0, 16).replace("T", " ")}（日本時間）から${plan.days === 1 ? "1回" : `毎日、計${plan.days}日間（条件に合う変化と最終結果を通知）`}`;
+	return `調査内容：${plan.goal}\n外部検索に送る語句：${plan.query}${plan.extraQuery ? `\n必要時の追加検索：${plan.extraQuery}` : ""}\n${plan.at.slice(0, 16).replace("T", " ")}（日本時間）から${plan.days === 1 ? "1回" : `毎日、計${plan.days}日間（条件に合う変化と最終結果を通知）`}`;
 }
 export function nextRun(job: ResearchJob, now: number) {
 	const elapsed = Math.max(1, Math.floor((now - job.due) / day) + 1);

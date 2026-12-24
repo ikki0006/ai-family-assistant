@@ -12,13 +12,17 @@ interface Runtime {
 	store: SessionConversationStore;
 	locked: <T>(fn: () => Promise<T>) => Promise<T>;
 	reserve: () => boolean;
-	generator: () => TextGenerator;
+	generator: (tools: import("../application/ports/read-tools").ReadTool[]) => TextGenerator;
 }
 async function runStep(runtime: Runtime, job: ResearchJob) {
 	if (job.pending !== null) return { summary: job.pending, notify: true };
 	const key = runtime.env.TAVILY_API_KEY?.trim();
 	if (!key || !runtime.reserve()) throw new Error("Research unavailable");
-	return investigate(job, createTavilyWebSearch(key), runtime.generator(), Date.now());
+	const repo = runtime.store.threads.jobs;
+	return investigate(job, createTavilyWebSearch(key), runtime.generator, Date.now(), {
+		related: () => runtime.locked(async () => (repo.current(job) ? repo.related(job) : [])),
+		reserveExtra: () => runtime.locked(async () => repo.current(job) && runtime.reserve()),
+	});
 }
 
 async function deliver(runtime: Runtime, job: ResearchJob, summary: string) {

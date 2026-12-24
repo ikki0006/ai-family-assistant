@@ -142,9 +142,23 @@ WorkerのConnect to Gitから対象リポジトリを接続する。GitHub App�
 | Build variable `SKIP_DEPENDENCY_INSTALL` | `1` |
 
 Build用の認証トークンと実行時Secretは別管理。`.env.cloudflare`はアップロードしない。
-BuildではTerraform applyやDB migrationを行わない。push後はBuild履歴と`/health`を確認する。現在Git連携設定をTerraformで管理する実装はない。
+Terraform applyは自動実行しない。D1の更新は下記のDeploy commandで行う。push後はBuild履歴と`/health`を確認する。現在Git連携設定をTerraformで管理する実装はない。
 
 ## DB更新・旧版からの移行
+
+### mainの自動配備
+
+Workers Builds の配備用トークンには、既存のWorker配備権限に加えて対象アカウントの D1 Edit が必要。初回のマージ前に権限と未適用のSQLを確認する。Worker実行時のSecretやGitHub Secretsにトークンを追加する必要はない。
+
+1. Build command が `pnpm verify:app` で検証し、`dist/index.js` を生成する。ここでは本番D1を更新しない。
+2. Deploy command の `pnpm run deploy` が Workers Builds の `WORKERS_CI_BRANCH=main` を確認し、`wrangler d1 migrations apply DB --remote` を実行する。Wranglerが未適用のSQLをすべて順番に適用する。未適用が0件でも次へ進む。
+3. 成功した場合だけ `wrangler deploy --no-bundle dist/index.js` でWorkerを公開する。
+
+DB更新に失敗したら公開は止まる。Buildログでエラーと適用済み範囲を確認し、原因を直して再配備する。先に成功したSQLは残り、Workerの公開失敗やロールバックでもDBは元に戻らない。稼働中の旧Workerでも動作する変更を先に適用し、不要な列の削除などは旧コードが使わなくなった後の別の配備に分ける。
+
+### 手動更新
+
+ローカルでの `pnpm run deploy` は従来どおりWorkerだけを配備する。手動配備で未適用分がある場合は、先に以下を実行する。自動配備中に同じDBを手動で更新しない。
 
 ```sh
 pnpm exec wrangler d1 migrations list DB --remote

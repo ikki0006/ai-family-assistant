@@ -59,9 +59,9 @@ GoogleキーはGatewayのStored Keysへ登録する。[初回設定](docs/deploy
 ## 配備
 
 インフラはTerraform、通常のアプリ配備はmainへのpushを契機とするWorkers Builds。
-DB migrationは自動実行しない。初回構築・Secret登録・schema更新は[配備手順](docs/deployment.md)に従う。
+Workers Buildsは検証後に本番D1の未適用migrationを自動適用し、成功した場合だけWorkerを公開する。初回構築・Secret登録・schema更新は[配備手順](docs/deployment.md)に従う。
 
-設定済み環境への手動配備:
+設定済み環境への手動配備では、ローカルの `pnpm run deploy` はDBを更新しない。未適用分は[手動更新](docs/deployment.md#手動更新)の手順で先に適用する。
 
 ```sh
 set -a
@@ -138,10 +138,10 @@ curl -i http://localhost:8787/mcp
 
 ### 本番反映とdotへの登録（ユーザー側で実施）
 
-Workerの配備とdotの接続確認は別々に行う。予定モードでは口座用テーブルの追加は不要。
+Workerの配備とdotの接続確認は別々に行う。
 
-1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。予定モードは既存の0009までで動作する。0010は口座専用のため、予定のために一括applyしない。
-2. 上記のAccessとWorkerを設定し、登録・保存には MCP_ALLOW_WRITE=true を指定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm deploy`で配備する（このリポジトリはpushが配備の契機になる）。
+1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。通知の登録・変更には `0011_reminder_event_time.sql` が必要。mainの自動配備では口座用テーブルを作る0010も未適用なら実行する。予定モードから口座機能は利用できない。
+2. 上記のAccessとWorkerを設定し、登録・保存には MCP_ALLOW_WRITE=true を指定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm run deploy`で配備する（このリポジトリはpushが配備の契機になる）。
 3. 公開URLに対して `curl -i -H "Accept: application/json" "$MCP_RESOURCE"` を実行する。401とAccess発行の `WWW-Authenticate` の両方を確認する。ヘッダーの示すDiscovery先が取得でき、同じホストの `/health` は認証なしで200になることを確認する。401だけならAccessを経由していない可能性がある。
 4. ChatGPTの **Plugins → ＋ → Add custom MCP server** で名前とServer URL（`/mcp`）を入力し、認証は **OAuth** を選ぶ。動的クライアント登録（DCR）を使い、本人のGoogleアカウントでログインして同意する。No authenticationは選ばない。
 5. そのプラグインを自分のdotで利用可能にし、読み取り・書き込みの権限と承認設定を確認する。画面や利用可否はアカウント・ワークスペース権限に依存する。プラグインがdotに出ない場合はアカウント側の利用条件を確認し、認証を外して回避しない。
@@ -151,7 +151,7 @@ Workerの配備とdotの接続確認は別々に行う。予定モードでは�
 
 ### 個人残高Remote MCP（別モード、今回の予定確認では不要）
 
-`MCP_MODE=balances` のみ。事前に `0010_private_balances.sql` を含む未適用分をレビューして `pnpm exec wrangler d1 migrations apply DB --remote` で適用する。所有者はAccessのissuerとsubで判定。本人申告の記録を既存D1内で論理分離し、LINEや会話記憶には渡さない。
+`MCP_MODE=balances` のみ。`0010_private_balances.sql` を含む未適用分はマージ前にレビューする。手動配備の場合は[手動更新](docs/deployment.md#手動更新)に従う。所有者はAccessのissuerとsubで判定。本人申告の記録を既存D1内で論理分離し、LINEや会話記憶には渡さない。
 
 | ツール | 引数・結果 |
 | --- | --- |

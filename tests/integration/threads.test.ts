@@ -428,3 +428,16 @@ it("records a command and the delivered reply in the same thread, without loggin
 		}
 	});
 });
+
+it("only anchors a continuation to the actual reply in the same thread", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await add(store, "q", now - 4, "架空の質問", "topic");
+		await add(store, "other", now - 3, "別の質問", "topic");
+		await store.appendAssistant("answer:q", "回答", now - 2, "bot", "topic");
+		await store.appendAssistant("answer:other", "別件", now - 1, "bot2", "different");
+		expect(store.threads.replyThread("q", "answer:q")).toBe("topic");
+		expect(store.threads.replyThread("other", "answer:q")).toBeUndefined();
+		expect(store.threads.replyThread("other", "answer:other")).toBeUndefined();
+	});
+});

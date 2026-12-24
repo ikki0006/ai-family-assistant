@@ -58,6 +58,18 @@ export class ThreadIndex extends ThreadRepository {
 			)
 			.toArray()[0]?.question_id;
 	}
+	replyThread(userId: string, replyId: string) {
+		return this.sql
+			.exec<{ thread: string }>(
+				`SELECT t.thread FROM family_messages m
+			 JOIN thread_members t ON t.message_id=m.id
+			 JOIN thread_members a ON a.thread=t.thread AND a.message_id='answer:' || m.event_id
+			 WHERE m.id=? AND a.message_id=?`,
+				userId,
+				replyId,
+			)
+			.toArray()[0]?.thread;
+	}
 	anchor(quote?: string, question?: string) {
 		if (!quote && !question) return;
 		return this.sql

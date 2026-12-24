@@ -572,6 +572,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			routed.mode,
 			routed.requireApproval,
 			routed.proposeJob,
+			routed.clarification,
 		);
 		if (!prepared) return;
 		const { commit } = prepared;

@@ -58,6 +58,7 @@ GoogleキーはGatewayのStored Keysへ登録する。[初回設定](docs/deploy
 
 ## 配備
 
+Terraformは[GitHub Actionsから手動でplan・apply](docs/deployment.md)を実行できる。
 インフラはTerraform、通常のアプリ配備はmainへのpushを契機とするWorkers Builds。
 Workers Buildsは検証後に本番D1の未適用migrationを自動適用し、成功した場合だけWorkerを公開する。初回構築・Secret登録・schema更新は[配備手順](docs/deployment.md)に従う。
 

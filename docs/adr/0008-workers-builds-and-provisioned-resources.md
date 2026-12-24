@@ -4,6 +4,8 @@
 
 Accepted (2026-10-04)
 
+Terraformの実行環境は[ADR-0039](0039-terraform-dispatch.md)で拡張。
+
 ## Context
 
 手動起動のGitHub Actionsから、mainへのpushで配備するWorkers Buildsへ切り替える。

@@ -34,6 +34,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0009](0009-group-only-access.md) | line webhook | 許可された家族グループだけを処理対象とする。 |
 | [0013](0013-shared-core.md) | core | coreは他の層や外部パッケージに依存しない。 |
 | [0005](0005-small-application-boundaries.md) | bootstrap ports | アプリケーションを実行環境から分離し、具象実装はbootstrapで配線する。 |
+| [0039](0039-terraform-dispatch.md) | infra terraform dispatch | Terraformの本番操作はローカルとmainからの手動Actionsで行い、R2のstateを共有する。 |
 | [0008](0008-workers-builds-and-provisioned-resources.md) | infra terraform wrangler | Terraformの管理範囲とWorkers Buildsによる配備を分ける。 |
 | [0002](0002-development-tooling.md) | package pnpm biome vitest | pnpmで依存関係を管理し、静的検査とテストで変更を検証する。 |
 
@@ -50,7 +51,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0005](0005-small-application-boundaries.md) | 小さなアプリのレイヤー | 採用。通知domainは0015で追加 |
 | [0006](0006-line-connection-check.md) | LINE疎通確認 | 疎通手順。許可条件は0009、応答条件は0015で更新 |
 | [0007](0007-manual-app-deployment.md) | 手動起動の配備 | 0008で置換 |
-| [0008](0008-workers-builds-and-provisioned-resources.md) | Workers BuildsとTerraform | 採用 |
+| [0008](0008-workers-builds-and-provisioned-resources.md) | Workers BuildsとTerraform | Terraformの手動実行を0039で拡張 |
 | [0009](0009-group-only-access.md) | 家族グループ限定 | 採用 |
 | [0010](0010-stateless-fugu-replies.md) | Fugu・Queue・Reply/Push | Queueと配信方式は継続。モデルは0016、会話は0014→0019へ |
 | [0011](0011-garbage-reminders.md) | D1の収集設定とPush | 採用 |
@@ -81,6 +82,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0036](0036-improvement-review.md) | 改修候補の自己レビュー | 採用 |
 | [0037](0037-thread-retention.md) | 話題の要約・保存期間・会話検索 | 事前検索は0038で追加 |
 | [0038](0038-context-and-approval.md) | 原文を使った話題の再判定と提案の承認 | 採用 |
+| [0039](0039-terraform-dispatch.md) | Terraformの手動実行 | 採用 |
 
 ## 新規ADRの基準
 

@@ -1,0 +1,49 @@
+name: Terraform
+run-name: Terraform ${{ inputs.operation }} / ${{ github.actor }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "plan で差分を確認、apply で最新の計画を本番に反映"
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: terraform-production
+  cancel-in-progress: false
+jobs:
+  terraform:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+      - run: terraform -chdir=infra fmt -check -recursive
+      - name: main の最新コミットを確認
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::main が更新されました。Run workflow から再実行してください。"
+            exit 1
+          fi
+      - name: Terraform ${{ inputs.operation }}
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BALANCE_ACCESS: ${{ secrets.TF_BALANCE_ACCESS }}
+        run: node scripts/terraform.mjs

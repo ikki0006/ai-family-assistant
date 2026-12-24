@@ -460,3 +460,18 @@ it("does not commit a declined proposal even when its approval button is replaye
 		expect(await repo.list(group)).toEqual(before);
 	}, 0.7);
 });
+
+it("sends one question and four LINE buttons when the model rewrites its closing question", async () => {
+	await withAgent(async (_, run, send, answers, buttons) => {
+		const intro = "展示会のお知らせです。\n開場は午後です。";
+		const text = `${intro}\n\nいつお知らせしましょうか？`;
+		const choices = ["朝", "昼", "夕方", "今回は不要"];
+		run.mockResolvedValueOnce(
+			modelText(`${intro}\n\nいつ通知しますか？\n\n${JSON.stringify({ text, choices })}`),
+		);
+		await send("展示会の案内です");
+		expect(answers).toEqual([text]);
+		expect(buttons[0]).toHaveLength(4);
+		expect(new Set(buttons[0]).size).toBe(4);
+	});
+});

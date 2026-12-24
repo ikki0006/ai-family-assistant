@@ -14,6 +14,21 @@ function plainText(text: string) {
 		.trim();
 }
 
+// When the model repeats the introduction but rewrites the question,
+// keep the version paired with the buttons.
+function distinctText(extra: string, body: string) {
+	const intro = body.split(/\n\s*\n/, 1)[0];
+	if (
+		intro &&
+		intro !== body &&
+		extra.startsWith(intro) &&
+		/[？?]$/.test(extra) &&
+		/[？?]$/.test(body)
+	)
+		return "";
+	return extra;
+}
+
 function mergeText(left: string, right: string) {
 	if (left.endsWith(right)) return left;
 	if (right.startsWith(left)) return right;
@@ -38,7 +53,7 @@ export function parseReplyChoices(raw: string): ConversationReply {
 		const body = typeof v?.text === "string" ? plainText(v.text) : "";
 		if (body || (Array.isArray(v?.choices) && (prefix || suffix))) {
 			return {
-				text: mergeText(mergeText(prefix, body), suffix),
+				text: mergeText(mergeText(distinctText(prefix, body), body), distinctText(suffix, body)),
 				choices: validChoices(v.choices) ? v.choices : [],
 			};
 		}

@@ -1,4 +1,5 @@
 import type { Session, Sessions } from "agents/sessions";
+import { conversationBudgetBytes } from "../../application/conversation/conversation";
 import type {
 	ConversationMessage,
 	ConversationSnapshot,
@@ -202,6 +203,32 @@ export class SessionConversationStore implements ConversationStore {
 		}
 	}
 
+	async appendAssistant(
+		id: string,
+		text: string,
+		now: number,
+		lineId?: string,
+		thread?: string,
+		questionId?: string,
+		proposal = false,
+	) {
+		const ref = await this.append(
+			{
+				id,
+				role: "assistant",
+				speaker: "assistant",
+				text,
+				occurredAt: now,
+				day: new Date(now + 9 * 3600000).toISOString().slice(0, 10),
+			},
+			id,
+			now,
+		);
+		if (!ref) return;
+		if (lineId) this.recordOutgoing(lineId, text, now);
+		if (!this.threads.anchor(id))
+			this.threads.link(id, thread ?? crypto.randomUUID(), lineId, questionId, proposal);
+	}
 	recordOutgoing(id: string, text: string, now: number) {
 		this.sql.exec("INSERT OR REPLACE INTO family_outgoing VALUES (?,?,?)", id, text, now);
 	}
@@ -306,10 +333,23 @@ export class SessionConversationStore implements ConversationStore {
 				.join("\n"),
 		};
 	}
-	async threadHistory(thread: string, before: number, limit = 24) {
-		const rows = this.threads.rows(thread, before, limit);
-		const messages = await Promise.all(rows.map((row) => this.readMessage(row)));
-		return messages.filter((m) => m !== undefined);
+	async threadHistory(thread: string, before: number, limit?: number) {
+		// Read newest first. The model input includes at least 80 bytes of metadata per turn.
+		const rows = this.threads
+			.rows(thread, before, limit ?? Math.ceil(conversationBudgetBytes / 80))
+			.reverse();
+		const history: ConversationMessage[] = [];
+		let bytes = 0;
+		for (let i = 0; i < rows.length; i += 16) {
+			const page = await Promise.all(rows.slice(i, i + 16).map((row) => this.readMessage(row)));
+			for (const m of page) {
+				if (!m) continue;
+				history.push(m);
+				bytes += 80 + new TextEncoder().encode(m.text).length;
+			}
+			if (bytes >= conversationBudgetBytes) break;
+		}
+		return history.reverse();
 	}
 	async threadCandidates(before: number, text = "") {
 		return Promise.all(
@@ -449,20 +489,37 @@ export class SessionConversationStore implements ConversationStore {
 		this.threads.remove(id);
 		return true;
 	}
-	async forget(messageId: string, now: number): Promise<void> {
+	async forget(messageId: string, now: number, sharedSource = false): Promise<void> {
 		this.sql.exec("INSERT OR IGNORE INTO memory_deletions VALUES (?)", messageId);
 		this.sql.exec("INSERT OR REPLACE INTO family_tombstones VALUES (?,?)", messageId, now);
 		this.invalidate();
-		this.threads.invalidateSource(messageId);
-		this.sql.exec("DELETE FROM family_outgoing");
-		// All assistant messages could contain information derived from the removed message.
-		const rows = this.sql
-			.exec<IndexRow>("SELECT * FROM family_messages WHERE id=? OR role='assistant'", messageId)
+		// Mark derived replies before deleting their source. Keep unrelated topics intact.
+		const source = this.sql
+			.exec<{ thread: string; at: number | null }>(
+				"SELECT thread,at FROM thread_sources LEFT JOIN family_messages ON message_id=id WHERE message_id=?",
+				messageId,
+			)
+			.toArray()[0];
+		const replies = this.sql
+			.exec<{ id: string; line_id: string | null }>(
+				"SELECT id,line_id FROM family_messages LEFT JOIN thread_members ON message_id=id WHERE role='assistant' AND (? OR thread IS NULL OR thread=?) AND at>=?",
+				sharedSource ? 1 : 0,
+				source?.thread ?? null,
+				source?.at ?? 0,
+			)
 			.toArray();
-		for (const row of rows) {
-			await this.session(row.day).deleteMessages([row.id]);
-			this.sql.exec("DELETE FROM family_messages WHERE id=?", row.id);
+		for (const reply of replies) {
+			this.sql.exec("INSERT OR REPLACE INTO thread_tombstones VALUES(?,?)", reply.id, now);
+			if (reply.line_id) this.sql.exec("DELETE FROM family_outgoing WHERE id=?", reply.line_id);
+			this.threads.invalidateSource(reply.id);
 		}
+		this.threads.invalidateSource(messageId);
+		this.sql.exec(
+			"DELETE FROM family_outgoing WHERE id NOT IN (SELECT line_id FROM thread_members WHERE line_id IS NOT NULL)",
+		);
+		// Also mark the source once its scope is known. Legacy interrupted deletes still use the conservative fallback.
+		this.sql.exec("INSERT OR REPLACE INTO thread_tombstones VALUES(?,?)", messageId, now);
+		await this.prune(now);
 	}
 	requestProfileClear() {
 		this.sql.exec("INSERT OR IGNORE INTO memory_deletions VALUES ('profiles:*')");
@@ -492,7 +549,7 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("DELETE FROM family_outgoing WHERE at<?", now - RETENTION_MS);
 		const rows = this.sql
 			.exec<IndexRow>(
-				"SELECT * FROM family_messages WHERE at<? OR at<=(SELECT reset_at FROM family_meta WHERE id=1) OR id IN (SELECT id FROM family_tombstones UNION SELECT id FROM thread_tombstones) OR (role='assistant' AND at<=(SELECT MAX(at) FROM family_tombstones))",
+				"SELECT * FROM family_messages WHERE at<? OR at<=(SELECT reset_at FROM family_meta WHERE id=1) OR id IN (SELECT id FROM family_tombstones UNION SELECT id FROM thread_tombstones) OR (role='assistant' AND at<=(SELECT MAX(at) FROM family_tombstones WHERE id NOT IN (SELECT id FROM thread_tombstones)))",
 				now - RETENTION_MS,
 			)
 			.toArray();

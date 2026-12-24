@@ -205,6 +205,8 @@ it("keeps the end of the last answer in link and source context without repeatin
 	answer.text = `${"あ".repeat(1500)}候補はどちら？`;
 	const plain = recentContext(source);
 	expect(plain).toContain("候補はどちら？");
+	expect(plain).toContain("予定0");
+	expect(contextSize(plain)).toBeLessThanOrEqual(32_000);
 	expect(plain).not.toContain("予定7");
 	const quoted = recentContext(source, answer.text);
 	expect(quoted.split("候補はどちら？")).toHaveLength(2);

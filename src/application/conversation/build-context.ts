@@ -1,4 +1,5 @@
 import { secretaryPrompt } from "../prompts/secretary";
+import { conversationBudgetBytes } from "./conversation";
 import type { ConversationMessage, ConversationSnapshot, GenerationInput } from "./conversation";
 // UTF-8 bytes are a conservative budget for the byte-level tokenizers used here.
 export function contextSize(value: string): number {
@@ -17,7 +18,6 @@ export function contextSize(value: string): number {
 }
 export class MessageTooLongError extends Error {}
 
-const conversationBudgetBytes = 32_000;
 type Turn = GenerationInput["messages"][number];
 
 function serialize(message: ConversationMessage, quoted: boolean): Turn {
@@ -147,18 +147,19 @@ export function buildContext(
 
 // Link and source readers send the current request separately.
 export function recentContext(snapshot: ConversationSnapshot, quotedBotMessage?: string) {
-	const previous = snapshot.messages.slice(-6, -1);
-	const assistant = previous.map((m) => m.role).lastIndexOf("assistant");
-	const history = previous
-		.filter((m) => m.role !== "assistant" || m.text !== quotedBotMessage)
-		.map((m) => ({
-			role: m.role,
-			text: Array.from(m.text)
-				.slice(0, m === previous[assistant] ? 2000 : 1000)
-				.join(""),
-		}));
-	return JSON.stringify({
-		history,
+	const refs = {
 		quotedBotMessage: quotedBotMessage && Array.from(quotedBotMessage).slice(0, 2000).join(""),
-	});
+		threadSummary: snapshot.threadSummary,
+	};
+	const history: { role: ConversationMessage["role"]; text: string }[] = [];
+	let remaining = conversationBudgetBytes - contextSize(JSON.stringify({ ...refs, history }));
+	for (let i = snapshot.messages.length - 2; i >= 0; i--) {
+		const message = snapshot.messages[i];
+		if (!message || (message.role === "assistant" && message.text === quotedBotMessage)) continue;
+		const turn = { role: message.role, text: message.text };
+		remaining -= contextSize(JSON.stringify(turn)) + 1;
+		if (remaining < 0) break;
+		history.unshift(turn);
+	}
+	return JSON.stringify({ ...refs, history });
 }

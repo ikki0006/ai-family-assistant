@@ -103,3 +103,36 @@ it("keeps long-term facts inside the bounded answer context", () => {
 			context.messages.reduce((n, m) => n + contextSize(m.content) + 32, 0),
 	).toBeLessThanOrEqual(8000);
 });
+
+it("summarizes outstanding bot proposals without accepting them as facts or approval", async () => {
+	const messages = batch.messages.filter((m) => m.role === "assistant");
+	const summary = "botが持ち物を通知する時刻を質問中。未登録。";
+	const result = await organizeMemory(
+		{ ...batch, thread: "example", messages, previousSummary: "持ち物の相談" },
+		[],
+		{
+			async generate(input) {
+				const data = JSON.parse(input.messages[0]?.content ?? "{}");
+				expect(data.summaryOnly).toBe(true);
+				expect(data.messages).toEqual(messages);
+				expect(data.previousSummary).toBe("持ち物の相談");
+				return JSON.stringify({
+					title: "持ち物",
+					status: "waiting",
+					summary,
+					updates: [update],
+					retire: [{}],
+					profiles: [{}],
+				});
+			},
+		},
+		now,
+	);
+	expect(result).toEqual({
+		summary,
+		topic: { title: "持ち物", status: "waiting" },
+		updates: [],
+		retire: [],
+		profiles: [],
+	});
+});

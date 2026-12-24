@@ -146,6 +146,8 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				speaker: "second",
 				text: "",
 				eventId: "click",
+				messageId: "postback:click",
+				occurredAt: Date.now(),
 				postback: approve,
 			});
 			await instance.receive({
@@ -153,6 +155,8 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				mentioned: false,
 				text: "",
 				eventId: "again",
+				messageId: "postback:again",
+				occurredAt: Date.now(),
 				postback: approve,
 			});
 			expect(dispatched).toBe(1);
@@ -161,6 +165,17 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				"../../src/infrastructure/memory/session-conversation-store"
 			);
 			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+			const topic = store.threads.anchor("proposal-message");
+			if (!topic) throw Error("Missing proposal topic");
+			const recorded = await store.threadHistory(topic, Date.now() + 1000);
+			expect(recorded.find((m) => m.id === "postback:click")).toMatchObject({
+				role: "user",
+				speaker: "second",
+				text: "承認してPR作成",
+			});
+			expect(recorded.find((m) => m.id === "answer:click")?.role).toBe("assistant");
+			expect(JSON.stringify(recorded)).not.toContain(approve);
+			expect(JSON.stringify(recorded)).not.toContain("改善承認 ");
 			store.recordOutgoing(
 				"bot-quote",
 				"架空の通知文を短くしますか？「承認してPR作成」で進めます。",
@@ -190,6 +205,8 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				mentioned: false,
 				text: "",
 				eventId: "cancel",
+				messageId: "postback:cancel",
+				occurredAt: Date.now(),
 				postback: last?.contents?.footer.contents[1]?.action.data ?? "",
 			});
 			expect(messages.at(-1)?.text).toContain("キャンセルしました");

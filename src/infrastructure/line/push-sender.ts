@@ -7,7 +7,7 @@ export function createLinePushSender(
 	accessToken: string,
 	fetcher: typeof fetch = fetch,
 	diagnostics?: Diagnostics,
-	onSent?: (id: string, text: string) => Promise<void>,
+	onSent?: (id: string, text: string, choices: Parameters<PushSender["push"]>[3]) => Promise<void>,
 ): PushSender {
 	return {
 		async push(to, text, key, choices) {
@@ -39,7 +39,7 @@ export function createLinePushSender(
 					sentMessages?: { id?: string }[];
 				} | null;
 				const id = body?.sentMessages?.[0]?.id;
-				if (typeof id === "string") await onSent(id, text);
+				if (typeof id === "string") await onSent(id, text, choices);
 			} else await response.body?.cancel();
 		},
 	};

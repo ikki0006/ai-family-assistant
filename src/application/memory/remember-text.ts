@@ -2,7 +2,13 @@ import type { ConversationStore } from "../ports/conversation-store";
 import type { LongTermMemory } from "../ports/long-term-memory";
 export async function rememberText(
 	store: Pick<ConversationStore, "append">,
-	incoming: { speaker?: string; eventId: string; messageId: string; occurredAt: number },
+	incoming: {
+		text?: string;
+		speaker?: string;
+		eventId: string;
+		messageId: string;
+		occurredAt: number;
+	},
 	text: string,
 	group: string,
 	now: number,
@@ -16,7 +22,7 @@ export async function rememberText(
 			id: incoming.messageId,
 			role: "user",
 			speaker: incoming.speaker ?? "unknown",
-			text,
+			text: incoming.text ?? text,
 			occurredAt: incoming.occurredAt,
 			day: new Date(incoming.occurredAt + 9 * 3600000).toISOString().slice(0, 10),
 		},

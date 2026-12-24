@@ -197,7 +197,12 @@ it("responds to bot quotes, ignores human quotes, and queues relevant unmentione
 				text: "明日が提出期限だった",
 			});
 			expect(send.mock.calls[1]?.[0]).toMatchObject({ passive: true, text: "" });
-			expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(3);
+			expect(
+				state.storage.sql.exec("SELECT * FROM family_messages WHERE role='user'").toArray(),
+			).toHaveLength(3);
+			expect(
+				state.storage.sql.exec("SELECT * FROM family_messages WHERE role='assistant'").toArray(),
+			).toHaveLength(1);
 		},
 	);
 });

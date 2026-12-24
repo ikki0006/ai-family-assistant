@@ -719,3 +719,62 @@ it.each(["cancel", "quota"])("checks %s again before an additional search", asyn
 		);
 	});
 });
+
+it("plans only after approval, waits for a family choice, and resumes at the saved step once", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		const bindings = Reflect.get(instance, "env");
+		Object.assign(bindings, { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		run.mockResolvedValueOnce(
+			response("plan_job", {
+				goal: "展示の計画",
+				steps: [
+					{ kind: "related" },
+					{ kind: "ask", question: "いつ？", choices: ["午前", "午後"] },
+					{ kind: "wait", at },
+					{ kind: "lists" },
+				],
+			}),
+		);
+		await send("展示の計画を立てて");
+		expect(await instance.researchOverview()).toEqual([]);
+		expect(answers[0]).toContain("いつ？");
+		const ok = buttons[0]?.[0];
+		if (!ok) throw Error();
+		await click(ok);
+		const tick = async () => {
+			const row = sql
+				.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
+				.one();
+			await instance.runResearch(row.id, row.version);
+		};
+		await tick();
+		expect((await instance.researchOverview())[0]).toMatchObject({
+			status: "waiting",
+			progress: { done: 1 },
+		});
+		const select = buttons.at(-1)?.[1];
+		if (!select) throw Error("missing choices");
+		await click(select);
+		await tick();
+		expect((await instance.researchOverview())[0]).toMatchObject({
+			next: Date.parse(at),
+			progress: { done: 2 },
+		});
+		await click(select);
+		expect(answers.at(-1)).toContain("処理済み");
+		run.mockResolvedValueOnce(modelText("午後の展示です"));
+		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at) + 1);
+		try {
+			await tick();
+			await tick();
+		} finally {
+			clock.mockRestore();
+		}
+		expect(answers.at(-1)).toContain("午後の展示です");
+		expect((await instance.researchOverview())[0]?.status).toBe("completed");
+		expect(run).toHaveBeenCalledTimes(2);
+		expect(JSON.parse(run.mock.calls[1]?.[0].query.contents[0].parts[0].text).results[1]).toBe(
+			"午後",
+		);
+	});
+});

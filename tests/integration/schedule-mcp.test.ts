@@ -46,10 +46,9 @@ async function connect(write = true, linked = true, research = false) {
 		DB: db,
 		CONVERSATIONS: ns,
 		LINE_ALLOWED_GROUP_ID: group,
-		MCP_MODE: "schedules",
+		MCP_MODE: research ? "family" : "schedules",
 		...(research
 			? {
-					MCP_AGENT_JOBS: "true",
 					TAVILY_API_KEY: "fake",
 					LINE_CHANNEL_ACCESS_TOKEN: "fake",
 					AI: {},
@@ -95,6 +94,9 @@ it("only exposes the two schedule lists in read-only mode and excludes private t
 		expect((await c.listTools()).tools.map((t) => t.name)).toEqual([
 			"list_tasks",
 			"list_reminders",
+			"list_threads",
+			"get_thread",
+			"list_agent_jobs",
 		]);
 		expect(
 			(await c.callTool({ name: "create_reminder", arguments: { ...entry, key: "readonly" } }))

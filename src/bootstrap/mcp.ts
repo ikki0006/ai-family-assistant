@@ -10,7 +10,7 @@ export interface McpBindings {
 	MCP_ACCESS_TEAM?: string;
 	MCP_ACCESS_AUD?: string;
 	MCP_ACCESS_EMAIL?: string;
-	MCP_AGENT_JOBS?: string;
+
 	MCP_MODE?: string;
 	MCP_ALLOW_WRITE?: string;
 	MCP_LINE_USER_ID?: string;
@@ -27,6 +27,9 @@ interface Dependencies extends McpBindings {
 	};
 }
 
+export function familyMode(mode?: string) {
+	return mode === "family" || mode === "schedules";
+}
 export function createMcp(env: Dependencies): McpDependencies | undefined {
 	const {
 		DB: db,
@@ -49,7 +52,7 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 		};
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
 	const conversations = env.CONVERSATIONS;
-	if (env.MCP_MODE !== "schedules" || !group || !/^C[0-9a-f]{32}$/.test(group) || !conversations)
+	if (!familyMode(env.MCP_MODE) || !group || !/^C[0-9a-f]{32}$/.test(group) || !conversations)
 		return undefined;
 	const linked = /^U[0-9a-f]{32}$/.test(env.MCP_LINE_USER_ID ?? "");
 	return {
@@ -60,13 +63,11 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 				(command) => conversations.get(conversations.idFromName(group)).schedule(command),
 				write,
 				linked,
-				env.MCP_AGENT_JOBS === "true"
-					? async (command) => {
-							const agent = conversations.get(conversations.idFromName(group));
-							if (!agent.research) throw new Error("Unavailable");
-							return agent.research(command);
-						}
-					: undefined,
+				async (command) => {
+					const agent = conversations.get(conversations.idFromName(group));
+					if (!agent.research) throw new Error("Unavailable");
+					return agent.research(command);
+				},
 			),
 	};
 }

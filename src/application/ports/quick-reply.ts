@@ -10,6 +10,7 @@ export type ResearchAction =
 	| { plan: import("../../domain/jobs/research").ResearchPlan; source: string }
 	| { cancel: string; version: number };
 export type ReplyChoice =
+	| { kind: "job_answer"; id: string; index: number; choice: number }
 	| { kind: "research"; request: ResearchAction; approve: boolean }
 	| { kind: "delete_thread"; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }

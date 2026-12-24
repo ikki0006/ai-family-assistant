@@ -4,6 +4,7 @@ import {
 	nextRun,
 	validPlan,
 } from "../../domain/jobs/research";
+import { type Workflow, workflow } from "../../domain/jobs/workflow";
 
 export class ResearchJobs {
 	history(id: string) {
@@ -18,7 +19,7 @@ export class ResearchJobs {
 		return this.sql
 			.exec<{ goal: string; checked: number; last: string }>(
 				`SELECT goal,checked,last FROM research_jobs
- WHERE thread=? AND id<>? AND checked IS NOT NULL AND status IN ('scheduled','completed')
+ WHERE thread=? AND id<>? AND checked IS NOT NULL AND status IN ('scheduled','completed','planned')
  ORDER BY checked DESC LIMIT 3`,
 				job.thread,
 				job.id,
@@ -29,7 +30,7 @@ export class ResearchJobs {
 		return (
 			this.sql
 				.exec(
-					"SELECT 1 FROM research_jobs WHERE id=? AND version=? AND status='running'",
+					"SELECT 1 FROM research_jobs WHERE id=? AND version=? AND status IN ('running','working')",
 					job.id,
 					job.version,
 				)
@@ -50,6 +51,13 @@ export class ResearchJobs {
 				.toArray().length
 		)
 			sql.exec("ALTER TABLE research_jobs ADD COLUMN extra_query TEXT");
+		if (
+			!sql.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='workflow'").toArray()
+				.length
+		) {
+			sql.exec("DROP TRIGGER IF EXISTS research_run");
+			sql.exec("ALTER TABLE research_jobs ADD COLUMN workflow TEXT");
+		}
 		sql.exec("CREATE INDEX IF NOT EXISTS research_due ON research_jobs(status,available)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS research_runs(job TEXT NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE,version INTEGER NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL, PRIMARY KEY(job,version))",
@@ -67,8 +75,11 @@ export class ResearchJobs {
 			"CREATE TRIGGER IF NOT EXISTS research_created AFTER INSERT ON research_jobs BEGIN UPDATE threads SET version=version+1 WHERE id=NEW.thread; END",
 		);
 		// Record only committed transitions, including lease recovery after an interrupted execution.
+		sql.exec(
+			`CREATE TRIGGER IF NOT EXISTS clear_workflow AFTER UPDATE OF status ON research_jobs WHEN NEW.workflow IS NOT NULL AND NEW.status IN ('completed','failed','cancelled') BEGIN UPDATE research_jobs SET workflow=json_set(NEW.workflow,'$.results',json('[]')),pending=NULL WHERE id=NEW.id; END`,
+		);
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS research_run AFTER UPDATE ON research_jobs
-WHEN OLD.status='running' AND NEW.version>OLD.version AND NEW.status!='cancelled'
+WHEN OLD.status IN ('running','working') AND NEW.version>OLD.version AND NEW.status!='cancelled' AND (NEW.workflow IS NULL OR NEW.status IN ('completed','failed') OR NEW.attempts>0)
 BEGIN
 INSERT INTO research_runs VALUES(NEW.id,NEW.version,
 CASE WHEN NEW.attempts=0 THEN NEW.checked ELSE unixepoch()*1000 END,
@@ -78,23 +89,27 @@ END`);
 	}
 	create(thread: string, source: string, plan: ResearchPlan, now: number) {
 		if (!validPlan(plan, now)) return "開始日時を未来の日本時間で指定し直してください。";
-		const due = Date.parse(plan.at);
+		const due = plan.steps ? now : Date.parse(plan.at);
 		const result = this.sql.exec(
-			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,due,remaining,available)
- SELECT ?,thread,message_id,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
- (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running'))<10`,
+			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,workflow,due,remaining,available,status)
+ SELECT ?,thread,message_id,?,?,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
+ (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			crypto.randomUUID(),
 			plan.goal,
 			plan.query,
 			plan.extraQuery ?? null,
+			plan.steps ? JSON.stringify({ steps: plan.steps, results: [] }) : null,
 			due,
 			plan.days,
 			due,
+			plan.steps ? "planned" : "scheduled",
 			thread,
 			source,
 		);
 		return result.rowsWritten
-			? "調査を予約しました。結果はこのグループにお送りします。"
+			? plan.steps
+				? "引き受けました。進み具合は「お願い」で確認できます。"
+				: "調査を予約しました。結果はこのグループにお送りします。"
 			: "登録できませんでした。元の発言と予約件数（上限10件）を確認してください。";
 	}
 	// The DO wraps registration and the topic creation in one SQLite transaction.
@@ -108,6 +123,7 @@ END`);
 			plan.at,
 			plan.days,
 			...(plan.extraQuery ? [plan.extraQuery] : []),
+			...(plan.steps ? [plan.steps] : []),
 		]);
 		const existing = this.sql
 			.exec<{ id: string; thread: string; request: string }>(
@@ -129,19 +145,21 @@ END`);
 				now,
 				now,
 			);
-		const due = Date.parse(plan.at);
+		const due = plan.steps ? now : Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const created = this.sql.exec(
-			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,due,remaining,available)
- SELECT ?,id,?,?,?,?,?,? FROM threads WHERE id=? AND
- (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running'))<10`,
+			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,workflow,due,remaining,available,status)
+ SELECT ?,id,?,?,?,?,?,?,?,? FROM threads WHERE id=? AND
+ (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			id,
 			plan.goal,
 			plan.query,
 			plan.extraQuery ?? null,
+			plan.steps ? JSON.stringify({ steps: plan.steps, results: [] }) : null,
 			due,
 			plan.days,
 			due,
+			plan.steps ? "planned" : "scheduled",
 			topic,
 		);
 		if (!created.rowsWritten) throw new Error("Unavailable");
@@ -151,30 +169,77 @@ END`);
 	list(thread?: string) {
 		return this.sql
 			.exec<ResearchJob>(
-				`SELECT * FROM research_jobs WHERE (? IS NULL OR thread=?) ORDER BY status IN ('scheduled','running') DESC,due DESC LIMIT 30`,
+				`SELECT * FROM research_jobs WHERE (? IS NULL OR thread=?) ORDER BY status IN ('scheduled','running','waiting','planned','working') DESC,due DESC LIMIT 30`,
 				thread ?? null,
 				thread ?? null,
 			)
-			.toArray();
+			.toArray()
+			.map((row) => ({ ...row, status: publicStatus(row.status) }));
 	}
 	cancel(id: string, version: number) {
 		return (
 			this.sql.exec(
-				"UPDATE research_jobs SET status='cancelled',version=version+1,pending=NULL WHERE id=? AND version=? AND status IN ('scheduled','running')",
+				"UPDATE research_jobs SET status='cancelled',version=version+1,pending=NULL WHERE id=? AND version=? AND status IN ('scheduled','running','waiting','planned','working')",
 				id,
 				version,
 			).rowsWritten > 0
 		);
 	}
+	checkpoint(job: ResearchJob, state: Workflow) {
+		return (
+			this.sql.exec(
+				"UPDATE research_jobs SET workflow=? WHERE id=? AND version=? AND status IN ('running','working')",
+				JSON.stringify(state),
+				job.id,
+				job.version,
+			).rowsWritten > 0
+		);
+	}
+	pause(job: ResearchJob, until: number, ask: boolean) {
+		this.sql.exec(
+			"UPDATE research_jobs SET status=?,attempts=0,available=?,version=version+1 WHERE id=? AND version=? AND status IN ('running','working')",
+			ask ? "waiting" : "planned",
+			until,
+			job.id,
+			job.version,
+		);
+	}
+	resume(id: string, index: number, choice: number, now: number) {
+		const row = this.sql
+			.exec<{ workflow: string }>(
+				"SELECT workflow FROM research_jobs WHERE id=? AND status='waiting' AND available>?",
+				id,
+				now,
+			)
+			.toArray()[0];
+		if (!row) return false;
+		const state = workflow(row.workflow);
+		const step = state.steps[index];
+		if (state.results.length !== index || step?.kind !== "ask") return false;
+		const answer = step.choices[choice];
+		if (!answer) return false;
+		state.results.push(answer);
+		this.sql.exec(
+			"UPDATE research_jobs SET workflow=?,status='planned',available=?,version=version+1 WHERE id=?",
+			JSON.stringify(state),
+			now,
+			id,
+		);
+		return true;
+	}
 	due(now: number) {
+		this.sql.exec(
+			"UPDATE research_jobs SET status='failed',version=version+1 WHERE status='waiting' AND available<=?",
+			now,
+		);
 		this.sql.exec("DELETE FROM research_deleted_keys WHERE removed < unixepoch()-2592000");
 		this.sql.exec(
-			"UPDATE research_jobs SET status='failed',version=version+1 WHERE status='running' AND available<=? AND attempts>=3",
+			"UPDATE research_jobs SET status='failed',version=version+1 WHERE status IN ('running','working') AND available<=? AND attempts>=3",
 			now,
 		);
 		return this.sql
 			.exec<{ id: string; version: number }>(
-				"SELECT id,version FROM research_jobs WHERE status IN ('scheduled','running') AND available<=? ORDER BY available LIMIT 10",
+				"SELECT id,version FROM research_jobs WHERE status IN ('scheduled','running','planned','working') AND available<=? ORDER BY available LIMIT 10",
 				now,
 			)
 			.toArray();
@@ -182,8 +247,8 @@ END`);
 	claim(id: string, version: number, now: number) {
 		return this.sql
 			.exec<ResearchJob>(
-				`UPDATE research_jobs SET status='running',available=?,attempts=attempts+1,version=version+1
- WHERE id=? AND version=? AND available<=? AND attempts<3 AND status IN ('scheduled','running') RETURNING *`,
+				`UPDATE research_jobs SET status=CASE WHEN workflow IS NULL THEN 'running' ELSE 'working' END,available=?,attempts=attempts+1,version=version+1
+ WHERE id=? AND version=? AND available<=? AND attempts<3 AND status IN ('scheduled','running','planned','working') RETURNING *`,
 				now + 300000,
 				id,
 				version,
@@ -194,7 +259,7 @@ END`);
 	stage(job: ResearchJob, text: string) {
 		return (
 			this.sql.exec(
-				"UPDATE research_jobs SET pending=? WHERE id=? AND version=? AND status='running'",
+				"UPDATE research_jobs SET pending=? WHERE id=? AND version=? AND status IN ('running','working')",
 				text,
 				job.id,
 				job.version,
@@ -219,10 +284,16 @@ END`);
 	fail(job: ResearchJob, now: number) {
 		this.sql.exec(
 			"UPDATE research_jobs SET status=?,available=?,version=version+1 WHERE id=? AND version=?",
-			job.attempts >= 3 ? "failed" : "scheduled",
+			job.attempts >= 3 ? "failed" : job.workflow ? "planned" : "scheduled",
 			now + 300000,
 			job.id,
 			job.version,
 		);
 	}
+}
+
+function publicStatus(
+	status: ResearchJob["status"] | "planned" | "working",
+): ResearchJob["status"] {
+	return status === "planned" ? "scheduled" : status === "working" ? "running" : status;
 }

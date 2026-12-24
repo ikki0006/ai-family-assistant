@@ -12,3 +12,19 @@ export const researchPlan = z.strictObject({
 	at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+09:00$/),
 	days: z.number().int().min(1).max(30),
 });
+
+const step = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("ask"),
+		question: field,
+		choices: z.array(field.max(18)).min(2).max(4),
+	}),
+	z.strictObject({ kind: z.literal("search"), query: field }),
+	z.strictObject({ kind: z.literal("wait"), at: researchPlan.shape.at }),
+	z.strictObject({ kind: z.enum(["tasks", "reminders", "lists", "related"]) }),
+]);
+export const workflowInput = z.strictObject({ goal: field, steps: z.array(step).min(1).max(6) });
+export function workflowPlan(input: unknown) {
+	const { goal, steps } = workflowInput.parse(input);
+	return { goal, steps, query: "", days: 1, at: "now" };
+}

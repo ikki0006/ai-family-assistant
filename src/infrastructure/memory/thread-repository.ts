@@ -121,7 +121,7 @@ export class ThreadRepository {
 	}
 	pruneThreads(now: number) {
 		this.sql.exec(
-			"DELETE FROM threads WHERE last_message_at<? AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=threads.id AND status IN ('scheduled','running'))",
+			"DELETE FROM threads WHERE last_message_at<? AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=threads.id AND status IN ('scheduled','running','waiting','planned','working'))",
 			now - threadLifetime,
 		);
 		this.sql.exec(

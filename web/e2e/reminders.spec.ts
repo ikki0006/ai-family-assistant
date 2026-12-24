@@ -91,6 +91,17 @@ test("family views keep schedules, assignments, lists and collections separate",
 	const data = {
 		reminders,
 		recurring: reminders.filter((r) => r.recurring),
+		jobs: [
+			{
+				goal: "架空の展示の開催情報",
+				status: "scheduled",
+				remaining: 2,
+				next: date + day,
+				checked: date,
+				last: "新しい情報はありません。",
+				history: [{ at: date, outcome: "quiet" }],
+			},
+		],
 		tasks: [
 			{
 				title: "旅行の荷造り",
@@ -147,6 +158,7 @@ test("family views keep schedules, assignments, lists and collections separate",
 	for (const [label, key, expected] of [
 		["定期通知", "recurring", "朝の散歩"],
 		["タスク", "tasks", "未完了 1件"],
+		["お願い", "jobs", "架空の展示の開催情報"],
 		["リスト", "lists", "1リットル"],
 		["ごみ", "collections", "収集なし"],
 	] as const) {
@@ -162,6 +174,10 @@ test("family views keep schedules, assignments, lists and collections separate",
 			await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()
 		).violations;
 		expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+		if (key === "jobs") {
+			await page.getByText("実行履歴").click();
+			await expect(page.getByText("通知なし")).toBeVisible();
+		}
 		if (key === "lists") {
 			await page.getByText("行きたい場所").click();
 			await expect(page.getByText("イルカショー")).toBeVisible();

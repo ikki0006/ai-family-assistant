@@ -17,6 +17,7 @@ import {
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
 import { handleImprovement } from "../application/improvements/handle-improvement";
+import { researchOverview } from "../application/jobs/overview";
 import { manageLists } from "../application/lists/manage-lists";
 import {
 	memoryCommand,
@@ -718,6 +719,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			id,
 			version,
 		);
+	}
+	async researchOverview() {
+		return this.locked(async () => {
+			const jobs = this.store.threads.jobs;
+			return jobs.list().map((job) => researchOverview(job, jobs.history(job.id)));
+		});
 	}
 	async scheduleResearch(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();

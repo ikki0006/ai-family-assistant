@@ -196,3 +196,63 @@ export function Collections({ schedule }: { schedule: CollectionCalendar | null 
 		</div>
 	);
 }
+
+const jobLabels = {
+	scheduled: "予約中",
+	running: "調査中",
+	failed: "要確認",
+	cancelled: "停止済み",
+	completed: "完了",
+};
+const runLabels = { reported: "LINEに報告", quiet: "通知なし", retry: "再試行", failed: "失敗" };
+export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
+	if (!jobs.length)
+		return (
+			<Empty text="まだお願いはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
+		);
+	return (
+		<div className="space-y-4">
+			<p className={hint}>
+				くろひつじが定期的に調べ、条件に合う変化があったときと最終日にLINEでお知らせします。
+			</p>
+			{jobs.map((job, index) => (
+				<section
+					key={`${job.goal}-${index}`}
+					className={`${card} space-y-3 p-5 [overflow-wrap:anywhere]`}
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="font-bold">{job.goal}</h2>
+						<span className={badge}>{jobLabels[job.status]}</span>
+					</div>
+					{job.next !== null && (
+						<p className="text-sm">
+							次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
+						</p>
+					)}
+					{job.status === "failed" && (
+						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
+					)}
+					{job.checked !== null && (
+						<div className="space-y-2 rounded-xl bg-muted p-4">
+							<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
+							<p className="whitespace-pre-wrap text-sm leading-relaxed">{job.last}</p>
+						</div>
+					)}
+					{job.history.length > 0 && (
+						<details className="border-t pt-3 text-sm">
+							<summary className="cursor-pointer font-semibold">実行履歴</summary>
+							<ul className="mt-2 divide-y">
+								{job.history.map((run, i) => (
+									<li key={`${run.at}-${i}`} className="flex justify-between gap-2 py-2">
+										<span className={hint}>{dateTime(run.at)}</span>
+										<span>{runLabels[run.outcome]}</span>
+									</li>
+								))}
+							</ul>
+						</details>
+					)}
+				</section>
+			))}
+		</div>
+	);
+}

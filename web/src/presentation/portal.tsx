@@ -9,6 +9,7 @@ import {
 	Recycle,
 	RefreshCw,
 	Repeat2,
+	Search,
 	Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -16,13 +17,14 @@ import { type LoadPage, SignInRequired } from "../application/list";
 import type { PageData, Section } from "../domain/family";
 import { Mascot } from "./mascot";
 import { Schedule } from "./reminders";
-import { Collections, Lists, Recurring, Tasks } from "./sections";
+import { Collections, Lists, Recurring, ResearchJobs, Tasks } from "./sections";
 import { Button } from "./ui/button";
 
 const sections = {
 	reminders: { title: "リマインダー", label: "通知", icon: Bell },
 	recurring: { title: "定期通知", label: "定期通知", icon: Repeat2 },
 	tasks: { title: "タスク", label: "タスク", icon: ListChecks },
+	jobs: { title: "お願い", label: "お願い", icon: Search },
 	lists: { title: "共有リスト", label: "リスト", icon: NotebookText },
 	collections: { title: "ごみ・資源", label: "ごみ", icon: Recycle },
 };
@@ -34,6 +36,7 @@ function Content({ data }: { data: PageData }) {
 	if ("reminders" in data) return <Schedule items={data.reminders} />;
 	if ("recurring" in data) return <Recurring items={data.recurring} />;
 	if ("tasks" in data) return <Tasks tasks={data.tasks} />;
+	if ("jobs" in data) return <ResearchJobs jobs={data.jobs} />;
 	if ("lists" in data) return <Lists lists={data.lists} />;
 	return <Collections schedule={data.collections} />;
 }
@@ -61,7 +64,7 @@ function Header({ section }: { section: Section }) {
 			</div>
 			<nav
 				aria-label="家族のメニュー"
-				className="mx-auto grid max-w-4xl grid-cols-5 gap-1 px-3 pb-3 sm:gap-2 sm:px-8"
+				className="mx-auto grid max-w-4xl grid-cols-6 gap-1 px-3 pb-3 sm:gap-2 sm:px-8"
 			>
 				{keys.map((key) => {
 					const { icon: Icon, label } = sections[key];

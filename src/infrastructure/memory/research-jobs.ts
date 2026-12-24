@@ -6,6 +6,14 @@ import {
 } from "../../domain/jobs/research";
 
 export class ResearchJobs {
+	history(id: string) {
+		return this.sql
+			.exec<{ at: number; outcome: "reported" | "quiet" | "retry" | "failed" }>(
+				"SELECT at,outcome FROM research_runs WHERE job=? ORDER BY version DESC LIMIT 10",
+				id,
+			)
+			.toArray();
+	}
 	constructor(private sql: SqlStorage) {
 		sql.exec(`CREATE TABLE IF NOT EXISTS research_jobs(
  id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -15,6 +23,18 @@ export class ResearchJobs {
  attempts INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL,
  last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT)`);
 		sql.exec("CREATE INDEX IF NOT EXISTS research_due ON research_jobs(status,available)");
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS research_runs(job TEXT NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE,version INTEGER NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL, PRIMARY KEY(job,version))",
+		);
+		// Record only committed transitions, including lease recovery after an interrupted execution.
+		sql.exec(`CREATE TRIGGER IF NOT EXISTS research_run AFTER UPDATE ON research_jobs
+WHEN OLD.status='running' AND NEW.version>OLD.version AND NEW.status!='cancelled'
+BEGIN
+INSERT INTO research_runs VALUES(NEW.id,NEW.version,
+CASE WHEN NEW.attempts=0 THEN NEW.checked ELSE unixepoch()*1000 END,
+CASE WHEN NEW.status='failed' THEN 'failed' WHEN NEW.attempts>0 THEN 'retry'
+WHEN OLD.pending IS NOT NULL THEN 'reported' ELSE 'quiet' END);
+END`);
 	}
 	create(thread: string, source: string, plan: ResearchPlan, now: number) {
 		if (!validPlan(plan, now)) return "開始日時を未来の日本時間で指定し直してください。";

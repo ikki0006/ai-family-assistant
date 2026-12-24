@@ -1,7 +1,13 @@
+import { eventTime } from "../../domain/reminders/event-time";
 import type { Reminder } from "../../domain/reminders/recurrence";
 import { describeRecurrence, formatJst } from "../../domain/reminders/recurrence";
 import type { GarbageSchedule } from "../ports/garbage-schedule";
 import { contextSize } from "./build-context";
+
+function eventContext(r: Reminder) {
+	const start = eventTime(r);
+	return start === null ? {} : { eventAt: formatJst(start) };
+}
 
 export function scheduleContext(
 	reminders: Reminder[],
@@ -17,7 +23,13 @@ export function scheduleContext(
 	const result: {
 		available: boolean;
 		garbage: GarbageSchedule | null;
-		reminders: { title: string; recurrence: string; next: string; status: string }[];
+		reminders: {
+			title: string;
+			recurrence: string;
+			next: string;
+			eventAt?: string;
+			status: string;
+		}[];
 		truncated: boolean;
 	} = {
 		available: true,
@@ -41,6 +53,7 @@ export function scheduleContext(
 		.filter((r) => r.status !== "deleted")
 		.sort((a, b) => score(b.title) - score(a.title) || a.next_at - b.next_at)) {
 		result.reminders.push({
+			...eventContext(r),
 			title: r.title,
 			recurrence: describeRecurrence(r),
 			next: formatJst(r.next_at),

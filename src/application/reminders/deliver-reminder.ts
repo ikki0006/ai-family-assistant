@@ -1,9 +1,11 @@
+import { eventLabel, eventTime } from "../../domain/reminders/event-time";
 import { nextOccurrence } from "../../domain/reminders/recurrence";
 import type { PushSender } from "../ports/push-sender";
 import type { ReminderJob, ReminderRepository } from "../ports/reminder-repository";
-export function reminderMessage(title: string): string {
-	const text = title.trim();
-	return `🔔 ${/[。！？!?]$/.test(text) ? text : `「${text}」の時間ですよ。`}`;
+export function reminderMessage(title: string, at: number | null, now: number): string {
+	const text = title.trim().replace(/^🔔\s*/u, "");
+	if (at === null) return `🔔 ${text}`;
+	return `🔔 ${eventLabel(at, now)}からの予定です。\n${text}`;
 }
 export async function deliverReminder(
 	repo: ReminderRepository,
@@ -26,6 +28,6 @@ export async function deliverReminder(
 	const next = nextOccurrence({ ...r, at: r.anchor_at }, now);
 	// Bound retries below LINE's retry-key lifetime; skip stale occurrences after outages.
 	if (now - job.at < 23 * 3600000 && !(await repo.wasSent(key)))
-		await sender.push(allowedGroup, reminderMessage(r.title), key);
+		await sender.push(allowedGroup, reminderMessage(r.title, eventTime(r), now), key);
 	await repo.finish(r, key, now, next);
 }

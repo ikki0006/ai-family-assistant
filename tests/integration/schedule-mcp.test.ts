@@ -7,6 +7,7 @@ import reminders from "../../migrations/0003_reminders.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import tasks from "../../migrations/0009_family_tasks.sql?raw";
+import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import { getHealth } from "../../src/application/health/get-health";
 import { manageReminders } from "../../src/application/reminders/manage-reminders";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
@@ -29,7 +30,7 @@ const entry = { title: "架空の当番", kind: "weekly" as const, at };
 const repo = createReminderRepository(db);
 const taskRepo = createFamilyTasks(db);
 beforeAll(async () => {
-	for (const sql of [reminders, calendar, profiles, tasks])
+	for (const sql of [reminders, calendar, eventTimeMigration, profiles, tasks])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {

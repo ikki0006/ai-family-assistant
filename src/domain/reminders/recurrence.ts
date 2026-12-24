@@ -12,6 +12,7 @@ export type Reminder = Recurrence & {
 	group_id: string;
 	title: string;
 	anchor_at: number;
+	event_at?: number | null;
 	next_at: number;
 	status: "active" | "paused" | "done" | "deleted";
 	version: number;

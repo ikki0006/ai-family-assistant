@@ -6,6 +6,7 @@ import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import lists from "../../migrations/0008_family_lists.sql?raw";
+import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { createLineImageReader } from "../../src/infrastructure/line/image-content";
@@ -147,7 +148,7 @@ it("does not answer a queued reply after the pending question was replaced or cl
 
 it("accepts a second family member’s plain confirmation and ignores another queued reply to the same question", async () => {
 	const db = (env as unknown as { DB: D1Database }).DB;
-	for (const migration of [reminders, calendar, profiles, lists, memorySchema])
+	for (const migration of [reminders, calendar, eventTimeMigration, profiles, lists, memorySchema])
 		await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
 		const jobs: GenerationJob[] = [];

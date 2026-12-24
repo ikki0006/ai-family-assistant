@@ -1,3 +1,4 @@
+import { eventDetails } from "../../domain/reminders/event-time";
 import type { Reminder } from "../../domain/reminders/recurrence";
 import { describeRecurrence, formatJst } from "../../domain/reminders/recurrence";
 import type { GarbageSchedule } from "../ports/garbage-schedule";
@@ -41,7 +42,7 @@ export function scheduleInventory(
 		.filter((r) => r.status !== "deleted")
 		.map(
 			(r) =>
-				`・${r.title}（${describeRecurrence(r)}・${status[r.status]}）\n${r.status === "done" ? "最終予定" : "次回予定"}: ${formatJst(r.next_at)}`,
+				`・${r.title}（${describeRecurrence(r)}・${status[r.status]}）\n${r.status === "done" ? "最終通知" : "次回通知"}: ${formatJst(r.next_at)}${eventDetails(r)}`,
 		);
 	if (garbage) entries.push(...garbageInventory(garbage, now));
 	return `登録スケジュール（日本時間・${page}/${Math.max(1, Math.ceil(entries.length / 4))}ページ）\n\n${entries.slice((page - 1) * 4, page * 4).join("\n\n") || "このページに予定はありません。"}\n\n「予定一覧 2」で次のページを確認できます。停止中の通知は送信されません。`;

@@ -6,6 +6,7 @@ import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
 import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw";
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
+import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
 import { decision, modelText } from "./gemini-fixtures";
@@ -18,6 +19,7 @@ beforeAll(async () => {
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
 	await db.exec(reminderMigration.replace(/\n/g, " "));
 	await db.exec(calendarMigration.replace(/\n/g, " "));
+	await db.exec(eventTimeMigration.replace(/\n/g, " "));
 	await db.exec(migration.replace(/\n/g, " "));
 });
 beforeEach(async () => {

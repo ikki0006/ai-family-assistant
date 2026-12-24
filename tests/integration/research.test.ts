@@ -65,3 +65,21 @@ it("recovers an expired lease and honours unsend while delivery is pending", () 
 		expect(repo.jobs.stage(b, "stale")).toBe(false);
 		expect(repo.jobs.list()).toEqual([]);
 	}));
+it("keeps an independent MCP job on LINE unsend and rejects replay after explicit topic deletion", () =>
+	fixture((repo) => {
+		const before = repo.get("topic");
+		const mcp = repo.jobs.register("digest", "topic", plan, due - day);
+		expect(repo.get("topic")?.version).toBeGreaterThan(before?.version ?? 0);
+		repo.invalidateSource("source");
+		expect(repo.jobs.list().map((j) => j.id)).toEqual([mcp.id]);
+		repo.remove("topic");
+		expect(repo.jobs.list()).toEqual([]);
+		expect(() => repo.jobs.register("digest", undefined, plan, due - day)).toThrow(
+			"Deleted request",
+		);
+		const another = repo.jobs.register("other", undefined, plan, due - day);
+		repo.remove(another.thread);
+		expect(() => repo.jobs.register("other", undefined, plan, due - day)).toThrow(
+			"Deleted request",
+		);
+	}));

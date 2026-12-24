@@ -17,6 +17,7 @@ import {
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
 import { handleImprovement } from "../application/improvements/handle-improvement";
+import { manageResearch } from "../application/jobs/manage-research";
 import { researchOverview } from "../application/jobs/overview";
 import { manageLists } from "../application/lists/manage-lists";
 import {
@@ -720,6 +721,35 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			version,
 		);
 	}
+	async research(input: import("../application/ports/research").ResearchCommand) {
+		const env = this.env;
+		const command = await researchKey(input);
+		if (
+			!env.LINE_ALLOWED_GROUP_ID?.trim() ||
+			env.MCP_MODE !== "schedules" ||
+			env.MCP_AGENT_JOBS !== "true"
+		)
+			throw new Error("Unavailable");
+		if (
+			(command.type === "create_agent_job" || command.type === "cancel_agent_job") &&
+			env.MCP_ALLOW_WRITE !== "true"
+		)
+			throw new Error("Read only");
+		if (
+			command.type === "create_agent_job" &&
+			(!env.TAVILY_API_KEY?.trim() ||
+				!env.LINE_CHANNEL_ACCESS_TOKEN ||
+				!env.AI ||
+				!env.AI_GATEWAY_ID ||
+				!env.JOBS_QUEUE)
+		)
+			throw new Error("Missing research configuration");
+		return this.locked(async () =>
+			this.ctx.storage.transactionSync(() =>
+				JSON.stringify(manageResearch(this.store.threads, command, Date.now())),
+			),
+		);
+	}
 	async researchOverview() {
 		return this.locked(async () => {
 			const jobs = this.store.threads.jobs;
@@ -1318,4 +1348,13 @@ function isConfirmation(
 	choice: ReplyChoice,
 ): choice is Extract<ReplyChoice, { kind: "change" | "erase" | "dismiss" }> {
 	return choice.kind === "change" || choice.kind === "erase" || choice.kind === "dismiss";
+}
+
+async function researchKey(input: import("../application/ports/research").ResearchCommand) {
+	if (input.type !== "create_agent_job") return input;
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.key));
+	return {
+		...input,
+		key: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+	};
 }

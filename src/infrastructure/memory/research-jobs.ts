@@ -26,6 +26,18 @@ export class ResearchJobs {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS research_runs(job TEXT NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE,version INTEGER NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL, PRIMARY KEY(job,version))",
 		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS research_keys(request_key TEXT PRIMARY KEY,request TEXT NOT NULL,job TEXT NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE)",
+		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS research_deleted_keys(digest TEXT PRIMARY KEY,removed INTEGER NOT NULL)",
+		);
+		sql.exec(
+			"CREATE TRIGGER IF NOT EXISTS research_deleted AFTER DELETE ON research_keys BEGIN INSERT OR REPLACE INTO research_deleted_keys VALUES(OLD.request_key,unixepoch()); END",
+		);
+		sql.exec(
+			"CREATE TRIGGER IF NOT EXISTS research_created AFTER INSERT ON research_jobs BEGIN UPDATE threads SET version=version+1 WHERE id=NEW.thread; END",
+		);
 		// Record only committed transitions, including lease recovery after an interrupted execution.
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS research_run AFTER UPDATE ON research_jobs
 WHEN OLD.status='running' AND NEW.version>OLD.version AND NEW.status!='cancelled'
@@ -56,6 +68,49 @@ END`);
 			? "調査を予約しました。結果はこのグループにお送りします。"
 			: "登録できませんでした。元の発言と予約件数（上限10件）を確認してください。";
 	}
+	// The DO wraps registration and the topic creation in one SQLite transaction.
+	register(key: string, thread: string | undefined, plan: ResearchPlan, now: number) {
+		if (this.sql.exec("SELECT 1 FROM research_deleted_keys WHERE digest=?", key).toArray().length)
+			throw new Error("Deleted request");
+		const request = JSON.stringify([thread, plan.goal, plan.query, plan.at, plan.days]);
+		const existing = this.sql
+			.exec<{ id: string; thread: string; request: string }>(
+				"SELECT j.id,j.thread,k.request FROM research_keys k JOIN research_jobs j ON j.id=k.job WHERE k.request_key=?",
+				key,
+			)
+			.toArray()[0];
+		if (existing) {
+			if (existing.request !== request) throw new Error("Conflicting key");
+			return { id: existing.id, thread: existing.thread };
+		}
+		if (!validPlan(plan, now)) throw new Error("Invalid time");
+		const topic = thread ?? crypto.randomUUID();
+		if (!thread)
+			this.sql.exec(
+				"INSERT INTO threads(id,title,created_at,last_message_at)VALUES(?,?,?,?)",
+				topic,
+				plan.goal.slice(0, 40),
+				now,
+				now,
+			);
+		const due = Date.parse(plan.at);
+		const id = crypto.randomUUID();
+		const created = this.sql.exec(
+			`INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available)
+ SELECT ?,id,?,?,?,?,? FROM threads WHERE id=? AND
+ (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running'))<10`,
+			id,
+			plan.goal,
+			plan.query,
+			due,
+			plan.days,
+			due,
+			topic,
+		);
+		if (!created.rowsWritten) throw new Error("Unavailable");
+		this.sql.exec("INSERT INTO research_keys VALUES(?,?,?)", key, request, id);
+		return { id, thread: topic };
+	}
 	list(thread?: string) {
 		return this.sql
 			.exec<ResearchJob>(
@@ -75,6 +130,7 @@ END`);
 		);
 	}
 	due(now: number) {
+		this.sql.exec("DELETE FROM research_deleted_keys WHERE removed < unixepoch()-2592000");
 		this.sql.exec(
 			"UPDATE research_jobs SET status='failed',version=version+1 WHERE status='running' AND available<=? AND attempts>=3",
 			now,

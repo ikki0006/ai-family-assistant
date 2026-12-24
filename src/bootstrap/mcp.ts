@@ -10,6 +10,7 @@ export interface McpBindings {
 	MCP_ACCESS_TEAM?: string;
 	MCP_ACCESS_AUD?: string;
 	MCP_ACCESS_EMAIL?: string;
+	MCP_AGENT_JOBS?: string;
 	MCP_MODE?: string;
 	MCP_ALLOW_WRITE?: string;
 	MCP_LINE_USER_ID?: string;
@@ -19,7 +20,10 @@ interface Dependencies extends McpBindings {
 	LINE_ALLOWED_GROUP_ID?: string;
 	CONVERSATIONS?: {
 		idFromName(name: string): DurableObjectId;
-		get(id: DurableObjectId): { schedule(command: ScheduleCommand): Promise<string> };
+		get(id: DurableObjectId): {
+			research?: import("../application/ports/research").ResearchHandler;
+			schedule(command: ScheduleCommand): Promise<string>;
+		};
 	};
 }
 
@@ -56,6 +60,13 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 				(command) => conversations.get(conversations.idFromName(group)).schedule(command),
 				write,
 				linked,
+				env.MCP_AGENT_JOBS === "true"
+					? async (command) => {
+							const agent = conversations.get(conversations.idFromName(group));
+							if (!agent.research) throw new Error("Unavailable");
+							return agent.research(command);
+						}
+					: undefined,
 			),
 	};
 }

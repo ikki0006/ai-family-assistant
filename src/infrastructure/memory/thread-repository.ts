@@ -110,7 +110,7 @@ export class ThreadRepository {
 			id,
 		);
 		this.sql.exec(
-			"DELETE FROM threads WHERE id=(SELECT thread FROM thread_sources WHERE message_id=?) AND NOT EXISTS(SELECT 1 FROM thread_sources WHERE thread=threads.id AND message_id!=?)",
+			"DELETE FROM threads WHERE id=(SELECT thread FROM thread_sources WHERE message_id=?) AND NOT EXISTS(SELECT 1 FROM thread_sources WHERE thread=threads.id AND message_id!=?) AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=threads.id AND source IS NULL)",
 			id,
 			id,
 		);

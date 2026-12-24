@@ -2,6 +2,7 @@ import { type Step, stepLabel } from "./workflow";
 export const day = 86400000;
 export type ResearchPlan = {
 	steps?: Step[];
+	update?: import("./workflow").DocumentRef;
 	query: string;
 	extraQuery?: string | undefined;
 	goal: string;

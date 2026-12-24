@@ -3,7 +3,8 @@ export type Step =
 	| { kind: "search"; query: string }
 	| { kind: "wait"; at: string }
 	| { kind: "tasks" | "reminders" | "lists" | "related" };
-export type Workflow = { steps: Step[]; results: string[] };
+export type DocumentRef = { key: string; version: number; parent?: string };
+export type Workflow = { update?: DocumentRef; steps: Step[]; results: string[] };
 export function workflow(raw: string): Workflow {
 	return JSON.parse(raw);
 }

@@ -56,6 +56,7 @@ export async function advanceWorkflow(rt: Runtime, job: ResearchJob, raw: string
 	const db = rt.env.DB;
 	if (!group || !db) throw Error("Missing family");
 	const action = await runWorkflow(job.goal, raw, {
+		prior: jobs.documents.prior(job)?.markdown,
 		now: Date.now,
 		generate: rt.generator([]),
 		checkpoint: (state) => rt.locked(async () => jobs.checkpoint(job, state)),

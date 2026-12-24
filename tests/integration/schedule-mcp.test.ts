@@ -218,6 +218,7 @@ it("requires opt-in and write permission for research and shares only thread sum
 		expect(names).toContain("get_thread");
 		expect(names).toContain("list_agent_jobs");
 		expect(names).not.toContain("create_agent_job");
+		expect(names).not.toContain("plan_job");
 		expect(names).not.toContain("cancel_agent_job");
 	} finally {
 		await reader.close();
@@ -267,6 +268,23 @@ it("requires opt-in and write permission for research and shares only thread sum
 			JSON.parse(await call(c, "cancel_agent_job", { id: created.id, version: jobs[0].version })),
 		).toEqual({ cancelled: true });
 		expect(JSON.parse(await call(c, "list_agent_jobs"))[0].status).toBe("cancelled");
+		const workflow = {
+			goal: "架空の資料",
+			steps: [{ kind: "lists" }, { kind: "ask", question: "曜日は？", choices: ["土曜", "日曜"] }],
+			thread: created.thread,
+			key: "document_001",
+		};
+		const document = JSON.parse(await call(c, "plan_job", workflow));
+		expect(document.thread).toBe(created.thread);
+		expect(JSON.parse(await call(c, "plan_job", workflow))).toEqual(document);
+		expect(
+			(
+				await c.callTool({
+					name: "plan_job",
+					arguments: { ...workflow, update: { key: crypto.randomUUID(), version: 1 } },
+				})
+			).isError,
+		).toBe(true);
 	} finally {
 		await c.close();
 	}

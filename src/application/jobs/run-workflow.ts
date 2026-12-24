@@ -3,6 +3,7 @@ import type { TextGenerator } from "../ports/text-generator";
 import { workflowPrompt } from "../prompts/workflow";
 
 interface Tools {
+	prior?: string | undefined;
 	read(step: Exclude<Step, { kind: "ask" } | { kind: "wait" }>): Promise<unknown>;
 	checkpoint(state: Workflow): Promise<boolean>;
 	generate: TextGenerator;
@@ -27,7 +28,13 @@ export async function runWorkflow(goal: string, raw: string, tools: Tools) {
 		messages: [
 			{
 				role: "user",
-				content: JSON.stringify({ goal, ...state, now: new Date(tools.now()).toISOString() }),
+				content: JSON.stringify({
+					goal,
+					prior: tools.prior,
+					steps: state.steps,
+					results: state.results,
+					now: new Date(tools.now()).toISOString(),
+				}),
 			},
 		],
 	});

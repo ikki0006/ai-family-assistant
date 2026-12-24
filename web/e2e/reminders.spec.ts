@@ -99,6 +99,11 @@ test("family views keep schedules, assignments, lists and collections separate",
 				next: date + day,
 				checked: date,
 				last: "新しい情報はありません。",
+				document: {
+					key: "00000000-0000-4000-8000-000000000000",
+					version: 2,
+					markdown: "## 展示の候補\n- 架空展\n<img src=x>",
+				},
 				history: [{ at: date, outcome: "quiet" }],
 			},
 		],
@@ -175,6 +180,9 @@ test("family views keep schedules, assignments, lists and collections separate",
 		).violations;
 		expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
 		if (key === "jobs") {
+			await page.getByText("資料を開く（第2版）").click();
+			await expect(page.getByRole("heading", { name: "展示の候補" })).toBeVisible();
+			await expect(page.getByText("<img src=x>")).toBeVisible();
 			await page.getByText("実行履歴").click();
 			await expect(page.getByText("通知なし")).toBeVisible();
 		}
@@ -188,4 +196,29 @@ test("family views keep schedules, assignments, lists and collections separate",
 	await expect(page.getByText("収集なし")).toBeVisible();
 	await page.goBack();
 	await expect(page.getByText("1リットル")).toBeVisible();
+});
+test("opens only the latest revision from a LINE document link", async ({ page }) => {
+	const key = "00000000-0000-4000-8000-000000000001";
+	let requested: string | undefined;
+	await page.route("**/app/api/jobs", (route) => {
+		requested = route.request().headers()["x-family-document"];
+		return route.fulfill({
+			json: {
+				jobs: [2, 1].map((version) => ({
+					goal: "比較",
+					status: "completed",
+					next: null,
+					remaining: 0,
+					history: [],
+					checked: date,
+					last: "",
+					document: { key, version, markdown: `候補一覧 ${version}` },
+				})),
+			},
+		});
+	});
+	await page.goto(`/app/?view=jobs#doc-${key}`);
+	await expect(page.getByText("候補一覧 2")).toBeVisible();
+	await expect(page.getByText("候補一覧 1")).toBeHidden();
+	expect(requested).toBe(key);
 });

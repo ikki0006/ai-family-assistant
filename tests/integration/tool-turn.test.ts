@@ -517,10 +517,17 @@ it("requires one visible approval before scheduling a research run and anchors i
 		});
 		Object.assign(bindings.JOBS_QUEUE ?? {}, { sendBatch: queue });
 		run.mockResolvedValueOnce(
-			response("schedule_research", { goal: "架空の催しの日程", query: "架空の催し", at, days: 1 }),
+			response("schedule_research", {
+				goal: "架空の催しの日程",
+				query: "架空の催し",
+				extraQuery: "架空の会場",
+				at,
+				days: 1,
+			}),
 		);
 		await send("明日の今頃、架空の催しを調べて");
 		expect(answers[0]).toContain("外部検索に送る語句");
+		expect(answers[0]).toContain("必要時の追加検索：架空の会場");
 		const approve = buttons[0]?.[0];
 		if (!approve) throw Error("No approval");
 		await instance.scheduleResearch(Date.parse(at));
@@ -561,5 +568,154 @@ it("requires one visible approval before scheduling a research run and anchors i
 		} finally {
 			clock.mockRestore();
 		}
+	});
+});
+
+it("compares only approved search terms and prior results within the current topic", async () => {
+	await withAgent(async (instance, run, _send, answers, _buttons, _click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), {
+			TAVILY_API_KEY: "synthetic",
+			LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+		});
+		const now = Date.now();
+		for (const thread of ["topic", "other"]) {
+			sql.exec("INSERT INTO threads(id,created_at,last_message_at)VALUES(?,?,?)", thread, now, now);
+			sql.exec(
+				"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status,checked,last) VALUES(?,?,?, 'private',?,0,?,'completed',?,?)",
+				thread,
+				thread,
+				"比較",
+				now,
+				now,
+				now,
+				thread === "topic" ? "比較対象" : "別の話題",
+			);
+		}
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,extra_query,due,remaining,available) VALUES('run','topic','比較','候補A','候補B',?,1,?)",
+			now,
+			now,
+		);
+		const line = globalThis.fetch;
+		const queries: string[] = [];
+		globalThis.fetch = async (url, init) => {
+			if (!String(url).includes("tavily")) return line(url, init);
+			queries.push(JSON.parse(String(init?.body)).query);
+			return Response.json({
+				results: [
+					{ title: "候補", content: "架空の資料", url: `https://example.com/${queries.length}` },
+				],
+			});
+		};
+		run
+			.mockResolvedValueOnce(
+				Response.json({
+					candidates: [
+						{
+							finishReason: "STOP",
+							content: {
+								role: "model",
+								parts: ["read_related_research", "extra_search"].map((name) => ({
+									functionCall: { name, args: {} },
+								})),
+							},
+						},
+					],
+				}),
+			)
+			.mockResolvedValueOnce(modelText(JSON.stringify({ summary: "比較しました", notify: true })));
+		await instance.runResearch("run", 1);
+		expect(queries).toEqual(["候補A", "候補B"]);
+		const second = JSON.stringify(run.mock.calls[1]?.[0]);
+		expect(second).toContain("比較対象");
+		expect(second).not.toMatch(/別の話題|private|schedule_research|list_tasks/);
+		expect(answers[0]).toContain("https://example.com/2");
+	});
+});
+
+it("retries a failed push with the staged report and the same LINE key without repeating research", async () => {
+	await withAgent(async (instance, run, _send, _answers, _buttons, _click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), {
+			TAVILY_API_KEY: "synthetic",
+			LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+		});
+		const now = Date.now();
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at)VALUES('topic',?,?)", now, now);
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available) VALUES('run','topic','催し','展示',?,1,?)",
+			now,
+			now,
+		);
+		const keys: string[] = [];
+		const lookup = vi.fn(async () =>
+			Response.json({ results: [{ title: "候補", content: "資料", url: "https://example.com/" }] }),
+		);
+		globalThis.fetch = async (url, init) => {
+			if (String(url).includes("tavily")) return lookup();
+			keys.push(new Headers(init?.headers).get("x-line-retry-key") ?? "");
+			return keys.length === 1
+				? new Response(null, { status: 500 })
+				: Response.json({ sentMessages: [{ id: "sent" }] });
+		};
+		run.mockResolvedValueOnce(modelText(JSON.stringify({ summary: "調査結果", notify: true })));
+		await instance.runResearch("run", 1);
+		const next = sql
+			.exec<{ version: number; available: number }>(
+				"SELECT version,available FROM research_jobs WHERE id='run'",
+			)
+			.one();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(next.available + 1);
+		try {
+			await instance.runResearch("run", next.version);
+			expect(lookup).toHaveBeenCalledTimes(1);
+			expect(run).toHaveBeenCalledTimes(1);
+			expect(keys).toHaveLength(2);
+			expect(keys[0]).toBeTruthy();
+			expect(keys[0]).toBe(keys[1]);
+			expect((await instance.researchOverview())[0]?.history.map((row) => row.outcome)).toEqual([
+				"reported",
+				"retry",
+			]);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+});
+
+it.each(["cancel", "quota"])("checks %s again before an additional search", async (mode) => {
+	await withAgent(async (instance, run, _send, answers, _buttons, _click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), {
+			TAVILY_API_KEY: "synthetic",
+			LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+		});
+		const now = Date.now();
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at)VALUES('topic',?,?)", now, now);
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,extra_query,due,remaining,available) VALUES('run','topic','比較','候補A','候補B',?,1,?)",
+			now,
+			now,
+		);
+		const line = globalThis.fetch;
+		const lookup = vi.fn(async () =>
+			Response.json({ results: [{ title: "候補", content: "資料", url: "https://example.com/" }] }),
+		);
+		globalThis.fetch = async (url, init) =>
+			String(url).includes("tavily") ? lookup() : line(url, init);
+		run
+			.mockImplementationOnce(() => {
+				if (mode === "cancel")
+					sql.exec("UPDATE research_jobs SET status='cancelled',version=version+1 WHERE id='run'");
+				else sql.exec("UPDATE search_usage SET count=900");
+				return response("extra_search");
+			})
+			.mockResolvedValueOnce(
+				modelText(JSON.stringify({ summary: "追加情報は未確認です", notify: true })),
+			);
+		await instance.runResearch("run", 1);
+		expect(lookup).toHaveBeenCalledTimes(1);
+		expect(answers).toHaveLength(mode === "cancel" ? 0 : 1);
+		expect((await instance.researchOverview())[0]?.status).toBe(
+			mode === "cancel" ? "cancelled" : "completed",
+		);
 	});
 });

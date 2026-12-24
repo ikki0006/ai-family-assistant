@@ -8,6 +8,7 @@ const field = z
 export const researchPlan = z.strictObject({
 	goal: field,
 	query: field,
+	extraQuery: field.optional(),
 	at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+09:00$/),
 	days: z.number().int().min(1).max(30),
 });

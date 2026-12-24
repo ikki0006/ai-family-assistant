@@ -55,7 +55,7 @@ export function lineCommands(search: boolean): CommandTool[] {
 		tools.push({
 			name: "schedule_research",
 			description:
-				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。不明点は先に尋ねる。",
+				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、比較が必要なら追加検索語extraQueryを1件まで提案、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。不明点は先に尋ねる。",
 			parametersJsonSchema: parameters(researchPlan),
 		});
 	tools.push({

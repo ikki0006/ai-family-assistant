@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleImprovement } from "../../src/application/improvements/handle-improvement";
+import {
+	handleImprovement,
+	requestsImprovementProposal,
+} from "../../src/application/improvements/handle-improvement";
 import type {
 	Improvement,
 	ImprovementRepository,
@@ -89,4 +92,15 @@ it("parses a contextual proposal but cannot turn it into an approved execution",
 	);
 	expect(onProposal).toHaveBeenCalledOnce();
 	expect(deps.dispatcher.dispatch).not.toHaveBeenCalled();
+});
+
+it("routes explicit changes and requests quoting a bot proposal, never ordinary agreement alone", () => {
+	const proposal = "表示の改善について「承認してPR作成」で進めます";
+	expect(requestsImprovementProposal("改善：選択肢の表示を直す")).toBe(true);
+	expect(requestsImprovementProposal("表示を修正してPRを上げて")).toBe(true);
+	expect(requestsImprovementProposal("お願い。選択肢が見えない", proposal)).toBe(true);
+	expect(requestsImprovementProposal("お願い", "通知を登録しますか？")).toBe(false);
+	expect(requestsImprovementProposal("お願い")).toBe(false);
+	expect(requestsImprovementProposal("お願いしません", proposal)).toBe(false);
+	expect(requestsImprovementProposal("キャンセル", proposal)).toBe(false);
 });

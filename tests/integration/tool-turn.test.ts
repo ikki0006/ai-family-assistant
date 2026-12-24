@@ -234,6 +234,14 @@ it("delegates search and source review without exposing dispatch or taking model
 	run.mockResolvedValueOnce(response("propose_improvement"));
 	expect((await planToolTurn(turn)).operation?.action).toBe("clarify");
 	expect(consult).toHaveBeenCalledWith(true);
+	run.mockResolvedValueOnce(response("propose_improvement"));
+	await planToolTurn({ ...turn, requireApproval: true, allowImprovement: true });
+	expect(consult).toHaveBeenCalledTimes(2);
+	run.mockResolvedValueOnce(response("propose_improvement"));
+	await expect(
+		planToolTurn({ ...turn, requireApproval: true, allowImprovement: false }),
+	).rejects.toThrow();
+	expect(consult).toHaveBeenCalledTimes(2);
 	run.mockResolvedValueOnce(response("approve_improvement"));
 	await expect(planToolTurn(turn)).rejects.toThrow();
 });

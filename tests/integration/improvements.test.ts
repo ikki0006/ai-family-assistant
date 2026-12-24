@@ -8,7 +8,7 @@ import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
-import { decision, modelText, toolCall } from "./gemini-fixtures";
+import { decision, modelText } from "./gemini-fixtures";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const repository = createImprovementRepository(db);
@@ -61,6 +61,7 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const jobs: GenerationJob[] = [];
 		let aiCalls = 0;
+		const consultations: string[] = [];
 		Object.defineProperty(instance, "env", {
 			value: {
 				DB: db,
@@ -75,12 +76,11 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				AI_GATEWAY_ID: "test",
 				AI: {
 					gateway: () => ({
-						run: async ({ endpoint }: { endpoint: string }) => {
+						run: async ({ endpoint, query }: { endpoint: string; query: unknown }) => {
 							if (endpoint === "v1beta/decisions") return decision();
-							switch (++aiCalls % 3) {
+							consultations.push(JSON.stringify(query));
+							switch (++aiCalls % 2) {
 								case 1:
-									return toolCall("propose_improvement");
-								case 2:
 									return modelText(JSON.stringify(["src/application/prompts/tool-agent.ts"]));
 								default:
 									return modelText(
@@ -96,7 +96,7 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 		const original = globalThis.fetch;
 		const messages: Array<{
 			text: string;
-			quickReply?: { items: Array<{ action: { data: string } }> };
+			quickReply?: { items: Array<{ action: { data: string; label: string } }> };
 		}> = [];
 		let dispatched = 0;
 		globalThis.fetch = async (url, init) => {
@@ -131,6 +131,7 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 			expect(messages).toHaveLength(0);
 			await instance.answer(jobs.shift() as GenerationJob);
 			expect(dispatched).toBe(0);
+			expect(aiCalls).toBe(2);
 			expect(messages[0]?.text).toContain("回答を短くしてください");
 			const approve = messages[0]?.quickReply?.items[0]?.action.data ?? "";
 			const cancel = messages[0]?.quickReply?.items[1]?.action.data ?? "";
@@ -151,9 +152,33 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 			});
 			expect(dispatched).toBe(1);
 			expect(new QuickReplies(state.storage.sql).consume(cancel, "first", Date.now())).toBeNull();
-			await instance.receive({ ...base, eventId: "other-proposal", messageId: "other-message" });
+			const { SessionConversationStore } = await import(
+				"../../src/infrastructure/memory/session-conversation-store"
+			);
+			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+			store.recordOutgoing(
+				"bot-quote",
+				"架空の通知文を短くしますか？「承認してPR作成」で進めます。",
+				Date.now(),
+			);
+			await instance.receive({
+				...base,
+				eventId: "other-proposal",
+				messageId: "other-message",
+				mentioned: false,
+				quotedMessageId: "bot-quote",
+				text: "お願いします。確認ボタンが見えません",
+				occurredAt: Date.now(),
+			});
 			await instance.answer(jobs.shift() as GenerationJob);
 			const last = messages.at(-1);
+			expect(consultations.at(-1)).toContain("架空の通知文");
+			expect(last?.quickReply?.items.map(({ action }) => action.label)).toEqual([
+				"承認してPR作成",
+				"キャンセル",
+			]);
+			expect(last?.text).toContain("承認してPR作成");
+			expect(dispatched).toBe(1);
 			const cancelledApprove = last?.quickReply?.items[0]?.action.data ?? "";
 			await instance.receive({
 				...base,

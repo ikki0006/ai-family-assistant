@@ -32,3 +32,14 @@ it("sends opaque postback choices and accepts postback webhook events", () => {
 		),
 	).toEqual([]);
 });
+
+it("extracts trailing quick reply JSON once and removes LINE-incompatible emphasis", () => {
+	const payload = JSON.stringify({ text: "確認しますか？", choices: ["はい", "いいえ"] });
+	for (const suffix of [payload, `\x60\x60\x60json\n${payload}\n\x60\x60\x60`])
+		expect(parseReplyChoices(`**確認しますか？**\n${suffix}`)).toEqual({
+			text: "確認しますか？",
+			choices: ["はい", "いいえ"],
+		});
+	expect(parseReplyChoices("## ご案内\n**本文**").text).toBe("ご案内\n本文");
+	expect(parseReplyChoices('例\n{"other":"value"}').text).toBe('例\n{"other":"value"}');
+});

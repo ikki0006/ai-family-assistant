@@ -17,6 +17,7 @@ export function scheduleRepositories(db: D1Database) {
 	};
 }
 interface Turn extends AgentTurn {
+	allowImprovement?: boolean;
 	log: ConversationLog;
 	ai: Pick<Ai, "gateway">;
 	gateway: string;
@@ -40,11 +41,12 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			memory: createLongTermMemory(db),
 		},
 		async (input, reads) => {
-			const commands = lineCommands(Boolean(turn.search)).filter(
-				(t) =>
-					!turn.requireApproval ||
-					!["remember", "inspect_code", "propose_improvement"].includes(t.name),
-			);
+			const commands = lineCommands(Boolean(turn.search)).filter((tool) => {
+				if (tool.name === "remember") return !turn.requireApproval;
+				if (tool.name === "inspect_code" || tool.name === "propose_improvement")
+					return turn.allowImprovement ?? !turn.requireApproval;
+				return true;
+			});
 			const result = await run(input, reads, commands);
 			if ("text" in result) return result;
 			try {

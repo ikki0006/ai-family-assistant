@@ -16,8 +16,7 @@ import {
 import { useEffect, useState } from "react";
 import { type LoadReminders, SignInRequired, listView } from "../application/list";
 import { type Reminder, type Status, calendar, clock, startText } from "../domain/reminder";
-import meadow from "./meadow.svg?no-inline";
-import sheep from "./sheep.svg?no-inline";
+import { Mascot } from "./mascot";
 import { Button } from "./ui/button";
 
 const labels = { active: "通知予定", paused: "停止中", done: "終了" };
@@ -36,7 +35,7 @@ function Header() {
 		<header className="border-b bg-card">
 			<div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-5 sm:h-18 sm:px-8">
 				<div className="flex items-center gap-2 text-lg font-bold tracking-wider">
-					<img src={sheep} width="38" height="33" alt="" />
+					<Mascot pose="default" className="size-12" />
 					くろひつじ
 				</div>
 				<Button
@@ -60,11 +59,12 @@ function Next({ item, now }: { item: Reminder; now: number }) {
 			aria-label="次の通知"
 			className="relative isolate flex min-h-46 items-center overflow-hidden rounded-3xl bg-highlight px-5 py-5 text-highlight-ink sm:min-h-53 sm:px-8"
 		>
-			<img
-				src={meadow}
-				alt=""
-				className="pointer-events-none absolute right-0 bottom-0 -z-10 w-3/5 max-w-105 sm:w-1/2"
-			/>
+			<div className="meadow pointer-events-none absolute right-0 bottom-0 -z-10 aspect-[430/234] w-3/5 max-w-105 sm:w-1/2">
+				<Mascot
+					pose="welcome"
+					className="absolute bottom-[10%] left-[61%] w-[56%] max-w-44 -translate-x-1/2 sm:max-w-46"
+				/>
+			</div>
 			<div className="w-3/5 sm:w-1/2">
 				<h2 className="flex items-center gap-2 text-sm font-bold text-highlight-label">
 					<BellRing size={17} />
@@ -195,7 +195,11 @@ function Schedule({ items }: { items: Reminder[] }) {
 			{featured && <Next item={featured} now={now} />}
 			{!featured && !groups.length && (
 				<div className="rounded-3xl border bg-card px-4 py-14 text-center text-sm text-muted-foreground">
-					<Bell className="mx-auto mb-4" size={30} />
+					{search.trim() || status !== "active" ? (
+						<Bell className="mx-auto mb-4" size={30} />
+					) : (
+						<Mascot pose={counts.done ? "success" : "welcome"} className="mx-auto mb-4 size-28" />
+					)}
 					{search.trim() ? "一致するリマインダーはありません。" : empty[status]}
 				</div>
 			)}
@@ -238,9 +242,15 @@ export function Reminders({ load }: { load: LoadReminders }) {
 						更新
 					</Button>
 				</div>
-				{query.isPending && <output>読み込み中…</output>}
+				{query.isPending && (
+					<output className="block py-14 text-center text-sm text-muted-foreground">
+						<Mascot pose="thinking" className="mx-auto mb-4 size-28" />
+						読み込み中…
+					</output>
+				)}
 				{query.isError && (
 					<div role="alert" className="space-y-4 rounded-2xl border bg-card p-6 text-center">
+						<Mascot pose="sorry" className="mx-auto size-28" />
 						<p>
 							{login
 								? "ログイン状態とアクセス権を確認してください。"

@@ -33,6 +33,7 @@ if (!web) throw new Error("Missing Web dependencies");
 const list = vi.fn(web.list);
 const router = createRouter({ getHealth, web: { ...web, verify, list } });
 const api = "/app/api/reminders";
+const mascot = "/app/assets/welcome-abc.webp";
 async function headers(email = emails[0], aud = audience, expires = "5m") {
 	const jwt = await new SignJWT({ email })
 		.setProtectedHeader({ alg: "RS256" })
@@ -56,7 +57,7 @@ beforeAll(async () => {
 it("requires dedicated Web Access on the page, assets and API before any reads", async () => {
 	list.mockClear();
 	bindings.ASSETS.fetch.mockClear();
-	for (const path of ["/app", "/app/", "/app/assets/app.js", api]) {
+	for (const path of ["/app", "/app/", "/app/assets/app.js", mascot, api]) {
 		expect((await router.request(path)).status).toBe(401);
 		expect(
 			(await router.request(path, { headers: await headers("other@example.test") })).status,
@@ -100,6 +101,8 @@ it("serves only app assets behind authentication and leaves health public", asyn
 	expect(bindings.ASSETS.fetch).toHaveBeenCalledWith("http://localhost/app/index.html");
 	expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
 	expect((await router.request("/app/assets/index-abc.js", { headers: h })).status).toBe(200);
+	expect((await router.request(mascot, { headers: h })).status).toBe(200);
+	expect((await router.request("/app/assets/other.html", { headers: h })).status).toBe(404);
 	expect((await router.request("/app/other", { headers: h })).status).toBe(404);
 	expect((await router.request("/health")).status).toBe(200);
 });

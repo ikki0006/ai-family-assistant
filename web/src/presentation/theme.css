@@ -17,6 +17,7 @@
  --color-warm-ink: #905710;
  --color-muted: #eff2ef;
 }
+.meadow { background: url("./meadow.svg?no-inline") no-repeat right bottom / contain; }
 @layer base {
  .dark {
   color-scheme: dark;

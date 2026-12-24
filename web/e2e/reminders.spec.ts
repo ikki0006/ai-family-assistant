@@ -29,6 +29,8 @@ test("family schedule works on mobile and desktop", async ({ page }, info) => {
 	await expect(next).toContainText("11:00 開始");
 	await expect(page.getByText("明日", { exact: false })).toBeVisible();
 	await expect(page.locator("img")).toHaveCount(2);
+	await expect(page.locator("header img")).toHaveAttribute("src", /\/default-.*\.webp$/);
+	await expect(next.locator("img")).toHaveAttribute("src", /\/welcome-.*\.webp$/);
 	await expect
 		.poll(() => page.evaluate(() => Array.from(document.images).every((i) => i.naturalWidth > 0)))
 		.toBe(true);
@@ -61,5 +63,18 @@ test("clears the list on access expiry and handles empty results", async ({ page
 	status = 403;
 	await page.getByRole("button", { name: "更新" }).click();
 	await expect(page.getByRole("alert")).toContainText("ログイン");
+	await expect(page.getByRole("alert").locator("img")).toHaveAttribute("src", /\/sorry-.*\.webp$/);
 	await expect(page.getByText(/次の通知をLINE/)).toBeHidden();
+});
+
+test("switches from checking to finished when only past reminders exist", async ({ page }) => {
+	const mascot = page.locator("main img");
+	await page.route("**/app/api/reminders", async (route) => {
+		await expect(page.getByText("読み込み中…")).toBeVisible();
+		await expect(mascot).toHaveAttribute("src", /\/thinking-.*\.webp$/);
+		await route.fulfill({ json: { reminders: reminders.filter((r) => r.status === "done") } });
+	});
+	await page.goto("/app/");
+	await expect(page.getByText(/次の通知をLINE/)).toBeVisible();
+	await expect(mascot).toHaveAttribute("src", /\/success-.*\.webp$/);
 });

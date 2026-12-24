@@ -38,7 +38,8 @@ export function webRouter(web?: WebDependencies) {
 			const url = new URL(c.req.url);
 			if (!web) return c.notFound();
 			if (url.pathname === "/app" || url.pathname === "/app/") url.pathname = "/app/index.html";
-			else if (!/^\/app\/assets\/[\w.-]+\.(js|css|svg)$/.test(url.pathname)) return c.notFound();
+			else if (!/^\/app\/assets\/[\w.-]+\.(js|css|svg|webp)$/.test(url.pathname))
+				return c.notFound();
 			url.search = "";
 			return web.asset(url.href);
 		});

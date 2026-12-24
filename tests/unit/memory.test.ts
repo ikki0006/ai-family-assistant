@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { buildContext, contextSize } from "../../src/application/conversation/build-context";
+import {
+	buildContext,
+	contextSize,
+	recentContext,
+} from "../../src/application/conversation/build-context";
 import type { ConversationSnapshot } from "../../src/application/conversation/conversation";
 import { receiveConversation } from "../../src/application/conversation/receive-conversation";
 import { compactConversation } from "../../src/application/memory/compact-conversation";
@@ -83,7 +87,7 @@ it("bounds Japanese input and keeps the latest question with a separate trusted 
 	if (question) question.text = "明日の予定は？";
 	const input = buildContext(source, now);
 	expect(input.messages.at(-1)?.content).toContain("明日の予定は？");
-	expect(contextSize(JSON.stringify(input))).toBeLessThan(8000);
+	expect(contextSize(JSON.stringify(input))).toBeLessThan(32_000);
 	expect(input.system).toContain("家族");
 	expect(input.system).not.toContain("予定0");
 });
@@ -137,6 +141,72 @@ it("reserves space for the latest question and quoted context before less releva
 	expect(refs.quotedBotMessage).toBe("質問");
 	expect(
 		contextSize(input.system) + input.messages.reduce((n, m) => n + contextSize(m.content) + 32, 0),
-	).toBeLessThanOrEqual(8000);
+	).toBeLessThanOrEqual(32_000);
 	expect(facts).toHaveLength(20);
+});
+
+it("keeps the previous request and long assistant answer for a short follow-up under pressure", () => {
+	const source = snapshot();
+	const tail = source.messages.slice(-3);
+	const [request, answer, latest] = tail;
+	if (!request || !answer || !latest) throw Error();
+	request.text = "架空の展示会について教えて";
+	answer.role = "assistant";
+	answer.speaker = "assistant";
+	answer.text = `${"あ".repeat(1990)}通知しましょうか？`;
+	latest.text = "お願い";
+	source.threadSummary = "要約".repeat(5000);
+	const input = buildContext(source, now, { profiles: ["人".repeat(10000)], facts: [] });
+	expect(input.messages.slice(-3).map((m) => JSON.parse(m.content).text)).toEqual(
+		tail.map((m) => m.text),
+	);
+	expect(input.messages.at(-2)?.role).toBe("assistant");
+	expect(contextSize(JSON.stringify(input))).toBeLessThanOrEqual(32_000);
+});
+
+it("pins a quoted bot turn once, even before a full history, without mistaking user text for it", () => {
+	const source = snapshot();
+	const original = source.messages[0];
+	const copy = source.messages[1];
+	if (!original || !copy) throw Error();
+	original.text = `${"架空の案".repeat(300)}末尾の質問`;
+	original.role = "assistant";
+	original.speaker = "assistant";
+	copy.text = original.text;
+	for (const m of source.messages.slice(2, -1)) m.text = "話".repeat(2000);
+	const input = buildContext(source, now, {
+		profiles: [],
+		facts: [],
+		quotedBotMessage: original.text,
+	});
+	const matches = input.messages.filter((m) => m.content.includes("末尾の質問"));
+	expect(matches).toHaveLength(1);
+	expect(matches[0]?.role).toBe("assistant");
+	expect(JSON.parse(matches[0]?.content ?? "{}").quotedBotMessage).toBe(true);
+	expect(contextSize(JSON.stringify(input))).toBeLessThanOrEqual(32_000);
+});
+
+it("retains a long quote outside the loaded topic even when the profile cannot fit", () => {
+	const source = snapshot();
+	const quote = `${"例".repeat(1900)}引用元の末尾`;
+	const input = buildContext(source, now, {
+		profiles: ["人".repeat(12000)],
+		facts: [],
+		quotedBotMessage: quote,
+	});
+	expect(JSON.parse(input.messages[0]?.content ?? "{}").quotedBotMessage).toBe(quote);
+	expect(contextSize(JSON.stringify(input))).toBeLessThanOrEqual(32_000);
+});
+it("keeps the end of the last answer in link and source context without repeating the request or quote", () => {
+	const source = snapshot();
+	const answer = source.messages.at(-2);
+	if (!answer) throw Error();
+	answer.role = "assistant";
+	answer.text = `${"あ".repeat(1500)}候補はどちら？`;
+	const plain = recentContext(source);
+	expect(plain).toContain("候補はどちら？");
+	expect(plain).not.toContain("予定7");
+	const quoted = recentContext(source, answer.text);
+	expect(quoted.split("候補はどちら？")).toHaveLength(2);
+	expect(JSON.parse(quoted).quotedBotMessage).toBe(answer.text);
 });

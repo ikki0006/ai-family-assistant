@@ -181,7 +181,7 @@ it("keeps a topic summary and latest question under context pressure", () => {
 		occurredAt: i,
 		speaker: "a",
 		role: "user" as const,
-		text: "あ".repeat(300) + i,
+		text: "あ".repeat(600) + i,
 	}));
 	const input = buildContext(
 		{ messages, threadSummary: "旅行の条件", summaries: [], revision: 0, epoch: 0 },

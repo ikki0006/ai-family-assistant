@@ -475,3 +475,24 @@ it("sends one question and four LINE buttons when the model rewrites its closing
 		expect(new Set(buttons[0]).size).toBe(4);
 	});
 });
+
+it("passes the complete prior model turn once after an unmentioned short reply", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		const question = `${"架空の展示について。".repeat(145)}別の候補も探しましょうか？`;
+		run
+			.mockResolvedValueOnce(modelText(question))
+			.mockResolvedValueOnce(modelText('{"reply":true}'))
+			.mockResolvedValueOnce(modelText("もう一つの候補です。"));
+		await send("展示の候補を教えて");
+		await send("お願い", false);
+		expect(answers.at(-1)).toBe("もう一つの候補です。");
+		const contents = run.mock.calls.at(-1)?.[0].query.contents;
+		expect(JSON.stringify(contents).split("別の候補も探しましょうか？")).toHaveLength(2);
+		expect(contents.at(-2).role).toBe("model");
+		expect(JSON.parse(contents.at(-2).parts[0].text)).toMatchObject({
+			text: question,
+			quotedBotMessage: true,
+		});
+		expect(JSON.parse(contents.at(-1).parts[0].text).text).toBe("お願い");
+	});
+});

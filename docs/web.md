@@ -28,4 +28,4 @@ pnpm exec playwright install chromium
 pnpm test:web
 ```
 
-`pnpm test:web` はローカルのビルド済み画面でAPI応答を架空のデータに置換する。Chromium導入済みの環境では `CHROMIUM_PATH` で実行ファイルも指定できる。PRのWeb checksはスマホとPCの画面を操作し、axeの検査と画面幅の確認を行う。スクリーンショットはActionsの `web-preview` に7日間保存する。実際の家族データや認証情報をテストに使用しない。
+`pnpm test:web` はローカルのビルド済み画面でAPI応答を架空のデータに置換する。Chromium導入済みの環境では `CHROMIUM_PATH` で実行ファイルも指定できる。PRのWeb checksはランナーに導入済みのGoogle Chromeを使ってスマホとPCの画面を操作し、axeの検査と画面幅の確認を行う。スクリーンショットはActionsの `web-preview` に7日間保存する。実際の家族データや認証情報をテストに使用しない。

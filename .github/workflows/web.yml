@@ -27,8 +27,10 @@ jobs:
       - run: pnpm test:quality
       - run: pnpm test
       - run: pnpm test:workers tests/integration/web.test.ts
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: google-chrome --version
       - run: pnpm test:web
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
       - uses: actions/upload-artifact@v4
         with:
           name: web-preview

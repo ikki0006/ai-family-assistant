@@ -322,23 +322,25 @@ export class SessionConversationStore implements ConversationStore {
 			})),
 		);
 	}
-	private async excerpt(row: IndexRow, filter: HistoryFilter, query: string) {
-		const m = await this.readMessage(row);
-		if (!m || (filter.speaker && filter.speaker !== m.speaker)) return;
-		const pos = m.text.normalize("NFKC").toLowerCase().indexOf(query);
-		if (pos < 0) return;
-		return {
-			role: m.role,
-			at: m.occurredAt,
-			speaker: m.speaker,
-			text: m.text.slice(Math.max(0, pos - 100), pos + 300),
-		};
-	}
 	async search(filter: HistoryFilter, before: number): Promise<HistoryEntry[]> {
-		const result: HistoryEntry[] = [];
+		const query = filter.query.normalize("NFKC").toLowerCase();
+		const rows = await this.originals(filter, before);
+		return rows.map((m) => {
+			const pos = m.text.normalize("NFKC").toLowerCase().indexOf(query);
+			return {
+				role: m.role,
+				at: m.occurredAt,
+				speaker: m.speaker,
+				text: m.text.slice(Math.max(0, pos - 100), pos + 300),
+			};
+		});
+	}
+	async originals(filter: HistoryFilter, before: number): Promise<ConversationMessage[]> {
+		const result: ConversationMessage[] = [];
 		const query = filter.query.normalize("NFKC").toLowerCase();
 		const start = Math.max(filter.from ?? 0, Date.now() - RETENTION_MS);
 		const end = Math.min(filter.to ?? before, before);
+		const thread = filter.thread ?? null;
 		let cursor = end;
 		let last = "";
 		while (result.length < filter.limit) {
@@ -349,16 +351,16 @@ export class SessionConversationStore implements ConversationStore {
 					cursor,
 					cursor,
 					last,
-					filter.thread ?? null,
-					filter.thread ?? null,
+					thread,
+					thread,
 				)
 				.toArray();
 			if (!rows.length) break;
 			for (const row of rows) {
 				cursor = row.at;
 				last = row.id;
-				const entry = await this.excerpt(row, filter, query);
-				if (entry) result.push(entry);
+				const entry = await this.readMessage(row);
+				if (entry && matches(entry, filter, query)) result.push(entry);
 				if (result.length >= filter.limit) break;
 			}
 		}
@@ -503,4 +505,11 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("DELETE FROM thread_tombstones WHERE at<?", now - RETENTION_MS - 86400000);
 		this.sql.exec("DELETE FROM family_resets WHERE at<?", now - RETENTION_MS - 86400000);
 	}
+}
+
+function matches(entry: ConversationMessage, filter: HistoryFilter, query: string) {
+	return (
+		(!filter.speaker || entry.speaker === filter.speaker) &&
+		entry.text.normalize("NFKC").toLowerCase().includes(query)
+	);
 }

@@ -40,7 +40,12 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			memory: createLongTermMemory(db),
 		},
 		async (input, reads) => {
-			const result = await run(input, reads, lineCommands(Boolean(turn.search)));
+			const commands = lineCommands(Boolean(turn.search)).filter(
+				(t) =>
+					!turn.requireApproval ||
+					!["remember", "inspect_code", "propose_improvement"].includes(t.name),
+			);
+			const result = await run(input, reads, commands);
 			if ("text" in result) return result;
 			try {
 				return { selected: parseLineCommand(result.call, turn.event) };

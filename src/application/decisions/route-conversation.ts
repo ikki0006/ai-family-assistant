@@ -4,6 +4,7 @@ import { routingQuestions } from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
+	originals?: ConversationMessage[];
 	title?: string;
 	summary?: string;
 	status?: string;
@@ -15,23 +16,40 @@ export interface RoutingInput {
 	candidates: ThreadCandidate[];
 	passive: boolean;
 	quotedThread?: string;
+	photos?: { id: string; at: number }[];
 }
 export type Route = {
 	mode: "respond" | "observe" | "suggest" | "read";
 	thread?: string;
 	start?: boolean;
+	lookup?: boolean;
+	approval?: boolean;
+	photo?: string;
+	originals?: ConversationMessage[];
 };
 
-export function decisionRequest({ recent, candidates }: RoutingInput): DecisionRequest {
+export function decisionRequest({
+	recent,
+	candidates,
+	photos = [],
+}: RoutingInput): DecisionRequest {
 	const speakers = new Map<string, number>();
 	function excerpt(m: ConversationMessage) {
 		if (!speakers.has(m.speaker)) speakers.set(m.speaker, speakers.size + 1);
 		return {
 			speaker: m.role === "assistant" ? "bot" : speakers.get(m.speaker),
-			text: m.text.slice(0, 240),
+			at: new Date(m.occurredAt).toISOString(),
+			text: m.text.slice(0, 500),
 		};
 	}
-	const criteria: Record<string, string> = { new: "新規の話題", unrelated: "無関係・判別不能" };
+	const criteria: Record<string, string> = {
+		search: "過去の話を指すが、根拠の発言が足りない。原文を検索",
+		new: "新規の話題",
+		unrelated: "無関係・判別不能",
+	};
+	photos.forEach((photo, i) => {
+		criteria[`p${i}`] = `画像を再確認 ${new Date(photo.at).toISOString()}`;
+	});
 	const threads = candidates.map(({ messages, title, summary, status }, i) => {
 		const key = `t${i}`;
 		criteria[key] = `threadsの${key}の続き`;
@@ -56,6 +74,7 @@ export function decisionRequest({ recent, candidates }: RoutingInput): DecisionR
 			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 			schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
+			needs_history: { type: "noul", instructions: routingQuestions.needs_history },
 			thread: { type: "choice", instructions: routingQuestions.thread, criteria },
 		},
 	};
@@ -69,23 +88,39 @@ export async function routeConversation(
 ): Promise<Route> {
 	if (input.quotedThread && !input.passive) return { mode: "respond", thread: input.quotedThread };
 	const fallback: Route = { mode: input.passive ? "observe" : "respond" };
-	if (!engine || (!input.passive && !input.candidates.length)) return fallback;
+	if (!engine) return fallback;
 	const {
 		directed_to_bot: direct,
 		should_participate: suggest,
 		schedule_read: read,
+		needs_history,
 		thread,
 	} = await engine.decide(decisionRequest(input));
-	const match = matchThread(input, thread);
-	if (!input.passive || certain(direct))
+	const match = matchThread(input, thread, needs_history);
+	if (!input.passive || (certain(direct) && !certain(suggest)))
 		return { mode: certain(read) ? "read" : "respond", ...match };
-	if (certain(direct, 0.6, 0.6)) return { mode: "read", ...match };
+	if (certain(direct, 0.6, 0.6))
+		return { mode: certain(read) ? "read" : "respond", approval: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
 	return { ...fallback, ...match };
 }
 
-function matchThread(input: RoutingInput, thread: { choice: string; confidence: number }) {
+function matchThread(
+	input: RoutingInput,
+	thread: { choice: string; confidence: number },
+	missing?: { noul: number; confidence: number },
+) {
+	const lookup = missing && certain(missing, 0.7, 0.7) ? { lookup: true } : {};
+	if (thread.confidence < 0.8) return lookup;
+	if (thread.choice === "search") return { lookup: true };
+	const photo = input.photos?.find((_, i) => thread.choice === `p${i}`);
+	if (photo) return { photo: photo.id };
 	const candidate = input.candidates.find((_, i) => thread.choice === `t${i}`);
-	return candidate && thread.confidence >= 0.8 ? { thread: candidate.id } : {};
+	if (!candidate) return lookup;
+	return {
+		thread: candidate.id,
+		...lookup,
+		...(candidate.originals ? { originals: candidate.originals } : {}),
+	};
 }

@@ -10,6 +10,27 @@ export class ThreadIndex extends ThreadRepository {
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS thread_by_topic ON thread_members(thread)");
 		this.migrate();
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS proposal_questions(message_id TEXT PRIMARY KEY REFERENCES thread_members(message_id) ON DELETE CASCADE)",
+		);
+	}
+	assign(latest: string, thread: string, originals: { id: string }[] = []) {
+		for (const original of originals) if (!this.anchor(original.id)) this.link(original.id, thread);
+		this.link(latest, thread);
+	}
+	private markProposal(id: string) {
+		this.sql.exec(
+			"INSERT OR IGNORE INTO proposal_questions SELECT message_id FROM thread_members WHERE message_id=?",
+			id,
+		);
+	}
+	needsApproval(thread: string) {
+		return !!this.sql
+			.exec(
+				"SELECT 1 FROM proposal_questions JOIN thread_members USING(message_id) WHERE thread=? LIMIT 1",
+				thread,
+			)
+			.toArray().length;
 	}
 	reserveScan(now: number) {
 		this.sql.exec("DELETE FROM decision_scans WHERE at<=?", now - 60000);
@@ -17,7 +38,7 @@ export class ThreadIndex extends ThreadRepository {
 		this.sql.exec("INSERT INTO decision_scans VALUES(?)", now);
 		return true;
 	}
-	link(id: string, thread: string, lineId?: string, questionId?: string) {
+	link(id: string, thread: string, lineId?: string, questionId?: string, proposal = false) {
 		const inserted = this.sql.exec(
 			"INSERT OR IGNORE INTO thread_members SELECT id,?,?,? FROM family_messages WHERE id=?",
 			thread,
@@ -26,6 +47,7 @@ export class ThreadIndex extends ThreadRepository {
 			id,
 		);
 		if (inserted.rowsWritten) this.attach(id, thread);
+		if (proposal) this.markProposal(id);
 	}
 	questionFor(quote: string) {
 		return this.sql

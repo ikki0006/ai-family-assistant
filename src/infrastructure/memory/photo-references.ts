@@ -41,17 +41,14 @@ export class PhotoReferences {
 			.exec<{ image: string }>("SELECT image FROM photo_answers WHERE id=?", id)
 			.toArray()[0]?.image;
 	}
-	preceding(at: number, previous: number, now: number) {
+	candidates(at: number, now: number) {
 		this.prune(now);
-		const rows = this.sql
-			.exec<{ id: string }>(
-				"SELECT id FROM photo_references WHERE at>? AND at>=? AND at<=? LIMIT 2",
-				previous,
-				at - 600000,
+		return this.sql
+			.exec<{ id: string; at: number }>(
+				"SELECT id,at FROM photo_references WHERE at<=? ORDER BY at DESC,id DESC LIMIT 6",
 				at,
 			)
 			.toArray();
-		return rows.length === 1 ? rows[0]?.id : undefined;
 	}
 	has(id: string, now: number) {
 		this.prune(now);

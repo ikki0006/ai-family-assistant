@@ -44,6 +44,14 @@ export class QuickReplies {
 		const choice = JSON.parse(row.payload) as ReplyChoice;
 		// Owner groups outstanding buttons for cleanup. Only the assignee may mark their task done.
 		if (choice.kind === "erase" && choice.personal && row.owner !== speaker) return null;
+		if (choice.kind === "change" && choice.change.type === "schedule" && row.owner !== speaker) {
+			const command = choice.change.command;
+			if (
+				command.type === "complete_task" ||
+				(command.type === "create_task" && command.names.includes("自分"))
+			)
+				return null;
+		}
 		if (choice.kind === "task_complete" && choice.owner !== speaker) return null;
 		if (row.owner && (!speaker || speaker === "unknown")) return null;
 		this.sql.exec("DELETE FROM quick_replies WHERE batch=?", row.batch);

@@ -13,7 +13,8 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | --- | --- | --- |
 | [0031](0031-private-balance-mcp.md) | balance balances mcp | 残高は認証済み本人の所有範囲に限定し、LINE・記憶・モデルツールへ渡さない。 |
 | [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。個人残高との認可境界を保ち、LINEの本人性をMCPから推定しない。 |
-| [0037](0037-thread-retention.md) | thread threads conversation memory session | 原文30日、話題要約180日。履歴の検索後は参照のみ。話題の削除はLINEの確認と版照合を必須とする。 |
+| [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
+| [0037](0037-thread-retention.md) | thread threads conversation memory session | 原文30日、話題要約180日。回答中の履歴ツール使用後は参照のみ。話題の削除はLINEの確認と版照合を必須とする。 |
 | [0035](0035-family-turns.md) | conversation decisions decision confirmation participation quick reply-choices pending thread application-agent tool-agent secretary identity | 話題別会話を標準とする。同じ許可グループで共有操作の確認を引き継げる。タスク完了とプロフィール変更は本人のみ。LINEの削除・上書きは別途確認する。 |
 | [0034](0034-line-tool-calling.md) | application-agent tools tool confirmation registry | ツール実行前に今回の対象と版を検証する。承認操作はモデルに任せない。参加条件は0035に従う。 |
 | [0033](0033-conversation-threads.md) | thread conversation decisions decision | 話題ごとに履歴を分離し、予定は必要なときに参照する。試験フラグは0035で廃止済み。 |
@@ -78,7 +79,8 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 実行検証は継続。フラグと自発参加は0035で更新 |
 | [0035](0035-family-turns.md) | 話題別会話の標準化と家族間の確認 | 採用 |
 | [0036](0036-improvement-review.md) | 改修候補の自己レビュー | 採用 |
-| [0037](0037-thread-retention.md) | 話題の要約・保存期間・会話検索 | 採用 |
+| [0037](0037-thread-retention.md) | 話題の要約・保存期間・会話検索 | 事前検索は0038で追加 |
+| [0038](0038-context-and-approval.md) | 原文を使った話題の再判定と提案の承認 | 採用 |
 
 ## 新規ADRの基準
 

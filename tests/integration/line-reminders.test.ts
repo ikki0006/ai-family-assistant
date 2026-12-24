@@ -518,9 +518,8 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 			async (instance, state) => {
 				const run = vi
 					.fn()
-					.mockImplementationOnce(async () =>
-						passive ? decision() : toolCall("propose_improvement"),
-					)
+					.mockImplementationOnce(async () => decision())
+					.mockImplementationOnce(async () => toolCall("propose_improvement"))
 					.mockImplementationOnce(async () =>
 						modelText(JSON.stringify(["src/application/prompts/tool-agent.ts"])),
 					)

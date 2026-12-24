@@ -56,7 +56,7 @@ export async function isQuestionReply(
 	reply: string,
 	generator: TextGenerator,
 	interveningConversation = "",
-): Promise<boolean> {
+): Promise<boolean | "history"> {
 	try {
 		const raw = await generator.generate({
 			system: followupPrompt,
@@ -64,14 +64,13 @@ export async function isQuestionReply(
 				{ role: "user", content: JSON.stringify({ question, reply, interveningConversation }) },
 			],
 		});
-		return (
-			JSON.parse(
-				raw
-					.trim()
-					.replace(/^```(?:json)?\s*/, "")
-					.replace(/\s*```$/, ""),
-			)?.reply === true
+		const result = JSON.parse(
+			raw
+				.trim()
+				.replace(/^```(?:json)?\s*/, "")
+				.replace(/\s*```$/, ""),
 		);
+		return result?.reply === "history" ? "history" : result?.reply === true;
 	} catch {
 		return false;
 	}

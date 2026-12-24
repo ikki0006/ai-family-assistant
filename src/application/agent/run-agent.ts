@@ -1,4 +1,3 @@
-import { describeRecurrence } from "../../domain/reminders/recurrence";
 import type { ConversationMessage, GenerationInput } from "../conversation/conversation";
 import { parseReplyChoices } from "../conversation/reply-choices";
 import type { SourceConsultation } from "../improvements/consult-source";
@@ -7,6 +6,7 @@ import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
 import { agentPrompt } from "../prompts/tool-agent";
 import { type ScheduleCommand, manageSchedule } from "../schedules/manage-schedule";
+import { confirmChange, scheduleConfirmation } from "./approval-policy";
 import { type Repositories, lineInventory } from "./line-tools";
 
 export type ConversationOperation =
@@ -31,6 +31,7 @@ export interface AgentTurn {
 	event: string;
 	input: GenerationInput;
 	historyTools?: ReadTool[];
+	requireApproval?: boolean;
 
 	search?: () => Promise<string>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
@@ -63,12 +64,16 @@ export async function runAgent(
 	switch (selected.kind) {
 		case "schedule": {
 			const { command } = selected;
-			const confirmation = scheduleConfirmation(command, inventory.validate(command));
+			const confirmation = scheduleConfirmation(
+				command,
+				inventory.validate(command),
+				turn.requireApproval,
+			);
 			if (confirmation) return confirmation;
 			return { commit: () => manageSchedule({ ...ctx, now: Date.now() }, command) };
 		}
 		case "collection": {
-			return collectionPlan(selected.action, inventory);
+			return collectionPlan(selected.action, inventory, turn.requireApproval);
 		}
 		case "remember": {
 			const { text } = selected;
@@ -92,31 +97,18 @@ function answer(raw: string) {
 	return { answer: text, choices };
 }
 
-function confirmChange(question: string, change: ConfirmedChange): TurnPlan {
-	return { operation: { action: "confirm_change", question, change } };
-}
-
-function scheduleConfirmation(command: ScheduleCommand, title: string | undefined) {
-	if (
-		(command.type === "change_task" || command.type === "change_reminder") &&
-		command.op === "delete"
-	) {
-		const label = command.type === "change_task" ? "タスク" : "リマインダー";
-		return confirmChange(`${label}「${title}」を削除しますか？`, { type: "schedule", command });
-	}
-	if (command.type === "update_reminder") {
-		return confirmChange(
-			`リマインダー「${title}」を「${command.entry.title}」（${command.entry.at.slice(0, 16).replace("T", " ")} 日本時間、${describeRecurrence(command.entry)}）に変更しますか？`,
-			{ type: "schedule", command },
-		);
-	}
-}
-function collectionPlan(action: unknown, inventory: ReturnType<typeof lineInventory>): TurnPlan {
+function collectionPlan(
+	action: unknown,
+	inventory: ReturnType<typeof lineInventory>,
+	approval = false,
+): TurnPlan {
 	const collection = parseListAction(action);
 	const { version, list } = inventory.listTarget(collection);
+	if (proposedAddition(collection, approval)) {
+		return proposeListEntry(collection, list?.name, version);
+	}
 	if (list && ["remove", "edit", "rename"].includes(collection.op)) {
-		const item =
-			collection.op === "rename" ? undefined : list.items.find((i) => i.id === collection.itemId);
+		const item = list.items.find((i) => i.id === collection.itemId);
 		const target = item ? `「${list.name}」の「${item.text}」` : `リスト「${list.name}」`;
 		const changes =
 			collection.op === "rename"
@@ -134,4 +126,19 @@ function collectionPlan(action: unknown, inventory: ReturnType<typeof lineInvent
 		return confirmChange(question, { type: "item", collection, version });
 	}
 	return { operation: { action: "collection", collection }, listVersion: version };
+}
+
+function proposeListEntry(collection: ListAction, listName: string | undefined, version: number) {
+	const name = collection.op === "create" ? collection.name : listName;
+	if (!name || (collection.op === "add" && !collection.text))
+		return { answer: "リスト名と追加する内容を教えてください。" };
+	const details = [collection.text, collection.note].filter(Boolean).join(" / ");
+	return confirmChange(
+		`リスト「${name}」を${collection.op === "create" ? "作成" : "更新"}しますか？${details ? `\n${details}` : ""}`,
+		{ type: "item", collection, version },
+	);
+}
+
+function proposedAddition(collection: ListAction, approval: boolean) {
+	return approval && (collection.op === "create" || collection.op === "add");
 }

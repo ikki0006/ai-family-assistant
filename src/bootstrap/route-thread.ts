@@ -1,24 +1,67 @@
+import { originalCandidates, resolveContext } from "../application/context/resolve-context";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
-import { historyCorrection, refersToPrevious } from "../application/conversation/participation";
+import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
+import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import type { Bindings } from "./create-app";
 
-function precedingTurn(job: GenerationJob, snapshot: ConversationSnapshot) {
-	const previous = snapshot.messages.at(-2);
-	const latest = snapshot.messages.at(-1);
-	if (!previous || !latest || job.quotedMessageId || job.followupId) return;
-	const age = latest.occurredAt - previous.occurredAt;
-	if (age < 0 || age > 600000) return;
-	if (previous.role === "assistant" && historyCorrection(latest.text)) return previous;
-	if (!job.passive && refersToPrevious(latest.text)) return previous;
+async function decide(
+	env: Bindings,
+	store: SessionConversationStore,
+	input: RoutingInput,
+	log: ConversationLog,
+	before: number,
+	snapshot: ConversationSnapshot,
+): Promise<Route> {
+	const { AI, AI_GATEWAY_ID } = env;
+	if (
+		input.quotedThread ||
+		(!input.passive &&
+			!input.candidates.length &&
+			!input.photos?.length &&
+			input.recent.length === 1) ||
+		!AI ||
+		!AI_GATEWAY_ID ||
+		(input.passive && !store.threads.reserveScan(Date.now()))
+	)
+		return routeConversation(input, undefined);
+	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
+	const initial = await routeConversation(input, engine);
+	if (!initial.lookup || initial.mode === "observe") return initial;
+	const result = await resolveContext(
+		input,
+		initial,
+		engine,
+		createGeminiTextGenerator(AI, AI_GATEWAY_ID, log, 8000),
+		async (query) => {
+			const rows = await store.originals({ query, limit: 10 }, before);
+			const meta = store.meta();
+			if (meta.epoch !== snapshot.epoch || meta.revision !== snapshot.revision)
+				throw Error("Stale context");
+			return originalCandidates(rows, (id) => store.threads.anchor(id) ?? crypto.randomUUID());
+		},
+	);
+	log.context(result.rounds, !!result.thread);
+	return { ...result, lookup: true };
 }
-
-function isReadOnlyCorrection(job: GenerationJob, text: string, hasPrevious: boolean) {
-	return (job.passive && hasPrevious) || (job.followupId && historyCorrection(text));
+function needsApproval(route: Route) {
+	return route.mode === "suggest" || !!route.approval || !!route.lookup || !!route.originals;
+}
+function combine(
+	history: ConversationSnapshot["messages"],
+	route: Route,
+	latest: ConversationSnapshot["messages"][number],
+) {
+	const selected = new Map((route.originals ?? []).map((m) => [m.id, m]));
+	return [
+		...history.filter((m) => m.id !== latest.id && !selected.has(m.id)),
+		...selected.values(),
+		latest,
+	];
 }
 
 export async function routeThread(
@@ -28,6 +71,8 @@ export async function routeThread(
 	snapshot: ConversationSnapshot,
 	locked: <T>(fn: () => Promise<T>) => Promise<T>,
 	log: ConversationLog,
+	photos: { id: string; at: number }[] = [],
+	historyRequest = false,
 ) {
 	const latest = snapshot.messages.at(-1);
 	if (!latest) return;
@@ -36,62 +81,66 @@ export async function routeThread(
 	const input = await locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
-		const previous = precedingTurn(job, snapshot);
-		const quotedThread = threads.anchor(job.quotedMessageId ?? previous?.id, job.followupId);
-		const candidates = quotedThread
+
+		const quotedThread = historyRequest
+			? undefined
+			: threads.anchor(job.quotedMessageId, job.followupId);
+		const candidates: RoutingInput["candidates"] = quotedThread
 			? []
 			: await store.threadCandidates(latest.occurredAt, latest.text);
+		const unassigned = snapshot.messages
+			.slice(0, -1)
+			.reverse()
+			.filter((m) => !threads.anchor(m.id))
+			.slice(0, 3);
+		candidates.push(...originalCandidates(unassigned, () => crypto.randomUUID()));
 		return {
 			passive,
-			previous,
+			photos,
 			recent: snapshot.messages,
 			candidates,
 			...(quotedThread ? { quotedThread } : {}),
 		};
 	});
 	if (!input) return;
-	const correction = isReadOnlyCorrection(job, latest.text, !!input.previous);
-	const needsCall = !correction && (passive || input.candidates.length > 0);
 	let route: Route;
 	try {
-		const engine =
-			needsCall && env.AI && env.AI_GATEWAY_ID && (!passive || threads.reserveScan(Date.now()))
-				? createDecisionEngine(env.AI, env.AI_GATEWAY_ID, log)
-				: undefined;
-		route = correction
-			? { mode: "read", ...(input.quotedThread ? { thread: input.quotedThread } : {}) }
-			: await routeConversation(input, engine);
+		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = { mode: passive ? "observe" : "respond" };
+		route = { mode: passive ? "observe" : "respond", lookup: true };
 	}
+	if (historyRequest) route.mode = "read";
 	log.routing(
 		route.mode,
 		input.candidates.length,
 		Boolean(route.thread),
 		Boolean(input.quotedThread),
 	);
+	const thread = route.thread ?? crypto.randomUUID();
+	const proposal = needsApproval(route);
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
 		if (route.mode === "observe") {
-			if (route.start || route.thread) threads.link(latest.id, route.thread ?? crypto.randomUUID());
+			if (route.start || route.thread) threads.link(latest.id, thread);
 			return;
 		}
-		const thread = route.thread ?? crypto.randomUUID();
-		const history = route.thread
-			? await store.threadHistory(thread, latest.occurredAt)
-			: [input.previous].filter((m) => m !== undefined);
+
+		const history = await store.threadHistory(thread, latest.occurredAt);
 		const summary = threads.summaryBefore(thread, latest.occurredAt);
-		threads.link(latest.id, thread);
+		if (!route.photo) threads.assign(latest.id, thread, route.originals);
+		const requireApproval = proposal || threads.needsApproval(thread);
 		return {
 			thread,
 			mode: route.mode,
+			requireApproval,
+			photo: route.photo,
 			snapshot: {
 				...snapshot,
 				summaries: [],
 				...(summary ? { threadSummary: summary } : {}),
-				messages: [...history.filter((m) => m.id !== latest.id), latest],
+				messages: combine(history, route, latest),
 			},
 		};
 	});

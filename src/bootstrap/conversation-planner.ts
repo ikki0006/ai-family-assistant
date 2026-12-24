@@ -21,6 +21,7 @@ import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { readToolsPrompt } from "../application/prompts/read-tools";
+import { proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
@@ -59,12 +60,13 @@ export class ConversationPlanner {
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		mode: "respond" | "read" | "suggest",
+		requireApproval = false,
 	) {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		const owner = latest.speaker;
 		const followup = job.followupId ? this.questions.get(job.followupId, Date.now()) : undefined;
-		const prompt = confirmationTurn(mode, owner, followup, latest.text);
+		const prompt = confirmationTurn(owner, followup, latest.text);
 		if (prompt) return prompt;
 		let stage: FailureCode = "conversation_context_failed";
 		try {
@@ -76,9 +78,12 @@ export class ConversationPlanner {
 			}
 			const profiles = await this.profileContext(job.groupId);
 			const input = await this.conversationInput(job, snapshot, latest.text, followup, profiles);
-			if (mode === "respond" && this.env.DB) {
+			if (mode !== "read" && this.env.DB) {
 				stage = "conversation_tool_failed";
-				return preparedTurn(await this.planDirect(job, snapshot, input, deadline), owner);
+				return preparedTurn(
+					await this.planDirect(job, snapshot, input, deadline, requireApproval),
+					owner,
+				);
 			}
 			stage = "conversation_answer_failed";
 			const tools = this.readTools(job, latest.text);
@@ -159,12 +164,15 @@ export class ConversationPlanner {
 		snapshot: ConversationSnapshot,
 		input: GenerationInput,
 		deadline: number,
+		requireApproval: boolean,
 	): Promise<TurnPlan> {
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
 			throw new Error("Invalid agent context");
+		if (requireApproval) input.system += `\n${proposalPrompt}`;
 		return planToolTurn({
+			requireApproval,
 			historyTools: this.historyTools(snapshot, latest.occurredAt),
 			log: this.log,
 			db,
@@ -265,33 +273,13 @@ function preparedTurn(plan: TurnPlan, owner: string) {
 		commit: plan.commit,
 		listVersion: plan.listVersion ?? 0,
 		owner,
-		proactive: false,
 	};
 }
 
-function confirmationTurn(
-	mode: string,
-	owner: string,
-	followup: { text: string } | undefined,
-	text: string,
-) {
+function confirmationTurn(owner: string, followup: { text: string } | undefined, text: string) {
 	if (
 		followup?.text === addressQuestion &&
 		/^(?:いいえ|違う|違います|キャンセル|やめて)[。！!]*$/.test(text.trim())
 	)
 		return preparedTurn({ answer: "了解です。操作はしません。" }, owner);
-	if (mode === "suggest")
-		return {
-			...preparedTurn(
-				{
-					operation: {
-						action: "clarify",
-						choices: [],
-						question: "その用事のリマインドを登録しますか？何をいつ通知するか教えてください。",
-					},
-				},
-				owner,
-			),
-			proactive: true,
-		};
 }

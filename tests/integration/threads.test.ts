@@ -10,7 +10,7 @@ import { routeThread } from "../../src/bootstrap/route-thread";
 import { createGeminiToolAgent } from "../../src/infrastructure/ai/gemini-text-generator";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
-import { decision } from "./gemini-fixtures";
+import { decision, modelText } from "./gemini-fixtures";
 
 const day = 86400000;
 const now = Date.now() - 1000;
@@ -300,4 +300,51 @@ it("allows distinct parallel history queries and keeps subsequent calls read-onl
 	).toEqual({ text: "見つかりません" });
 	expect(read).toHaveBeenCalledTimes(2);
 	expect(JSON.stringify(run.mock.calls[1]?.[0].query.tools)).not.toContain("write");
+});
+
+it("reassigns an initial topic after reading a month-retained original outside the latest 24 messages", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await add(store, "old", now - 20 * day, "架空の天文台は17時開館", "sky");
+		for (let i = 0; i < 25; i++) await add(store, `star${i}`, now - day + i, `星の話${i}`, "sky");
+		await add(store, "other", now - 100, "無関係な料理", "food");
+		const ref = await store.append(
+			{
+				id: "request",
+				role: "user",
+				speaker: "x",
+				text: "観測に間に合う出発時刻は？",
+				day: new Date(now).toISOString().slice(0, 10),
+				occurredAt: now,
+			},
+			"request",
+			now,
+		);
+		if (!ref) throw Error();
+		const snapshot = await store.snapshot(ref, now);
+		if (!snapshot) throw Error();
+		const initial = (await decision("t0").json()) as { answers: Record<string, unknown> };
+		initial.answers.needs_history = { noul: 1, confidence: 1 };
+		const run = vi
+			.fn()
+			.mockResolvedValueOnce(Response.json(initial))
+			.mockResolvedValueOnce(modelText("天文台"))
+			.mockResolvedValueOnce(decision("t0"));
+		const routed = await routeThread(
+			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
+			store,
+			{ eventId: "e", groupId: "g", text: "", replyToken: "token", receivedAt: now },
+			snapshot,
+			(fn) => fn(),
+			conversationLog(),
+		);
+		expect(run).toHaveBeenCalledTimes(3);
+		expect(JSON.stringify(run.mock.calls[0]?.[0].query)).not.toContain("17時開館");
+		expect(JSON.stringify(run.mock.calls[2]?.[0].query)).toContain("17時開館");
+		expect(routed?.thread).toBe("sky");
+		expect(store.threads.anchor("request")).toBe("sky");
+		expect(routed?.requireApproval).toBe(true);
+		expect(routed?.snapshot.messages.at(-2)?.text).toContain("17時開館");
+		expect(routed?.snapshot.messages.some((m) => m.id === "other")).toBe(false);
+	});
 });

@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { resolveContext } from "../../src/application/context/resolve-context";
 import {
 	decisionRequest,
 	routeConversation,
@@ -66,7 +67,8 @@ it("distinguishes direct and ambiguous requests and rejects untrusted thread IDs
 	expect(await routeConversation(input, { decide })).toEqual({ mode: "respond" });
 	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.94, confidence: 1 } });
 	expect(await routeConversation(input, { decide })).toEqual({
-		mode: "read",
+		mode: "respond",
+		approval: true,
 		thread: "internal-thread",
 	});
 	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.95, confidence: 0.9 } });
@@ -183,4 +185,44 @@ it("stops further model turns after a single tool round", async () => {
 it("uses only the configured names for routing", () => {
 	const { name, aliases } = assistantConfig;
 	expect(JSON.parse(decisionRequest(input).input).assistant).toEqual({ name, aliases });
+});
+
+it("stops pre-routing retrieval after three distinct attempts or a repeated term", async () => {
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce("星")
+		.mockResolvedValueOnce("雲")
+		.mockResolvedValue("月");
+	const find = vi.fn().mockResolvedValue([]);
+	const decide = vi.fn();
+	const initial = { mode: "respond" as const, lookup: true };
+	const first = await resolveContext(input, initial, { decide }, { generate }, find);
+	expect(first.rounds).toBe(3);
+	expect(find).toHaveBeenCalledTimes(3);
+	const again = await resolveContext(input, initial, { decide }, { generate }, find);
+	expect(again.rounds).toBe(1);
+	expect(find).toHaveBeenCalledTimes(4);
+	expect(decide).not.toHaveBeenCalled();
+});
+it("requires approval for a suggestion even if the speaker is clearly addressing the bot", async () => {
+	const decide = vi
+		.fn()
+		.mockResolvedValue({ ...result, directed_to_bot: yes, should_participate: yes });
+	expect(await routeConversation(input, { decide })).toMatchObject({
+		mode: "respond",
+		approval: true,
+	});
+});
+
+it("discards a tentative thread when the originals show a new topic", async () => {
+	const decide = vi.fn().mockResolvedValue({ ...result, thread: { choice: "new", confidence: 1 } });
+	const resolved = await resolveContext(
+		input,
+		{ mode: "respond", lookup: true, thread: "internal-thread" },
+		{ decide },
+		{ generate: async () => "天文台" },
+		async () => input.candidates,
+	);
+	expect(resolved.thread).toBeUndefined();
+	expect(resolved.rounds).toBe(1);
 });

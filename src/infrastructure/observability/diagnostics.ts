@@ -39,6 +39,9 @@ export function conversationLog() {
 			JSON.stringify({ event: "thread_routing", reference, mode, candidates, matched, anchored }),
 		);
 	}
-	return { ...log, reference, routing };
+	function context(rounds: number, matched: boolean) {
+		console.info(JSON.stringify({ event: "context_lookup", reference, rounds, matched }));
+	}
+	return { ...log, reference, routing, context };
 }
 export type ConversationLog = ReturnType<typeof conversationLog>;

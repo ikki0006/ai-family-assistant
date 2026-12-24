@@ -10,6 +10,7 @@ const result = z.object({
 		directed_to_bot: binary,
 		should_participate: binary,
 		schedule_read: binary,
+		needs_history: binary.optional(),
 		thread: z.object({ choice: z.string(), confidence: probability }),
 	}),
 });

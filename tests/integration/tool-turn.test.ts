@@ -49,6 +49,7 @@ async function withAgent(
 		click: (data: string) => Promise<void>,
 	) => Promise<void>,
 	directed = 1,
+	threadChoices: string[] = [],
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
 		const queued: GenerationJob[] = [];
@@ -62,7 +63,7 @@ async function withAgent(
 					request.endpoint === "v1beta/decisions"
 						? Response.json({
 								answers: {
-									thread: { choice: "new", confidence: 1 },
+									thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
 									directed_to_bot: { noul: directed, confidence: 1 },
 									schedule_read: { noul: 0, confidence: 1 },
 									should_participate: { noul: 0, confidence: 1 },
@@ -117,7 +118,7 @@ async function withAgent(
 	});
 }
 it("shares the schedule use cases and validates this turn's targets before mutation", async () => {
-	await withAgent(async (_instance, run, send, answers) => {
+	await withAgent(async (_instance, run, send, answers, buttons, click) => {
 		run.mockResolvedValueOnce(response("create_reminder", entry));
 		await send("毎週風船を準備するよう通知して");
 		const repo = createReminderRepository(db);
@@ -132,6 +133,10 @@ it("shares the schedule use cases and validates this turn's targets before mutat
 			.mockResolvedValueOnce(response("list_reminders"))
 			.mockResolvedValueOnce(response("change_reminder", target));
 		await send("風船の通知を止めて");
+		expect((await repo.list(group))[0]?.status).toBe("active");
+		const ok = buttons.at(-1)?.[0];
+		if (!ok) throw Error("missing confirmation");
+		await click(ok);
 		expect((await repo.list(group))[0]?.status).toBe("paused");
 		run.mockResolvedValueOnce(response("create_task", { ...entry, names: ["自分"] }));
 		await send("自分の担当として風船の準備を毎週タスクにして");
@@ -295,18 +300,33 @@ it("acts on a confident unmentioned request but requires a single-use button to 
 	});
 });
 it("waits for confirmation before handing an ambiguous request to the tool agent", async () => {
-	await withAgent(async (_, run, send, answers, buttons) => {
-		run.mockResolvedValueOnce(modelText("通知の登録にはメンションを付けてください。"));
-		await send("図書の返却を通知して", false);
-		expect(answers).toEqual(["通知の登録にはメンションを付けてください。"]);
-		expect(buttons[0]).toEqual([]);
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		const repo = createReminderRepository(db);
+		const before = (await repo.list(group)).length;
+		run.mockResolvedValueOnce(
+			modelText(JSON.stringify({ text: "何時にしましょう？", choices: ["午前9時", "午後1時"] })),
+		);
+		await send("図書の返却を通知したいな", false);
+		expect(answers).toEqual(["何時にしましょう？"]);
+		expect(buttons[0]).toHaveLength(2);
 		const tools = JSON.stringify(run.mock.calls[0]?.[0].query.tools);
 		expect(tools).toContain("search_conversations");
-		expect(tools).not.toContain("create_reminder");
-		expect(JSON.stringify(run.mock.calls[0])).toContain("図書の返却を通知して");
+		expect(tools).toContain("create_reminder");
+		expect(tools).not.toContain("remember");
+		expect(JSON.stringify(run.mock.calls[0])).toContain("図書の返却を通知したいな");
+		const time = buttons[0]?.[0];
+		if (!time) throw Error("no time");
 		run.mockResolvedValueOnce(response("create_reminder", { ...entry, title: "架空の図書を返す" }));
-		await send("図書の返却を通知して", true);
+		await click(time);
+		expect(answers.at(-1)).toContain("架空の図書を返す");
+		expect(answers.at(-1)).toContain("登録しますか");
+		expect(await repo.list(group)).toHaveLength(before);
+		const ok = buttons.at(-1)?.[0];
+		if (!ok) throw Error("no approval");
+		await click(ok);
 		expect(answers.at(-1)).toContain("登録しました");
+		await click(ok);
+		expect(await repo.list(group)).toHaveLength(before + 1);
 	}, 0.7);
 });
 it("does not execute tools when family chat is unrelated or the user declines", async () => {
@@ -320,21 +340,25 @@ it("does not execute tools when family chat is unrelated or the user declines", 
 		await send("パンの通知はやめておくね", false);
 		expect(answers.at(-1)).toContain("操作はしません");
 		expect(buttons[0]).toEqual([]);
-		expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("create_reminder");
+		expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("remember");
 	}, 0.7);
 });
 it("keeps the preceding thread for explicit references and history corrections even when Decisions would choose new", async () => {
-	await withAgent(async (_, run, send, answers) => {
-		run.mockResolvedValueOnce(modelText("架空の上映会は14時です。"));
-		await send("上映会の情報を教えて");
-		run.mockResolvedValueOnce(modelText("13時半がおすすめです。"));
-		await send("上の上映会に何時に行く？");
-		expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("架空の上映会は14時");
-		run.mockResolvedValueOnce(modelText("開始は14時でした。"));
-		await send("履歴にあるはず", false);
-		expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("架空の上映会は14時");
-		expect(answers.at(-1)).toBe("開始は14時でした。");
-	}, 0.05);
+	await withAgent(
+		async (_, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("架空の上映会は14時です。"));
+			await send("上映会の情報を教えて");
+			run.mockResolvedValueOnce(modelText("13時半がおすすめです。"));
+			await send("上の上映会に何時に行く？");
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("架空の上映会は14時");
+			run.mockResolvedValueOnce(modelText("開始は14時でした。"));
+			await send("履歴にあるはず", false);
+			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("架空の上映会は14時");
+			expect(answers.at(-1)).toBe("開始は14時でした。");
+		},
+		0.7,
+		["t0", "t0"],
+	);
 });
 
 it("rejects a stale list item deletion after a family member edits the list", async () => {
@@ -400,11 +424,29 @@ it("treats a history correction to a pending question as a read, never an approv
 	await withAgent(async (_, run, send, answers) => {
 		run.mockResolvedValueOnce(modelText("何時に通知しますか？"));
 		await send("図書の返却を通知して");
-		run.mockResolvedValueOnce(modelText("指定は午後です。"));
+		run
+			.mockResolvedValueOnce(modelText(JSON.stringify({ reply: "history" })))
+			.mockResolvedValueOnce(modelText("指定は午後です。"));
 		await send("前のやり取りに書いたよ", false);
 		expect(answers.at(-1)).toBe("指定は午後です。");
-		const tools = JSON.stringify(run.mock.calls[1]?.[0].query.tools);
+		const tools = JSON.stringify(run.mock.calls[2]?.[0].query.tools);
 		expect(tools).toContain("search_conversations");
 		expect(tools).not.toContain("create_reminder");
 	});
+});
+
+it("does not commit a declined proposal even when its approval button is replayed", async () => {
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		const repo = createReminderRepository(db);
+		const before = await repo.list(group);
+		run.mockResolvedValueOnce(response("create_reminder", entry));
+		await send("展示会の予定を入れたいな", false);
+		const [ok, cancel] = buttons.at(-1) ?? [];
+		if (!ok || !cancel) throw Error("Expected proposal");
+		await click(cancel);
+		expect(answers.at(-1)).toContain("キャンセル");
+		await click(ok);
+		expect(answers.at(-1)).toContain("期限切れ");
+		expect(await repo.list(group)).toEqual(before);
+	}, 0.7);
 });

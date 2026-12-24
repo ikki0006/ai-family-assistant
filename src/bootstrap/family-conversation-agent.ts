@@ -9,11 +9,7 @@ import {
 } from "../application/conversation/confirmation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { isBareUrl } from "../application/conversation/message-url";
-import {
-	explicitReminderRequest,
-	historyCorrection,
-	refersToPrevious,
-} from "../application/conversation/participation";
+import { explicitReminderRequest } from "../application/conversation/participation";
 import { isQuestionReply } from "../application/conversation/read-link";
 import { receiveConversation } from "../application/conversation/receive-conversation";
 import {
@@ -77,11 +73,8 @@ interface OperationContext {
 	job: GenerationJob;
 	owner: string;
 	listVersion: number;
-	proactive: boolean;
 }
-type OperationOutcome =
-	| { text: string; choices: string[]; buttons: QuickReply[] | undefined }
-	| { skip: true };
+type OperationOutcome = { text: string; choices: string[]; buttons: QuickReply[] | undefined };
 
 export class FamilyConversationAgent extends DurableObject<Bindings> {
 	readonly sessions = new Sessions();
@@ -513,8 +506,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			throw new Error("Conversation snapshot unavailable");
 		});
 		if (!snapshot) return;
-		if (await this.answerPhotoQuestion(job, snapshot)) return;
-		if (await this.unrelatedReply(job, snapshot, log)) return;
+		const quoted = job.quotedMessageId && this.photos.quoted(job.quotedMessageId, Date.now());
+		if (quoted) return this.answerPhotoQuestion(job, snapshot, quoted);
+		const followup = await this.classifyFollowup(job, snapshot, log);
+		if (!followup) return;
 		const routed = await routeThread(
 			this.env,
 			this.store,
@@ -522,8 +517,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			snapshot,
 			(fn) => this.locked(fn),
 			log,
+			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
+			followup === "history",
 		);
-		if (!routed) return;
+		if (!routed || this.suggestionLimited(routed.mode)) return;
+		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
 			this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
@@ -544,11 +542,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			(timeout, tools) => this.generator(timeout, tools, log),
 			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
 		);
-		const prepared = await planner.prepareAnswer(job, routed.snapshot, routed.mode);
+		const prepared = await planner.prepareAnswer(
+			job,
+			routed.snapshot,
+			routed.mode,
+			routed.requireApproval,
+		);
 		if (!prepared) return;
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
-		const { operation, listVersion, proactive, owner } = prepared;
+		const { operation, listVersion, owner } = prepared;
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
 			if (!this.answerIsCurrent(snapshot, job.followupId)) return;
@@ -558,7 +561,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 			const outcome = await this.applyOperation(
 				operation,
-				{ job, owner, listVersion, proactive },
+				{ job, owner, listVersion },
 				choices,
 				commit,
 			).catch(() => {
@@ -570,7 +573,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					failed: true,
 				};
 			});
-			if (outcome && "skip" in outcome) return;
+
 			if (outcome) {
 				answer = outcome.text;
 				choices = outcome.choices;
@@ -600,8 +603,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				log.failure("conversation_record_failed");
 				throw new Error("Answer recording failed");
 			});
-			if (generated)
-				this.store.threads.link(`answer:${job.eventId}`, routed.thread, sentId, questionId);
+			if (generated) {
+				const id = `answer:${job.eventId}`;
+				const proposal = routed.requireApproval && Boolean(questionId ?? proposalButtons);
+				this.store.threads.link(id, routed.thread, sentId, questionId, proposal);
+			}
 		});
 	}
 
@@ -616,18 +622,18 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (meta.epoch !== snapshot.epoch || meta.revision !== snapshot.revision) return false;
 		return !followupId || Boolean(this.questions.get(followupId, Date.now()));
 	}
-	private async unrelatedReply(
+	private async classifyFollowup(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		log: typeof diagnostics,
 	) {
-		if (!job.followupId) return false;
+		if (!job.followupId) return true;
 		const message = snapshot.messages.at(-1);
 		const followup = this.questions.get(job.followupId, Date.now());
 		const latest = message?.text ?? "";
-		if (!followup) return true;
-		if (job.quotedMessageId || historyCorrection(latest)) return false;
-		return !(await isQuestionReply(
+		if (!followup) return false;
+		if (job.quotedMessageId) return true;
+		return isQuestionReply(
 			followup.text,
 			latest,
 			this.generator(10_000, [], log),
@@ -638,21 +644,15 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					.slice(-6)
 					.map((m) => ({ role: m.role, speaker: m.speaker, text: m.text.slice(0, 500) })),
 			),
-		));
+		);
 	}
-	private async answerPhotoQuestion(job: GenerationJob, snapshot: ConversationSnapshot) {
+	private async answerPhotoQuestion(
+		job: GenerationJob,
+		snapshot: ConversationSnapshot,
+		id: string,
+	) {
 		const latest = snapshot.messages.at(-1);
-		if (!latest || job.passive || job.followupId) return false;
-		const id = job.quotedMessageId
-			? this.photos.quoted(job.quotedMessageId, Date.now())
-			: refersToPrevious(latest.text)
-				? this.photos.preceding(
-						latest.occurredAt,
-						snapshot.messages.at(-2)?.occurredAt ?? 0,
-						Date.now(),
-					)
-				: undefined;
-		if (!id) return false;
+		if (!latest || !this.photos.has(id, Date.now())) return;
 		const text = await analyzePhoto(
 			id,
 			createLineImageReader(this.env.LINE_CHANNEL_ACCESS_TOKEN ?? ""),
@@ -663,7 +663,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (!this.answerIsCurrent(snapshot) || !this.photos.has(id, Date.now())) return;
 			await this.sendPhotoAnswer(job, id, text);
 		});
-		return true;
 	}
 	private async sendPhotoAnswer(job: GenerationJob, id: string, text: string) {
 		await createLineAnswerSender(
@@ -957,7 +956,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.applyCollection(db, operation.collection, context, choices);
 		if (operation.action === "improve")
 			return this.proposeImprovement(db, operation, context.job, choices);
-		return this.applyClarification(operation, context);
+		return { text: operation.question, choices: operation.choices, buttons: undefined };
 	}
 
 	private async applyCollection(
@@ -1011,18 +1010,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return { text, choices, buttons };
 	}
 
-	private applyClarification(
-		operation: Extract<ConversationOperation, { action: "clarify" }>,
-		context: OperationContext,
-	): OperationOutcome {
-		const { proactive } = context;
-		const { question: text, choices } = operation;
-		if (proactive && Date.now() - this.store.participation().last_suggestion < 30 * 60000)
-			return { skip: true };
-		if (proactive) this.store.markSuggestion(Date.now());
-		return { text, choices, buttons: undefined };
+	private suggestionLimited(mode: string) {
+		if (mode !== "suggest") return false;
+		const now = Date.now();
+		if (now - this.store.participation().last_suggestion < 30 * 60000) return true;
+		this.store.markSuggestion(now);
+		return false;
 	}
-
 	private followupCandidate(message: IncomingText, now: number) {
 		if (message.quotedMessageId) {
 			const id = this.store.threads.questionFor(message.quotedMessageId);

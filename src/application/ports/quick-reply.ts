@@ -3,10 +3,7 @@ import type { ScheduleCommand } from "./schedule-command";
 export type ConfirmedChange =
 	| {
 			type: "schedule";
-			command: Extract<
-				ScheduleCommand,
-				{ type: "change_task" | "change_reminder" | "update_reminder" }
-			>;
+			command: Extract<ScheduleCommand, { key: string }>;
 	  }
 	| { type: "item"; collection: ListAction; version: number };
 export type ReplyChoice =

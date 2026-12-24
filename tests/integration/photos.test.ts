@@ -4,13 +4,14 @@ import { expect, it, vi } from "vitest";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { PhotoReferences } from "../../src/infrastructure/memory/photo-references";
+import { decision } from "./gemini-fixtures";
 const ns = (env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> })
 	.CONVERSATIONS;
 const group = `C${"1".repeat(32)}`;
 it("automatically queues family photos and returns OCR without saving content to memory", async () => {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const jobs: GenerationJob[] = [];
-		const run = vi.fn(async () =>
+		const run = vi.fn(async (..._args: unknown[]) =>
 			Response.json({
 				candidates: [
 					{ finishReason: "STOP", content: { parts: [{ text: "文字起こし：架空のお知らせ" }] } },
@@ -21,7 +22,12 @@ it("automatically queues family photos and returns OCR without saving content to
 			value: {
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
-				AI: { gateway: () => ({ run }) },
+				AI: {
+					gateway: () => ({
+						run: (req: { endpoint: string }) =>
+							req.endpoint === "v1beta/decisions" ? decision("p0") : run(req),
+					}),
+				},
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (job: GenerationJob) => {
@@ -37,7 +43,7 @@ it("automatically queues family photos and returns OCR without saving content to
 			image: true,
 			messageId: "123",
 			eventId: "photo",
-			occurredAt: Date.now(),
+			occurredAt: Date.now() - 2 * 3600000,
 			text: "",
 			mentioned: false,
 			replyToken: "r",
@@ -88,10 +94,10 @@ it("automatically queues family photos and returns OCR without saving content to
 			const now = Date.now();
 			expect(photos.quoted("reply-id", now)).toBe("123");
 			photos.record("second", now, now);
-			expect(photos.preceding(now, 0, now)).toBeUndefined();
+			expect(photos.candidates(now, now)).toHaveLength(2);
 			photos.forget("123");
 			expect(photos.quoted("reply-id", now)).toBeUndefined();
-			expect(photos.preceding(now + 600001, 0, now + 600001)).toBeUndefined();
+			expect(photos.candidates(now + 600001, now + 600001)).toHaveLength(1);
 		} finally {
 			globalThis.fetch = original;
 		}

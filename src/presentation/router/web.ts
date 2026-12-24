@@ -7,6 +7,7 @@ import type {
 } from "../../application/schedules/family-overview";
 
 export interface WebDependencies {
+	jobs(): Promise<import("../../application/jobs/overview").ResearchOverview[]>;
 	verify(assertion: string): Promise<unknown>;
 	list(): ReturnType<typeof listFamilyReminders>;
 	recurring(): ReturnType<typeof listFamilyReminders>;
@@ -46,6 +47,10 @@ export function webRouter(web?: WebDependencies) {
 		.get("/api/recurring", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			return c.json({ recurring: await web.recurring() }, 200);
+		})
+		.get("/api/jobs", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			return c.json({ jobs: await web.jobs() }, 200);
 		})
 		.get("/api/tasks", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);

@@ -18,7 +18,17 @@ export interface CollectionCalendar {
 	rules: { label: string; weekday: number; weeks?: number[] | undefined }[];
 	days: { date: string; labels: string[]; unconfirmed: boolean }[];
 }
+export interface Research {
+	goal: string;
+	status: "scheduled" | "running" | "completed" | "cancelled" | "failed";
+	next: number | null;
+	remaining: number;
+	checked: number | null;
+	last: string;
+	history: { at: number; outcome: "reported" | "quiet" | "retry" | "failed" }[];
+}
 export interface Sections {
+	jobs: Research[];
 	reminders: Reminder[];
 	recurring: Reminder[];
 	tasks: Task[];

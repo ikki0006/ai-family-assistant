@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { beforeAll, expect, it, vi } from "vitest";
@@ -43,6 +44,7 @@ const extraPaths = [
 	"/app/api/lists",
 	"/app/api/tasks",
 	"/app/api/collections",
+	"/app/api/jobs",
 ];
 async function headers(email = emails[0], aud = audience, expires = "5m") {
 	const jwt = await new SignJWT({ email })
@@ -213,6 +215,44 @@ it("keeps all views read-only, scoped to the allowed family and free of internal
 				eventAt: null,
 				recurrence: "毎週",
 				recurring: true,
+			},
+		],
+	});
+});
+
+it("uses the configured family for the read-only research view", async () => {
+	const conversations = (
+		env as unknown as {
+			CONVERSATIONS: DurableObjectNamespace<
+				import("../../src/bootstrap/family-conversation-agent").FamilyConversationAgent
+			>;
+		}
+	).CONVERSATIONS;
+	const deps = createWeb({ ...bindings, CONVERSATIONS: conversations });
+	if (!deps) throw Error();
+	const app = createRouter({ getHealth, web: { ...deps, verify } });
+	const res = await app.request("/app/api/jobs?group=other", { headers: await headers() });
+	expect(res.status).toBe(200);
+	expect(res.headers.get("cache-control")).toContain("no-store");
+	expect(await res.json()).toEqual({ jobs: [] });
+	await runInDurableObject(conversations.get(conversations.idFromName(group)), async (_, state) => {
+		const sql = state.storage.sql;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at)VALUES('topic',1,1)");
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,pending,status) VALUES('internal','topic','架空の展示','private',100,1,200,'draft','running')",
+		);
+	});
+	const populated = await app.request("/app/api/jobs?group=other", { headers: await headers() });
+	expect(await populated.json()).toEqual({
+		jobs: [
+			{
+				goal: "架空の展示",
+				status: "running",
+				next: null,
+				remaining: 1,
+				last: "",
+				checked: null,
+				history: [],
 			},
 		],
 	});

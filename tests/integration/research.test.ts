@@ -37,6 +37,7 @@ it("pins the topic, skips missed cycles and fences late workers after cancellati
 		if (!claim) throw Error();
 		expect(jobs.claim(row.id, row.version, due)).toBeUndefined();
 		jobs.finish(claim, "変化なし", due + day);
+		expect(jobs.history(row.id)).toEqual([{ at: due + day, outcome: "quiet" }]);
 		expect(jobs.list()[0]).toMatchObject({ remaining: 1, due: due + 2 * day });
 		expect(jobs.cancel(row.id, row.version)).toBe(false);
 		const active = jobs.claim(row.id, claim.version + 1, due + 2 * day);
@@ -47,6 +48,7 @@ it("pins the topic, skips missed cycles and fences late workers after cancellati
 		expect(jobs.list()[0]?.status).toBe("cancelled");
 		repo.pruneThreads(due + 3 * day);
 		expect(jobs.list()).toEqual([]);
+		expect(jobs.history(row.id)).toEqual([]);
 	}));
 it("recovers an expired lease and honours unsend while delivery is pending", () =>
 	fixture((repo) => {

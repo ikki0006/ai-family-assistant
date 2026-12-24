@@ -19,7 +19,15 @@ export interface WebBindings {
 }
 
 export function createWeb(
-	env: WebBindings & { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; MCP_ACCESS_AUD?: string },
+	env: WebBindings & {
+		CONVERSATIONS?: {
+			idFromName(group: string): DurableObjectId;
+			get(id: DurableObjectId): { researchOverview?: WebDependencies["jobs"] };
+		};
+		DB?: D1Database;
+		LINE_ALLOWED_GROUP_ID?: string;
+		MCP_ACCESS_AUD?: string;
+	},
 ): WebDependencies | undefined {
 	const { DB, ASSETS, WEB_ACCESS_TEAM: team, WEB_ACCESS_AUD: audience } = env;
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -41,6 +49,12 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
+		jobs: async () => {
+			const ns = env.CONVERSATIONS;
+			const agent = ns?.get(ns.idFromName(group));
+			if (!agent?.researchOverview) throw new Error("Research unavailable");
+			return agent.researchOverview();
+		},
 		list: () => listFamilyReminders(repo, group),
 		recurring: () => listFamilyReminders(repo, group, true),
 		tasks: () => familyTasks(createFamilyTasks(DB), group, Date.now()),

@@ -35,7 +35,7 @@ function Header() {
 		<header className="border-b bg-card">
 			<div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-5 sm:h-18 sm:px-8">
 				<div className="flex items-center gap-2 text-lg font-bold tracking-wider">
-					<Mascot pose="default" className="size-12" />
+					<Mascot pose="face" className="size-10" />
 					くろひつじ
 				</div>
 				<Button
@@ -198,7 +198,7 @@ function Schedule({ items }: { items: Reminder[] }) {
 					{search.trim() || status !== "active" ? (
 						<Bell className="mx-auto mb-4" size={30} />
 					) : (
-						<Mascot pose={counts.done ? "success" : "welcome"} className="mx-auto mb-4 size-28" />
+						<Mascot pose={counts.done ? "success" : "default"} className="mx-auto mb-4 size-28" />
 					)}
 					{search.trim() ? "一致するリマインダーはありません。" : empty[status]}
 				</div>

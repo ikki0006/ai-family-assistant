@@ -29,7 +29,11 @@ test("family schedule works on mobile and desktop", async ({ page }, info) => {
 	await expect(next).toContainText("11:00 開始");
 	await expect(page.getByText("明日", { exact: false })).toBeVisible();
 	await expect(page.locator("img")).toHaveCount(2);
-	await expect(page.locator("header img")).toHaveAttribute("src", /\/default-.*\.webp$/);
+	const logo = page.locator("header img");
+	await expect(logo).toHaveAttribute("src", /\/face-.*\.webp$/);
+	expect(await page.locator('link[rel="icon"]').getAttribute("href")).toBe(
+		await logo.getAttribute("src"),
+	);
 	await expect(next.locator("img")).toHaveAttribute("src", /\/welcome-.*\.webp$/);
 	await expect
 		.poll(() => page.evaluate(() => Array.from(document.images).every((i) => i.naturalWidth > 0)))
@@ -60,6 +64,7 @@ test("clears the list on access expiry and handles empty results", async ({ page
 	);
 	await page.goto("/app/");
 	await expect(page.getByText(/次の通知をLINE/)).toBeVisible();
+	await expect(page.locator("main img")).toHaveAttribute("src", /\/default-.*\.webp$/);
 	status = 403;
 	await page.getByRole("button", { name: "更新" }).click();
 	await expect(page.getByRole("alert")).toContainText("ログイン");

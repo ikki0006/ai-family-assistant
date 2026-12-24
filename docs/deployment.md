@@ -142,25 +142,23 @@ WorkerのConnect to Gitから対象リポジトリを接続する。GitHub App�
 | Build variable `SKIP_DEPENDENCY_INSTALL` | `1` |
 
 Build用の認証トークンと実行時Secretは別管理。`.env.cloudflare`はアップロードしない。
-BuildではTerraform applyやDB migrationを行わない。push後はBuild履歴と`/health`を確認する。現在Git連携設定をTerraformで管理する実装はない。
+Terraform applyは自動実行しない。D1の更新は下記のDeploy commandで行う。push後はBuild履歴と`/health`を確認する。現在Git連携設定をTerraformで管理する実装はない。
 
 ## DB更新・旧版からの移行
 
-### GitHub Actionsから本番D1を更新する
+### mainの自動配備
 
-初回はリポジトリの Settings → Environments で `production-d1` を作り、Deployment branches and tags でブランチ `main` だけを許可する。Environment secrets に次の2件を登録する。
+Workers Builds の配備用トークンには、既存のWorker配備権限に加えて対象アカウントの D1 Edit が必要。初回のマージ前に権限と未適用のSQLを確認する。Worker実行時のSecretやGitHub Secretsにトークンを追加する必要はない。
 
-- `CLOUDFLARE_ACCOUNT_ID` は対象アカウントのID。
-- `CLOUDFLARE_D1_API_TOKEN` は対象アカウントの D1 Edit 権限に絞った専用トークン。Worker配備やTerraform用のトークンは流用しない。list と apply は同じ認証情報を使う。
+1. Build command が `pnpm verify:app` で検証し、`dist/index.js` を生成する。ここでは本番D1を更新しない。
+2. Deploy command の `pnpm run deploy` が Workers Builds の `WORKERS_CI_BRANCH=main` を確認し、`wrangler d1 migrations apply DB --remote` を実行する。Wranglerが未適用のSQLをすべて順番に適用する。未適用が0件でも次へ進む。
+3. 成功した場合だけ `wrangler deploy --no-bundle dist/index.js` でWorkerを公開する。
 
-1. Actions → 本番D1マイグレーション → Run workflow でブランチ `main`、operation `list`、confirmation 空欄で実行する。既存の `d1_migrations` を SELECT し、実行結果の Summary に未適用のSQLファイル名を表示する。管理テーブルがない新規DBは下のWrangler手順を使う。
-2. 未適用が0件なら終了する。対象のSQLをすべて確認し、稼働中のWorkerと互換性があることを確かめる。例として `0011_reminder_event_time.sql` は既存の通知に影響しないNULL許容列を追加する。ほかの未適用ファイルも一緒に適用される。
-3. Summary の `APPLY` から始まる確認文字列をコピーする。もう一度 Run workflow で `main`、`apply` を選び、confirmation に貼り付ける。入力欄にトークンは書かない。これは実行者本人による確認で、別の担当者の承認が必要な場合はEnvironmentのRequired reviewersも設定する。
-4. コミットや未適用一覧が変わった場合は `list` からやり直す。成功時は Summary で適用後の残りが0件と確認できる。失敗時は一部だけ適用済みの可能性があるため、再度 `list` で状態を確認する。Actionsの実行中は別経路で同じDBを更新しない。
+DB更新に失敗したら公開は止まる。Buildログでエラーと適用済み範囲を確認し、原因を直して再配備する。先に成功したSQLは残り、Workerの公開失敗やロールバックでもDBは元に戻らない。稼働中の旧Workerでも動作する変更を先に適用し、不要な列の削除などは旧コードが使わなくなった後の別の配備に分ける。
 
-pushやPRのマージではこの処理は動かない。新しい列を使うWorkerは、先に互換性のあるSQLだけをmainへ入れて適用してから配備する。
+### 手動更新
 
-### Wranglerから更新する
+ローカルでの `pnpm run deploy` は従来どおりWorkerだけを配備する。手動配備で未適用分がある場合は、先に以下を実行する。自動配備中に同じDBを手動で更新しない。
 
 ```sh
 pnpm exec wrangler d1 migrations list DB --remote

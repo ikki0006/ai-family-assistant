@@ -1,6 +1,6 @@
 import type { Reminder, Schedule } from "../../domain/reminders/recurrence";
 export interface ReminderRepository {
-	list(group: string): Promise<Reminder[]>;
+	list(group: string, recurringOnly?: boolean): Promise<Reminder[]>;
 	get(group: string, id: string): Promise<Reminder | null>;
 	create(
 		group: string,

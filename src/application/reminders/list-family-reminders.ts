@@ -3,8 +3,12 @@ import { describeRecurrence } from "../../domain/reminders/recurrence";
 import type { ReminderRepository } from "../ports/reminder-repository";
 
 // Neither LINE identifiers nor internal event keys belong in the browser.
-export async function listFamilyReminders(repo: Pick<ReminderRepository, "list">, group: string) {
-	const rows = await repo.list(group);
+export async function listFamilyReminders(
+	repo: Pick<ReminderRepository, "list">,
+	group: string,
+	recurringOnly = false,
+) {
+	const rows = await repo.list(group, recurringOnly);
 	return rows.flatMap((r) => {
 		if (r.status === "deleted") return [];
 		return [

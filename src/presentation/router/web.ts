@@ -1,9 +1,18 @@
 import { Hono } from "hono";
 import type { listFamilyReminders } from "../../application/reminders/list-family-reminders";
+import type {
+	familyCollections,
+	familyLists,
+	familyTasks,
+} from "../../application/schedules/family-overview";
 
 export interface WebDependencies {
 	verify(assertion: string): Promise<unknown>;
 	list(): ReturnType<typeof listFamilyReminders>;
+	recurring(): ReturnType<typeof listFamilyReminders>;
+	tasks(): ReturnType<typeof familyTasks>;
+	lists(): ReturnType<typeof familyLists>;
+	collections(): ReturnType<typeof familyCollections>;
 	asset(url: string): Promise<Response>;
 }
 
@@ -33,6 +42,22 @@ export function webRouter(web?: WebDependencies) {
 		.get("/api/reminders", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			return c.json({ reminders: await web.list() }, 200);
+		})
+		.get("/api/recurring", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			return c.json({ recurring: await web.recurring() }, 200);
+		})
+		.get("/api/tasks", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			return c.json({ tasks: await web.tasks() }, 200);
+		})
+		.get("/api/lists", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			return c.json({ lists: await web.lists() }, 200);
+		})
+		.get("/api/collections", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			return c.json({ collections: await web.collections() }, 200);
 		})
 		.get("*", async (c) => {
 			const url = new URL(c.req.url);

@@ -1,6 +1,7 @@
 import { type Reminder, type Status, calendar } from "../domain/reminder";
 
-export type LoadReminders = () => Promise<Reminder[]>;
+import type { PageData, Section } from "../domain/family";
+export type LoadPage = (section: Section) => Promise<PageData>;
 export class SignInRequired extends Error {}
 
 export function listView(items: Reminder[], status: Status, search: string, now: number) {

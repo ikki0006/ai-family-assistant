@@ -1,8 +1,11 @@
 import { env } from "cloudflare:workers";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { beforeAll, expect, it, vi } from "vitest";
+import garbage from "../../migrations/0002_garbage_reminders.sql?raw";
 import initial from "../../migrations/0003_reminders.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
+import listsMigration from "../../migrations/0008_family_lists.sql?raw";
+import tasksMigration from "../../migrations/0009_family_tasks.sql?raw";
 import start from "../../migrations/0011_reminder_event_time.sql?raw";
 import { getHealth } from "../../src/application/health/get-health";
 import { createWeb } from "../../src/bootstrap/web";
@@ -34,6 +37,12 @@ const list = vi.fn(web.list);
 const router = createRouter({ getHealth, web: { ...web, verify, list } });
 const api = "/app/api/reminders";
 const mascot = "/app/assets/welcome-abc.webp";
+const extraPaths = [
+	"/app/api/recurring",
+	"/app/api/lists",
+	"/app/api/tasks",
+	"/app/api/collections",
+];
 async function headers(email = emails[0], aud = audience, expires = "5m") {
 	const jwt = await new SignJWT({ email })
 		.setProtectedHeader({ alg: "RS256" })
@@ -46,7 +55,7 @@ async function headers(email = emails[0], aud = audience, expires = "5m") {
 	return { "Cf-Access-Jwt-Assertion": jwt };
 }
 beforeAll(async () => {
-	for (const migration of [initial, calendar, start])
+	for (const migration of [initial, calendar, start, garbage, listsMigration, tasksMigration])
 		await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	const repo = createReminderRepository(db);
 	await repo.create(group, "internal", "音楽会", { kind: "once", at: 100, eventAt: 200 });
@@ -57,7 +66,7 @@ beforeAll(async () => {
 it("requires dedicated Web Access on the page, assets and API before any reads", async () => {
 	list.mockClear();
 	bindings.ASSETS.fetch.mockClear();
-	for (const path of ["/app", "/app/", "/app/assets/app.js", mascot, api]) {
+	for (const path of ["/app", "/app/", "/app/assets/app.js", mascot, api, ...extraPaths]) {
 		expect((await router.request(path)).status).toBe(401);
 		expect(
 			(await router.request(path, { headers: await headers("other@example.test") })).status,
@@ -111,4 +120,80 @@ it("fails closed without Web settings or when configured to accept MCP's audienc
 	expect(createWeb({ ...bindings, WEB_ACCESS_EMAILS: "" })).toBeUndefined();
 	expect(createWeb({ ...bindings, LINE_ALLOWED_GROUP_ID: "other" })).toBeUndefined();
 	expect((await createRouter({ getHealth }).request(api)).status).toBe(503);
+});
+
+it("keeps all views read-only, scoped to the allowed family and free of internal IDs", async () => {
+	const h = await headers();
+	for (const path of extraPaths) {
+		expect((await router.request(path, { method: "POST", headers: h })).status).toBe(404);
+		expect((await router.request(path, { headers: await headers(emails[0], "mcp") })).status).toBe(
+			403,
+		);
+	}
+	for (const id of [group, "other"]) {
+		const name = id === group ? "買い物" : "private";
+		const lists = [
+			{
+				name,
+				id: "internal",
+				aliases: ["private"],
+				items: [{ text: "パン", note: "朝食用", id: "internal" }],
+			},
+		];
+		const tasks = [
+			{
+				id: "internal",
+				title: id === group ? "掃除" : "private",
+				schedule: { kind: "once", at: 100 },
+				members: [{ name: "春", speaker: "internal" }],
+				status: "active",
+				nextAt: null,
+				occurrences: [{ id: "internal", dueAt: 100, speaker: "internal", doneAt: null }],
+			},
+		];
+		await db
+			.prepare("INSERT INTO family_list_state(group_id,lists_json) VALUES(?,?)")
+			.bind(id, JSON.stringify(lists))
+			.run();
+		await db
+			.prepare("INSERT INTO family_task_state(group_id,tasks_json) VALUES(?,?)")
+			.bind(id, JSON.stringify(tasks))
+			.run();
+	}
+	const read = async (key: string) => {
+		const res = await router.request(`/app/api/${key}?group_id=other`, { headers: h });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toContain("no-store");
+		return res.json();
+	};
+	expect(await read("tasks")).toEqual({
+		tasks: [
+			{
+				title: "掃除",
+				status: "active",
+				recurrence: "単発",
+				members: [{ name: "春", pending: 1, dueAt: 100 }],
+			},
+		],
+	});
+	expect(await read("lists")).toEqual({
+		lists: [{ name: "買い物", items: [{ text: "パン", note: "朝食用" }] }],
+	});
+	expect(await read("collections")).toEqual({ collections: null });
+	const repo = createReminderRepository(db);
+	await repo.create("other", "private-repeat", "別グループ", { kind: "weekly", at: 900 });
+	await repo.create(group, "repeat", "水やり", { kind: "weekly", at: 900 });
+	await db.prepare("UPDATE reminders SET status='paused' WHERE id='repeat'").run();
+	expect(await read("recurring")).toEqual({
+		recurring: [
+			{
+				title: "水やり",
+				status: "paused",
+				notificationAt: 900,
+				eventAt: null,
+				recurrence: "毎週",
+				recurring: true,
+			},
+		],
+	});
 });

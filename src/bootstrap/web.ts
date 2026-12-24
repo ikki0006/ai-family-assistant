@@ -1,5 +1,13 @@
 import { listFamilyReminders } from "../application/reminders/list-family-reminders";
+import {
+	familyCollections,
+	familyLists,
+	familyTasks,
+} from "../application/schedules/family-overview";
 import { createAccessVerifier } from "../infrastructure/auth/cloudflare-access";
+import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
+import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
+import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
 
@@ -34,6 +42,10 @@ export function createWeb(
 	return {
 		verify,
 		list: () => listFamilyReminders(repo, group),
+		recurring: () => listFamilyReminders(repo, group, true),
+		tasks: () => familyTasks(createFamilyTasks(DB), group, Date.now()),
+		lists: () => familyLists(createFamilyLists(DB), group),
+		collections: () => familyCollections(createGarbageScheduleStore(DB), Date.now()),
 		asset: (url) => ASSETS.fetch(url),
 	};
 }

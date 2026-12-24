@@ -96,7 +96,11 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 		const original = globalThis.fetch;
 		const messages: Array<{
 			text: string;
-			quickReply?: { items: Array<{ action: { data: string; label: string } }> };
+			type: string;
+			contents?: {
+				body: { contents: { text: string }[] };
+				footer: { contents: Array<{ action: { data: string; label: string } }> };
+			};
 		}> = [];
 		let dispatched = 0;
 		globalThis.fetch = async (url, init) => {
@@ -132,9 +136,10 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 			await instance.answer(jobs.shift() as GenerationJob);
 			expect(dispatched).toBe(0);
 			expect(aiCalls).toBe(2);
-			expect(messages[0]?.text).toContain("回答を短くしてください");
-			const approve = messages[0]?.quickReply?.items[0]?.action.data ?? "";
-			const cancel = messages[0]?.quickReply?.items[1]?.action.data ?? "";
+			expect(messages[0]?.type).toBe("flex");
+			expect(messages[0]?.contents?.body.contents[0]?.text).toContain("回答を短くしてください");
+			const approve = messages[0]?.contents?.footer.contents[0]?.action.data ?? "";
+			const cancel = messages[0]?.contents?.footer.contents[1]?.action.data ?? "";
 			await instance.receive({
 				...base,
 				mentioned: false,
@@ -173,19 +178,19 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 			await instance.answer(jobs.shift() as GenerationJob);
 			const last = messages.at(-1);
 			expect(consultations.at(-1)).toContain("架空の通知文");
-			expect(last?.quickReply?.items.map(({ action }) => action.label)).toEqual([
+			expect(last?.contents?.footer.contents.map(({ action }) => action.label)).toEqual([
 				"承認してPR作成",
 				"キャンセル",
 			]);
-			expect(last?.text).toContain("承認してPR作成");
+			expect(last?.contents?.body.contents[0]?.text).toContain("承認してPR作成");
 			expect(dispatched).toBe(1);
-			const cancelledApprove = last?.quickReply?.items[0]?.action.data ?? "";
+			const cancelledApprove = last?.contents?.footer.contents[0]?.action.data ?? "";
 			await instance.receive({
 				...base,
 				mentioned: false,
 				text: "",
 				eventId: "cancel",
-				postback: last?.quickReply?.items[1]?.action.data ?? "",
+				postback: last?.contents?.footer.contents[1]?.action.data ?? "",
 			});
 			expect(messages.at(-1)?.text).toContain("キャンセルしました");
 			await instance.receive({

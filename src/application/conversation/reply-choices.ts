@@ -7,28 +7,51 @@ export function validChoices(value: unknown): value is string[] {
 	);
 }
 function plainText(text: string) {
-	return text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^#{1,6}[ \t]+/gm, "");
+	return text
+		.replace(/\*\*([^*\n]+)\*\*/g, "$1")
+		.replace(/^#{1,6}[ \t]+/gm, "")
+		.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()]+)\)/g, "$1\n$2\n")
+		.trim();
 }
 
-export function parseReplyChoices(raw: string): { text: string; choices: string[] } {
+function mergeText(left: string, right: string) {
+	if (left.endsWith(right)) return left;
+	if (right.startsWith(left)) return right;
+	return `${left}\n${right}`;
+}
+
+export interface ConversationReply {
+	text: string;
+	choices: string[];
+}
+
+export function parseReplyChoices(raw: string): ConversationReply {
 	const value = raw.trim();
 	const block =
-		/(?:^|\n)\s*(?:\x60{3}(?:json)?\s*)?(\{\s*"(?:text|choices)"[\s\S]*\})\s*(?:\x60{3})?$/i.exec(
+		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?(\{\s*"(?:text|choices)"[\s\S]*?\})[ \t]*(?:\s*\x60{3})?(?=\r?\n|$)/i.exec(
 			value,
 		);
 	try {
 		const v = JSON.parse(block?.[1] ?? value);
-		if (typeof v?.text === "string" && v.text.trim()) {
-			const prefix = plainText(value.slice(0, block?.index ?? 0).trim());
-			const body = plainText(v.text.trim());
-			const text =
-				prefix && !body.startsWith(prefix) && !prefix.endsWith(body)
-					? `${prefix}\n${body}`
-					: prefix.endsWith(body)
-						? prefix
-						: body;
-			return { text, choices: validChoices(v.choices) ? v.choices : [] };
+		const prefix = plainText(value.slice(0, block?.index ?? 0));
+		const suffix = block ? plainText(value.slice(block.index + block[0].length)) : "";
+		const body = typeof v?.text === "string" ? plainText(v.text) : "";
+		if (body || (Array.isArray(v?.choices) && (prefix || suffix))) {
+			return {
+				text: mergeText(mergeText(prefix, body), suffix),
+				choices: validChoices(v.choices) ? v.choices : [],
+			};
 		}
 	} catch {}
+	// A truncated choices envelope must never become visible as a button payload.
+	const incomplete =
+		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?\{\s*(?:"text"[\s\S]*?)?"choices"\s*:/i.exec(value);
+	if (incomplete)
+		return {
+			text:
+				plainText(value.slice(0, incomplete.index)) ||
+				"選択肢を表示できませんでした。もう一度お願いします。",
+			choices: [],
+		};
 	return { text: plainText(raw), choices: [] };
 }

@@ -283,7 +283,7 @@ export class ConversationPlanner {
 					this.reserve,
 					Date.now(),
 				)
-			: await generator.generate(input);
+			: parseReplyChoices(await generator.generate(input));
 	}
 }
 function generationFailure(error: unknown, reference: string) {

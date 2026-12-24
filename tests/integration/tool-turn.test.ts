@@ -198,7 +198,7 @@ it("requires verbatim user provenance and suppresses a write after an unsend", a
 	});
 });
 it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
-	const search = vi.fn(async () => "検索結果");
+	const search = vi.fn(async () => ({ text: "検索結果", choices: ["詳細"] }));
 	const consult = vi.fn(async () => ({
 		action: "clarify" as const,
 		question: "どの機能ですか？",
@@ -230,7 +230,9 @@ it("delegates search and source review without exposing dispatch or taking model
 	await expect(planToolTurn(turn)).rejects.toThrow();
 	expect(search).not.toHaveBeenCalled();
 	run.mockResolvedValueOnce(response("search_web"));
-	expect((await planToolTurn(turn)).answer).toBe("検索結果");
+	const result = await planToolTurn(turn);
+	expect(result.answer).toBe("検索結果");
+	expect(result.choices).toEqual(["詳細"]);
 	run.mockResolvedValueOnce(response("propose_improvement"));
 	expect((await planToolTurn(turn)).operation?.action).toBe("clarify");
 	expect(consult).toHaveBeenCalledWith(true);

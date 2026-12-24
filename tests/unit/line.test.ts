@@ -278,3 +278,18 @@ it("fails the webhook if durable enqueue fails", async () => {
 	).toBe(502);
 	expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("shows readable options when replying without a conversation store", async () => {
+	const reply = vi.fn();
+	const respond = createRespondToMention({ reply }, group, {
+		generate: async () => '{"text":"**いつ？**","choices":["今日","明日"]}',
+	});
+	await respond({
+		chatType: "group",
+		groupId: group,
+		mentioned: true,
+		text: "予定",
+		replyToken: "token",
+	});
+	expect(reply).toHaveBeenCalledWith("token", "いつ？\n今日\n明日");
+});

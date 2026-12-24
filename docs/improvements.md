@@ -36,7 +36,7 @@ Gemini Helium（low）が対象選択とレビュー、GPT-6.3 Astra（high、�
 
 ## 実行と結果の確認
 
-承認期限は24時間。受付結果が不明なときは再送しないため、[実行履歴](https://github.com/ikki0006/ai-family-assistant/actions/workflows/improvement.yml)を確認する。
+承認とキャンセルはトークに残るLINEのFlex Messageカードで表示する。承認期限は発行から24時間。どちらかを押すと両方が無効になり、使用済み・期限切れのカードからは実行できない。受付結果が不明なときは再送しないため、[実行履歴](https://github.com/ikki0006/ai-family-assistant/actions/workflows/improvement.yml)を確認する。
 完成したPRの自動LINE通知は未対応。実行履歴とPull requestsから確認する。
 
 ## 実行制限

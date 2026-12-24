@@ -20,4 +20,5 @@ export interface QuickReply {
 	label: string;
 	data: string;
 	displayText: string;
+	presentation?: "improvement";
 }

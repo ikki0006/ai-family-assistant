@@ -161,7 +161,7 @@ it("uses Helium throughout a web search turn", async () => {
 		async () => true,
 		0,
 	);
-	expect(answer).toContain("回答");
+	expect(answer.text).toContain("回答");
 	expect(run.mock.calls.map(([request]) => request.endpoint)).toEqual([
 		"v1beta/models/gemini-helium:generateContent",
 		"v1beta/models/gemini-helium:generateContent",

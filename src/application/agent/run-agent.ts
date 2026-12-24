@@ -10,10 +10,13 @@ import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval
 import { type Repositories, lineInventory } from "./line-tools";
 
 export type ConversationOperation =
+	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
 export type Selection =
+	| { kind: "research"; plan: import("../../domain/jobs/research").ResearchPlan }
+	| { kind: "stop_research"; id: string; version: number }
 	| { kind: "schedule"; command: ScheduleCommand }
 	| { kind: "collection"; action: unknown }
 	| { kind: "remember"; text: string }
@@ -62,6 +65,17 @@ export async function runAgent(
 	if ("text" in result) return answer(result.text);
 	const { selected } = result;
 	switch (selected.kind) {
+		case "research":
+			return {
+				operation: { action: "research", request: { plan: selected.plan, source: latest.id } },
+			};
+		case "stop_research":
+			return {
+				operation: {
+					action: "research",
+					request: { cancel: selected.id, version: selected.version },
+				},
+			};
 		case "schedule": {
 			const command = prepareSchedule(selected.command, ctx.now);
 			const confirmation = scheduleConfirmation(

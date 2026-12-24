@@ -5,8 +5,10 @@ import {
 	keywords,
 	threadLifetime,
 } from "../../domain/threads/thread";
+import { ResearchJobs } from "./research-jobs";
 
 export class ThreadRepository {
+	readonly jobs: ResearchJobs;
 	constructor(protected readonly sql: SqlStorage) {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',created_at INTEGER NOT NULL,last_message_at INTEGER NOT NULL,summarized_through INTEGER NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 1)",
@@ -17,6 +19,7 @@ export class ThreadRepository {
 			"CREATE TABLE IF NOT EXISTS thread_sources(message_id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, summarized INTEGER NOT NULL DEFAULT 0)",
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS sources_by_thread ON thread_sources(thread)");
+		this.jobs = new ResearchJobs(sql);
 	}
 	protected migrate() {
 		this.sql.exec(
@@ -117,7 +120,10 @@ export class ThreadRepository {
 		this.sql.exec("DELETE FROM threads WHERE id=?", id);
 	}
 	pruneThreads(now: number) {
-		this.sql.exec("DELETE FROM threads WHERE last_message_at<?", now - threadLifetime);
+		this.sql.exec(
+			"DELETE FROM threads WHERE last_message_at<? AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=threads.id AND status IN ('scheduled','running'))",
+			now - threadLifetime,
+		);
 		this.sql.exec(
 			"UPDATE threads SET status='archived',version=version+1 WHERE last_message_at<? AND status!='archived'",
 			now - archiveAfter,

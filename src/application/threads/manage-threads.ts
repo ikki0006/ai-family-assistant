@@ -30,7 +30,7 @@ export function threadCommand(text: string, repo: ThreadRepository["threads"]) {
 	const details = `${heading(topic)}\n${topic.summary || "まだ要約はありません。"}`;
 	if (action === "詳細") return { text: details };
 	return {
-		text: `${details}\nこの話題の原文・要約・根拠が含まれる長期記憶を削除しますか？予定やプロフィールは残ります。`,
+		text: `${details}\nこの話題の原文・要約・予約中の調査と結果・根拠が含まれる長期記憶を削除しますか？予定やプロフィールは残ります。`,
 		target: topic,
 	};
 }

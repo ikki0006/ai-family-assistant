@@ -3,6 +3,19 @@ import type { CommandTool, ToolCall } from "../../application/ports/read-tools";
 import { lineTools, scheduleTools } from "../../application/tools/registry";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
+const field = z
+	.string()
+	.trim()
+	.min(1)
+	.max(140)
+	.regex(/^[^\p{Cc}\p{Cf}]+$/u);
+export const researchPlan = z.strictObject({
+	goal: field,
+	query: field,
+	at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+09:00$/),
+	days: z.number().int().min(1).max(30),
+});
+const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
 const collection = z.strictObject({
 	op: z.enum(["show", "create", "rename", "delete", "add", "edit", "remove"]),
 	listId: z.string().min(1).max(256).optional(),
@@ -49,10 +62,25 @@ export function lineCommands(search: boolean): CommandTool[] {
 	for (const name of ["inspect_code", "propose_improvement", "search_web"] as const) {
 		if (name !== "search_web" || search) tools.push({ name, description: lineTools[name] });
 	}
+	if (search)
+		tools.push({
+			name: "schedule_research",
+			description:
+				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。不明点は先に尋ねる。",
+			parametersJsonSchema: parameters(researchPlan),
+		});
+	tools.push({
+		name: "stop_research",
+		description: "同じ話題の調査の停止を提案。提示済みのidとversionを使う。",
+		parametersJsonSchema: parameters(stop),
+	});
 	return tools;
 }
 
 export function parseLineCommand({ name, args }: ToolCall, event: string) {
+	if (name === "schedule_research")
+		return { kind: "research" as const, plan: researchPlan.parse(args) };
+	if (name === "stop_research") return { kind: "stop_research" as const, ...stop.parse(args) };
 	if (Object.hasOwn(scheduleInputs, name))
 		return { kind: "schedule" as const, command: scheduleCommand(name as WriteName, args, event) };
 	if (name === "manage_collection")

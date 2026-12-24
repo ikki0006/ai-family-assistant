@@ -48,11 +48,12 @@ async function withAgent(
 		answers: string[],
 		buttons: string[][],
 		click: (data: string) => Promise<void>,
+		sql: SqlStorage,
 	) => Promise<void>,
 	directed = 1,
 	threadChoices: string[] = [],
 ) {
-	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
 		const run = vi.fn();
 		const original = globalThis.fetch;
@@ -112,7 +113,15 @@ async function withAgent(
 			await instance.answer(job);
 		}
 		try {
-			await test(instance, run, send, answers, buttons, (data) => send("", false, data));
+			await test(
+				instance,
+				run,
+				send,
+				answers,
+				buttons,
+				(data) => send("", false, data),
+				state.storage.sql,
+			);
 		} finally {
 			globalThis.fetch = original;
 		}
@@ -495,5 +504,62 @@ it("passes the complete prior model turn once after an unmentioned short reply",
 			quotedBotMessage: true,
 		});
 		expect(JSON.parse(contents.at(-1).parts[0].text).text).toBe("お願い");
+	});
+});
+
+it("requires one visible approval before scheduling a research run and anchors its push", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		const queue = vi.fn();
+		const bindings = Reflect.get(instance, "env");
+		Object.assign(bindings, {
+			TAVILY_API_KEY: "synthetic",
+			LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+		});
+		Object.assign(bindings.JOBS_QUEUE ?? {}, { sendBatch: queue });
+		run.mockResolvedValueOnce(
+			response("schedule_research", { goal: "架空の催しの日程", query: "架空の催し", at, days: 1 }),
+		);
+		await send("明日の今頃、架空の催しを調べて");
+		expect(answers[0]).toContain("外部検索に送る語句");
+		const approve = buttons[0]?.[0];
+		if (!approve) throw Error("No approval");
+		await instance.scheduleResearch(Date.parse(at));
+		expect(queue).not.toHaveBeenCalled();
+		await click(approve);
+		expect(answers.at(-1)).toContain("調査を予約しました");
+		await click(approve);
+		expect(answers.at(-1)).toContain("処理済み");
+		await instance.scheduleResearch(Date.parse(at));
+		const batch = queue.mock.calls[0]?.[0];
+		expect(batch).toHaveLength(1);
+		const { id, version } = batch[0].body;
+		const line = globalThis.fetch;
+		const lookup = vi.fn(async () =>
+			Response.json({
+				results: [{ title: "催し", content: "開催", url: "https://example.com/event" }],
+			}),
+		);
+		globalThis.fetch = async (url, init) =>
+			String(url).includes("tavily") ? lookup() : line(url, init);
+		run.mockResolvedValueOnce(
+			modelText(JSON.stringify({ summary: "開催予定です", notify: false })),
+		);
+		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at) + 1);
+		try {
+			await Promise.all([instance.runResearch(id, version), instance.runResearch(id, version)]);
+			expect(lookup).toHaveBeenCalledTimes(1);
+			expect(
+				sql
+					.exec(
+						"SELECT 1 FROM thread_members m JOIN research_jobs j ON j.thread=m.thread WHERE m.message_id=? AND j.status='completed'",
+						`research:${id}:${Date.parse(at)}`,
+					)
+					.toArray(),
+			).toHaveLength(1);
+			expect(answers.at(-1)).toContain("開催予定です");
+			expect(answers.at(-1)).toContain("https://example.com/event");
+		} finally {
+			clock.mockRestore();
+		}
 	});
 });

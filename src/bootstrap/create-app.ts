@@ -24,6 +24,8 @@ export interface Bindings extends McpBindings, WebBindings {
 			deliver(job: ReminderJob): Promise<void>;
 			deliverTasks(): Promise<void>;
 			schedule(command: ScheduleCommand): Promise<string>;
+			scheduleResearch?(now: number): Promise<void>;
+			runResearch?(id: string, version: number): Promise<void>;
 			scheduleMemory(now: number): Promise<void>;
 			organize(token: string): Promise<void>;
 			recordSent(id: string, text: string): Promise<void>;

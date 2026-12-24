@@ -161,3 +161,6 @@ vite.config.ts.timestamp-*
 !infra/production.auto.tfvars
 worker-configuration.d.ts
 .pnpm-store/
+
+test-results/
+playwright-report/

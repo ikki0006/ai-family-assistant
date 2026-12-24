@@ -3,6 +3,12 @@
 	"name": "ai-family-assistant",
 	"main": "src/index.ts",
 	"workers_dev": true,
+	"assets": {
+		"directory": "./web/static",
+		"binding": "ASSETS",
+		"html_handling": "none",
+		"run_worker_first": true
+	},
 	"preview_urls": false,
 	"compatibility_date": "2026-04-17",
 	"compatibility_flags": ["nodejs_compat"],

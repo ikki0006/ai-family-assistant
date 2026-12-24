@@ -1,0 +1,37 @@
+name: Web checks
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: web-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm typecheck
+      - run: pnpm test:quality
+      - run: pnpm test
+      - run: pnpm test:workers tests/integration/web.test.ts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-preview
+          path: test-results/**/reminders.png
+          if-no-files-found: error
+          retention-days: 7

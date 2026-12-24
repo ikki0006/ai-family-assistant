@@ -7,6 +7,7 @@
 | レイヤー、保存先、処理の流れ | [アーキテクチャ](architecture.md) |
 | 初回構築、Secrets、LINE設定、Workers Builds、DB更新 | [配備・運用](deployment.md) |
 | 実行ログ、疎通や通知の障害調査 | [トラブルシュート](troubleshooting.md) |
+| リマインダーのWeb画面・Googleログイン | [家族用Web](web.md) |
 | モデル接続、費用・予算、Web検索 | [AI運用](ai.md) |
 | 名前・呼び名の本人確認と削除 | [家族プロフィール](profiles.md) |
 | 話題の振り分け、予定ツール、試験手順 | [話題別会話](conversation-threads.md) |

@@ -23,3 +23,8 @@ MCP_ACCESS_EMAIL=""
 MCP_ALLOW_WRITE="false"
 # Only for "自分" and completing your own LINE tasks
 MCP_LINE_USER_ID=""
+
+# Optional family Web. Use the dedicated /app Access application, never the MCP AUD.
+WEB_ACCESS_TEAM=""
+WEB_ACCESS_AUD=""
+WEB_ACCESS_EMAILS=""

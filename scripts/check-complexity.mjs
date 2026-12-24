@@ -9,6 +9,7 @@ const result = spawnSync(
 		"biome",
 		"lint",
 		"src",
+		"web/src",
 		"scripts",
 		"--only=complexity/noExcessiveCognitiveComplexity",
 		"--config-path=scripts/quality",

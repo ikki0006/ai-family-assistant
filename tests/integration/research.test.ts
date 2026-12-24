@@ -83,3 +83,47 @@ it("keeps an independent MCP job on LINE unsend and rejects replay after explici
 			"Deleted request",
 		);
 	}));
+it("keeps drafts private, reuses a link on retry and erases descendants on source deletion", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const { jobs } = new ThreadRepository(sql);
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',?,?)", due, due);
+		function start(source: string, update?: { key: string; version: number }) {
+			sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
+			const request = {
+				...plan,
+				days: 1,
+				steps: [{ kind: "lists" as const }],
+				...(update ? { update } : {}),
+			};
+			expect(jobs.create("topic", source, request, due)).toContain("引き受け");
+			const row = sql
+				.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source=?", source)
+				.one();
+			const job = jobs.claim(row.id, 1, due);
+			if (!job) throw Error();
+			return job;
+		}
+		const first = start("a");
+		const doc = jobs.documents.stage(first);
+		expect(jobs.documents.get(first.id)).toBeUndefined();
+		expect(jobs.documents.latest(doc.key)).toBeUndefined();
+		expect(jobs.documents.stage(first)).toEqual(doc);
+		jobs.finish(first, "初稿", due);
+		expect(jobs.documents.target("other", doc)).toBeUndefined();
+		expect(
+			jobs.documents.target(first.thread, { ...doc, parent: "deleted-parent" }),
+		).toBeUndefined();
+		expect(jobs.documents.target(first.thread, doc)?.markdown).toBe("初稿");
+		const next = start("b", doc);
+		const stale = start("c", doc);
+		jobs.documents.stage(next);
+		expect(jobs.documents.latest(doc.key)?.revision).toBe(1);
+		jobs.finish(next, "改稿", due);
+		expect(() => jobs.documents.stage(stale)).toThrow();
+		expect(jobs.documents.latest(doc.key)?.revision).toBe(2);
+		sql.exec("DELETE FROM thread_sources WHERE message_id='a'");
+		expect(jobs.documents.latest(doc.key)).toBeUndefined();
+		expect(jobs.list().some((row) => row.last)).toBe(false);
+	});
+});

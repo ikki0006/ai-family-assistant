@@ -2,6 +2,7 @@ import { ChevronDown, ListChecks, NotebookText, Pause, Recycle, Repeat2 } from "
 import type { CollectionCalendar, SharedList, Task } from "../domain/family";
 import { type Reminder, calendar, clock, startText } from "../domain/reminder";
 import { Mascot } from "./mascot";
+import { Report } from "./report";
 
 const card = "rounded-2xl border bg-card";
 const hint = "text-sm leading-relaxed text-muted-foreground";
@@ -214,7 +215,7 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 	return (
 		<div className="space-y-4">
 			<p className={hint}>
-				くろひつじが定期的に調べ、条件に合う変化があったときと最終日にLINEでお知らせします。
+				お願いの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
 			</p>
 			{jobs.map((job, index) => (
 				<section
@@ -247,11 +248,15 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 					{job.status === "failed" && (
 						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
 					)}
-					{job.checked !== null && (
-						<div className="space-y-2 rounded-xl bg-muted p-4">
-							<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
-							<p className="whitespace-pre-wrap text-sm leading-relaxed">{job.last}</p>
-						</div>
+					{job.document ? (
+						<Report first={index === 0} report={job.document} />
+					) : (
+						job.checked !== null && (
+							<div className="space-y-2 rounded-xl bg-muted p-4">
+								<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
+								<p className="whitespace-pre-wrap text-sm leading-relaxed">{job.last}</p>
+							</div>
+						)
 					)}
 					{job.history.length > 0 && (
 						<details className="border-t pt-3 text-sm">

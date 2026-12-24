@@ -783,10 +783,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			),
 		);
 	}
-	async researchOverview() {
+	async researchOverview(document?: string) {
 		return this.locked(async () => {
 			const jobs = this.store.threads.jobs;
-			return jobs.list().map((job) => researchOverview(job, jobs.history(job.id)));
+			return jobs
+				.list(undefined, document)
+				.map((job) => researchOverview(job, jobs.history(job.id), jobs.documents.get(job.id)));
 		});
 	}
 	async scheduleResearch(now: number) {
@@ -1071,6 +1073,15 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			? "調査を停止しました。"
 			: "状態が変わりました。もう一度確認してください。";
 	}
+	private planText(plan: import("../domain/jobs/research").ResearchPlan, thread: string) {
+		if (!validPlan(plan, Date.now())) return "";
+		const target = plan.update && this.store.threads.jobs.documents.target(thread, plan.update);
+		if (plan.update && !target) return "";
+		// Bind the approval to this exact parent even if a deleted revision number is reused.
+		if (target && plan.update) plan.update.parent = target.job;
+		const title = target ? `「${target.goal}」第${target.revision}版を更新します。\n` : "";
+		return `${title}${describePlan(plan)}\nこの内容で進めますか？`;
+	}
 	private proposeResearch(
 		request: import("../application/ports/quick-reply").ResearchAction,
 		context: OperationContext,
@@ -1094,9 +1105,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				: undefined;
 		const text =
 			"plan" in request
-				? validPlan(request.plan, Date.now())
-					? `${describePlan(request.plan)}\nこの内容で進めますか？`
-					: ""
+				? this.planText(request.plan, context.thread)
 				: target
 					? `「${target.goal}」の調査を停止しますか？`
 					: "";

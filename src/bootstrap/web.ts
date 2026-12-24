@@ -49,11 +49,11 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
-		jobs: async () => {
+		jobs: async (document) => {
 			const ns = env.CONVERSATIONS;
 			const agent = ns?.get(ns.idFromName(group));
 			if (!agent?.researchOverview) throw new Error("Research unavailable");
-			return agent.researchOverview();
+			return agent.researchOverview(document);
 		},
 		list: () => listFamilyReminders(repo, group),
 		recurring: () => listFamilyReminders(repo, group, true),

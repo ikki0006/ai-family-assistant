@@ -17,6 +17,22 @@ async function runStep(runtime: Runtime, job: ResearchJob) {
 	});
 }
 
+function report(runtime: Runtime, job: ResearchJob, summary: string) {
+	if (!job.workflow) return summary;
+	const doc = runtime.store.threads.jobs.documents.stage(job);
+	const { MCP_RESOURCE, WEB_ACCESS_AUD, WEB_ACCESS_TEAM, WEB_ACCESS_EMAILS } = runtime.env;
+	if (
+		!WEB_ACCESS_AUD ||
+		!WEB_ACCESS_TEAM ||
+		!WEB_ACCESS_EMAILS ||
+		!MCP_RESOURCE?.startsWith("https://") ||
+		!URL.canParse(MCP_RESOURCE)
+	)
+		return summary;
+	const url = new URL(MCP_RESOURCE);
+	const excerpt = Array.from(summary).slice(0, 160).join("");
+	return `${excerpt}${excerpt.length < summary.length ? "…" : ""}\n資料（第${doc.version}版）\n${url.origin}/app/?view=jobs#doc-${doc.key}`;
+}
 async function deliver(runtime: Runtime, job: ResearchJob, summary: string) {
 	const { store, env } = runtime;
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -48,7 +64,7 @@ export async function runResearch(runtime: Runtime, id: string, version: number)
 		await locked(async () => {
 			if (notify || !nextRun(job, Date.now()).remaining) {
 				if (!repo.stage(job, summary)) return;
-				await deliver(runtime, job, summary);
+				await deliver(runtime, job, report(runtime, job, summary));
 			}
 			repo.finish(job, summary, Date.now());
 		});

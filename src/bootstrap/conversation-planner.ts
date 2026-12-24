@@ -43,7 +43,8 @@ import { planToolTurn } from "./plan-tool-turn";
 import { suggestionPrompt } from "../application/prompts/workflow";
 import { validPlan } from "../domain/jobs/research";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
-import { lineCommands, parseLineCommand } from "../presentation/tools/line-input";
+import { lineCommands } from "../presentation/tools/line-input";
+import { workflowPlan } from "../presentation/tools/research-input";
 export class ConversationPlanner {
 	constructor(
 		private readonly env: Bindings,
@@ -83,15 +84,14 @@ export class ConversationPlanner {
 				lineCommands(false).filter((t) => t.name === "plan_job"),
 			);
 			if ("text" in result || result.call.name !== "plan_job") return;
-			const cmd = parseLineCommand(result.call, latest.id);
-			if (cmd.kind !== "research" || !("steps" in cmd.plan) || !validPlan(cmd.plan, Date.now()))
-				return;
-			if (!TAVILY_API_KEY?.trim() && cmd.plan.steps.some((s) => s.kind === "search")) return;
+			const plan = workflowPlan(result.call.args);
+			if (!validPlan(plan, Date.now())) return;
+			if (!TAVILY_API_KEY?.trim() && plan.steps.some((s) => s.kind === "search")) return;
 			return preparedTurn(
 				{
 					operation: {
 						action: "research",
-						request: { plan: cmd.plan, source: latest.id, proactive: true },
+						request: { plan, source: latest.id, proactive: true },
 					},
 				},
 				latest.speaker,
@@ -181,6 +181,7 @@ export class ConversationPlanner {
 					goal,
 					status,
 					version,
+					document: this.store.threads.jobs.documents.reference(id),
 					next: status === "scheduled" ? new Date(available).toISOString() : null,
 					...(workflow ? { progress: progress(workflow) } : {}),
 					checked,

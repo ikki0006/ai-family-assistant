@@ -4,6 +4,9 @@ import { lineTools, scheduleTools } from "../../application/tools/registry";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
 import { researchPlan, workflowInput, workflowPlan } from "./research-input";
+const linePlan = workflowInput.extend({
+	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
+});
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
 const collection = z.strictObject({
 	op: z.enum(["show", "create", "rename", "delete", "add", "edit", "remove"]),
@@ -54,7 +57,7 @@ export function lineCommands(search: boolean): CommandTool[] {
 	tools.push({
 		name: "plan_job",
 		description: lineTools.plan_job,
-		parametersJsonSchema: parameters(workflowInput),
+		parametersJsonSchema: parameters(linePlan),
 	});
 	if (search)
 		tools.push({
@@ -72,7 +75,13 @@ export function lineCommands(search: boolean): CommandTool[] {
 }
 
 export function parseLineCommand({ name, args }: ToolCall, event: string) {
-	if (name === "plan_job") return { kind: "research" as const, plan: workflowPlan(args) };
+	if (name === "plan_job") {
+		const { update, ...input } = linePlan.parse(args);
+		return {
+			kind: "research" as const,
+			plan: { ...workflowPlan(input), ...(update ? { update } : {}) },
+		};
+	}
 	if (name === "schedule_research")
 		return { kind: "research" as const, plan: researchPlan.parse(args) };
 	if (name === "stop_research") return { kind: "stop_research" as const, ...stop.parse(args) };

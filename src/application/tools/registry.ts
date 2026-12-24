@@ -78,7 +78,7 @@ export const lineTools = {
 	list_memories: "家族の長期記憶を確認する。",
 	remember: "明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。",
 	plan_job:
-		"複数段階の仕事を計画。goalに目的と条件、stepsに順番に最大6件。ask(質問questionと短いchoices)、wait(未来の日本時間at)、search(個人情報のない検索語query)、tasks、reminders、lists、relatedから選ぶ。最後に自動で報告。",
+		"複数段階の仕事を計画。goalに目的と条件、stepsに順番に最大6件。ask(質問questionと短いchoices)、wait(未来の日本時間at)、search(個人情報のない検索語query)、tasks、reminders、lists、relatedから選ぶ。最後に自動で資料を作成し報告。既存の資料を直す明示依頼のみ、同じ話題のdocumentのkeyとversionをupdateに入れ、修正指示をgoalに書く。追加調査不要ならrelatedを使う。",
 	schedule_research: "日時と検索語を確認して、単発または毎日のWeb調査を予約する。",
 	stop_research: "同じ話題の調査を確認後に停止する。",
 	search_web: "最新情報や公開情報をWeb検索する。検索語は別処理で今回の発言から作る。",

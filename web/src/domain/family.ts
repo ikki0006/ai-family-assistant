@@ -20,6 +20,7 @@ export interface CollectionCalendar {
 }
 export interface Research {
 	goal: string;
+	document?: undefined | { key: string; version: number; markdown: string };
 	progress?: undefined | { steps: string[]; done: number };
 	status: "waiting" | "scheduled" | "running" | "completed" | "cancelled" | "failed";
 	next: number | null;

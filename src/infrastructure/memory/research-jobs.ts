@@ -6,7 +6,9 @@ import {
 } from "../../domain/jobs/research";
 import { type Workflow, workflow } from "../../domain/jobs/workflow";
 
+import { JobDocuments } from "./job-documents";
 export class ResearchJobs {
+	readonly documents: JobDocuments;
 	history(id: string) {
 		return this.sql
 			.exec<{ at: number; outcome: "reported" | "quiet" | "retry" | "failed" }>(
@@ -75,6 +77,7 @@ export class ResearchJobs {
  status TEXT NOT NULL DEFAULT 'scheduled', version INTEGER NOT NULL DEFAULT 1,
  attempts INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL,
  last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT)`);
+		this.documents = new JobDocuments(sql);
 		if (
 			!sql
 				.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='extra_query'")
@@ -118,6 +121,8 @@ WHEN OLD.pending IS NOT NULL THEN 'reported' ELSE 'quiet' END);
 END`);
 	}
 	create(thread: string, source: string, plan: ResearchPlan, now: number) {
+		if (plan.update && !this.documents.target(thread, plan.update))
+			return "資料が更新または削除されました。最新の内容を確認してください。";
 		if (!validPlan(plan, now)) return "開始日時を未来の日本時間で指定し直してください。";
 		const due = plan.steps ? now : Date.parse(plan.at);
 		const result = this.sql.exec(
@@ -128,7 +133,7 @@ END`);
 			plan.goal,
 			plan.query,
 			plan.extraQuery ?? null,
-			plan.steps ? JSON.stringify({ steps: plan.steps, results: [] }) : null,
+			plan.steps ? JSON.stringify({ update: plan.update, steps: plan.steps, results: [] }) : null,
 			due,
 			plan.days,
 			due,
@@ -196,12 +201,13 @@ END`);
 		this.sql.exec("INSERT INTO research_keys VALUES(?,?,?)", key, request, id);
 		return { id, thread: topic };
 	}
-	list(thread?: string) {
+	list(thread?: string, document?: string) {
 		return this.sql
 			.exec<ResearchJob>(
-				`SELECT * FROM research_jobs WHERE (? IS NULL OR thread=?) ORDER BY status IN ('scheduled','running','waiting','planned','working') DESC,due DESC LIMIT 30`,
+				`SELECT * FROM research_jobs WHERE (? IS NULL OR thread=?) ORDER BY id IS ? DESC,status IN ('scheduled','running','waiting','planned','working') DESC,due DESC LIMIT 30`,
 				thread ?? null,
 				thread ?? null,
+				document ? (this.documents.latest(document)?.job ?? null) : null,
 			)
 			.toArray()
 			.map((row) => ({ ...row, status: publicStatus(row.status) }));

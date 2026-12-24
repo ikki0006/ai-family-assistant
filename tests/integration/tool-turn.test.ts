@@ -805,3 +805,65 @@ it("offers a plan without executing and respects dismissal", async () => {
 		true,
 	);
 });
+it("links the approved document and revises it only in the original thread after another approval", async () => {
+	await withAgent(
+		async (instance, run, send, answers, buttons, click, sql) => {
+			Object.assign(Reflect.get(instance, "env"), {
+				LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+				WEB_ACCESS_TEAM: "synthetic",
+				WEB_ACCESS_AUD: "web",
+				WEB_ACCESS_EMAILS: "test@example.org",
+				MCP_RESOURCE: "https://example.org/mcp",
+			});
+			async function approve() {
+				const data = buttons.at(-1)?.[0];
+				if (!data) throw Error("missing approval");
+				await click(data);
+				const row = sql
+					.exec<{ id: string; version: number }>(
+						"SELECT id,version FROM research_jobs WHERE status='planned'",
+					)
+					.one();
+				await instance.runResearch(row.id, row.version);
+			}
+			run
+				.mockResolvedValueOnce(
+					response("plan_job", { goal: "旅行の準備", steps: [{ kind: "lists" }] }),
+				)
+				.mockResolvedValueOnce(modelText("## 旅の準備\n- 傘"));
+			await send("旅行の準備をまとめて");
+			await approve();
+			const first = (await instance.researchOverview())[0]?.document;
+			if (!first) throw Error("no document");
+			expect(answers.at(-1)).toContain(`https://example.org/app/?view=jobs#doc-${first.key}`);
+			expect(first.version).toBe(1);
+			const update = { key: first.key, version: 1 };
+			const change = response("plan_job", {
+				goal: "帽子を追加",
+				steps: [{ kind: "related" }],
+				update,
+			});
+			run
+				.mockResolvedValueOnce(change.clone())
+				.mockResolvedValueOnce(modelText("## 旅の準備\n- 傘\n- 帽子"));
+			await send("さっきの資料に帽子を追加して");
+			expect(answers.at(-1)).toContain("第1版を更新");
+			expect(await instance.researchOverview()).toHaveLength(1);
+			await approve();
+			expect((await instance.researchOverview(first.key))[0]?.document).toMatchObject({
+				key: first.key,
+				version: 2,
+				markdown: expect.stringContaining("帽子"),
+			});
+			expect(JSON.parse(run.mock.calls[3]?.[0].query.contents[0].parts[0].text).prior).toBe(
+				first.markdown,
+			);
+			run.mockResolvedValueOnce(change);
+			await send("また更新して");
+			expect(buttons.at(-1)).toEqual([]);
+			expect(await instance.researchOverview()).toHaveLength(2);
+		},
+		1,
+		["t0", "t0"],
+	);
+});

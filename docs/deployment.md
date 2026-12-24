@@ -16,6 +16,23 @@
 
 Queue consumerとCronをWranglerへ重複定義しない。TerraformはコードとSecretを管理しない。
 
+## Terraformの手動実行（GitHub Actions）
+
+既存の本番環境が対象。Actions → Terraform → Run workflow で `main` を選び、`operation` を指定する。push、PR、Workers Buildsでは起動しない。
+
+- `plan`（初期値）はR2の本番stateと照合し、Summaryに対象リソース、操作、変更属性名を表示する。値、state、planファイルはログやArtifactに出さない。
+- `apply` はその実行内で新しくplanを作り、差分があれば続けて適用する。追加の承認画面はない。先に `plan` を実行し、コミットと差分を確認してから選ぶ。外部の変更があれば前回のplanと結果が変わり得る。
+
+Settings → Secrets and variables → Actions のRepository secretsを使用する。
+
+| 名前 | 内容 |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | R2と管理対象のCloudflareアカウントID |
+| `CLOUDFLARE_API_TOKEN` | 下記のTerraform用権限とWorkers R2 Storage Editを持つUser API Token |
+| `TF_BALANCE_ACCESS` | TerraformでMCPのAccessを管理する場合のみ。ローカルの `balance_access` と同じ `google_idp_id`、`email`、`redirect_uri` を持つJSONオブジェクト。Accessアプリとポリシーの編集権限も必要 |
+
+R2用の鍵は実行時に生成する。本番stateにWorkerとD1がない場合や、管理中のAccess設定がSecretにない場合は停止する。GitHub上の実行は直列化し、ローカルとの競合にはR2のロックを使う。過去の実行を再利用せず、mainの最新コミットから起動する。失敗時は下記のローカル手順で詳細を確認する。
+
 ## 認証・ローカル設定
 
 `infra/terraform.tfvars.example`からGit管理外の`infra/terraform.tfvars`を作る。

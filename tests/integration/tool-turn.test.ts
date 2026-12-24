@@ -867,3 +867,53 @@ it("links the approved document and revises it only in the original thread after
 		["t0", "t0"],
 	);
 });
+
+it("clarifies a departure range before a relative reminder even when Decisions would observe", async () => {
+	await withAgent(async (_, run, send, answers, buttons, click) => {
+		const repo = createReminderRepository(db);
+		const before = await repo.list(group);
+		run.mockResolvedValueOnce(
+			modelText("開場は11時です。9時15分〜9時30分ごろに家を出ると安心です。"),
+		);
+		await send("展示会には何時に出ればいい？");
+		await send("家出る20分前にリマインドして", false);
+		expect(answers).toHaveLength(2);
+		expect(answers[1]).toContain("出発時刻");
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(buttons.at(-1)).toEqual([]);
+		expect(await repo.list(group)).toEqual(before);
+		const reminder = {
+			title: "展示会へ出かける準備をしましょう。",
+			kind: "once",
+			at: at.replace(/T.*$/, "T08:55:00+09:00"),
+		};
+		run
+			.mockResolvedValueOnce(modelText('{"reply":true}'))
+			.mockResolvedValueOnce(response("create_reminder", reminder));
+		await send("明日の9時15分", false);
+		expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain("家出る20分前");
+		expect(answers.at(-1)).toContain("登録しますか");
+		expect(await repo.list(group)).toEqual(before);
+		const ok = buttons.at(-1)?.[0];
+		if (!ok) throw Error("missing confirmation");
+		await click(ok);
+		expect(await repo.list(group)).toHaveLength(before.length + 1);
+	}, 0);
+});
+
+it("keeps the preceding answer and requires approval for a relative reminder", async () => {
+	await withAgent(async (_, run, send, answers, buttons) => {
+		const repo = createReminderRepository(db);
+		const before = await repo.list(group);
+		const prior = "明日は9時15分に家を出ましょう。";
+		run
+			.mockResolvedValueOnce(modelText(prior))
+			.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
+		await send("展示会には何時に出ればいい？");
+		await send("出発する２０分前に通知して", false);
+		expect(answers).toHaveLength(2);
+		expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain(prior);
+		expect(buttons.at(-1)).toHaveLength(2);
+		expect(await repo.list(group)).toEqual(before);
+	}, 0);
+});

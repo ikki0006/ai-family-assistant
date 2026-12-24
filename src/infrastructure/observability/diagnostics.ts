@@ -34,9 +34,18 @@ export function conversationLog() {
 		candidates: number,
 		matched: boolean,
 		anchored: boolean,
+		continuation = false,
 	) {
 		console.info(
-			JSON.stringify({ event: "thread_routing", reference, mode, candidates, matched, anchored }),
+			JSON.stringify({
+				event: "thread_routing",
+				reference,
+				mode,
+				candidates,
+				matched,
+				anchored,
+				continuation,
+			}),
 		);
 	}
 	function context(rounds: number, matched: boolean) {

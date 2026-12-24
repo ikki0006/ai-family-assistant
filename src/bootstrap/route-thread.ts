@@ -1,4 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
+import { immediateContinuation } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -64,6 +65,19 @@ function combine(
 	];
 }
 
+function continuationRoute(
+	store: SessionConversationStore,
+	job: GenerationJob,
+	snapshot: ConversationSnapshot,
+	historyRequest: boolean,
+) {
+	if (!job.passive || job.quotedMessageId || job.followupId || historyRequest) return;
+	const pair = immediateContinuation(snapshot.messages);
+	if (!pair) return;
+	const thread = store.threads.replyThread(pair.userId, pair.replyId);
+	if (thread) return { thread, clarification: pair.clarification };
+}
+
 export async function routeThread(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -82,6 +96,8 @@ export async function routeThread(
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
 
+		const continuation = continuationRoute(store, job, snapshot, historyRequest);
+		if (continuation) return { continuation, passive, recent: snapshot.messages, candidates: [] };
 		const quotedThread = historyRequest
 			? undefined
 			: threads.anchor(job.quotedMessageId, job.followupId);
@@ -105,7 +121,9 @@ export async function routeThread(
 	if (!input) return;
 	let route: Route;
 	try {
-		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
+		route = input.continuation
+			? { mode: "respond", thread: input.continuation.thread, approval: true }
+			: await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
 		route = { mode: passive ? "observe" : "respond", lookup: true };
@@ -115,7 +133,8 @@ export async function routeThread(
 		route.mode,
 		input.candidates.length,
 		Boolean(route.thread),
-		Boolean(input.quotedThread),
+		Boolean("quotedThread" in input && input.quotedThread),
+		Boolean(input.continuation),
 	);
 	const thread = route.thread ?? crypto.randomUUID();
 	const proposal = needsApproval(route);
@@ -134,6 +153,7 @@ export async function routeThread(
 		return {
 			thread,
 			mode: route.mode,
+			clarification: input.continuation?.clarification,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,

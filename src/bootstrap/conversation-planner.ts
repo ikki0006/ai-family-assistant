@@ -107,7 +107,10 @@ export class ConversationPlanner {
 		mode: "respond" | "read" | "suggest",
 		requireApproval = false,
 		proposeJob = false,
+		clarification?: string,
 	) {
+		const latest = snapshot.messages.at(-1);
+		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
 		return this.prepareReply(job, snapshot, mode, requireApproval);
 	}

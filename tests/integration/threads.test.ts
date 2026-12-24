@@ -181,7 +181,7 @@ it("keeps a topic summary and latest question under context pressure", () => {
 		occurredAt: i,
 		speaker: "a",
 		role: "user" as const,
-		text: "あ".repeat(300) + i,
+		text: "あ".repeat(600) + i,
 	}));
 	const input = buildContext(
 		{ messages, threadSummary: "旅行の条件", summaries: [], revision: 0, epoch: 0 },
@@ -346,5 +346,85 @@ it("reassigns an initial topic after reading a month-retained original outside t
 		expect(routed?.requireApproval).toBe(true);
 		expect(routed?.snapshot.messages.at(-2)?.text).toContain("17時開館");
 		expect(routed?.snapshot.messages.some((m) => m.id === "other")).toBe(false);
+	});
+});
+
+it("retains both speakers beyond 24 short turns and includes them in the summary batch", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const thread = crypto.randomUUID();
+		for (let i = 0; i < 15; i++) {
+			await add(store, `user-${i}`, now - 100 + i * 2, `質問${i}`, thread);
+			await store.appendAssistant(`answer-${i}`, `回答${i}`, now - 99 + i * 2, `line-${i}`, thread);
+		}
+		const history = await store.threadHistory(thread, now);
+		expect(history).toHaveLength(30);
+		expect(history[1]).toMatchObject({ role: "assistant", text: "回答0" });
+		const token = store.claimMemory(now, true);
+		const batch = await store.memoryBatch(token ?? "", now);
+		expect(batch?.messages.map((m) => m.role)).toEqual(history.map((m) => m.role));
+		expect(batch?.thread).toBe(thread);
+		expect(
+			buildContext({ messages: history, epoch: 0, revision: 0, summaries: [] }, now).messages,
+		).toHaveLength(30);
+	});
+});
+it("an unsend removes later replies from the affected topic and keeps other bot replies through pruning", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await store.appendAssistant("earlier", "先の回答", now - 6, "prior", "one");
+		await add(store, "source", now - 5, "取消対象", "one");
+		await store.appendAssistant("derived", "取消対象への回答", now - 4, "sent", "one");
+		await store.appendAssistant("independent", "別の話題の通知", now - 3, "other", "two");
+		await store.forget("source", now);
+		await store.prune(now + 100);
+		expect(store.outgoing("sent", now)).toBeUndefined();
+		expect(store.outgoing("other", now)).toBe("別の話題の通知");
+		expect((await store.threadHistory("one", now)).map((m) => m.id)).toEqual(["earlier"]);
+		expect((await store.threadHistory("two", now)).map((m) => m.id)).toEqual(["independent"]);
+	});
+});
+
+it("records a command and the delivered reply in the same thread, without logging failed sends", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: { LINE_ALLOWED_GROUP_ID: "group", LINE_CHANNEL_ACCESS_TOKEN: "test" },
+		});
+		const original = globalThis.fetch;
+		const message = {
+			chatType: "group" as const,
+			groupId: "group",
+			speaker: "person",
+			mentioned: true,
+			text: "ping",
+			eventId: "event",
+			messageId: "input",
+			occurredAt: Date.now(),
+			replyToken: "test",
+		};
+		try {
+			globalThis.fetch = async () => Response.json({ sentMessages: [{ id: "sent" }] });
+			await instance.receive(message);
+			const topic = store.threads.anchor("sent");
+			if (!topic) throw Error("Missing reply");
+			expect(store.threads.anchor("input")).toBe(topic);
+			expect(
+				(await store.threadHistory(topic, Date.now() + 100)).map((m) => [m.role, m.text]),
+			).toEqual([
+				["user", "ping"],
+				["assistant", "pong"],
+			]);
+			globalThis.fetch = async () => new Response(null, { status: 500 });
+			await expect(
+				instance.receive({ ...message, eventId: "failed", messageId: "other" }),
+			).rejects.toThrow();
+			expect(
+				state.storage.sql.exec("SELECT id FROM family_messages WHERE role='assistant'").toArray(),
+			).toEqual([{ id: "answer:event" }]);
+		} finally {
+			globalThis.fetch = original;
+		}
 	});
 });

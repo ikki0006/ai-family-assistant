@@ -31,7 +31,21 @@ export class QuickReplies {
 			return { label, data: `qr:${id}`, displayText: label };
 		});
 	}
-	consume(data: string, speaker: string | undefined, now: number): ReplyChoice | null {
+	// Store the visible label with its source, never the opaque token in conversation history.
+	link(buttons: QuickReply[] | undefined, origin: string) {
+		for (const button of buttons ?? [])
+			this.sql.exec(
+				"UPDATE quick_replies SET payload=json_set(payload,'$.origin',?,'$.label',?) WHERE id=?",
+				origin,
+				button.label,
+				button.data.slice(3),
+			);
+	}
+	consume(
+		data: string,
+		speaker: string | undefined,
+		now: number,
+	): (ReplyChoice & { origin?: string; label?: string }) | null {
 		if (!/^qr:[a-f0-9-]{36}$/.test(data)) return null;
 		const row = this.sql
 			.exec<{ batch: string; owner: string | null; payload: string }>(

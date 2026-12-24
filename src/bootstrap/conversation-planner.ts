@@ -6,6 +6,7 @@ import {
 	MessageTooLongError,
 	buildContext,
 	contextSize,
+	recentContext,
 } from "../application/conversation/build-context";
 import { addressQuestion } from "../application/conversation/confirmation";
 import type { GenerationInput } from "../application/conversation/conversation";
@@ -78,7 +79,11 @@ export class ConversationPlanner {
 			}
 			if (mode === "respond" && messageUrls(latest.text).length) {
 				stage = "conversation_link_failed";
-				const result = await this.readConversationLink(latest.text, followup, snapshot);
+				const result = await this.readConversationLink(
+					latest.text,
+					followup?.text ?? this.quoted(job),
+					snapshot,
+				);
 				return preparedTurn({ answer: result.text, choices: result.choices }, owner);
 			}
 			const profiles = await this.profileContext(job.groupId);
@@ -127,17 +132,12 @@ export class ConversationPlanner {
 
 	private async readConversationLink(
 		latest: string,
-		followup: { text: string } | undefined,
+		quote: string | undefined,
 		snapshot: ConversationSnapshot,
 	) {
 		return readLink(
 			latest,
-			JSON.stringify({
-				question: followup?.text,
-				history: snapshot.messages
-					.slice(-6)
-					.map((m) => ({ role: m.role, text: m.text.slice(0, 1000) })),
-			}),
+			recentContext(snapshot, quote),
 			this.env.TAVILY_API_KEY?.trim()
 				? createTavilyPageReader(this.env.TAVILY_API_KEY.trim())
 				: undefined,
@@ -232,13 +232,12 @@ export class ConversationPlanner {
 		deadline: number,
 		propose: boolean,
 	) {
-		const quote = this.quoted(job);
-		const history = snapshot.messages
-			.slice(-6)
-			.map((m) => ({ role: m.role, text: m.text.slice(0, 1000) }));
+		const quote =
+			this.quoted(job) ??
+			(job.followupId ? this.questions.get(job.followupId, Date.now())?.text : undefined);
 		return consultSource(
 			snapshot.messages.at(-1)?.text ?? "",
-			JSON.stringify({ history, quotedBotMessage: quote?.slice(0, 2000) }),
+			recentContext(snapshot, quote),
 			propose,
 			createSourceRepository(),
 			{
@@ -266,7 +265,7 @@ export class ConversationPlanner {
 		const input = buildContext(snapshot, Date.now(), {
 			profiles: profileContext,
 			facts: selected,
-			...(quote ? { quotedBotMessage: quote.slice(0, 500) } : {}),
+			...(quote ? { quotedBotMessage: Array.from(quote).slice(0, 2000).join("") } : {}),
 		});
 		return input;
 	}

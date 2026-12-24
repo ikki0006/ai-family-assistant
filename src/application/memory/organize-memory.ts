@@ -13,6 +13,8 @@ export async function organizeMemory(
 	now: number,
 	profiles: FamilyProfile[] = [],
 ) {
+	const users = batch.messages.filter((m) => m.role === "user" && !m.id.startsWith("postback:"));
+	const summaryOnly = Boolean(batch.summaryOnly) || !users.length;
 	const raw = await generator.generate({
 		system: ORGANIZE_MEMORY_PROMPT + (batch.thread ? threadPrompt : ""),
 		messages: [
@@ -21,7 +23,7 @@ export async function organizeMemory(
 				content: JSON.stringify({
 					now: new Date(now).toISOString(),
 					previousSummary: batch.previousSummary,
-					summaryOnly: batch.summaryOnly,
+					summaryOnly,
 					profiles: profiles.map(({ speaker, names, pending }) => ({ speaker, names, pending })),
 					messages: batch.messages,
 					existing: existing.map(({ id, subject, key, text }) => ({ id, subject, key, text })),
@@ -47,15 +49,15 @@ export async function organizeMemory(
 		value.retire.length > 8
 	)
 		throw new Error("Invalid memory proposal");
-	if (batch.summaryOnly && batch.thread)
+	if (summaryOnly)
 		return {
 			summary: value.summary,
-			topic: threadProposal(value),
+			topic: batch.thread ? threadProposal(value) : undefined,
 			updates: [],
 			retire: [],
 			profiles: [],
 		};
-	const users = batch.messages.filter((m) => m.role === "user");
+
 	const sources = (input: unknown): string[] => {
 		if (
 			!Array.isArray(input) ||
@@ -111,6 +113,6 @@ export async function organizeMemory(
 		topic: batch.thread ? threadProposal(value) : undefined,
 		updates,
 		retire,
-		profiles: parseProfileProposals(value.profiles, batch.messages),
+		profiles: parseProfileProposals(value.profiles, users),
 	};
 }

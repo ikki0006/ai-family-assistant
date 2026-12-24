@@ -24,10 +24,6 @@ export function receiveConversation(
 			);
 			return;
 		}
-		if (message.mentioned && ["ping", "グループid"].includes(message.text.trim().toLowerCase())) {
-			await respond(message);
-			return;
-		}
 		await recordAndRespond(
 			store,
 			{

@@ -25,6 +25,7 @@ async function credentials(env) {
 		TF_INPUT: "0",
 		TF_VAR_account_id: account,
 		...(env.BALANCE_ACCESS ? { TF_VAR_balance_access: env.BALANCE_ACCESS } : {}),
+		...(env.WEB_ACCESS ? { TF_VAR_web_access: env.WEB_ACCESS } : {}),
 		AWS_ACCESS_KEY_ID: result.id,
 		AWS_SECRET_ACCESS_KEY: secret,
 		AWS_SESSION_TOKEN: undefined,
@@ -64,6 +65,11 @@ export function execute(env, terraform, report) {
 		throw new Error(
 			"既存のAccess設定を維持するため、TF_BALANCE_ACCESS に現在の設定を登録してください。",
 		);
+	if (
+		!env.TF_VAR_web_access &&
+		resources.includes("cloudflare_zero_trust_access_application.web[0]")
+	)
+		throw new Error("既存のWeb設定を維持するため、TF_WEB_ACCESS に現在の設定を登録してください。");
 	terraform("plan", "-lock-timeout=2m", `-out=${env.TF_DATA_DIR}/production.tfplan`);
 	const plan = JSON.parse(terraform("show", "-json", `${env.TF_DATA_DIR}/production.tfplan`));
 	const changes = (plan.resource_changes ?? []).filter((r) => !r.change.actions.includes("no-op"));

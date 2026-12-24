@@ -1,0 +1,39 @@
+import { listFamilyReminders } from "../application/reminders/list-family-reminders";
+import { createAccessVerifier } from "../infrastructure/auth/cloudflare-access";
+import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
+import type { WebDependencies } from "../presentation/router/web";
+
+export interface WebBindings {
+	ASSETS?: Pick<Fetcher, "fetch">;
+	WEB_ACCESS_TEAM?: string;
+	WEB_ACCESS_AUD?: string;
+	WEB_ACCESS_EMAILS?: string;
+}
+
+export function createWeb(
+	env: WebBindings & { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; MCP_ACCESS_AUD?: string },
+): WebDependencies | undefined {
+	const { DB, ASSETS, WEB_ACCESS_TEAM: team, WEB_ACCESS_AUD: audience } = env;
+	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
+	const emails = env.WEB_ACCESS_EMAILS?.split(",").map((s) => s.trim());
+	if (!DB || !ASSETS || !group || !/^C[0-9a-f]{32}$/.test(group)) return;
+	if (
+		!team ||
+		!/^[a-z0-9-]{1,63}$/.test(team) ||
+		!audience?.trim() ||
+		audience === env.MCP_ACCESS_AUD
+	)
+		return;
+	if (!emails?.length || emails.some((s) => !/^\S+@\S+\.\S+$/.test(s))) return;
+	const verify = createAccessVerifier({
+		issuer: `https://${team}.cloudflareaccess.com`,
+		audience,
+		emails,
+	});
+	const repo = createReminderRepository(DB);
+	return {
+		verify,
+		list: () => listFamilyReminders(repo, group),
+		asset: (url) => ASSETS.fetch(url),
+	};
+}

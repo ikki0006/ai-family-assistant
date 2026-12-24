@@ -1,0 +1,41 @@
+@import "tailwindcss" source(none);
+@source "./";
+@theme {
+ --color-*: initial;
+ --color-background: #f8f9f6;
+ --color-foreground: #202e2a;
+ --color-muted-foreground: #5b6b65;
+ --color-primary: #18644e;
+ --color-primary-foreground: #ffffff;
+ --color-card: #ffffff;
+ --color-secondary: #e6f1e9;
+ --color-border: #dfe6df;
+ --color-highlight: #dff1e6;
+ --color-highlight-ink: #113f32;
+ --color-highlight-label: #246348;
+ --color-warm: #fff0d4;
+ --color-warm-ink: #905710;
+ --color-muted: #eff2ef;
+}
+@layer base {
+ .dark {
+  color-scheme: dark;
+  --color-background:#101916;
+  --color-foreground:#eff6f0;
+  --color-card:#1b2823;
+  --color-muted-foreground:#afc2ba;
+  --color-primary:#9fdfbd;
+  --color-primary-foreground:#103928;
+  --color-secondary:#273e33;
+  --color-border:#34463e;
+  --color-highlight:#d0e8da;
+  --color-warm:#503c23;
+  --color-warm-ink:#ffdb91;
+  --color-muted:#28342f;
+ }
+ * {border-color:var(--color-border)}
+ body {background:var(--color-background);color:var(--color-foreground);font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif; font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+ button:enabled { cursor:pointer }
+ :focus-visible {outline:3px solid var(--color-primary);outline-offset:3px}
+ @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+}

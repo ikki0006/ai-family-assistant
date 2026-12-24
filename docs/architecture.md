@@ -6,6 +6,18 @@ core、domain、application、infrastructure、presentation、bootstrapからな
 TerraformでD1、ジョブ用Queue、DLQを先に定義し、アプリ配備はWorkers Buildsを使う。
 Queue consumerとDLQはTerraformで接続する。AI Gatewayの予算制限とCronもTerraformが管理する。
 
+[家族用Web](web.md)は同じWorkerから配信する。Web専用コードは `web/src` に閉じる。
+
+| Webの層 | 責務 |
+| --- | --- |
+| domain | リマインダーの値とJSTの日時表示 |
+| application | 読み込みポート、状態別の選択・日付別の整理 |
+| infrastructure | Hono RPCクライアント。サーバーからはWebApi型だけをimport |
+| presentation | Reactの画面、TanStack Query、共通UI、テーマ |
+| bootstrap | TanStack Routerとアダプターの注入 |
+
+`pnpm check` は依存方向、UIからの直接通信、永続ストレージ、HTML挿入、色の直書きなどを検査する。内側の2層はDOM・外部パッケージに依存しない。Tailwind v4専用構文のテーマCSSはViteで処理する。ブラウザテストはPRのWeb checksで実行する。
+
 ```text
 src/
 ├── core/                      FailureCodeなど、層に依存しない共通定義

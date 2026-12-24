@@ -2,6 +2,43 @@
 module.exports = {
 	forbidden: [
 		{
+			name: "server-never-imports-web",
+			severity: "error",
+			from: { path: "^src/" },
+			to: { path: "^web/" },
+		},
+		{
+			name: "web-contract-only",
+			severity: "error",
+			from: { path: "^web/src/" },
+			to: { path: "^src/", pathNot: "^src/presentation/router/web\\.ts$" },
+		},
+		{
+			name: "web-domain-is-independent",
+			severity: "error",
+			from: { path: "^web/src/domain/" },
+			to: { pathNot: "^web/src/domain/" },
+		},
+		{
+			name: "web-application-is-pure",
+			severity: "error",
+			from: { path: "^web/src/application/" },
+			to: { pathNot: "^web/src/(application|domain)/" },
+		},
+		{
+			name: "web-ui-does-not-call-adapters",
+			severity: "error",
+			from: { path: "^web/src/presentation/" },
+			to: { path: "^(src/|web/src/(infrastructure|bootstrap)/|node_modules/.*hono/)" },
+		},
+		{
+			name: "web-adapters-never-import-ui",
+			severity: "error",
+			from: { path: "^web/src/infrastructure/" },
+			to: { path: "^web/src/(presentation|bootstrap)/" },
+		},
+
+		{
 			name: "production-dependencies-only",
 			severity: "error",
 			from: { path: "^src/" },

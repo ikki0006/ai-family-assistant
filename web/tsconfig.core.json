@@ -1,0 +1,4 @@
+{
+	"extends": "../tsconfig.core.json",
+	"include": ["src/domain/**/*.ts", "src/application/**/*.ts"]
+}

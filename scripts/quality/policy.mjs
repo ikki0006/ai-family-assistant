@@ -75,7 +75,9 @@ export function checkPolicy(path, content, original) {
 	)
 		throw new Error("Suppression directive");
 	const parse = (source) => ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-	if (path.startsWith("tests/")) checkTests(parse(content), original && parse(original));
+	if (path.startsWith("web/src/")) checkWeb(path, parse(content));
+	if (path.startsWith("tests/") || path.startsWith("web/e2e/"))
+		checkTests(parse(content), original && parse(original));
 	if (/^src\/(application|domain|core)\//.test(path)) {
 		visit(parse(content), checkNetwork);
 	}
@@ -94,4 +96,66 @@ function checkNetwork(node) {
 	)
 		return;
 	throw new Error("Direct network access");
+}
+
+function checkWeb(path, tree) {
+	const adapter = path.startsWith("web/src/infrastructure/");
+	if (!/^web\/src\/(domain|application|presentation|infrastructure|bootstrap)\//.test(path))
+		throw new Error("Web code must belong to a layer");
+	visit(tree, (node) => {
+		if (!adapter) checkNetwork(node);
+		if (
+			ts.isIdentifier(node) &&
+			[
+				"localStorage",
+				"sessionStorage",
+				"indexedDB",
+				"process",
+				"dangerouslySetInnerHTML",
+				"innerHTML",
+			].includes(node.text)
+		)
+			throw new Error("Unsafe Web storage or HTML");
+		checkWebStyles(node);
+		checkWebDependencies(node, adapter);
+	});
+}
+
+function checkWebStyles(node) {
+	if (ts.isJsxAttribute(node) && node.name.getText() === "style")
+		throw new Error("Use theme tokens instead of inline styles");
+	if (
+		ts.isStringLiteralLike(node) &&
+		/#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(|(?:bg|text|border|ring|fill|stroke)-(?:red|green|gray|blue|slate|zinc|orange|teal|emerald|yellow|pink|purple)-\d+/.test(
+			node.text,
+		)
+	)
+		throw new Error("Use theme tokens for colors");
+}
+function checkWebDependencies(node, adapter) {
+	if (ts.isExportDeclaration(node) && node.moduleSpecifier)
+		throw new Error("Do not re-export Web dependencies");
+	if (ts.isImportDeclaration(node)) checkWebImport(node, adapter);
+	if (
+		ts.isCallExpression(node) &&
+		(node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+			node.expression.getText() === "require")
+	)
+		throw new Error("Web dependencies must use static imports");
+}
+
+function checkWebImport(node, adapter) {
+	const name = node.moduleSpecifier.text;
+	if (name.startsWith("hono") && (!adapter || name !== "hono/client"))
+		throw new Error("RPC client belongs in infrastructure");
+	if (!name.includes("/src/") && !name.startsWith("src/")) return;
+	const clause = node.importClause;
+	if (
+		!adapter ||
+		name !== "../../../src/presentation/router/web" ||
+		!clause?.isTypeOnly ||
+		clause.namedBindings?.elements?.length !== 1 ||
+		clause.namedBindings.elements[0].name.text !== "WebApi"
+	)
+		throw new Error("Only the WebApi type may cross the server boundary");
 }

@@ -7,7 +7,10 @@ import type { ConfigurationIssue } from "../../core/diagnostics";
 import { parseWebhook } from "./line-webhook";
 import { type McpDependencies, handleMcp } from "./mcp";
 
+import { type WebDependencies, webRouter } from "./web";
+
 export interface RouterDependencies {
+	web?: WebDependencies | undefined;
 	mcp?: McpDependencies | undefined;
 	getHealth: typeof getHealth;
 	diagnostics?: Diagnostics;
@@ -20,6 +23,7 @@ export interface RouterDependencies {
 
 export function createRouter(dependencies: RouterDependencies) {
 	const router = new Hono();
+	router.route("/app", webRouter(dependencies.web));
 	router.use(
 		"/mcp",
 		bodyLimit({

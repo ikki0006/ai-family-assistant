@@ -1,0 +1,111 @@
+import { env } from "cloudflare:workers";
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { beforeAll, expect, it, vi } from "vitest";
+import initial from "../../migrations/0003_reminders.sql?raw";
+import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
+import start from "../../migrations/0011_reminder_event_time.sql?raw";
+import { getHealth } from "../../src/application/health/get-health";
+import { createWeb } from "../../src/bootstrap/web";
+import { createAccessVerifier } from "../../src/infrastructure/auth/cloudflare-access";
+import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+import { createRouter } from "../../src/presentation/router/create-router";
+
+const db = (env as unknown as { DB: D1Database }).DB;
+const emails = ["one@example.test", "two@example.test"];
+const issuer = "https://family.cloudflareaccess.com";
+const audience = "web";
+const group = `C${"a".repeat(32)}`;
+const bindings = {
+	DB: db,
+	LINE_ALLOWED_GROUP_ID: group,
+	WEB_ACCESS_TEAM: "family",
+	WEB_ACCESS_EMAILS: emails.join(","),
+	WEB_ACCESS_AUD: audience,
+	ASSETS: { fetch: vi.fn(async () => new Response("app")) },
+};
+const keys = await generateKeyPair("RS256", { extractable: true });
+const verify = createAccessVerifier(
+	{ issuer, audience, emails },
+	createLocalJWKSet({ keys: [{ ...(await exportJWK(keys.publicKey)), alg: "RS256" }] }),
+);
+const web = createWeb(bindings);
+if (!web) throw new Error("Missing Web dependencies");
+const list = vi.fn(web.list);
+const router = createRouter({ getHealth, web: { ...web, verify, list } });
+const api = "/app/api/reminders";
+async function headers(email = emails[0], aud = audience, expires = "5m") {
+	const jwt = await new SignJWT({ email })
+		.setProtectedHeader({ alg: "RS256" })
+		.setIssuer(issuer)
+		.setAudience(aud)
+		.setSubject("fixture")
+		.setIssuedAt()
+		.setExpirationTime(expires)
+		.sign(keys.privateKey);
+	return { "Cf-Access-Jwt-Assertion": jwt };
+}
+beforeAll(async () => {
+	for (const migration of [initial, calendar, start])
+		await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+	const repo = createReminderRepository(db);
+	await repo.create(group, "internal", "音楽会", { kind: "once", at: 100, eventAt: 200 });
+	await repo.create("other", "private", "別の家族", { kind: "once", at: 110 });
+	await repo.create(group, "removed", "削除済み", { kind: "once", at: 150 });
+	await db.prepare("UPDATE reminders SET status='deleted' WHERE id='removed'").run();
+});
+it("requires dedicated Web Access on the page, assets and API before any reads", async () => {
+	list.mockClear();
+	bindings.ASSETS.fetch.mockClear();
+	for (const path of ["/app", "/app/", "/app/assets/app.js", api]) {
+		expect((await router.request(path)).status).toBe(401);
+		expect(
+			(await router.request(path, { headers: await headers("other@example.test") })).status,
+		).toBe(403);
+	}
+	for (const h of [
+		await headers(emails[0], "mcp"),
+		await headers(emails[0], audience, "-1h"),
+		{ "Cf-Access-Jwt-Assertion": "invalid" },
+	]) {
+		expect((await router.request(api, { headers: h })).status).toBe(403);
+	}
+	expect(list).not.toHaveBeenCalled();
+	expect(bindings.ASSETS.fetch).not.toHaveBeenCalled();
+});
+it("lets both family members read only the configured group without exposing event or group keys", async () => {
+	for (const email of emails) {
+		const h = await headers(email);
+		const res = await router.request(`${api}?group_id=other`, { headers: h });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toContain("no-store");
+		expect(await res.json()).toEqual({
+			reminders: [
+				{
+					title: "音楽会",
+					status: "active",
+					notificationAt: 100,
+					eventAt: 200,
+					recurring: false,
+					recurrence: "単発",
+				},
+			],
+		});
+		expect((await router.request(api, { method: "POST", headers: h })).status).toBe(404);
+	}
+});
+it("serves only app assets behind authentication and leaves health public", async () => {
+	const h = await headers();
+	const res = await router.request("/app/", { headers: h });
+	expect(await res.text()).toBe("app");
+	expect(bindings.ASSETS.fetch).toHaveBeenCalledWith("http://localhost/app/index.html");
+	expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+	expect((await router.request("/app/assets/index-abc.js", { headers: h })).status).toBe(200);
+	expect((await router.request("/app/other", { headers: h })).status).toBe(404);
+	expect((await router.request("/health")).status).toBe(200);
+});
+it("fails closed without Web settings or when configured to accept MCP's audience", async () => {
+	expect(createWeb({ ...bindings, MCP_ACCESS_AUD: audience })).toBeUndefined();
+	expect(createWeb({ ...bindings, WEB_ACCESS_EMAILS: "" })).toBeUndefined();
+	expect(createWeb({ ...bindings, LINE_ALLOWED_GROUP_ID: "other" })).toBeUndefined();
+	expect((await createRouter({ getHealth }).request(api)).status).toBe(503);
+});

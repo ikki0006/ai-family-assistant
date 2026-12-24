@@ -67,6 +67,7 @@ test("refuses other refs, invalid operations, empty state or missing Access inpu
 		[fixture(), { OPERATION: "destroy" }],
 		[fixture([]), {}],
 		[fixture([...state, access]), {}],
+		[fixture([...state, "cloudflare_zero_trust_access_application.web[0]"]), {}],
 	]) {
 		assert.throws(() => f.run({ OPERATION: "apply", ...options }));
 		assert.ok(f.calls.every(([op]) => op !== "plan" && op !== "apply"));

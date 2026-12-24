@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import ts from "typescript";
 import { checkPolicy } from "./policy.mjs";
 
 test("keeps transport in adapters and rejects suppressions", () => {
@@ -25,4 +26,35 @@ test("protects named tests, table rows and assertions", () => {
 		assert.throws(() => checkPolicy(path, `${call}("example")`), /Disabled/);
 	assert.throws(() => checkPolicy(path, 'it("example", {skip:true}, () => {})'), /Disabled/);
 	checkPolicy(path, before.replace("1,2", "1,2,3"), before);
+});
+
+test("web boundaries reject direct network, server values, persistent storage and ad hoc colors", () => {
+	const view = "web/src/presentation/item.tsx";
+	for (const bad of [
+		"fetch('/api')",
+		"localStorage.setItem('x',value)",
+		'import {hc} from "hono/client"',
+		'import {webRouter} from "../../../src/presentation/router/web"',
+		"<p style={{color:x}}/>",
+		'<p className="text-red-500"/>',
+		'<p className="bg-[#abc]"/>',
+		'import("../infrastructure/api")',
+		"<p dangerouslySetInnerHTML={html}/>",
+	])
+		assert.throws(() => checkPolicy(view, bad));
+	checkPolicy(view, '<p className="text-primary"/>');
+	const api = "web/src/infrastructure/api.ts";
+	checkPolicy(api, 'import type {WebApi} from "../../../src/presentation/router/web"');
+	assert.throws(() =>
+		checkPolicy(api, 'import {webRouter} from "../../../src/presentation/router/web"'),
+	);
+});
+
+test("static assets must pass through the authenticated Worker, including navigation requests", () => {
+	const { config, error } = ts.readConfigFile("wrangler.jsonc", ts.sys.readFile);
+	assert.equal(error, undefined);
+	assert.equal(config.assets.run_worker_first, true);
+	assert.equal(config.assets.binding, "ASSETS");
+	assert.equal(config.assets.directory, "./web/static");
+	assert.equal(config.assets.html_handling, "none");
 });

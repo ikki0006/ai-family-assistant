@@ -1,4 +1,7 @@
 import { type Schedule, nextOccurrence } from "../reminders/recurrence";
+export function taskMemberLabel(index: number, confirmedName?: string) {
+	return confirmedName?.trim() || `担当者${index + 1}`;
+}
 export type TaskMember = { speaker: string; name: string };
 export type TaskOccurrence = { id: string; dueAt: number; speaker: string; doneAt: number | null };
 export type FamilyTask = {

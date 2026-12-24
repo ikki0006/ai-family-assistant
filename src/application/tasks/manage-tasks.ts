@@ -10,6 +10,7 @@ import {
 	type TaskState,
 	addOccurrence,
 	advanceTask,
+	taskMemberLabel,
 } from "../../domain/tasks/task";
 import type { FamilyProfile } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
@@ -126,11 +127,11 @@ async function createTask(
 	if (!action.title?.trim() || !action.at || !action.kind || !action.assignees?.length)
 		return "タスクの内容・担当者・初回の日時と通知時刻を教えてください。";
 	if (tasks.length >= 20) return "タスクは20件までです。不要なものを削除してください。";
-	const members = [...new Set(action.assignees)].map((speaker) => ({
+	const members = [...new Set(action.assignees)].map((speaker, index) => ({
 		speaker,
 		name:
 			profiles.find((p) => p.speaker === speaker)?.names[0] ??
-			(speaker === actor ? "依頼した本人" : ""),
+			(speaker === actor ? taskMemberLabel(index) : ""),
 	}));
 	if (members.some((m) => !m.name))
 		return "担当者の名前とLINEの発言者をまだ対応づけられません。本人のプロフィールを確認してから登録してください。";

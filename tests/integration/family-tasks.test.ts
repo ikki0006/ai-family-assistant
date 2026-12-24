@@ -8,10 +8,12 @@ import profilesMigration from "../../migrations/0007_family_profiles.sql?raw";
 import migration from "../../migrations/0009_family_tasks.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
+import { deliverTasks } from "../../src/application/tasks/deliver-tasks";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
 import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
+import { createFamilyProfiles } from "../../src/infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { toolCall } from "./gemini-fixtures";
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -191,4 +193,41 @@ it("routes natural requests into tasks without creating reminders, and keeps com
 			globalThis.fetch = original;
 		}
 	});
+});
+
+it("uses only current confirmed names for existing tasks and never persists them on delivery", async () => {
+	await create();
+	const profile = createFamilyProfiles(db);
+	const names = async () => (await repo.load(group)).tasks[0]?.members.map((m) => m.name);
+	await profile.propose(group, {
+		speaker: A,
+		occurredAt: at,
+		names: ["架空の新名", "別名"],
+		sourceIds: ["one"],
+	});
+	expect(await names()).toEqual(["担当者1", "担当者2"]);
+	expect(await profile.confirm(group, A, 1)).toBe(true);
+	expect(await names()).toEqual(["架空の新名", "担当者2"]);
+	const push = vi.fn().mockResolvedValue(undefined);
+	await deliverTasks(repo, { push }, group, at, () => []);
+	expect(push.mock.calls[0]?.[1]).toContain("架空の新名さん");
+	const raw = await db
+		.prepare("SELECT tasks_json FROM family_task_state WHERE group_id=?")
+		.bind(group)
+		.first<string>("tasks_json");
+	expect(raw).not.toContain("架空の新名");
+	await profile.propose(group, {
+		speaker: A,
+		occurredAt: Date.now() + 1000,
+		names: ["架空の訂正名"],
+		sourceIds: ["two"],
+	});
+	expect(await names()).toEqual(["架空の新名", "担当者2"]);
+	const updated = (await profile.list(group))[0];
+	if (!updated) throw Error("missing profile");
+	expect(await profile.confirm(group, A, updated.version)).toBe(true);
+	expect(await names()).toEqual(["架空の訂正名", "担当者2"]);
+	await profile.remove(group, A);
+	expect(await names()).toEqual(["担当者1", "担当者2"]);
+	expect((await repo.load(group)).tasks[0]?.members.map((m) => m.speaker)).toEqual([A, B]);
 });

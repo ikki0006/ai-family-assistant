@@ -4,6 +4,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import garbage from "../../migrations/0002_garbage_reminders.sql?raw";
 import initial from "../../migrations/0003_reminders.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
+import profilesMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listsMigration from "../../migrations/0008_family_lists.sql?raw";
 import tasksMigration from "../../migrations/0009_family_tasks.sql?raw";
 import start from "../../migrations/0011_reminder_event_time.sql?raw";
@@ -55,7 +56,15 @@ async function headers(email = emails[0], aud = audience, expires = "5m") {
 	return { "Cf-Access-Jwt-Assertion": jwt };
 }
 beforeAll(async () => {
-	for (const migration of [initial, calendar, start, garbage, listsMigration, tasksMigration])
+	for (const migration of [
+		initial,
+		calendar,
+		start,
+		garbage,
+		profilesMigration,
+		listsMigration,
+		tasksMigration,
+	])
 		await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	const repo = createReminderRepository(db);
 	await repo.create(group, "internal", "音楽会", { kind: "once", at: 100, eventAt: 200 });
@@ -140,12 +149,23 @@ it("keeps all views read-only, scoped to the allowed family and free of internal
 				items: [{ text: "パン", note: "朝食用", id: "internal" }],
 			},
 		];
+		await db
+			.prepare(
+				"INSERT INTO family_profiles(group_id,speaker,names_json,pending_json) VALUES(?,?,?,?)",
+			)
+			.bind(
+				id,
+				"internal",
+				JSON.stringify([id === group ? "春" : "private", "alias"]),
+				JSON.stringify(["unconfirmed"]),
+			)
+			.run();
 		const tasks = [
 			{
 				id: "internal",
 				title: id === group ? "掃除" : "private",
 				schedule: { kind: "once", at: 100 },
-				members: [{ name: "春", speaker: "internal" }],
+				members: [{ name: "依頼した本人", speaker: "internal" }],
 				status: "active",
 				nextAt: null,
 				occurrences: [{ id: "internal", dueAt: 100, speaker: "internal", doneAt: null }],

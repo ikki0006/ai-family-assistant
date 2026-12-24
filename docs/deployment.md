@@ -20,7 +20,7 @@ Queue consumerとCronをWranglerへ重複定義しない。Terraformはコード
 
 既存の本番環境が対象。Actions → Terraform → Run workflow で `main` を選び、`operation` を指定する。push、PR、Workers Buildsでは起動しない。
 
-- `plan`（初期値）はR2の本番stateと照合し、Summaryに対象リソース、操作、変更属性名を表示する。値、state、planファイルはログやArtifactに出さない。
+- `plan`（初期値）はR2の本番stateと照合し、Summaryの先頭に `Plan: 1 to add, 1 to change, 0 to destroy.` の形式で件数を表示する。置き換えは追加と削除に各1件を数える。作成・削除は対象名だけ、更新は変更属性名を示す。OAuthの許可URLは件数が同じでも内容の変更を示す。Outputsの変更は別枠に表示する。値、state、planファイルはログやArtifactに出さない。
 - `apply` はその実行内で新しくplanを作り、差分があれば続けて適用する。追加の承認画面はない。先に `plan` を実行し、コミットと差分を確認してから選ぶ。外部の変更があれば前回のplanと結果が変わり得る。
 
 Settings → Secrets and variables → Actions のRepository secretsを使用する。

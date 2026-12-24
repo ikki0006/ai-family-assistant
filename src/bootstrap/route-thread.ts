@@ -134,6 +134,7 @@ export async function routeThread(
 		return {
 			thread,
 			mode: route.mode,
+			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,
 			snapshot: {

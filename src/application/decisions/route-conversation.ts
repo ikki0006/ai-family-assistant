@@ -22,6 +22,7 @@ export type Route = {
 	mode: "respond" | "observe" | "suggest" | "read";
 	thread?: string;
 	start?: boolean;
+	proposeJob?: boolean;
 	lookup?: boolean;
 	approval?: boolean;
 	photo?: string;
@@ -73,6 +74,7 @@ export function decisionRequest({
 		questions: {
 			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
+			should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
 			schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
 			needs_history: { type: "noul", instructions: routingQuestions.needs_history },
 			thread: { type: "choice", instructions: routingQuestions.thread, criteria },
@@ -82,17 +84,24 @@ export function decisionRequest({
 function certain(value: { noul: number; confidence: number }, minimum = 0.95, confidence = 0.9) {
 	return value.noul >= minimum && value.confidence >= confidence;
 }
+function worthwhile(
+	proposal: { noul: number; confidence: number } | undefined,
+	read: { noul: number; confidence: number },
+) {
+	return proposal && certain(proposal) && !certain(read);
+}
 export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine | undefined,
 ): Promise<Route> {
 	if (input.quotedThread && !input.passive) return { mode: "respond", thread: input.quotedThread };
-	const fallback: Route = { mode: input.passive ? "observe" : "respond" };
+	const fallback = fallbackRoute(input.passive);
 	if (!engine) return fallback;
 	const {
 		directed_to_bot: direct,
 		should_participate: suggest,
 		schedule_read: read,
+		should_propose_job: propose,
 		needs_history,
 		thread,
 	} = await engine.decide(decisionRequest(input));
@@ -101,6 +110,7 @@ export async function routeConversation(
 		return { mode: certain(read) ? "read" : "respond", ...match };
 	if (certain(direct, 0.6, 0.6))
 		return { mode: certain(read) ? "read" : "respond", approval: true, ...match };
+	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
 	return { ...fallback, ...match };
@@ -123,4 +133,7 @@ function matchThread(
 		...lookup,
 		...(candidate.originals ? { originals: candidate.originals } : {}),
 	};
+}
+function fallbackRoute(passive: boolean): Route {
+	return { mode: passive ? "observe" : "respond" };
 }

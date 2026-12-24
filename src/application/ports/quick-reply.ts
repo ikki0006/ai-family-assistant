@@ -7,7 +7,7 @@ export type ConfirmedChange =
 	  }
 	| { type: "item"; collection: ListAction; version: number };
 export type ResearchAction =
-	| { plan: import("../../domain/jobs/research").ResearchPlan; source: string }
+	| { proactive?: boolean; plan: import("../../domain/jobs/research").ResearchPlan; source: string }
 	| { cancel: string; version: number };
 export type ReplyChoice =
 	| { kind: "job_answer"; id: string; index: number; choice: number }

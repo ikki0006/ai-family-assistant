@@ -428,6 +428,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (choice.kind === "research") {
 			await this.locked(async () => {
 				const thread = choice.origin && this.store.threads.anchor(choice.origin);
+				if (thread && !choice.approve && "plan" in choice.request && choice.request.proactive)
+					this.store.threads.jobs.dismiss(thread, Date.now());
 				const answer =
 					choice.approve && thread
 						? this.confirmResearch(thread, choice.request)
@@ -542,6 +544,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
 			followup === "history",
 		);
+		if (routed && this.suggestionBlocked(routed)) return;
 		if (!routed || this.suggestionLimited(routed.mode)) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
 		let sentId: string | undefined;
@@ -568,6 +571,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			routed.snapshot,
 			routed.mode,
 			routed.requireApproval,
+			routed.proposeJob,
 		);
 		if (!prepared) return;
 		const { commit } = prepared;
@@ -575,7 +579,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const { operation, listVersion, owner } = prepared;
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
-			if (!this.answerIsCurrent(snapshot, job.followupId)) return;
+			if (!this.answerIsCurrent(snapshot, job.followupId) || this.suggestionBlocked(routed)) return;
 			this.quickReplies.clearConversation(owner);
 			if (job.followupId) this.closeQuestion(job.followupId);
 			let proposalButtons: QuickReply[] | undefined;
@@ -612,6 +616,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				`answer:${job.eventId}`,
 			);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
+			this.recordSuggestion(routed, proposalButtons);
 			const questionId = this.trackQuestion(
 				owner,
 				planner.storedAnswer(text),
@@ -1192,6 +1197,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return { text, choices, buttons };
 	}
 
+	private suggestionBlocked(route: { proposeJob: boolean; thread: string }) {
+		return route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now());
+	}
+	private recordSuggestion(route: { proposeJob: boolean; thread: string }, buttons?: QuickReply[]) {
+		if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, Date.now());
+	}
 	private suggestionLimited(mode: string) {
 		if (mode !== "suggest") return false;
 		const now = Date.now();

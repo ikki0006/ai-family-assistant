@@ -4,6 +4,8 @@
 
 Accepted (2026-12-24)
 
+Access設定の同期は[ADR-0041](0041-access-sync.md)で拡張。
+
 ## Context
 
 [ADR-0008](0008-workers-builds-and-provisioned-resources.md)でローカルに限定したインフラ操作を、端末の設定に依存せず実行できるようにする。

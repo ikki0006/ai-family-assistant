@@ -17,3 +17,7 @@ output "jobs_queue_name" {
 output "dead_letter_queue_name" {
   value = cloudflare_queue.dead_letter.queue_name
 }
+
+output "worker_name" {
+  value = cloudflare_worker.bot.name
+}

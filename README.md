@@ -102,8 +102,12 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 1. Cloudflare Zero Trustでチーム名を確認する。Google CloudでOAuth同意画面を設定し、テスト中は本人をテストユーザーに追加する。ウェブアプリ用OAuthクライアントを作り、承認済みのJavaScript生成元に `https://<team>.cloudflareaccess.com`、Google側の承認済みリダイレクトURIに `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` を登録する。
 2. [CloudflareのGoogle連携手順](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/google/)に従い、Zero TrustのIdentity providersにGoogleを追加する。Googleのclient IDとsecretはここに入力する。ログインテスト後、Cloudflare側のGoogle IdPのUUIDを控える。
 3. ChatGPTのカスタムMCP登録画面で[実際のOAuthコールバックURL](https://developers.openai.com/plugins/build/auth)を確認する。これがAccess側で許可するURL。Google用のURLと混同しない。確認できないときにワイルドカードで開放しない。
-4. `infra/terraform.tfvars.example` の `balance_access` をGit対象外の `infra/terraform.tfvars` に追記し、Google IdPのUUID、本人のメールアドレス、ChatGPTのコールバックURLを指定する。Accessのアプリとポリシーを編集できるTerraform用トークンを使う。メールはstateにも入るためstateとplanは非公開で管理する。
-5. [R2認証用の関数](docs/deployment.md#terraformのr2バックエンド)を定義し、`family_terraform init` → `family_terraform plan` で対象を確認し、意図した変更のみなら `family_terraform apply`。対象は既存Workerの `/mcp` のみ。Worker全体のAccessを有効にするとLINE Webhookも遮断される。以後も同じtfvarsを使う。設定を外すとAccessアプリが削除対象になる。
+4. Actionsで管理する場合は[Access設定の移行と同期](docs/deployment.md#access設定の移行と同期)でplanとapplyを実行し、次のローカル手順を省略する。下表の `MCP_ACCESS_*` 3件は自動同期される。
+
+ローカルで管理する場合のみ次を行う。
+
+1. `infra/terraform.tfvars.example` の `balance_access` をGit対象外の `infra/terraform.tfvars` に追記し、Google IdPのUUID、本人のメールアドレス、ChatGPTのコールバックURLを指定する。Accessのアプリとポリシーを編集できるTerraform用トークンを使う。メールはstateにも入るためstateとplanは非公開で管理する。
+2. [R2認証用の関数](docs/deployment.md#terraformのr2バックエンド)を定義し、`family_terraform init` → `family_terraform plan` で対象を確認し、意図した変更のみなら `family_terraform apply`。対象は既存Workerの `/mcp` のみ。Worker全体のAccessを有効にするとLINE Webhookも遮断される。以後も同じtfvarsを使う。設定を外すとAccessアプリが削除対象になる。
 
 | Worker設定 | 値 |
 | --- | --- |

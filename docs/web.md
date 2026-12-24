@@ -10,22 +10,9 @@
 
 Cloudflare AccessのWeb専用アプリを用意する。既存のMCP用Accessアプリを家族に開放しない。Web設定がない間は `/app` 以下が503になり、LINE、MCP、healthは従来どおり動く。
 
-1. mainへの取り込み後、リポジトリのActions Secret `TF_WEB_ACCESS` に次の形式のJSONを登録する。Google IdPは既存のものを使える。メールは実際にGoogleでログインする家族のアドレスに置き換える。
-
-   ```json
-   {"google_idp_id":"00000000-0000-0000-0000-000000000000","emails":["one@example.test","two@example.test"]}
-   ```
-
-2. [Terraformの手動実行](deployment.md)でplanを確認後、applyする。Accessアプリとポリシーの編集権限が必要。対象は `<worker>.<subdomain>.workers.dev/app` とその配下。ローカルTerraformでも同じ値を変数 `web_access` に指定する。既存のAccessアプリを誤って削除しないよう、ローカルとActionsの両方の設定を揃える。
-3. Cloudflare Zero TrustのAccessアプリ一覧で「family web」のApplication Audience (AUD)を確認する。対象Workerの Settings → Variables and Secrets に下記の3件を設定する。Actions用のSecretはWorkerへ自動転送されない。
-
-   | Workerの設定 | 値 |
-   | --- | --- |
-   | `WEB_ACCESS_TEAM` | チーム名のみ。例として `example.cloudflareaccess.com` の場合は `example` |
-   | `WEB_ACCESS_AUD` | Web専用アプリのAUD。MCPとは異なる値 |
-   | `WEB_ACCESS_EMAILS` | Accessで許可した家族のメールをカンマ区切りで指定 |
-
-4. 既存の `LINE_ALLOWED_GROUP_ID` とDBバインディングを使う。シークレットウィンドウで `/app/` を開き、Googleログイン後にLINEの予定と一致すること、許可外のアカウントで拒否されることを確認する。WebからWorkerへ直接送るリクエストも署名、発行元、AUD、期限、ユーザーとメールを検証する。
+1. [Access設定の移行と同期](deployment.md#access設定の移行と同期)に従い、既存Google IdPとチーム名を `TF_ACCESS_COMMON` に設定し、`TF_WEB_ACCESS` に家族の許可メール一覧を登録する。MCPの本人設定は維持する。
+2. ActionsでmainからTerraformのplanを確認後、applyする。`<worker>.<subdomain>.workers.dev/app` とその配下にWeb専用のAccessアプリが作成され、Workerの認証設定も同期される。
+3. 既存の `LINE_ALLOWED_GROUP_ID` とDBバインディングを使う。シークレットウィンドウで `/app/` を開き、Googleログイン後にLINEの予定と一致すること、許可外のアカウントで拒否されることを確認する。WebからWorkerへ直接送るリクエストも署名、発行元、AUD、期限、ユーザーとメールを検証する。
 
 ## くろひつじの画像
 

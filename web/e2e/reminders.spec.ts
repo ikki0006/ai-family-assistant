@@ -331,3 +331,72 @@ test("finished reminders align the date, time and wrapped title in dark mode", a
 	expect(titleBox.x).toBe(clockBox.x);
 	await page.screenshot({ path: info.outputPath("finished.png"), fullPage: true });
 });
+
+test("moves between a space, a pinned edition and its own run", async ({ page }, info) => {
+	const key = "00000000-0000-4000-8000-000000000001";
+	const space = { ref: "a".repeat(32), title: "週末のお出かけ" };
+	const versions = [2, 1].map((version) => ({
+		version,
+		ref: String(version).repeat(32),
+		checked: date + version * hour,
+		goal: version === 1 ? "展示会を比較" : "料金を追加",
+	}));
+	await page.route("**/app/api/spaces", (route) =>
+		route.fulfill({
+			json: {
+				spaces:
+					route.request().headers()["x-family-space"] === space.ref
+						? {
+								selected: space,
+								items: [],
+								documents: [{ key, title: "展示会を比較", version: 2, checked: date }],
+								more: false,
+							}
+						: { items: [{ ...space, count: 1, pending: 0 }], documents: [], more: false },
+			},
+		}),
+	);
+	await page.route("**/app/api/jobs", (route) => {
+		const h = route.request().headers();
+		const run = h["x-family-run"];
+		const version = run ? 1 : Number(h["x-family-version"] ?? 2);
+		const edition = versions.find((v) => v.version === version);
+		if (
+			!edition ||
+			(run && run !== edition.ref) ||
+			(!run && h["x-family-document"] !== key) ||
+			(h["x-family-version"] && h["x-family-revision"] !== edition.ref)
+		)
+			return route.fulfill({ status: 404 });
+		const markdown = version === 1 ? "## 最初の比較" : "## 料金を含む比較";
+		const job = {
+			...edition,
+			space,
+			edition,
+			status: "completed",
+			next: null,
+			remaining: 0,
+			last: markdown,
+			history: [],
+			document: { key, version, markdown },
+		};
+		return route.fulfill({
+			json: run
+				? { jobs: [{ ...job, events: [{ at: date, outcome: "reported", body: markdown }] }] }
+				: { jobs: [job], versions, latest: 2 },
+		});
+	});
+	await page.goto("/app/?view=spaces");
+	await page.getByRole("link", { name: /週末のお出かけ/ }).click();
+	await page.getByRole("link", { name: /展示会を比較/ }).click();
+	await expect(page.getByRole("heading", { name: "料金を含む比較" })).toBeVisible();
+	await page.getByRole("link", { name: /第1版/ }).click();
+	await expect(page.getByRole("heading", { name: "最初の比較" })).toBeVisible();
+	await expect(page.getByText("料金を含む比較")).toHaveCount(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.screenshot({ path: info.outputPath("edition.png"), fullPage: true });
+	await page.getByRole("link", { name: "この版の実行履歴" }).click();
+	await page.getByRole("link", { name: "第1版を読む" }).click();
+	await page.getByRole("link", { name: "最新版を読む" }).click();
+	await expect(page.getByRole("heading", { name: "料金を含む比較" })).toBeVisible();
+});

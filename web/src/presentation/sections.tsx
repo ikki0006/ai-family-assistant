@@ -3,15 +3,14 @@ import { groupDays, taskView } from "../application/list";
 import type { CollectionCalendar, SharedList, Task } from "../domain/family";
 import { type Reminder, calendar, clock } from "../domain/reminder";
 import { Mascot } from "./mascot";
-import { Report } from "./report";
-import { ReportBody } from "./report-body";
+
 import { ReminderTimeline, Timeline, useNow } from "./timeline";
 
-const card = "rounded-2xl border bg-card";
-const hint = "text-sm leading-relaxed text-muted-foreground";
-const badge =
+export const card = "rounded-2xl border bg-card";
+export const hint = "text-sm leading-relaxed text-muted-foreground";
+export const badge =
 	"inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-primary";
-function Empty({ text }: { text: string }) {
+export function Empty({ text }: { text: string }) {
 	return (
 		<div className={`${card} p-10 text-center`}>
 			<Mascot pose="default" className="mx-auto mb-4 size-24" />
@@ -19,7 +18,7 @@ function Empty({ text }: { text: string }) {
 		</div>
 	);
 }
-function dateTime(at: number) {
+export function dateTime(at: number) {
 	const day = calendar(at, Date.now());
 	return `${day.label || day.date} ${clock(at)}`;
 }
@@ -191,92 +190,6 @@ export function Collections({ schedule }: { schedule: CollectionCalendar | null 
 					有効期間　{validFrom} 〜 {validThrough}
 				</p>
 			</section>
-		</div>
-	);
-}
-
-const jobLabels = {
-	waiting: "回答待ち",
-	scheduled: "予約中",
-	running: "調査中",
-	failed: "要確認",
-	cancelled: "停止済み",
-	completed: "完了",
-};
-const runLabels = { reported: "LINEに報告", quiet: "通知なし", retry: "再試行", failed: "失敗" };
-export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
-	if (!jobs.length)
-		return (
-			<Empty text="まだお願いはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
-		);
-	return (
-		<div className="space-y-4">
-			<p className={hint}>
-				お願いの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
-			</p>
-			{jobs.map((job, index) => (
-				<section
-					key={`${job.goal}-${index}`}
-					className={`${card} space-y-3 p-5 [overflow-wrap:anywhere]`}
-				>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h2 className="font-bold">{job.goal}</h2>
-						<span className={badge}>{jobLabels[job.status]}</span>
-					</div>
-					{job.progress && (
-						<ol className={hint}>
-							{job.progress.steps.map((title, i) => (
-								<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
-									{i < (job.progress?.done ?? 0) || job.status === "completed"
-										? "✓"
-										: i === job.progress?.done
-											? "→"
-											: "・"}{" "}
-									{title}
-								</li>
-							))}
-						</ol>
-					)}
-					{job.next !== null && (
-						<p className="text-sm">
-							次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
-						</p>
-					)}
-					{job.status === "failed" && (
-						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
-					)}
-					{job.document ? (
-						<Report
-							goal={job.goal}
-							checked={job.checked}
-							first={index === 0}
-							report={job.document}
-						/>
-					) : (
-						job.checked !== null && (
-							<div className="space-y-2 rounded-xl bg-muted p-4">
-								<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
-								<ReportBody
-									data={{ goal: job.goal, checked: job.checked, version: null, markdown: job.last }}
-								/>
-							</div>
-						)
-					)}
-					{job.history.length > 0 && (
-						<details className="border-t pt-3 text-sm">
-							<summary className="cursor-pointer font-semibold">実行履歴</summary>
-							<ul className="mt-2 divide-y">
-								{job.history.map((run, i) => (
-									<li key={`${run.at}-${i}`} className="flex justify-between gap-2 py-2">
-										<span className={hint}>{dateTime(run.at)}</span>
-										<span>{runLabels[run.outcome]}</span>
-									</li>
-								))}
-							</ul>
-						</details>
-					)}
-				</section>
-			))}
 		</div>
 	);
 }

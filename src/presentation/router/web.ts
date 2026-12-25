@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { z } from "zod";
+import type { JobPage, LibraryQuery, SpacePage } from "../../application/ports/library";
 import type { listFamilyReminders } from "../../application/reminders/list-family-reminders";
 import type {
 	familyCollections,
@@ -6,8 +8,50 @@ import type {
 	familyTasks,
 } from "../../application/schedules/family-overview";
 
+const ref = z.string().regex(/^[0-9a-f]{32}$/);
+const number = z
+	.string()
+	.regex(/^[1-9][0-9]{0,8}$/)
+	.transform(Number);
+const documentKey = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+function libraryQuery(headers: Headers): LibraryQuery | undefined {
+	const raw = (name: string) => headers.get(`X-Family-${name}`) ?? undefined;
+	const result = z
+		.object({
+			page: number,
+			document: documentKey.optional(),
+			version: number.optional(),
+			revision: ref.optional(),
+			run: ref.optional(),
+			space: ref.optional(),
+		})
+		.safeParse({
+			page: raw("Page") ?? "1",
+			document: raw("Document"),
+			version: raw("Version"),
+			revision: raw("Revision"),
+			run: raw("Run"),
+			space: raw("Space"),
+		});
+	if (!result.success) return;
+	const { page, document, version, revision, run, space } = result.data;
+	if ((version && !document) || (revision && !version) || (run && document)) return;
+	return {
+		page,
+		...(document ? { document } : {}),
+		...(version ? { version } : {}),
+		...(revision ? { revision } : {}),
+		...(run ? { run } : {}),
+		...(space ? { space } : {}),
+	};
+}
 export interface WebDependencies {
-	jobs(document?: string): Promise<import("../../application/jobs/overview").ResearchOverview[]>;
+	webJobs(query: LibraryQuery): Promise<JobPage>;
+	webSpaces(query: LibraryQuery): Promise<SpacePage>;
+	jobs(
+		document?: string,
+		version?: number,
+	): Promise<import("../../domain/jobs/overview").ResearchOverview[]>;
 	verify(assertion: string): Promise<unknown>;
 	list(): ReturnType<typeof listFamilyReminders>;
 	recurring(): ReturnType<typeof listFamilyReminders>;
@@ -50,19 +94,36 @@ export function webRouter(web?: WebDependencies) {
 		})
 		.get("/api/jobs", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
-			const key = c.req.header("X-Family-Document");
-			return c.json(
-				{ jobs: await web.jobs(key && /^[a-f0-9-]{36}$/.test(key) ? key : undefined) },
-				200,
-			);
+			const query = libraryQuery(c.req.raw.headers);
+			if (!query || query.space) return c.json({ error: "invalid_request" }, 400);
+			if (!c.req.header("X-Family-Page") && !query.run && !query.document)
+				return c.json({ jobs: await web.jobs() }, 200);
+			const data = await web.webJobs(query);
+			if ((query.run || query.document) && !data.jobs.length)
+				return c.json({ error: "not_found" }, 404);
+			return c.json(data, 200);
+		})
+		.get("/api/spaces", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			const query = libraryQuery(c.req.raw.headers);
+			if (!query || query.document || query.run) return c.json({ error: "invalid_request" }, 400);
+			const spaces = await web.webSpaces(query);
+			if (query.space && !spaces.selected) return c.json({ error: "not_found" }, 404);
+			return c.json({ spaces }, 200);
 		})
 		.get("/api/report", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
-			const key = c.req.header("X-Family-Document");
-			if (!key || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key))
+			const query = libraryQuery(c.req.raw.headers);
+			if (!query?.document || query.run || query.space)
 				return c.json({ error: "invalid_document" }, 400);
-			const [latest] = await web.jobs(key);
-			if (latest?.document?.key !== key) return c.json({ error: "not_found" }, 404);
+			const [latest] = query.revision
+				? (await web.webJobs(query)).jobs
+				: await web.jobs(query.document, query.version);
+			if (
+				latest?.document?.key !== query.document ||
+				(query.version && latest.document.version !== query.version)
+			)
+				return c.json({ error: "not_found" }, 404);
 			const { version, markdown } = latest.document;
 			return c.json({ goal: latest.goal, checked: latest.checked, version, markdown }, 200);
 		})

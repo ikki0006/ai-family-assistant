@@ -22,7 +22,11 @@ export function createWeb(
 	env: WebBindings & {
 		CONVERSATIONS?: {
 			idFromName(group: string): DurableObjectId;
-			get(id: DurableObjectId): { researchOverview?: WebDependencies["jobs"] };
+			get(id: DurableObjectId): {
+				researchOverview?: WebDependencies["jobs"];
+				webJobs?: WebDependencies["webJobs"];
+				webSpaces?: WebDependencies["webSpaces"];
+			};
 		};
 		DB?: D1Database;
 		LINE_ALLOWED_GROUP_ID?: string;
@@ -49,11 +53,23 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
-		jobs: async (document) => {
+		webJobs: async (query) => {
+			const ns = env.CONVERSATIONS;
+			const agent = ns?.get(ns.idFromName(group));
+			if (!agent?.webJobs) throw Error("Research unavailable");
+			return agent.webJobs(query);
+		},
+		webSpaces: async (query) => {
+			const ns = env.CONVERSATIONS;
+			const agent = ns?.get(ns.idFromName(group));
+			if (!agent?.webSpaces) throw Error("Spaces unavailable");
+			return agent.webSpaces(query);
+		},
+		jobs: async (document, version) => {
 			const ns = env.CONVERSATIONS;
 			const agent = ns?.get(ns.idFromName(group));
 			if (!agent?.researchOverview) throw new Error("Research unavailable");
-			return agent.researchOverview(document);
+			return agent.researchOverview(document, version);
 		},
 		list: () => listFamilyReminders(repo, group),
 		recurring: () => listFamilyReminders(repo, group, true),

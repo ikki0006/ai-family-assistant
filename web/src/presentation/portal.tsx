@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import {
 	Bell,
 	Clock3,
+	FolderOpen,
 	ListChecks,
 	Moon,
 	NotebookText,
@@ -13,11 +14,12 @@ import {
 	Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type LoadPage, SignInRequired } from "../application/list";
+import { type LoadPage, MissingItem, SignInRequired } from "../application/list";
 import type { PageData, Section } from "../domain/family";
+import { JobLibrary, Spaces } from "./library";
 import { Mascot } from "./mascot";
 import { Schedule } from "./reminders";
-import { Collections, Lists, Recurring, ResearchJobs, Tasks } from "./sections";
+import { Collections, Lists, Recurring, Tasks } from "./sections";
 import { Button } from "./ui/button";
 
 const sections = {
@@ -25,6 +27,7 @@ const sections = {
 	recurring: { title: "定期通知", label: "定期通知", icon: Repeat2 },
 	tasks: { title: "タスク", label: "タスク", icon: ListChecks },
 	jobs: { title: "お願い", label: "お願い", icon: Search },
+	spaces: { title: "スペース", label: "スペース", icon: FolderOpen },
 	lists: { title: "共有リスト", label: "リスト", icon: NotebookText },
 	collections: { title: "ごみ・資源", label: "ごみ", icon: Recycle },
 };
@@ -32,11 +35,12 @@ const keys = Object.keys(sections) as Section[];
 export function parseSection(view: unknown): Section {
 	return keys.find((key) => key === view) ?? "reminders";
 }
-function Content({ data }: { data: PageData }) {
+function Content({ data, hash }: { data: PageData; hash: string }) {
 	if ("reminders" in data) return <Schedule items={data.reminders} />;
 	if ("recurring" in data) return <Recurring items={data.recurring} />;
 	if ("tasks" in data) return <Tasks tasks={data.tasks} />;
-	if ("jobs" in data) return <ResearchJobs jobs={data.jobs} />;
+	if ("jobs" in data) return <JobLibrary data={data} hash={hash} />;
+	if ("spaces" in data) return <Spaces data={data.spaces} hash={hash} />;
 	if ("lists" in data) return <Lists lists={data.lists} />;
 	return <Collections schedule={data.collections} />;
 }
@@ -64,7 +68,7 @@ function Header({ section }: { section: Section }) {
 			</div>
 			<nav
 				aria-label="家族のメニュー"
-				className="mx-auto grid max-w-4xl grid-cols-6 gap-1 px-3 pb-3 sm:gap-2 sm:px-8"
+				className="mx-auto grid max-w-4xl grid-cols-7 gap-0.5 px-1 pb-3 sm:gap-2 sm:px-8"
 			>
 				{keys.map((key) => {
 					const { icon: Icon, label } = sections[key];
@@ -74,7 +78,7 @@ function Header({ section }: { section: Section }) {
 							to="/"
 							search={{ view: key }}
 							aria-current={key === section ? "page" : undefined}
-							className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:text-sm ${key === section ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-muted"}`}
+							className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-[10px] min-[375px]:text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:text-sm ${key === section ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-muted"}`}
 						>
 							<Icon size={19} />
 							{label}
@@ -87,9 +91,10 @@ function Header({ section }: { section: Section }) {
 }
 
 export function Portal({ load, section }: { load: LoadPage; section: Section }) {
+	const hash = useRouterState({ select: (s) => s.location.hash });
 	const query = useQuery({
-		queryKey: ["family", section],
-		queryFn: () => load(section),
+		queryKey: ["family", section, hash],
+		queryFn: () => load(section, hash),
 		retry: false,
 		refetchInterval: 60000,
 		gcTime: 0,
@@ -104,7 +109,7 @@ export function Portal({ load, section }: { load: LoadPage; section: Section }) 
 			<main className="mx-auto max-w-4xl px-4 pt-7 pb-14 sm:px-8 sm:pt-10">
 				<div className="mb-4 flex items-center justify-between sm:mb-6">
 					<h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-						{sections[section].title}
+						{hash.startsWith("doc-") ? "資料" : sections[section].title}
 					</h1>
 					<Button variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>
 						<RefreshCw size={16} className={query.isFetching ? "animate-spin" : ""} />
@@ -123,14 +128,16 @@ export function Portal({ load, section }: { load: LoadPage; section: Section }) 
 						<p>
 							{login
 								? "ログイン状態とアクセス権を確認してください。"
-								: `${sections[section].title}を取得できませんでした。`}
+								: query.error instanceof MissingItem
+									? "削除済みか、保存期限が切れています。"
+									: `${sections[section].title}を取得できませんでした。`}
 						</p>
 						<Button onClick={() => (login ? location.reload() : query.refetch())}>
 							{login ? "再ログイン" : "もう一度試す"}
 						</Button>
 					</div>
 				)}
-				{query.isSuccess && <Content key={section} data={query.data} />}
+				{query.isSuccess && <Content key={section + hash} data={query.data} hash={hash} />}
 				<footer className="mt-7 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
 					<Clock3 size={14} />
 					日本時間（JST）<span>·</span>

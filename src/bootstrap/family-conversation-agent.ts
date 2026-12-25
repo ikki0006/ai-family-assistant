@@ -18,7 +18,6 @@ import {
 } from "../application/conversation/respond-to-mention";
 import { handleImprovement } from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
-import { researchOverview } from "../application/jobs/overview";
 import { destinations, researchMenu, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import {
@@ -47,6 +46,7 @@ import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
+import { researchOverview } from "../domain/jobs/overview";
 import { describePlan, validPlan } from "../domain/jobs/research";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
@@ -850,9 +850,17 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			),
 		);
 	}
-	async researchOverview(document?: string) {
+	async webJobs(query: import("../application/ports/library").LibraryQuery) {
+		return this.locked(async () => this.store.threads.jobs.library.jobs(query));
+	}
+	async webSpaces(query: import("../application/ports/library").LibraryQuery) {
+		return this.locked(async () => this.store.threads.jobs.library.spaces(query));
+	}
+	async researchOverview(document?: string, version?: number) {
 		return this.locked(async () => {
 			const jobs = this.store.threads.jobs;
+			if (document)
+				return jobs.library.report({ document, page: 1, ...(version ? { version } : {}) }).jobs;
 			return jobs
 				.list(undefined, document)
 				.map((job) => researchOverview(job, jobs.history(job.id), jobs.documents.get(job.id)));

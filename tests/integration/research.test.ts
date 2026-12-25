@@ -374,3 +374,31 @@ it("deleting a topic also erases its filed documents but leaves other spaces int
 		expect(spaces.named("別の資料")?.count).toBe(0);
 	});
 });
+
+it("paginates requests and per-run results across tied dates without skipping older entries", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const { library } = new ThreadRepository(sql).jobs;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		for (let i = 0; i < 31; i++) {
+			sql.exec(
+				"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status) VALUES(?,'topic',?,'query',1,0,1,'completed')",
+				`job${i}`,
+				`結果${i}`,
+			);
+		}
+		for (let i = 1; i <= 12; i++) {
+			sql.exec("INSERT INTO research_runs VALUES('job0',?,100,'quiet')", i);
+			if (i > 1) sql.exec("INSERT INTO research_results VALUES('job0',?,?)", i, `本文${i}`);
+		}
+		const jobs = [1, 2, 3, 4].flatMap((page) => library.jobs({ page }).jobs);
+		expect(jobs).toHaveLength(31);
+		expect(new Set(jobs.map((j) => j.ref)).size).toBe(31);
+		const run = jobs[0]?.ref;
+		if (!run) throw Error();
+		expect(library.jobs({ run, page: 1 }).jobs[0]?.events?.at(-1)?.body).toBe("本文3");
+		const last = library.jobs({ run, page: 2 });
+		expect(last.more).toBe(false);
+		expect(last.jobs[0]?.events?.map((e) => e.body)).toEqual(["本文2", null]);
+	});
+});

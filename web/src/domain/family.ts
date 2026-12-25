@@ -18,7 +18,19 @@ export interface CollectionCalendar {
 	rules: { label: string; weekday: number; weeks?: number[] | undefined }[];
 	days: { date: string; labels: string[]; unconfirmed: boolean }[];
 }
+export type SpaceLink = { ref: string; title: string };
+export type Edition = { ref: string; goal: string; checked: number | null; version: number };
+export type SpacePage = {
+	items: (SpaceLink & { count: number; pending: number })[];
+	selected?: undefined | SpaceLink;
+	documents: { key: string; title: string; version: number; checked: number | null }[];
+	more: boolean;
+};
 export interface Research {
+	ref?: undefined | string;
+	edition?: undefined | Edition;
+	space?: undefined | SpaceLink;
+	events?: undefined | (Research["history"][number] & { body: string | null })[];
 	goal: string;
 	document?: undefined | { key: string; version: number; markdown: string };
 	progress?: undefined | { steps: string[]; done: number };
@@ -31,6 +43,7 @@ export interface Research {
 }
 export interface Sections {
 	jobs: Research[];
+	spaces: SpacePage;
 	reminders: Reminder[];
 	recurring: Reminder[];
 	tasks: Task[];
@@ -38,4 +51,10 @@ export interface Sections {
 	collections: CollectionCalendar | null;
 }
 export type Section = keyof Sections;
-export type PageData = { [K in Section]: Pick<Sections, K> }[Section];
+export type PageData = {
+	[K in Section]: Pick<Sections, K> & {
+		more?: undefined | boolean;
+		versions?: undefined | Edition[];
+		latest?: undefined | number;
+	};
+}[Section];

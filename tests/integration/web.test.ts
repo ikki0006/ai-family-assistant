@@ -12,6 +12,7 @@ import start from "../../migrations/0011_reminder_event_time.sql?raw";
 import { getHealth } from "../../src/application/health/get-health";
 import { createWeb } from "../../src/bootstrap/web";
 import { createAccessVerifier } from "../../src/infrastructure/auth/cloudflare-access";
+import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 import { createRouter } from "../../src/presentation/router/create-router";
 
@@ -46,6 +47,7 @@ const extraPaths = [
 	"/app/api/collections",
 	"/app/api/jobs",
 	"/app/api/spaces",
+	"/app/api/topics",
 	"/app/api/report",
 ];
 async function headers(email = emails[0], aud = audience, expires = "5m") {
@@ -365,6 +367,11 @@ it("keeps saved editions readable after job expiry and rejects stale links and f
 		state.storage.sql.exec("DELETE FROM threads");
 	});
 	expect((await read(family, "jobs", run)).status).toBe(404);
+	expect(
+		await (await read(family, "spaces", { "X-Family-Catalog": "documents" })).json(),
+	).toMatchObject({
+		spaces: { documents: [{ key, version: 2, space: "お出かけ", title: "展示1" }] },
+	});
 	expect(await (await read(family, "report", doc)).json()).toMatchObject({
 		version: 2,
 		markdown: "本文2",
@@ -378,4 +385,121 @@ it("keeps saved editions readable after job expiry and rejects stale links and f
 	});
 	expect((await read(family, "report", doc)).status).toBe(404);
 	expect((await read(family, "report", pinned)).status).toBe(404);
+});
+
+it("shows family topics, pending and unfiled reports without leaking raw identifiers or expired text", async () => {
+	const conversations = (
+		env as unknown as {
+			CONVERSATIONS: DurableObjectNamespace<
+				import("../../src/bootstrap/family-conversation-agent").FamilyConversationAgent
+			>;
+		}
+	).CONVERSATIONS;
+	const family = `C${"6".repeat(32)}`;
+	const stub = conversations.get(conversations.idFromName(family));
+	const key = crypto.randomUUID();
+	const auth = await headers();
+	function read(path: string, fields: Record<string, string> = {}, scope = family) {
+		const deps = createWeb({
+			...bindings,
+			LINE_ALLOWED_GROUP_ID: scope,
+			CONVERSATIONS: conversations,
+		});
+		if (!deps) throw Error();
+		return createRouter({ getHealth, web: { ...deps, verify } }).request(
+			`/app/api/${path}?group=${family}`,
+			{ headers: { ...auth, ...fields } },
+		);
+	}
+	await runInDurableObject(stub, async (instance, state) => {
+		const sql = state.storage.sql;
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const now = Date.now();
+		for (let i = 0; i < 21; i++) {
+			const id = `private-message-${i}`;
+			await store.append(
+				{
+					id,
+					role: i === 20 ? "assistant" : "user",
+					speaker: "private-speaker",
+					day: "2026-01-01",
+					occurredAt: now - 1000 + i,
+					text: `会話${i}`,
+				},
+				`private-event-${i}`,
+				now,
+			);
+			store.threads.link(id, "private-topic");
+		}
+		sql.exec("UPDATE family_messages SET at=? WHERE id='private-message-0'", now - 31 * 86400000);
+		sql.exec("UPDATE threads SET title='旅行',summary='日程を調整中'");
+		sql.exec(
+			"INSERT INTO threads(id,created_at,last_message_at,title) VALUES('private-old',1,1,'期限切れ')",
+		);
+		sql.exec("INSERT INTO spaces VALUES('private-space','京都',1)");
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status,checked,last) VALUES('private-job','private-topic','日程表','private-query',1,0,1,'completed',1,'本文')",
+		);
+		sql.exec("INSERT INTO job_documents VALUES('private-job',NULL,?,1)", key);
+		sql.exec("INSERT INTO research_runs VALUES('private-job',1,1,'reported')");
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status) VALUES('private-pending','private-topic','宿泊先','private-query',2,1,1,'planned')",
+		);
+		sql.exec("INSERT INTO space_plans VALUES('private-pending','private-space')");
+	});
+	const list = await (await read("topics")).json<{
+		topics: import("../../src/application/ports/library").TopicPage;
+	}>();
+	expect(list.topics.items).toHaveLength(1);
+	const ref = list.topics.items[0]?.ref;
+	if (!ref) throw Error();
+	const target = { "X-Family-Topic": ref };
+	expect((await read("topics", target, group)).status).toBe(404);
+	expect((await read("topics", { "X-Family-Topic": "private-topic" })).status).toBe(400);
+	const data = await (await read("topics", target)).json<typeof list>();
+	expect(JSON.stringify([list, data])).not.toContain("private-");
+	expect(data.topics.selected).toMatchObject({ summary: "日程を調整中", count: 2 });
+	expect(data.topics.messages).toHaveLength(20);
+	expect(data.topics.messages[0]?.text).toBe("会話1");
+	expect(data.topics.messages.at(-1)).toMatchObject({ role: "assistant", text: "会話20" });
+	expect(data.topics.jobs[1]?.document).toBe(key);
+	const space = data.topics.jobs[0]?.spaceRef;
+	if (!space) throw Error();
+	expect(await (await read("spaces", { "X-Family-Space": space })).json()).toMatchObject({
+		spaces: { pending: [{ goal: "宿泊先" }] },
+	});
+	expect(await (await read("spaces", { "X-Family-Catalog": "documents" })).json()).toMatchObject({
+		spaces: { documents: [{ title: "日程表", space: null, key }] },
+	});
+	expect(await (await read("jobs", { "X-Family-Page": "1" })).json()).toMatchObject({
+		jobs: [{ topic: ref }, { topic: ref }],
+	});
+	await runInDurableObject(stub, async (_, state) => {
+		const sql = state.storage.sql;
+		for (let i = 1; i <= 10; i++) {
+			sql.exec(
+				"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status) VALUES(?,'private-topic',?,'private-query',?,1,1,'planned')",
+				`waiting-${i}`,
+				`追加${i}`,
+				i + 2,
+			);
+			sql.exec("INSERT INTO space_plans VALUES(?,'private-space')", `waiting-${i}`);
+		}
+	});
+	expect(
+		await (await read("spaces", { "X-Family-Space": space, "X-Family-Page": "2" })).json(),
+	).toMatchObject({
+		spaces: { pending: [{ goal: "追加10" }], more: false },
+	});
+	await runInDurableObject(stub, async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await store.forget("private-message-19", Date.now());
+	});
+	const after = await (await read("topics", target)).json<typeof list>();
+	expect(after.topics.selected?.summary).toBe("");
+	expect(after.topics.messages.at(-1)?.text).toBe("会話18");
+	await runInDurableObject(stub, async (_, state) => {
+		state.storage.sql.exec("DELETE FROM threads");
+	});
+	expect((await read("topics", target)).status).toBe(404);
 });

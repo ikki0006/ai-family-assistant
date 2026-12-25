@@ -59,8 +59,24 @@ export class WebLibrary {
  JOIN documents d ON d.locator=r.locator WHERE d.space IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM completed_reports c WHERE c.locator=r.locator AND c.revision=r.revision)`);
 	}
-	spaces({ space, page }: LibraryQuery): SpacePage {
+	private allDocuments(offset: number): SpacePage {
+		const rows = this.sql
+			.exec<SpacePage["documents"][number]>(
+				`WITH heads AS (SELECT locator,max(revision) AS version FROM web_editions GROUP BY locator)
+ SELECT h.locator AS key,h.version,e.created_at AS checked,s.title AS space,
+ (SELECT goal FROM web_editions WHERE locator=h.locator ORDER BY revision LIMIT 1) AS title
+ FROM heads h JOIN web_editions e ON e.locator=h.locator AND e.revision=h.version
+ LEFT JOIN documents d ON d.locator=h.locator LEFT JOIN spaces s ON s.id=d.space
+ ORDER BY checked DESC,key LIMIT ? OFFSET ?`,
+				size + 1,
+				offset,
+			)
+			.toArray();
+		return { items: [], documents: rows.slice(0, size), more: rows.length > size };
+	}
+	spaces({ space, page, all }: LibraryQuery): SpacePage {
 		const offset = (page - 1) * size;
+		if (all) return this.allDocuments(offset);
 		if (!space) {
 			const rows = this.sql
 				.exec<SpacePage["items"][number]>(
@@ -94,7 +110,21 @@ export class WebLibrary {
 				offset,
 			)
 			.toArray();
-		return { selected, items: [], documents: docs.slice(0, size), more: docs.length > size };
+		const pending = this.sql
+			.exec<{ ref: string; goal: string }>(
+				"SELECT w.ref,j.goal FROM space_plans p JOIN web_refs sw ON sw.source=p.space JOIN research_jobs j ON j.id=p.job JOIN web_refs w ON w.source=j.id WHERE sw.ref=? ORDER BY j.due,j.id LIMIT ? OFFSET ?",
+				space,
+				size + 1,
+				offset,
+			)
+			.toArray();
+		return {
+			selected,
+			pending: pending.slice(0, size),
+			items: [],
+			documents: docs.slice(0, size),
+			more: docs.length > size || pending.length > size,
+		};
 	}
 	private space(key: string | null, job: string | null) {
 		return this.sql
@@ -180,7 +210,7 @@ export class WebLibrary {
 			.toArray()[0];
 	}
 	private card(
-		job: ResearchJob & { ref: string },
+		job: ResearchJob & { ref: string; topic: string | null },
 		history: (RunEvent & { version: number })[],
 		detail: boolean,
 	): JobCard {
@@ -198,6 +228,7 @@ export class WebLibrary {
 		return {
 			...researchOverview(job, history, document),
 			ref: job.ref,
+			...(job.topic ? { topic: job.topic } : {}),
 			...(space ? { space } : {}),
 			...(row ? { edition: edition(row) } : {}),
 			...(detail ? { events } : {}),
@@ -207,8 +238,8 @@ export class WebLibrary {
 		if (q.document) return this.report(q);
 		const offset = (q.page - 1) * size;
 		const rows = this.sql
-			.exec<ResearchJob & { ref: string }>(
-				`SELECT j.*,w.ref FROM research_jobs j JOIN web_refs w ON w.source=j.id
+			.exec<ResearchJob & { ref: string; topic: string | null }>(
+				`SELECT j.*,w.ref,t.ref AS topic FROM research_jobs j JOIN web_refs w ON w.source=j.id LEFT JOIN web_topics t ON t.thread=j.thread
  WHERE (? IS NULL OR w.ref=?) ORDER BY j.status IN ('scheduled','running','waiting','planned','working') DESC,
  COALESCE((SELECT at FROM research_runs WHERE job=j.id ORDER BY version DESC LIMIT 1),j.due) DESC,j.id LIMIT ? OFFSET ?`,
 				q.run ?? null,

@@ -10,6 +10,7 @@ import type { ConversationStore } from "../../application/ports/conversation-sto
 import type { SpaceChange } from "../../application/ports/spaces";
 import type { HistoryEntry, HistoryFilter } from "../../application/ports/thread-repository";
 import { type OpenStatus, rawLifetime } from "../../domain/threads/thread";
+
 import { ThreadIndex } from "./thread-index";
 
 export const RETENTION_MS = rawLifetime;
@@ -333,6 +334,9 @@ export class SessionConversationStore implements ConversationStore {
 				.map((p) => p.text ?? "")
 				.join("\n"),
 		};
+	}
+	webTopics(query: import("../../application/ports/library").TopicQuery, now: number) {
+		return this.threads.webTopics.page(query, now, (row) => this.readMessage(row));
 	}
 	async threadHistory(thread: string, before: number, limit?: number) {
 		// Read newest first. The model input includes at least 80 bytes of metadata per turn.

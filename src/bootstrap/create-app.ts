@@ -27,6 +27,7 @@ export interface Bindings extends McpBindings, WebBindings {
 			schedule(command: ScheduleCommand): Promise<string>;
 			research?: import("../application/ports/research").ResearchHandler;
 			webJobs?: import("../presentation/router/web").WebDependencies["webJobs"];
+			webTopics?: import("../presentation/router/web").WebDependencies["webTopics"];
 			webSpaces?: import("../presentation/router/web").WebDependencies["webSpaces"];
 			researchOverview?(): Promise<import("../domain/jobs/overview").ResearchOverview[]>;
 			scheduleResearch?(now: number): Promise<void>;

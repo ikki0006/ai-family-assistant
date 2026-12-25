@@ -911,6 +911,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async webJobs(query: import("../application/ports/library").LibraryQuery) {
 		return this.locked(async () => this.store.threads.jobs.library.jobs(query));
 	}
+	async webTopics(query: import("../application/ports/library").TopicQuery) {
+		return this.locked(() => this.store.webTopics(query, Date.now()));
+	}
 	async webSpaces(query: import("../application/ports/library").LibraryQuery) {
 		return this.locked(async () => this.store.threads.jobs.library.spaces(query));
 	}

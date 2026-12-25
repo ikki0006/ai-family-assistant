@@ -12,9 +12,14 @@ import type { ReportStorage } from "./report-storage";
 
 const size = 10;
 const editions = `SELECT d.locator, d.revision AS version, d.goal, d.created_at AS checked, d.markdown,
- w.ref, j.id AS job FROM web_editions d JOIN web_refs w ON w.source=d.source_job
- LEFT JOIN research_jobs j ON j.id=d.source_job`;
-type Row = Edition & { locator: string; markdown: string; job: string | null };
+ w.ref,link.ref AS runRef, j.id AS job FROM web_editions d JOIN web_refs w ON w.source=d.source_job
+ LEFT JOIN watch_publications p ON p.source=d.source_job LEFT JOIN research_jobs j ON j.id=COALESCE(p.job,d.source_job) LEFT JOIN web_refs link ON link.source=j.id`;
+type Row = Edition & {
+	locator: string;
+	markdown: string;
+	job: string | null;
+	runRef: string | null;
+};
 function edition({ version, goal, checked, ref }: Edition): Edition {
 	return { version, goal, checked, ref };
 }
@@ -95,9 +100,10 @@ export class WebLibrary {
 		return this.sql
 			.exec<SpaceLink>(
 				`SELECT w.ref,s.title FROM spaces s JOIN web_refs w ON w.source=s.id
- WHERE s.id=COALESCE((SELECT space FROM documents WHERE locator=?),(SELECT space FROM space_plans WHERE job=?),
+ WHERE s.id=COALESCE((SELECT space FROM documents WHERE locator=?),(SELECT space FROM space_plans WHERE job=?),(SELECT space FROM document_watches WHERE job=?),
  (SELECT d.space FROM documents d JOIN research_jobs j ON d.locator=json_extract(j.workflow,'$.update.key') WHERE j.id=?))`,
 				key,
+				job,
 				job,
 				job,
 			)
@@ -125,6 +131,13 @@ export class WebLibrary {
 			)
 			.toArray();
 		const space = this.space(key, row.job);
+		const previous = this.sql
+			.exec<{ markdown: string }>(
+				"SELECT markdown FROM web_editions WHERE locator=? AND revision=?",
+				key,
+				row.version - 1,
+			)
+			.toArray()[0]?.markdown;
 		return {
 			jobs: [
 				{
@@ -138,11 +151,12 @@ export class WebLibrary {
 					document: { key, version: row.version, markdown: row.markdown },
 					edition: edition(row),
 					...(space ? { space } : {}),
-					...(row.job ? { ref: row.ref } : {}),
+					...(row.runRef ? { ref: row.runRef } : {}),
 				},
 			],
 			versions: versions.slice(0, size),
 			latest: latest.version,
+			previous,
 			more: versions.length > size,
 		};
 	}
@@ -155,6 +169,15 @@ export class WebLibrary {
 				offset,
 			)
 			.toArray();
+	}
+	private publication(job: string, version: number) {
+		return this.sql
+			.exec<{ key: string; version: number; ref: string }>(
+				"SELECT r.locator AS key,r.revision AS version,w.ref FROM watch_publications p JOIN document_revisions r ON r.source_job=p.source JOIN web_refs w ON w.source=p.source WHERE p.job=? AND p.version=?",
+				job,
+				version,
+			)
+			.toArray()[0];
 	}
 	private card(
 		job: ResearchJob & { ref: string },
@@ -169,6 +192,7 @@ export class WebLibrary {
 		const events = history.map(({ at, outcome, version }) => ({
 			at,
 			outcome,
+			published: detail ? this.publication(job.id, version) : undefined,
 			body: detail ? this.reports.result(job.id, version)?.body || null : null,
 		}));
 		return {

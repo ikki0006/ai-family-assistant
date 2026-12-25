@@ -449,3 +449,54 @@ it("revises a filed document after the source expires and keeps deletion provena
 		expect(jobs.list()).toEqual([]);
 	});
 });
+
+it("keeps approved history on retry and cancellation, and stops a watch after a manual edit", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		const { jobs } = repo;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const first = publish(repo, sql, "first");
+		const { key } = first;
+		expect(
+			jobs.spaces.apply(
+				{ kind: "file", key, source: first.source, destination: { title: "展示" } },
+				jobs.spaces.stamp(),
+				due,
+			),
+		).toBe(true);
+		function start(source: string) {
+			const update = jobs.documents.search("", key)[0]?.update;
+			if (!update) throw Error();
+			sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
+			expect(jobs.create("topic", source, { ...plan, update }, due - day)).toContain(
+				"予約しました",
+			);
+			return sql.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source=?", source).one()
+				.id;
+		}
+		const id = start("watch");
+		const job = jobs.claim(id, 1, due);
+		if (!job) throw Error();
+		jobs.stage(job, "開幕");
+		jobs.watches.stage(job);
+		jobs.fail(job, due);
+		expect(jobs.documents.latest(key)?.revision).toBe(1);
+		const retry = jobs.claim(id, job.version + 1, due + 300000);
+		if (!retry?.pending) throw Error();
+		jobs.watches.stage(retry);
+		jobs.finish(retry, retry.pending, due + 300000);
+		expect(jobs.cancel(id, retry.version + 1)).toBe(true);
+		expect(jobs.documents.latest(key)?.revision).toBe(2);
+		const other = start("other");
+		const active = jobs.claim(other, 1, due);
+		if (!active) throw Error();
+		const update = jobs.documents.search("", key)[0]?.update;
+		publish(repo, sql, "manual", update);
+		expect(jobs.stage(active, "競合")).toBe(false);
+		expect(jobs.list().find((j) => j.id === other)?.status).toBe("cancelled");
+		expect(jobs.documents.latest(key)?.revision).toBe(3);
+		repo.invalidateSource("watch");
+		expect(jobs.documents.latest(key)?.revision).toBe(1);
+	});
+});

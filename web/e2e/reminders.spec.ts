@@ -383,14 +383,22 @@ test("moves between a space, a pinned edition and its own run", async ({ page },
 		return route.fulfill({
 			json: run
 				? { jobs: [{ ...job, events: [{ at: date, outcome: "reported", body: markdown }] }] }
-				: { jobs: [job], versions, latest: 2 },
+				: {
+						jobs: [job],
+						versions,
+						latest: 2,
+						previous: version === 2 ? "## 最初の比較" : undefined,
+					},
 		});
 	});
 	await page.goto("/app/?view=spaces");
 	await page.getByRole("link", { name: /週末のお出かけ/ }).click();
 	await page.getByRole("link", { name: /展示会を比較/ }).click();
 	await expect(page.getByRole("heading", { name: "料金を含む比較" })).toBeVisible();
+	await page.getByText(/第1版からの変更/).click();
+	await expect(page.getByText("## 最初の比較")).toBeVisible();
 	await page.getByRole("link", { name: /第1版/ }).click();
+	await expect(page.getByText(`資料復元 #${key.slice(0, 8)} 1`)).toBeVisible();
 	await expect(page.getByRole("heading", { name: "最初の比較" })).toBeVisible();
 	await expect(page.getByText("料金を含む比較")).toHaveCount(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -7,6 +7,7 @@ import {
 	validPlan,
 } from "../../domain/jobs/research";
 import { type Workflow, workflow } from "../../domain/jobs/workflow";
+import { DocumentWatches } from "./document-watches";
 import { SpaceStore } from "./space-store";
 import { WebLibrary } from "./web-library";
 
@@ -16,6 +17,7 @@ export class ResearchJobs {
 	readonly documents: JobDocuments;
 	readonly reports: ReportStorage;
 	readonly library: WebLibrary;
+	readonly watches: DocumentWatches;
 	readonly spaces: SpaceStore;
 	history(id: string) {
 		return this.sql
@@ -129,7 +131,14 @@ WHEN OLD.pending IS NOT NULL THEN 'reported' ELSE 'quiet' END);
 END`);
 		this.reports = new ReportStorage(sql);
 		this.spaces = new SpaceStore(sql);
+		this.watches = new DocumentWatches(sql, this.documents);
 		this.library = new WebLibrary(sql, this.reports);
+	}
+	private validRestore({ restore, update, steps }: ResearchPlan) {
+		if (!restore) return true;
+		if (!update || !steps) return false;
+		const old = this.spaces.restore(update.key, restore.version);
+		return !!old && !old.identical && old.source === restore.source;
 	}
 	private prepare(
 		thread: string,
@@ -139,13 +148,19 @@ END`);
 	): { error: string } | { raw: string | null } {
 		if (destination && (!plan.steps || plan.update || !this.spaces.valid(destination)))
 			return { error: "保存先が変わりました。もう一度依頼してください。" };
-		if (plan.revise) return { error: "更新する資料を選んでください。" };
+		if (plan.revise || (!plan.steps && plan.update && !plan.update.space))
+			return { error: "更新する資料を選んでください。" };
 		const prior = plan.update && this.documents.target(thread, plan.update);
 		if (plan.update && !prior)
 			return { error: "資料が更新または削除されました。最新の内容を確認してください。" };
 		if (!validPlan(plan, now)) return { error: "開始日時を未来の日本時間で指定し直してください。" };
+		if (!this.validRestore(plan)) return { error: "復元する版を確認し直してください。" };
 		const update = prior ? { ...plan.update, parent: prior.job } : undefined;
-		return { raw: plan.steps ? JSON.stringify({ update, steps: plan.steps, results: [] }) : null };
+		return {
+			raw: plan.steps
+				? JSON.stringify({ restore: plan.restore, update, steps: plan.steps, results: [] })
+				: null,
+		};
 	}
 	create(
 		thread: string,
@@ -174,6 +189,7 @@ END`);
 			thread,
 			source,
 		);
+		if (result.rowsWritten && plan.update && !plan.steps) this.watches.add(id, plan.update);
 		if (result.rowsWritten && destination) this.spaces.reserve(id, destination, now);
 		return result.rowsWritten
 			? plan.steps

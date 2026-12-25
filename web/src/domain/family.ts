@@ -30,7 +30,12 @@ export interface Research {
 	ref?: undefined | string;
 	edition?: undefined | Edition;
 	space?: undefined | SpaceLink;
-	events?: undefined | (Research["history"][number] & { body: string | null })[];
+	events?:
+		| undefined
+		| (Research["history"][number] & {
+				body: string | null;
+				published?: undefined | { key: string; version: number; ref: string };
+		  })[];
 	goal: string;
 	document?: undefined | { key: string; version: number; markdown: string };
 	progress?: undefined | { steps: string[]; done: number };
@@ -55,6 +60,7 @@ export type PageData = {
 	[K in Section]: Pick<Sections, K> & {
 		more?: undefined | boolean;
 		versions?: undefined | Edition[];
+		previous?: string | undefined;
 		latest?: undefined | number;
 	};
 }[Section];

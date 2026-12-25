@@ -5,6 +5,7 @@ import type { SearchResult, WebSearch } from "../ports/web-search";
 import { researchPrompt } from "../prompts/research";
 
 interface Context {
+	document?: string | undefined;
 	related(): Promise<{ goal: string; last: string; checked: number }[]>;
 	reserveExtra(): Promise<boolean>;
 }
@@ -51,6 +52,7 @@ export async function investigate(
 					goal: job.goal,
 					optionalSearch: job.extra_query,
 					previous: job.last,
+					document: context.document,
 					checkedAt: new Date(now).toISOString(),
 					sources,
 				}),
@@ -73,5 +75,10 @@ export async function investigate(
 		.filter((url): url is string => !!url && url.length <= 300)
 		.slice(0, 2);
 	const summary = [data.summary.trim(), ...urls].join("\n");
-	return { summary, notify: data.notify && summary !== job.last };
+	const body = data.summary.trim();
+	const repeated =
+		context.document !== undefined &&
+		(context.document.split("\n\n").some((part) => part.split(/\nhttps?:\/\//)[0] === body) ||
+			job.last.split(/\nhttps?:\/\//)[0] === body);
+	return { summary, notify: data.notify && !repeated && summary !== job.last };
 }

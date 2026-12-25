@@ -4,7 +4,14 @@ export type Step =
 	| { kind: "wait"; at: string }
 	| { kind: "tasks" | "reminders" | "lists" | "related" };
 export type DocumentRef = { key: string; version: number; parent?: string; space?: string };
-export type Workflow = { round?: number; update?: DocumentRef; steps: Step[]; results: string[] };
+export type Restore = { version: number; source: string };
+export type Workflow = {
+	restore?: Restore;
+	round?: number;
+	update?: DocumentRef;
+	steps: Step[];
+	results: string[];
+};
 export function workflow(raw: string): Workflow {
 	return JSON.parse(raw);
 }
@@ -27,7 +34,8 @@ export function stepLabel(step: Step, update?: DocumentRef) {
 	}
 }
 export function progress(raw: string) {
-	const { steps, results, update } = workflow(raw);
+	const { steps, results, update, restore } = workflow(raw);
+	if (restore) return { steps: [`第${restore.version}版の本文を復元`], done: 0 };
 	return {
 		steps: [
 			...steps.map((s) => (s.kind === "search" ? "Web検索" : stepLabel(s, update))),

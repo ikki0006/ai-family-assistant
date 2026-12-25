@@ -9,19 +9,38 @@ import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-searc
 import { type Runtime, advanceWorkflow } from "./workflow";
 async function runStep(runtime: Runtime, job: ResearchJob) {
 	if (job.pending !== null) return { summary: job.pending, notify: true };
-	if (job.workflow) return advanceWorkflow(runtime, job, job.workflow);
+	if (job.workflow) {
+		const { restore, update } = workflow(job.workflow);
+		if (restore && update) {
+			const jobs = runtime.store.threads.jobs;
+			const old = jobs.spaces.restore(update.key, restore.version);
+			const row = jobs.reports.revision(update.key, restore.version);
+			if (
+				!jobs.documents.prior(job) ||
+				!row ||
+				!old ||
+				old.identical ||
+				old.source !== restore.source
+			)
+				throw Error("Stale restore");
+			return { summary: row.markdown, notify: true };
+		}
+		return advanceWorkflow(runtime, job, job.workflow);
+	}
 	const key = runtime.env.TAVILY_API_KEY?.trim();
 	if (!key || !runtime.reserve()) throw new Error("Research unavailable");
 	const repo = runtime.store.threads.jobs;
 	return investigate(job, createTavilyWebSearch(key), runtime.generator, Date.now(), {
+		document: repo.watches.prior(job)?.markdown.slice(-8000),
 		related: () => runtime.locked(async () => (repo.current(job) ? repo.related(job) : [])),
 		reserveExtra: () => runtime.locked(async () => repo.current(job) && runtime.reserve()),
 	});
 }
 
 function report(runtime: Runtime, job: ResearchJob, summary: string) {
-	if (!job.workflow) return summary;
-	const doc = runtime.store.threads.jobs.documents.stage(job);
+	const jobs = runtime.store.threads.jobs;
+	const doc = job.workflow ? jobs.documents.stage(job) : jobs.watches.stage(job);
+	if (!doc) return summary;
 	const { MCP_RESOURCE, WEB_ACCESS_AUD, WEB_ACCESS_TEAM, WEB_ACCESS_EMAILS } = runtime.env;
 	if (
 		!WEB_ACCESS_AUD ||
@@ -30,7 +49,9 @@ function report(runtime: Runtime, job: ResearchJob, summary: string) {
 		!MCP_RESOURCE?.startsWith("https://") ||
 		!URL.canParse(MCP_RESOURCE)
 	)
-		return summary;
+		return summary.length > 4500
+			? `${summary.slice(0, 4499).replace(/[\uD800-\uDBFF]$/, "")}…`
+			: summary;
 	const url = new URL(MCP_RESOURCE);
 	const excerpt = Array.from(summary).slice(0, 160).join("");
 	return `${excerpt}${excerpt.length < summary.length ? "…" : ""}\n資料（第${doc.version}版）\n${url.origin}/app/?view=jobs#doc-${doc.key}`;
@@ -64,6 +85,7 @@ async function handleFailure(runtime: Runtime, job: ResearchJob) {
 	const row = ref?.space ? repo.documents.search("", ref.key)[0] : undefined;
 	if (
 		!state ||
+		state.restore ||
 		!ref ||
 		!row ||
 		row.update.space !== ref.space ||
@@ -109,7 +131,7 @@ export async function runResearch(runtime: Runtime, id: string, version: number)
 		if (!result) return;
 		const { summary, notify } = result;
 		await locked(async () => {
-			if (notify || !nextRun(job, Date.now()).remaining) {
+			if (notify || (!repo.watches.get(job.id) && !nextRun(job, Date.now()).remaining)) {
 				if (!repo.stage(job, summary)) return;
 				await deliver(runtime, job, report(runtime, job, summary));
 			}

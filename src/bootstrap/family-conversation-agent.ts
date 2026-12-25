@@ -255,7 +255,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			message.speaker === "unknown"
 		)
 			return false;
-		const menu = spaceCommand(message.text, this.store.threads.jobs.spaces);
+		const menu = spaceCommand(message.text, this.store.threads.jobs.spaces, message.messageId);
 		if (menu) {
 			await sender.reply(
 				message.replyToken,
@@ -555,6 +555,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				options: undefined,
 			};
 		const changed = ref.version !== row.update.version || ref.parent !== row.update.parent;
+		if (changed && request.plan.restore)
+			return {
+				text: "最新版が変わりました。版履歴を確認してから復元を依頼し直してください。",
+				options: undefined,
+			};
 		if (changed || choice.kind === "revision") return revisionApproval(request, row, changed);
 	}
 	private spaceAction(choice: Extract<ReplyChoice, { kind: "space" }>) {
@@ -1225,7 +1230,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		context: OperationContext,
 	): OperationOutcome | undefined {
 		const { plan } = request;
-		if (!plan.steps || request.proactive || !(plan.revise || plan.update)) return;
+		if (request.proactive || !(plan.revise || plan.update)) return;
 		const link = documentLink(context.latestText, this.env.MCP_RESOURCE);
 		const docs = this.store.threads.jobs.documents;
 		const quote = context.job.quotedMessageId;
@@ -1270,7 +1275,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	) {
 		if (
 			"plan" in request &&
-			request.plan.steps?.some((step) => step.kind === "search") &&
+			(request.plan.steps?.some((step) => step.kind === "search") ||
+				(!request.plan.steps && request.plan.revise)) &&
 			!this.env.TAVILY_API_KEY?.trim()
 		)
 			return { text: "外部検索の設定が必要です。", buttons: undefined, choices: [] };

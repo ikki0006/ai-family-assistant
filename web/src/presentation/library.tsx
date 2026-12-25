@@ -3,6 +3,7 @@ import { ChevronRight, FileText, FolderOpen } from "lucide-react";
 import type { ReactNode } from "react";
 import { groupDays } from "../application/list";
 import type { Edition, PageData, Research, SpacePage } from "../domain/family";
+import { Changes } from "./changes";
 import { Report } from "./report";
 import { ReportBody } from "./report-body";
 import { Empty, badge, card, dateTime, hint } from "./sections";
@@ -199,7 +200,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 		</div>
 	);
 }
-function versionHash(key: string, v: Edition) {
+function versionHash(key: string, v: Pick<Edition, "version" | "ref">) {
 	return `doc-${key}.${v.version}.${v.ref}`;
 }
 function JobMeta({ job }: { job: Research }) {
@@ -235,6 +236,11 @@ function RunHistory({ job, events }: { job: Research; events: NonNullable<Resear
 				{(e) => (
 					<>
 						<p className="font-semibold">{e.title}</p>
+						{e.published && (
+							<Jump hash={versionHash(e.published.key, e.published)}>
+								追記した第{e.published.version}版を読む
+							</Jump>
+						)}
 						{e.body === null ? (
 							<p className={hint}>本文の記録なし</p>
 						) : job.document && job.edition ? (
@@ -256,7 +262,12 @@ function RunHistory({ job, events }: { job: Research; events: NonNullable<Resear
 	);
 }
 type Jobs = Extract<PageData, { jobs: Research[] }>;
-function Reader({ job, versions, latest }: { job: Research; versions: Edition[]; latest: number }) {
+function Reader({
+	job,
+	versions,
+	latest,
+	previous,
+}: { previous: string | undefined; job: Research; versions: Edition[]; latest: number }) {
 	const doc = job.document;
 	if (!doc) return null;
 	return (
@@ -283,6 +294,19 @@ function Reader({ job, versions, latest }: { job: Research; versions: Edition[];
 					{doc.version !== latest && <Jump hash={`doc-${doc.key}`}>最新版を読む</Jump>}
 				</div>
 				<h2 className="text-lg font-bold">{job.goal}</h2>
+				{previous !== undefined && (
+					<Changes previous={previous} current={doc.markdown} version={doc.version} />
+				)}
+				{job.space && doc.version < latest && (
+					<div className="rounded-xl bg-muted p-4 text-sm leading-relaxed">
+						<p>
+							この版に戻すには、LINEでくろひつじをメンションして次の文を送ってください。承認後に新しい版が追加されます。
+						</p>
+						<code className="mt-2 block select-all font-semibold">
+							資料復元 #{doc.key.slice(0, 8)} {doc.version}
+						</code>
+					</div>
+				)}
 				<ReportBody
 					data={{
 						goal: job.goal,
@@ -327,7 +351,12 @@ export function JobLibrary({ data, hash }: { data: Jobs; hash: string }) {
 		<>
 			{hash.startsWith("run-") && <Jump>お願い一覧</Jump>}
 			{data.versions && data.latest && first ? (
-				<Reader job={first} versions={data.versions} latest={data.latest} />
+				<Reader
+					job={first}
+					previous={data.previous}
+					versions={data.versions}
+					latest={data.latest}
+				/>
 			) : (
 				<ResearchJobs jobs={data.jobs} />
 			)}

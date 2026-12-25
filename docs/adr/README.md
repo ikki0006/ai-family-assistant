@@ -36,6 +36,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0005](0005-small-application-boundaries.md) | bootstrap ports | アプリケーションを実行環境から分離し、具象実装はbootstrapで配線する。 |
 | [0041](0041-access-sync.md) | terraform access sync | 手動applyでAccessの認証設定をWorkerへ同期。MCPとWebの許可メールとAUDは分離。 |
 | [0045](0045-saved-revisions.md) | revisions documents spaces workflow | 同じ家族が保存した資料だけ別の話題から改訂可能。資料・版・親・保存先をLINEで承認し、公開前にも照合する。 |
+| [0046](0046-watch-approval.md) | research documents watches | 定期調査の追記はLINEで開始版・条件・期間を承認する。他の改訂で停止し、旧版の復元には別途承認を求める。 |
 | [0044](0044-report-storage.md) | report documents revisions spaces | 家族DOで実行結果と配信済みの版を分離する。未分類の資料は元の削除に連動し、保存済みの版は自然失効後も保持する。 |
 | [0042](0042-research-jobs.md) | research jobs | 家族DO内で話題と予約調査を管理する。LINEで承認し、稼働中の話題要約を保持する。 |
 | [0043](0043-family-agent.md) | workflow mcp | familyとschedulesで仕事・話題を共有。承認した計画を保存し、回答や指定日時で再開する。 |
@@ -95,6 +96,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0043](0043-family-agent.md) | 話題別の計画実行と家族MCP | 採用 |
 | [0044](0044-report-storage.md) | 実行結果と資料の版の保存 | 採用 |
 | [0045](0045-saved-revisions.md) | 保存済み資料の話題をまたぐ改訂 | 採用 |
+| [0046](0046-watch-approval.md) | 定期調査の追記承認 | 採用 |
 
 ## 新規ADRの基準
 

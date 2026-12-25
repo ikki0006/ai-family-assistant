@@ -55,6 +55,11 @@ export class ReportStorage {
  INSERT INTO research_results(job,version,body)
  SELECT id,version,last FROM research_jobs WHERE id=NEW.job AND version=NEW.version AND workflow IS NULL;
  END`);
+		sql.exec(`CREATE TRIGGER IF NOT EXISTS record_document_notice AFTER INSERT ON research_runs
+ WHEN NEW.outcome IN ('reported','failed') BEGIN
+ INSERT INTO research_results(job,version,body)
+ SELECT id,version,last FROM research_jobs WHERE id=NEW.job AND version=NEW.version AND checked=NEW.at AND json_extract(workflow,'$.notice') IS NOT NULL;
+ END`);
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS discard_unfiled_revision AFTER DELETE ON job_documents
  BEGIN
  DELETE FROM document_revisions WHERE source_job=OLD.job

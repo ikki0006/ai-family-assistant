@@ -1,6 +1,7 @@
+import { completeReport, documentLimit, editDocument } from "../../domain/jobs/document-edit";
 import { type Step, type Workflow, workflow } from "../../domain/jobs/workflow";
-import type { TextGenerator } from "../ports/text-generator";
-import { workflowPrompt } from "../prompts/workflow";
+import { IncompleteGenerationError, type TextGenerator } from "../ports/text-generator";
+import { editPrompt, workflowPrompt } from "../prompts/workflow";
 
 interface Tools {
 	prior?: string | undefined;
@@ -11,6 +12,12 @@ interface Tools {
 }
 export async function runWorkflow(goal: string, raw: string, tools: Tools) {
 	const state = workflow(raw);
+	if (state.update && tools.prior === undefined) throw Error("Missing parent");
+	if (tools.prior && tools.prior.length > documentLimit)
+		return { kind: "notice" as const, reason: "limit" as const };
+	return advance(goal, state, tools);
+}
+async function advance(goal: string, state: Workflow, tools: Tools) {
 	while (state.results.length < state.steps.length) {
 		const index = state.results.length;
 		const step = state.steps[index];
@@ -23,21 +30,29 @@ export async function runWorkflow(goal: string, raw: string, tools: Tools) {
 		state.results.push(result);
 		if (!(await tools.checkpoint(state))) return { kind: "stale" as const };
 	}
-	const summary = await tools.generate.generate({
-		system: workflowPrompt,
-		messages: [
-			{
-				role: "user",
-				content: JSON.stringify({
-					goal,
-					prior: tools.prior,
-					steps: state.steps,
-					results: state.results,
-					now: new Date(tools.now()).toISOString(),
-				}),
-			},
-		],
-	});
-	if (!summary.trim()) throw Error("Empty report");
-	return { kind: "report" as const, summary: summary.slice(0, 1600), notify: true };
+	return generateReport(goal, state, tools);
+}
+async function generateReport(goal: string, state: Workflow, tools: Tools) {
+	const summary = await tools.generate
+		.generate({
+			system: tools.prior === undefined ? workflowPrompt : editPrompt,
+			messages: [
+				{
+					role: "user",
+					content: JSON.stringify({
+						goal,
+						prior: tools.prior,
+						steps: state.steps,
+						results: state.results,
+						now: new Date(tools.now()).toISOString(),
+					}),
+				},
+			],
+		})
+		.catch((error: unknown) => {
+			if (error instanceof IncompleteGenerationError) return;
+			throw error;
+		});
+	if (summary === undefined) return { kind: "notice" as const, reason: "limit" as const };
+	return tools.prior === undefined ? completeReport(summary) : editDocument(tools.prior, summary);
 }

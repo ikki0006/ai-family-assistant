@@ -85,7 +85,7 @@ export async function advanceWorkflow(rt: Runtime, job: ResearchJob, raw: string
 			}
 		},
 	});
-	if (action.kind === "report") return action;
+	if (action.kind === "report" || action.kind === "notice") return action;
 	await rt.locked(async () => {
 		if (!jobs.current(job)) return;
 		if (action.kind === "ask") await ask(rt, job, action.step, action.index);

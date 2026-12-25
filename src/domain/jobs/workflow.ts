@@ -7,6 +7,7 @@ export type DocumentRef = { key: string; version: number; parent?: string; space
 export type Restore = { version: number; source: string };
 export type Workflow = {
 	restore?: Restore;
+	notice?: import("./document-edit").Notice;
 	round?: number;
 	update?: DocumentRef;
 	steps: Step[];

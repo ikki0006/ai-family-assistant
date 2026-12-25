@@ -1,5 +1,6 @@
 import { investigate } from "../application/jobs/research";
 import { revisionApproval } from "../application/jobs/revisions";
+import type { Notice } from "../domain/jobs/document-edit";
 import { type ResearchJob, nextRun } from "../domain/jobs/research";
 import { workflow } from "../domain/jobs/workflow";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
@@ -8,7 +9,11 @@ import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-searc
 
 import { type Runtime, advanceWorkflow } from "./workflow";
 async function runStep(runtime: Runtime, job: ResearchJob) {
-	if (job.pending !== null) return { summary: job.pending, notify: true };
+	if (job.pending !== null) {
+		const reason = job.workflow && workflow(job.workflow).notice;
+		if (reason) return { kind: "notice" as const, reason };
+		return { summary: job.pending, notify: true };
+	}
 	if (job.workflow) {
 		const { restore, update } = workflow(job.workflow);
 		if (restore && update) {
@@ -121,6 +126,22 @@ async function handleFailure(runtime: Runtime, job: ResearchJob) {
 		repo.fail(job, Date.now());
 	}
 }
+const notices: Record<Notice, string> = {
+	unchanged: "本文に変更がないため、新しい版は作りませんでした。",
+	ambiguous:
+		"変更する箇所を特定できなかったため、資料はそのままです。見出しや変更前の一文を添えて、もう一度依頼してください。",
+	limit: "一度に扱える長さを超えたため、資料は保存していません。内容を分けて依頼してください。",
+	invalid: "結果を安全に反映できなかったため、資料は保存していません。もう一度依頼してください。",
+};
+async function sendNotice(runtime: Runtime, job: ResearchJob, reason: Notice) {
+	const repo = runtime.store.threads.jobs;
+	if (!repo.current(job)) return;
+	repo.documents.prior(job);
+	const text = job.pending ?? notices[reason];
+	if (!repo.stageNotice(job, reason, text)) return;
+	await deliver(runtime, job, text);
+	repo.finishNotice(job, reason, text, Date.now());
+}
 export async function runResearch(runtime: Runtime, id: string, version: number) {
 	const { locked, store } = runtime;
 	const repo = store.threads.jobs;
@@ -129,6 +150,7 @@ export async function runResearch(runtime: Runtime, id: string, version: number)
 	try {
 		const result = await runStep(runtime, job);
 		if (!result) return;
+		if ("reason" in result) return await locked(() => sendNotice(runtime, job, result.reason));
 		const { summary, notify } = result;
 		await locked(async () => {
 			if (notify || (!repo.watches.get(job.id) && !nextRun(job, Date.now()).remaining)) {

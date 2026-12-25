@@ -13,6 +13,7 @@ import { getHealth } from "../../src/application/health/get-health";
 import { createWeb } from "../../src/bootstrap/web";
 import { createAccessVerifier } from "../../src/infrastructure/auth/cloudflare-access";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
+import { WebLibrary } from "../../src/infrastructure/memory/web-library";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 import { createRouter } from "../../src/presentation/router/create-router";
 
@@ -502,4 +503,132 @@ it("shows family topics, pending and unfiled reports without leaking raw identif
 		state.storage.sql.exec("DELETE FROM threads");
 	});
 	expect((await read("topics", target)).status).toBe(404);
+});
+
+function fillJobs(sql: SqlStorage) {
+	sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES('load',1,?)", Date.now());
+	sql.exec("INSERT INTO spaces VALUES('folder','外出',1)");
+	for (let i = 0; i < 10; i++) {
+		const id = `internal-${i}`;
+		const last = "架空の調査結果".repeat(200);
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status,checked,last,version) VALUES(?,'load',?,'secret',1,0,1,'completed',?,?,30)",
+			id,
+			`調査${i}`,
+			300 + i,
+			last,
+		);
+		const key = crypto.randomUUID();
+		if (i % 2 === 1) sql.exec("INSERT INTO job_documents VALUES(?,NULL,?,1)", id, key);
+		for (let n = 1; n <= 30; n++) {
+			sql.exec("INSERT INTO research_runs VALUES(?,?,?,'reported')", id, n, n * 10 + i);
+		}
+		sql.exec("UPDATE documents SET space='folder' WHERE locator=?", key);
+	}
+}
+
+it("measures a page of ten jobs with thirty runs each while LINE delivery holds the family lock", async ({
+	annotate,
+}) => {
+	const ns = (
+		env as unknown as {
+			CONVERSATIONS: DurableObjectNamespace<
+				import("../../src/bootstrap/family-conversation-agent").FamilyConversationAgent
+			>;
+		}
+	).CONVERSATIONS;
+	const metrics = await runInDurableObject(
+		ns.get(ns.idFromName(crypto.randomUUID())),
+		async (instance, state) => {
+			const sql = state.storage.sql;
+			fillJobs(sql);
+			Object.defineProperty(instance, "env", {
+				configurable: true,
+				value: { DB: db, LINE_ALLOWED_GROUP_ID: group },
+			});
+			let started = () => {};
+			const sending = new Promise<void>((resolve) => {
+				started = resolve;
+			});
+			let sent = false;
+			const line = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+				started();
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				sent = true;
+				return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
+			});
+			let entered = 0;
+			const jobs = WebLibrary.prototype.jobs;
+			const listing = vi.spyOn(WebLibrary.prototype, "jobs").mockImplementationOnce(function (
+				this: WebLibrary,
+				query,
+			) {
+				entered = Date.now();
+				expect(sent).toBe(true);
+				return jobs.call(this, query);
+			});
+			const exec = vi.spyOn(sql, "exec");
+			try {
+				const reply = instance.receive({
+					groupId: group,
+					chatType: "group",
+					mentioned: true,
+					replyToken: "test",
+					text: "ツール一覧",
+					messageId: "message",
+					eventId: "event",
+					occurredAt: Date.now(),
+					speaker: `U${"a".repeat(32)}`,
+				});
+				await Promise.race([sending, reply]);
+				expect(line).toHaveBeenCalledTimes(1);
+				const start = Date.now();
+				const [page] = await Promise.all([instance.webJobs({ page: 1 }), reply]);
+				const elapsed = entered - start;
+				exec.mockClear();
+				const again = await instance.webJobs({ page: 1 });
+				const calls = exec.mock.calls.length;
+				expect(again).toEqual(page);
+				const bytes = new TextEncoder().encode(JSON.stringify(page)).length;
+				expect(page.jobs[0]?.history).toHaveLength(1);
+				expect(page.jobs[0]?.document).toBeUndefined();
+				expect(page.jobs[0]?.last).toBe("");
+				expect(page.jobs[1]?.last).toBe("架空の調査結果".repeat(200));
+				const published = page.jobs[0]?.published;
+				if (!published) throw Error("Missing published edition");
+				const detail = await instance.webJobs({
+					page: 1,
+					document: published.key,
+					version: published.version,
+					revision: published.ref,
+				});
+				expect(detail.jobs[0]?.document?.markdown).toBe("架空の調査結果".repeat(200));
+				expect(page.jobs).toHaveLength(10);
+				expect(page.jobs[0]?.space?.title).toBe("外出");
+				expect(page.jobs[0]?.history[0]).toEqual({ at: 309, outcome: "reported" });
+				expect(page.jobs[9]?.goal).toBe("調査0");
+				sql.exec(
+					"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,available,status) VALUES('queued','load','予約','secret',1,1,1,'planned')",
+				);
+				sql.exec("INSERT INTO job_documents VALUES('queued',NULL,?,1)", crypto.randomUUID());
+				const first = await instance.webJobs({ page: 1 });
+				expect(first.more).toBe(true);
+				expect(first.jobs[0]).toMatchObject({ goal: "予約", status: "scheduled", history: [] });
+				expect(first.jobs[0]?.published).toBeUndefined();
+				const next = await instance.webJobs({ page: 2 });
+				expect(next).toMatchObject({ more: false, jobs: [{ goal: "調査0" }] });
+				return { calls, bytes, elapsed };
+			} finally {
+				line.mockRestore();
+				listing.mockRestore();
+				exec.mockRestore();
+			}
+		},
+	);
+	await annotate(
+		`SQL ${metrics.calls}回 / JSON ${metrics.bytes} bytes / ロック待ち ${metrics.elapsed} ms`,
+	);
+	expect(metrics.calls).toBe(1);
+	expect(metrics.bytes).toBeLessThan(26000);
+	expect(metrics.elapsed).toBeGreaterThanOrEqual(0);
 });

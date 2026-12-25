@@ -365,6 +365,26 @@ test("moves between a space, a pinned edition and its own run", async ({ page },
 	);
 	await page.route("**/app/api/jobs", (route) => {
 		const h = route.request().headers();
+		if (!h["x-family-run"] && !h["x-family-document"]) {
+			const ref = "1".repeat(32);
+			return route.fulfill({
+				json: {
+					jobs: [
+						{
+							goal: "展示会を比較",
+							status: "completed",
+							ref,
+							checked: date,
+							next: null,
+							remaining: 0,
+							last: "",
+							history: [],
+							published: { key, version: 1, ref },
+						},
+					],
+				},
+			});
+		}
 		const run = h["x-family-run"];
 		const version = run ? 1 : Number(h["x-family-version"] ?? 2);
 		const edition = versions.find((v) => v.version === version);
@@ -398,6 +418,9 @@ test("moves between a space, a pinned edition and its own run", async ({ page },
 					},
 		});
 	});
+	await page.goto("/app/?view=jobs");
+	await page.getByRole("link", { name: "資料を読む（第1版）" }).click();
+	await expect(page.getByRole("heading", { name: "最初の比較" })).toBeVisible();
 	await page.goto("/app/?view=spaces");
 	await page.getByRole("link", { name: /週末のお出かけ/ }).click();
 	await page.getByRole("link", { name: /展示会を比較/ }).click();

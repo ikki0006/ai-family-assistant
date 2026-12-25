@@ -20,6 +20,29 @@ type Row = Edition & {
 	job: string | null;
 	runRef: string | null;
 };
+type Listing = Parameters<typeof researchOverview>[0] & {
+	ref: string;
+	topic: string | null;
+	at: number | null;
+	outcome: RunEvent["outcome"] | null;
+	locator: string | null;
+	revision: number | null;
+	spaceRef: string | null;
+	title: string | null;
+};
+
+function summary(row: Listing): JobCard {
+	const { ref, topic, at, outcome, locator, revision, spaceRef, title } = row;
+	const history = at !== null && outcome ? [{ at, outcome }] : [];
+	return {
+		...researchOverview({ ...row, status: publicStatus(row.status) }, history),
+		ref,
+		...(topic ? { topic } : {}),
+		...(spaceRef && title ? { space: { ref: spaceRef, title } } : {}),
+		...(locator && revision ? { published: { key: locator, version: revision, ref } } : {}),
+	};
+}
+
 function edition({ version, goal, checked, ref }: Edition): Edition {
 	return { version, goal, checked, ref };
 }
@@ -209,10 +232,39 @@ export class WebLibrary {
 			)
 			.toArray()[0];
 	}
+	// Page by the latest run before loading progress and links. Only a completed job
+	// publishes its reserved edition. Its body is read through the pinned link.
+	private list(offset: number): JobPage {
+		const rows = this.sql
+			.exec<Listing>(
+				`WITH page AS (
+ SELECT j.id,r.at,r.outcome,j.status IN ('scheduled','running','waiting','planned','working') AS active,
+ coalesce(r.at,j.due) AS recent
+ FROM research_jobs j LEFT JOIN research_runs r ON r.job=j.id AND r.version=(
+ SELECT max(version) FROM research_runs WHERE job=j.id)
+ ORDER BY active DESC,recent DESC,j.id LIMIT ? OFFSET ?)
+ SELECT j.goal,j.status,j.available,j.remaining,j.checked,j.workflow,
+ CASE WHEN d.locator IS NULL THEN j.last ELSE '' END AS last,
+ w.ref,t.ref AS topic,p.at,p.outcome,d.locator,d.revision,s.title,sw.ref AS spaceRef
+ FROM page p JOIN research_jobs j ON j.id=p.id JOIN web_refs w ON w.source=j.id
+ LEFT JOIN web_topics t ON t.thread=j.thread
+ LEFT JOIN job_documents d ON d.job=j.id AND j.status='completed'
+ LEFT JOIN documents doc ON doc.locator=d.locator
+ LEFT JOIN space_plans plan ON plan.job=j.id
+ LEFT JOIN document_watches watch ON watch.job=j.id
+ LEFT JOIN spaces s ON s.id=coalesce(doc.space,plan.space,watch.space,
+ (SELECT space FROM documents WHERE locator=json_extract(j.workflow,'$.update.key')))
+ LEFT JOIN web_refs sw ON sw.source=s.id
+ ORDER BY p.active DESC,p.recent DESC,p.id`,
+				size + 1,
+				offset,
+			)
+			.toArray();
+		return { jobs: rows.slice(0, size).map(summary), more: rows.length > size };
+	}
 	private card(
 		job: ResearchJob & { ref: string; topic: string | null },
 		history: (RunEvent & { version: number })[],
-		detail: boolean,
 	): JobCard {
 		const row = this.sql.exec<Row>(`${editions} WHERE d.source_job=?`, job.id).toArray()[0];
 		const space = this.space(row?.locator ?? null, job.id);
@@ -222,8 +274,8 @@ export class WebLibrary {
 		const events = history.map(({ at, outcome, version }) => ({
 			at,
 			outcome,
-			published: detail ? this.publication(job.id, version) : undefined,
-			body: detail ? this.reports.result(job.id, version)?.body || null : null,
+			published: this.publication(job.id, version),
+			body: this.reports.result(job.id, version)?.body || null,
 		}));
 		return {
 			...researchOverview(job, history, document),
@@ -231,33 +283,24 @@ export class WebLibrary {
 			...(job.topic ? { topic: job.topic } : {}),
 			...(space ? { space } : {}),
 			...(row ? { edition: edition(row) } : {}),
-			...(detail ? { events } : {}),
+			events,
 		};
 	}
 	jobs(q: LibraryQuery): JobPage {
 		if (q.document) return this.report(q);
 		const offset = (q.page - 1) * size;
-		const rows = this.sql
+		if (!q.run) return this.list(offset);
+		const job = this.sql
 			.exec<ResearchJob & { ref: string; topic: string | null }>(
-				`SELECT j.*,w.ref,t.ref AS topic FROM research_jobs j JOIN web_refs w ON w.source=j.id LEFT JOIN web_topics t ON t.thread=j.thread
- WHERE (? IS NULL OR w.ref=?) ORDER BY j.status IN ('scheduled','running','waiting','planned','working') DESC,
- COALESCE((SELECT at FROM research_runs WHERE job=j.id ORDER BY version DESC LIMIT 1),j.due) DESC,j.id LIMIT ? OFFSET ?`,
-				q.run ?? null,
-				q.run ?? null,
-				size + 1,
-				q.run ? 0 : offset,
+				"SELECT j.*,w.ref,t.ref AS topic FROM research_jobs j JOIN web_refs w ON w.source=j.id LEFT JOIN web_topics t ON t.thread=j.thread WHERE w.ref=?",
+				q.run,
 			)
-			.toArray();
-		let more = rows.length > size;
-		const jobs = rows.slice(0, size).map((job) => {
-			const history = this.events(job.id, q.run ? offset : 0);
-			if (q.run) more = history.length > size;
-			return this.card(
-				{ ...job, status: publicStatus(job.status) },
-				history.slice(0, size),
-				!!q.run,
-			);
-		});
-		return { jobs, more };
+			.toArray()[0];
+		if (!job) return { jobs: [] };
+		const history = this.events(job.id, offset);
+		return {
+			jobs: [this.card({ ...job, status: publicStatus(job.status) }, history.slice(0, size))],
+			more: history.length > size,
+		};
 	}
 }

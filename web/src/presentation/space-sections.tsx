@@ -22,6 +22,7 @@ export function SpaceSections({ space, hash }: { space: SpaceLink; hash: string 
 						to="/"
 						search={{ view: "spaces" }}
 						hash={target}
+						activeOptions={{ includeHash: true }}
 						aria-current={path === target ? "page" : undefined}
 						className={`flex min-h-11 flex-1 items-center justify-center rounded-lg text-sm font-semibold ${path === target ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
 					>

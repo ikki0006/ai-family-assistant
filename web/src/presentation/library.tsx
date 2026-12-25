@@ -139,6 +139,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 								to="/"
 								search={{ view: "spaces" }}
 								hash={tab.hash}
+								activeOptions={{ includeHash: true }}
 								aria-current={all === !!tab.hash ? "page" : undefined}
 								className={`flex min-h-11 flex-1 items-center justify-center rounded-lg text-sm font-semibold ${all === !!tab.hash ? "bg-card text-primary shadow-sm" : "text-muted-foreground"}`}
 							>

@@ -506,7 +506,7 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 	await page.goto("/app/?view=spaces");
 	await expect(page.getByRole("link", { name: "くろひつじ" })).toHaveAttribute(
 		"aria-current",
-		"true",
+		/^(true|page)$/,
 	);
 	await expect(page.getByRole("link", { name: "スペース", exact: true })).toHaveAttribute(
 		"aria-current",
@@ -546,6 +546,7 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 	await tabs.getByRole("link", { name: "会話" }).click();
 	await page.reload();
 	await expect(page.getByText(/関連するお願い 1件/)).toBeVisible();
+	await expect(tabs.locator('[aria-current="page"]')).toHaveCount(1);
 	await page.screenshot({ path: info.outputPath("space.png"), fullPage: true });
 	await page.getByRole("link", { name: /京都の旅行/ }).click();
 	await expect(page.getByText("朝に出発したい")).toBeVisible();

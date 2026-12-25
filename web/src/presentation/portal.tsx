@@ -50,7 +50,7 @@ function Navigation({ section }: { section: Section }) {
 						key={label}
 						to="/"
 						search={{ view: views[0] }}
-						activeProps={{ "aria-current": "true" }}
+						activeOptions={{ includeHash: true }}
 						aria-current={active.views === views ? "true" : undefined}
 						className={`flex min-h-11 items-center justify-center gap-1 rounded-xl text-sm font-semibold sm:gap-2 ${active.views === views ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
 					>
@@ -65,7 +65,7 @@ function Navigation({ section }: { section: Section }) {
 						key={view}
 						to="/"
 						search={{ view }}
-						activeProps={{ "aria-current": view === section ? "page" : false }}
+						activeOptions={{ includeHash: true }}
 						aria-current={view === section ? "page" : undefined}
 						className={`flex min-h-11 items-center justify-center border-b-2 px-4 text-sm font-semibold ${view === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
 					>

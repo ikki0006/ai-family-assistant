@@ -22,6 +22,9 @@ function libraryHeaders(hash: string, section: string) {
 		if (match[2]) headers["X-Family-Catalog"] = match[2];
 		return headers;
 	}
+	return jobHeaders(path, headers);
+}
+function jobHeaders(path: string, headers: Record<string, string>) {
 	const doc = /^doc-([a-f0-9-]{36})(?:\.(\d+)\.([a-f0-9]{32}))?$/.exec(path);
 	if (doc?.[1]) {
 		headers["X-Family-Document"] = doc[1];

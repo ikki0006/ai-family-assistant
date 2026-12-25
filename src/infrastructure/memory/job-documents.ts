@@ -20,7 +20,8 @@ export class JobDocuments {
 	get(job: string) {
 		return this.sql
 			.exec<DocumentRef & { markdown: string }>(
-				"SELECT locator AS key,revision AS version,j.last AS markdown FROM job_documents d JOIN research_jobs j ON d.job=j.id WHERE d.job=? AND j.status='completed'",
+				`SELECT c.locator AS key,c.revision AS version,COALESCE(c.verified,c.markdown) AS markdown
+ FROM verified_reports c WHERE c.source_job=?`,
 				job,
 			)
 			.toArray()[0];
@@ -28,7 +29,9 @@ export class JobDocuments {
 	latest(key: string) {
 		return this.sql
 			.exec<{ job: string; thread: string; goal: string; revision: number; markdown: string }>(
-				"SELECT d.job,j.thread,j.goal,d.revision,j.last AS markdown FROM job_documents d JOIN research_jobs j ON j.id=d.job WHERE locator=? AND j.status='completed' ORDER BY revision DESC LIMIT 1",
+				`SELECT c.source_job AS job,c.thread,c.goal,c.revision,COALESCE(c.verified,c.markdown) AS markdown
+ FROM verified_reports c
+ WHERE c.locator=? ORDER BY c.revision DESC LIMIT 1`,
 				key,
 			)
 			.toArray()[0];

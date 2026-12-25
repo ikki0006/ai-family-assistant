@@ -106,6 +106,7 @@ it("keeps drafts private, reuses a link on retry and erases descendants on sourc
 		}
 		const first = start("a");
 		const doc = jobs.documents.stage(first);
+		expect(jobs.reports.revision(doc.key, 1)).toBeUndefined();
 		expect(jobs.documents.get(first.id)).toBeUndefined();
 		expect(jobs.documents.latest(doc.key)).toBeUndefined();
 		expect(jobs.documents.stage(first)).toEqual(doc);
@@ -122,8 +123,161 @@ it("keeps drafts private, reuses a link on retry and erases descendants on sourc
 		jobs.finish(next, "改稿", due);
 		expect(() => jobs.documents.stage(stale)).toThrow();
 		expect(jobs.documents.latest(doc.key)?.revision).toBe(2);
+		expect(jobs.reports.result(first.id, first.version + 1)).toEqual({
+			locator: doc.key,
+			revision: 1,
+			body: "初稿",
+		});
+		expect(jobs.reports.result(next.id, next.version + 1)).toEqual({
+			locator: doc.key,
+			revision: 2,
+			body: "改稿",
+		});
+		expect(jobs.reports.migrate()?.mismatches).toBe(0);
 		sql.exec("DELETE FROM thread_sources WHERE message_id='a'");
 		expect(jobs.documents.latest(doc.key)).toBeUndefined();
 		expect(jobs.list().some((row) => row.last)).toBe(false);
+		expect(jobs.reports.revision(doc.key, 1)).toBeUndefined();
+		expect(jobs.reports.revision(doc.key, 2)).toBeUndefined();
+		expect(jobs.reports.result(next.id, next.version + 1)?.body).toBeNull();
+	});
+});
+
+it("retains distinct periodic results, with no draft on retries or duplicate completion", () =>
+	fixture((repo) => {
+		const jobs = repo.jobs;
+		const row = jobs.list()[0];
+		if (!row) throw Error();
+		const first = jobs.claim(row.id, row.version, due);
+		if (!first) throw Error();
+		jobs.finish(first, "前回", due);
+		jobs.finish(first, "重複", due);
+		const second = jobs.claim(first.id, first.version + 1, due + day);
+		if (!second) throw Error();
+		jobs.stage(second, "今回");
+		jobs.fail(second, due + day);
+		expect(jobs.reports.result(first.id, first.version + 1)?.body).toBe("前回");
+		expect(jobs.reports.result(second.id, second.version + 1)?.body).toBeNull();
+		const retry = jobs.claim(second.id, second.version + 1, due + day + 300000);
+		if (!retry?.pending) throw Error();
+		jobs.finish(retry, retry.pending, due + day + 300000);
+		expect(jobs.reports.result(first.id, first.version + 1)?.body).toBe("前回");
+		expect(jobs.reports.result(retry.id, retry.version + 1)?.body).toBe("今回");
+		repo.invalidateSource("source");
+		expect(jobs.reports.result(first.id, first.version + 1)).toBeUndefined();
+	}));
+
+function legacyReport(sql: SqlStorage, n: number) {
+	sql.exec(
+		"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,status,available,last,checked,version,workflow) VALUES(?,'topic','資料','',0,0,'completed',0,?,1,3,?)",
+		`j${n}`,
+		`本文${n}`,
+		JSON.stringify({ steps: [], results: [] }),
+	);
+	sql.exec("INSERT INTO job_documents(job,locator,revision) VALUES(?,?,1)", `j${n}`, `doc${n}`);
+}
+
+it("migrates live reports in bounded batches and never restores a deleted source", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const { jobs } = new ThreadRepository(sql);
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		for (let n = 1; n <= 27; n++) legacyReport(sql, n);
+		expect(jobs.documents.latest("doc27")?.markdown).toBe("本文27");
+		expect(jobs.reports.migrate()).toEqual({ checked: 25, mismatches: 0, done: false });
+		expect(jobs.reports.revision("doc25", 1)?.markdown).toBe("本文25");
+		expect(jobs.reports.revision("doc26", 1)).toBeUndefined();
+		sql.exec("DELETE FROM research_jobs WHERE id IN ('j1','j26')");
+		const resumed = new ThreadRepository(sql).jobs;
+		expect(resumed.reports.migrate()).toEqual({ checked: 1, mismatches: 0, done: true });
+		expect(resumed.reports.migrate()).toBeUndefined();
+		sql.exec("UPDATE report_migration SET cursor=0,done=0");
+		expect(resumed.reports.migrate()?.mismatches).toBe(0);
+		expect(resumed.reports.revision("doc1", 1)).toBeUndefined();
+		expect(resumed.reports.revision("doc26", 1)).toBeUndefined();
+		expect(resumed.reports.revision("doc27", 1)?.markdown).toBe("本文27");
+		expect(sql.exec("SELECT count(*) AS n FROM document_revisions").one().n).toBe(25);
+		expect(sql.exec("SELECT count(*) AS n FROM documents").one().n).toBe(25);
+	});
+});
+
+it("migrates only the last known periodic result and pauses on mismatches", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const { jobs } = new ThreadRepository(sql);
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,status,available,last,checked,version) VALUES('recur','topic','催し','',0,0,'completed',0,'最終',20,6)",
+		);
+		sql.exec(
+			"INSERT INTO research_runs VALUES('recur',3,10,'reported'),('recur',5,20,'quiet'),('recur',6,30,'retry')",
+		);
+		legacyReport(sql, 1);
+		sql.exec("INSERT INTO document_revisions VALUES('doc1',1,'j1',3,NULL,1,'資料','不一致')");
+		expect(jobs.reports.migrate()).toEqual({ checked: 2, mismatches: 1, done: false });
+		expect(sql.exec("SELECT cursor FROM report_migration").one().cursor).toBe(0);
+		expect(jobs.documents.get("j1")?.markdown).toBe("本文1");
+		expect(jobs.documents.latest("doc1")?.markdown).toBe("本文1");
+		expect(jobs.reports.revision("doc1", 1)?.markdown).toBe("本文1");
+		expect(jobs.reports.result("recur", 3)?.body).toBeNull();
+		expect(jobs.reports.result("recur", 5)?.body).toBe("最終");
+		expect(jobs.reports.result("recur", 6)?.body).toBeNull();
+	});
+});
+
+it("publishes exactly once after a delivery retry, and keeps only filed revisions on expiry", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		const { jobs } = repo;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		legacyReport(sql, 1);
+		jobs.reports.migrate();
+		const { id } = jobs.register(
+			"draft",
+			"topic",
+			{ ...plan, days: 1, steps: [{ kind: "lists" }] },
+			due,
+		);
+		const first = jobs.claim(id, 1, due);
+		if (!first) throw Error();
+		jobs.stage(first, "結果");
+		const doc = jobs.documents.stage(first);
+		jobs.fail(first, due);
+		expect(jobs.reports.revision(doc.key, 1)).toBeUndefined();
+		expect(jobs.documents.get(id)).toBeUndefined();
+		const retry = jobs.claim(id, first.version + 1, due + 300000);
+		if (!retry?.pending) throw Error();
+		expect(jobs.documents.stage(retry)).toEqual(doc);
+		jobs.finish(retry, retry.pending, due + 300000);
+		jobs.finish(first, "古い結果", due + 300000);
+		expect(jobs.reports.revision(doc.key, 1)?.markdown).toBe("結果");
+		expect(jobs.reports.result(id, retry.version + 1)?.body).toBe("結果");
+		sql.exec("INSERT INTO spaces VALUES('s','架空の展示',1)");
+		sql.exec("UPDATE documents SET space='s' WHERE locator=?", doc.key);
+		repo.pruneThreads(due + day);
+		expect(jobs.list()).toEqual([]);
+		expect(jobs.reports.revision("doc1", 1)).toBeUndefined();
+		expect(jobs.reports.revision(doc.key, 1)?.markdown).toBe("結果");
+	});
+});
+
+it("preserves the last legacy body if a periodic job runs before its migration batch", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const { jobs } = new ThreadRepository(sql);
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		sql.exec(
+			"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,status,available,last,checked,version) VALUES('early','topic','催し','',?,1,'scheduled',?,'前回の結果',20,4)",
+			due,
+			due,
+		);
+		sql.exec("INSERT INTO research_runs VALUES('early',3,20,'reported')");
+		const job = jobs.claim("early", 4, due);
+		if (!job) throw Error();
+		jobs.finish(job, "新しい結果", due);
+		expect(jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(jobs.reports.result("early", 3)?.body).toBe("前回の結果");
+		expect(jobs.reports.result("early", job.version + 1)?.body).toBe("新しい結果");
 	});
 });

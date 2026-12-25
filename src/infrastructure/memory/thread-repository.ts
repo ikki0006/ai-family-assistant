@@ -101,6 +101,7 @@ export class ThreadRepository {
 			.map((row) => row.message_id);
 	}
 	invalidateSource(id: string) {
+		this.jobs.spaces.forget("message", id);
 		this.sql.exec(
 			"UPDATE threads SET title='',summary='',status=CASE WHEN status='archived' THEN status ELSE 'active' END,summarized_through=0,version=version+1 WHERE id=(SELECT thread FROM thread_sources WHERE message_id=?)",
 			id,
@@ -117,6 +118,7 @@ export class ThreadRepository {
 		this.sql.exec("DELETE FROM thread_sources WHERE message_id=?", id);
 	}
 	remove(id: string) {
+		this.jobs.spaces.forget("thread", id);
 		this.sql.exec("DELETE FROM threads WHERE id=?", id);
 	}
 	pruneThreads(now: number) {

@@ -1,5 +1,6 @@
 import type { ListAction } from "./family-lists";
 import type { ScheduleCommand } from "./schedule-command";
+import type { Destination, SpaceChange } from "./spaces";
 export type ConfirmedChange =
 	| {
 			type: "schedule";
@@ -11,10 +12,18 @@ export type ResearchAction =
 	| { cancel: string; version: number };
 export type ReplyChoice =
 	| { kind: "job_answer"; id: string; index: number; choice: number }
-	| { kind: "research"; request: ResearchAction; approve: boolean }
-	| { kind: "delete_thread"; id: string; version: number; approve: boolean }
+	| {
+			kind: "research";
+			request: ResearchAction;
+			approve: boolean;
+			destination?: Destination;
+			filed?: string;
+	  }
+	| { kind: "space"; change: SpaceChange; stamp: number; approve: boolean }
+	| { kind: "destinations"; request: Extract<ResearchAction, { plan: unknown }>; offset: number }
+	| { kind: "delete_thread"; stamp?: number; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }
-	| { kind: "erase"; text: string; approve: boolean; personal: boolean }
+	| { kind: "erase"; stamp?: number; text: string; approve: boolean; personal: boolean }
 	| { kind: "dismiss"; anchor: string }
 	| { kind: "task_complete"; taskId: string; occurrenceId: string; owner: string }
 	| { kind: "conversation"; text: string; question: string; anchor?: string }

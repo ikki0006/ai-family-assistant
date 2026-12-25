@@ -281,3 +281,96 @@ it("preserves the last legacy body if a periodic job runs before its migration b
 		expect(jobs.reports.result("early", job.version + 1)?.body).toBe("新しい結果");
 	});
 });
+
+function publish(
+	repo: ThreadRepository,
+	sql: SqlStorage,
+	source: string,
+	update?: { key: string; version: number },
+) {
+	const jobs = repo.jobs;
+	sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
+	const request = {
+		...plan,
+		days: 1,
+		steps: [{ kind: "lists" as const }],
+		...(update ? { update } : {}),
+	};
+	expect(jobs.create("topic", source, request, due)).toContain("引き受け");
+	const { id } = sql
+		.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source=?", source)
+		.one();
+	const job = jobs.claim(id, 1, due);
+	if (!job) throw Error();
+	const ref = jobs.documents.stage(job);
+	jobs.finish(job, source, due);
+	return { ...ref, source: id };
+}
+
+it("files all versions, preserves earlier revisions on unsend, and erases descendants after expiry", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		const spaces = repo.jobs.spaces;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const first = publish(repo, sql, "first");
+		const stamp = spaces.stamp();
+		const second = publish(repo, sql, "second", first);
+		expect(
+			spaces.apply(
+				{ kind: "file", key: first.key, source: first.source, destination: { title: "資料" } },
+				stamp,
+				due,
+			),
+		).toBe(false);
+		expect(
+			spaces.apply(
+				{ kind: "file", key: first.key, source: second.source, destination: { title: "資料" } },
+				spaces.stamp(),
+				due,
+			),
+		).toBe(true);
+		const third = publish(repo, sql, "third", second);
+		expect(spaces.document(first.key)).toMatchObject({ count: 3, space: "資料", version: 3 });
+		repo.invalidateSource("third");
+		expect(repo.jobs.reports.revision(first.key, third.version)).toBeUndefined();
+		expect(spaces.document(first.key)?.count).toBe(2);
+		repo.pruneThreads(due);
+		expect(repo.jobs.list()).toEqual([]);
+		expect(repo.jobs.reports.revision(first.key, 2)?.markdown).toBe("second");
+		repo.invalidateSource("first");
+		expect(spaces.document(first.key)).toBeUndefined();
+		expect(sql.exec("SELECT * FROM revision_sources").toArray()).toEqual([]);
+	});
+});
+
+it("deleting a topic also erases its filed documents but leaves other spaces intact", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		const spaces = repo.jobs.spaces;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const first = publish(repo, sql, "first");
+		spaces.apply(
+			{ kind: "file", key: first.key, source: first.source, destination: { title: "資料" } },
+			spaces.stamp(),
+			due,
+		);
+		const dest = spaces.named("資料");
+		if (!dest) throw Error();
+		const other = publish(repo, sql, "other");
+		spaces.apply(
+			{ kind: "file", key: other.key, source: other.source, destination: { title: "別の資料" } },
+			spaces.stamp(),
+			due,
+		);
+		expect(spaces.apply({ kind: "deleteSpace", key: dest.id }, spaces.stamp(), due)).toBe(true);
+		expect(repo.jobs.documents.latest(first.key)).toBeUndefined();
+		expect(repo.jobs.documents.latest(other.key)?.markdown).toBe("other");
+		expect(repo.jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(spaces.document(first.key)).toBeUndefined();
+		repo.remove("topic");
+		expect(spaces.document(other.key)).toBeUndefined();
+		expect(spaces.named("別の資料")?.count).toBe(0);
+	});
+});

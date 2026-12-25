@@ -917,3 +917,124 @@ it("keeps the preceding answer and requires approval for a relative reminder", a
 		expect(await repo.list(group)).toEqual(before);
 	}, 0);
 });
+
+async function spaceMessage(instance: FamilyConversationAgent, text: string) {
+	const id = crypto.randomUUID();
+	await instance.receive({
+		messageId: id,
+		eventId: id,
+		text,
+		chatType: "group",
+		groupId: group,
+		mentioned: true,
+		speaker,
+		occurredAt: Date.now(),
+		replyToken: "token",
+	});
+	return id;
+}
+
+function button(buttons: string[][], index = 0) {
+	const data = buttons.at(-1)?.[index];
+	if (!data) throw Error("missing action");
+	return data;
+}
+
+it("chooses a space before execution and files only the delivered revision", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		run
+			.mockResolvedValueOnce(response("plan_job", { goal: "展示会", steps: [{ kind: "lists" }] }))
+			.mockResolvedValueOnce(modelText("## 会場案内"));
+		await send("展示の計画をまとめて");
+		const execute = button(buttons);
+		await click(button(buttons, 2));
+		expect(answers.at(-1)).toContain("新規作成 展示会");
+		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
+		expect(await instance.researchOverview()).toEqual([]);
+		const approve = button(buttons);
+		await click(approve);
+		expect(answers.at(-1)).toContain("引き受けました");
+		await click(execute);
+		await click(approve);
+		expect(answers.at(-1)).toContain("処理済み");
+		const row = sql
+			.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
+			.one();
+		expect(sql.exec("SELECT * FROM documents").toArray()).toEqual([]);
+		await instance.runResearch(row.id, row.version);
+		const doc = (await instance.researchOverview())[0]?.document;
+		if (!doc) throw Error("missing report");
+		await spaceMessage(instance, "資料一覧");
+		expect(answers.at(-1)).toContain("第1版・展示会");
+		await spaceMessage(instance, `資料削除 #${doc.key.slice(0, 8)}`);
+		expect(answers.at(-1)).toContain("全1版");
+		await click(button(buttons));
+		expect(await instance.researchOverview()).toEqual([]);
+		expect(sql.exec("SELECT * FROM document_revisions").toArray()).toEqual([]);
+		expect(sql.exec("SELECT id FROM family_messages WHERE id LIKE 'research:%'").toArray()).toEqual(
+			[],
+		);
+		expect(sql.exec("SELECT * FROM spaces").toArray()).toHaveLength(1);
+	});
+});
+
+it("confirms new names, reuses an existing space, and cancels an undelivered job on deletion", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		await spaceMessage(instance, "スペース作成 旅行");
+		await click(button(buttons, 1));
+		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
+		await spaceMessage(instance, "スペース作成 旅行");
+		await click(button(buttons));
+		const id = sql.exec<{ id: string }>("SELECT id FROM spaces").one().id;
+		await spaceMessage(instance, "スペース作成 旅行");
+		expect(answers.at(-1)).toContain("同名");
+		expect(buttons.at(-1)).toEqual([]);
+		const remove = `スペース削除 #${id.slice(0, 8)}`;
+		await spaceMessage(instance, remove);
+		const stale = button(buttons);
+		run.mockResolvedValueOnce(
+			response("plan_job", { goal: "旅の計画", steps: [{ kind: "lists" }] }),
+		);
+		await send("旅の準備をまとめて");
+		await click(button(buttons, 2));
+		expect(answers.at(-1)).toContain("1. 旅行");
+		await click(button(buttons));
+		await click(stale);
+		expect(answers.at(-1)).toContain("変わった");
+		expect(await instance.researchOverview()).toHaveLength(1);
+		await spaceMessage(instance, remove);
+		expect(answers.at(-1)).toContain("保存待ち1件");
+		await click(button(buttons));
+		expect(await instance.researchOverview()).toEqual([]);
+		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
+	});
+});
+
+it("files an existing result only on approval and includes the space in a confirmed reset", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		run
+			.mockResolvedValueOnce(response("plan_job", { goal: "候補", steps: [{ kind: "lists" }] }))
+			.mockResolvedValueOnce(modelText("## 候補一覧"));
+		await send("候補をまとめて");
+		await click(button(buttons));
+		const row = sql
+			.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
+			.one();
+		await instance.runResearch(row.id, row.version);
+		const doc = (await instance.researchOverview())[0]?.document;
+		if (!doc) throw Error();
+		await spaceMessage(instance, `資料保存 #${doc.key.slice(0, 8)} おでかけ`);
+		expect(answers.at(-1)).toContain("新規");
+		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
+		await click(button(buttons));
+		expect(answers.at(-1)).toContain("保存しました");
+		expect(sql.exec("SELECT * FROM revision_sources").toArray()).toHaveLength(1);
+		await spaceMessage(instance, "履歴リセット");
+		expect(answers.at(-1)).toContain("全スペース");
+		await click(button(buttons));
+		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
+		expect(sql.exec("SELECT * FROM document_revisions").toArray()).toEqual([]);
+	});
+});

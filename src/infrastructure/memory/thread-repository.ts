@@ -7,6 +7,7 @@ import {
 } from "../../domain/threads/thread";
 import { ResearchJobs } from "./research-jobs";
 import { installSavedJobs } from "./saved-jobs";
+import { installSpaceLinks } from "./space-links";
 import { WebTopics } from "./web-topics";
 
 export class ThreadRepository {
@@ -25,6 +26,7 @@ export class ThreadRepository {
 		this.webTopics = new WebTopics(sql);
 		this.jobs = new ResearchJobs(sql);
 		installSavedJobs(sql);
+		installSpaceLinks(sql);
 	}
 	protected migrate() {
 		this.sql.exec(

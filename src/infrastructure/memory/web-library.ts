@@ -8,6 +8,7 @@ import type {
 } from "../../application/ports/library";
 import { type RunEvent, researchOverview } from "../../domain/jobs/overview";
 import { publicStatus } from "../../domain/jobs/research";
+import { threadLifetime } from "../../domain/threads/thread";
 import type { ReportStorage } from "./report-storage";
 
 const size = 10;
@@ -105,7 +106,7 @@ export class WebLibrary {
 			.toArray();
 		return { items: [], documents: rows.slice(0, size), more: rows.length > size };
 	}
-	spaces({ space, page, all }: LibraryQuery): SpacePage {
+	spaces({ space, page, all, section }: LibraryQuery): SpacePage {
 		const offset = (page - 1) * size;
 		if (all) return this.allDocuments(offset);
 		if (!space) {
@@ -128,6 +129,11 @@ export class WebLibrary {
 			)
 			.toArray()[0];
 		if (!selected) return { items: [], documents: [], more: false };
+		if (section === "jobs") {
+			const { jobs, more } = this.list(offset, space);
+			return { selected, items: [], documents: [], jobs, more: !!more };
+		}
+		if (section === "topics") return this.spaceTopics(selected, offset);
 		const docs = this.sql
 			.exec<SpacePage["documents"][number]>(
 				`SELECT d.locator AS key,
@@ -157,15 +163,35 @@ export class WebLibrary {
 			more: docs.length > size || pending.length > size,
 		};
 	}
+	private spaceTopics(selected: SpaceLink, offset: number): SpacePage {
+		const rows = this.sql
+			.exec<{ ref: string; title: string; updated: number; count: number }>(
+				`SELECT w.ref,coalesce(nullif(t.title,''),substr(nullif(t.summary,''),1,70),'タイトル未設定の話題') AS title,
+ t.last_message_at AS updated,count(*) AS count
+ FROM space_job_links l JOIN web_refs sw ON sw.source=l.space
+ JOIN threads t ON t.id=l.thread JOIN web_topics w ON w.thread=t.id
+ WHERE sw.ref=? AND (t.last_message_at>=? OR EXISTS(SELECT 1 FROM research_jobs j WHERE j.thread=t.id AND j.status IN ('scheduled','running','waiting','planned','working')))
+ GROUP BY t.id ORDER BY updated DESC,t.id LIMIT ? OFFSET ?`,
+				selected.ref,
+				Date.now() - threadLifetime,
+				size + 1,
+				offset,
+			)
+			.toArray();
+		return {
+			selected,
+			items: [],
+			documents: [],
+			topics: rows.slice(0, size),
+			more: rows.length > size,
+		};
+	}
 	private space(key: string | null, job: string | null) {
 		return this.sql
 			.exec<SpaceLink>(
 				`SELECT w.ref,s.title FROM spaces s JOIN web_refs w ON w.source=s.id
- WHERE s.id=COALESCE((SELECT space FROM documents WHERE locator=?),(SELECT space FROM space_plans WHERE job=?),(SELECT space FROM document_watches WHERE job=?),
- (SELECT d.space FROM documents d JOIN research_jobs j ON d.locator=json_extract(j.workflow,'$.update.key') WHERE j.id=?))`,
+ WHERE s.id=coalesce((SELECT space FROM documents WHERE locator=?),(SELECT space FROM space_job_links WHERE job=?))`,
 				key,
-				job,
-				job,
 				job,
 			)
 			.toArray()[0];
@@ -246,7 +272,7 @@ export class WebLibrary {
 	}
 	// Page by the latest run before loading progress and links. Only a completed job
 	// publishes its reserved edition. Its body is read through the pinned link.
-	private list(offset: number): JobPage {
+	private list(offset: number, space?: string): JobPage {
 		const rows = this.sql
 			.exec<Listing>(
 				`WITH page AS (
@@ -254,27 +280,25 @@ export class WebLibrary {
  coalesce(r.at,j.due) AS recent
  FROM research_jobs j LEFT JOIN research_runs r ON r.job=j.id AND r.version=(
  SELECT max(version) FROM research_runs WHERE job=j.id)
+ WHERE (?1 IS NULL OR j.id IN (SELECT job FROM space_job_links WHERE space=(SELECT source FROM web_refs WHERE ref=?1)))
  UNION ALL
  SELECT a.id,r.at,r.outcome,0,coalesce(r.at,a.due) FROM saved_jobs a
  LEFT JOIN saved_runs r ON r.job=a.id AND r.version=(SELECT max(version) FROM saved_runs WHERE job=a.id)
+ WHERE (?1 IS NULL OR a.id IN (SELECT job FROM space_job_links WHERE space=(SELECT source FROM web_refs WHERE ref=?1)))
  ORDER BY active DESC,recent DESC,id LIMIT ? OFFSET ?)
  SELECT coalesce(j.goal,a.goal) AS goal,coalesce(j.status,a.status) AS status,j.available,j.remaining,
  coalesce(j.checked,a.checked) AS checked,j.workflow,
- CASE WHEN d.locator IS NULL AND a.id IS NULL THEN j.last ELSE '' END AS last,
+ CASE WHEN l.revision IS NULL AND a.id IS NULL THEN j.last ELSE '' END AS last,
  coalesce(w.ref,a.ref) AS ref,t.ref AS topic,p.at,p.outcome,
- coalesce(d.locator,CASE WHEN a.anchor=a.id THEN r.locator END) AS locator,
- coalesce(d.revision,CASE WHEN a.anchor=a.id THEN r.revision END) AS revision,s.title,sw.ref AS spaceRef
+ l.locator,l.revision,s.title,sw.ref AS spaceRef
  FROM page p LEFT JOIN research_jobs j ON j.id=p.id LEFT JOIN web_refs w ON w.source=j.id
- LEFT JOIN saved_jobs a ON a.id=p.id LEFT JOIN document_revisions r ON r.source_job=a.anchor
+ LEFT JOIN saved_jobs a ON a.id=p.id
  LEFT JOIN web_topics t ON t.thread=j.thread
- LEFT JOIN job_documents d ON d.job=j.id AND j.status='completed'
- LEFT JOIN documents doc ON doc.locator=coalesce(d.locator,r.locator)
- LEFT JOIN space_plans plan ON plan.job=j.id
- LEFT JOIN document_watches watch ON watch.job=j.id
- LEFT JOIN spaces s ON s.id=coalesce(doc.space,plan.space,watch.space,
- (SELECT space FROM documents WHERE locator=json_extract(j.workflow,'$.update.key')))
+ JOIN space_job_links l ON l.job=p.id
+ LEFT JOIN spaces s ON s.id=l.space
  LEFT JOIN web_refs sw ON sw.source=s.id
  ORDER BY p.active DESC,p.recent DESC,p.id`,
+				space ?? null,
 				size + 1,
 				offset,
 			)

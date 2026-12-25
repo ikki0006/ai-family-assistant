@@ -58,11 +58,8 @@ export class WebTopics {
 			.exec<TopicPage["jobs"][number]>(
 				`SELECT w.ref,j.goal,d.locator AS document,s.title AS space,sw.ref AS spaceRef
  FROM research_jobs j JOIN web_refs w ON w.source=j.id
- LEFT JOIN job_documents jd ON jd.job=j.id AND j.status='completed'
- LEFT JOIN document_watches dw ON dw.job=j.id
- LEFT JOIN documents d ON d.locator=coalesce(jd.locator,dw.locator,json_extract(j.workflow,'$.update.key'))
- LEFT JOIN space_plans p ON p.job=j.id
- LEFT JOIN spaces s ON s.id=coalesce(d.space,p.space) LEFT JOIN web_refs sw ON sw.source=s.id
+ JOIN space_job_links d ON d.job=j.id
+ LEFT JOIN spaces s ON s.id=d.space LEFT JOIN web_refs sw ON sw.source=s.id
  WHERE j.thread=? ORDER BY coalesce(j.checked,j.due) DESC,j.id LIMIT ? OFFSET ?`,
 				thread,
 				size,

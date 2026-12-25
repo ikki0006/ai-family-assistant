@@ -8,6 +8,7 @@ export type LibraryQuery = {
 	version?: number;
 	revision?: string;
 	all?: boolean;
+	section?: "jobs" | "topics";
 };
 export type SpaceLink = { ref: string; title: string };
 export type Edition = {
@@ -35,6 +36,8 @@ export interface JobPage {
 	latest?: number;
 }
 export interface SpacePage {
+	jobs?: JobCard[];
+	topics?: Topic[];
 	items: (SpaceLink & { count: number; pending: number })[];
 	selected?: SpaceLink;
 	pending?: undefined | { ref: string; goal: string }[];

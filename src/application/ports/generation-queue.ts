@@ -13,6 +13,10 @@ export interface GenerationJob {
 	receivedAt: number;
 }
 
+export function generationInWindow(receivedAt: number, now: number) {
+	return now - receivedAt <= 10 * 60_000 && receivedAt <= now + 60_000;
+}
+
 export interface GenerationQueue {
 	enqueue(job: GenerationJob): Promise<void>;
 }

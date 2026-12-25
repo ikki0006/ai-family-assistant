@@ -35,7 +35,7 @@ import {
 import { organizeMemory } from "../application/memory/organize-memory";
 import { rememberText } from "../application/memory/remember-text";
 import { analyzePhoto } from "../application/photos/analyze-photo";
-import type { GenerationJob } from "../application/ports/generation-queue";
+import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
 import type { Improvement } from "../application/ports/improvement-repository";
 import type { LongTermMemory } from "../application/ports/long-term-memory";
 import type { MemoryJob } from "../application/ports/long-term-memory";
@@ -73,6 +73,7 @@ import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
+import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
@@ -617,21 +618,34 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		await this.immediateSender(message).reply(message.replyToken, response, buttons);
 	}
+	// Dedicated RPC so a previous Worker cannot silently ignore the new claim protocol.
+	async answerQueuedText(job: GenerationJob): Promise<void> {
+		if (job.imageId || !job.memory || !generationInWindow(job.receivedAt, Date.now())) return;
+		return this.answerText(job, true);
+	}
 	async answer(job: GenerationJob): Promise<void> {
 		if (job.imageId) {
 			await this.answerPhoto(job);
 			return;
 		}
-
+		return this.answerText(job, false);
+	}
+	private async answerText(job: GenerationJob, queued: boolean) {
 		if (job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim() || !job.memory) return;
 		const reference = job.memory;
 		const log = conversationLog();
 		const snapshot = await this.locked(async () => {
 			await this.flushMemoryDeletions(job.groupId);
-			return this.store.snapshot(reference, Date.now());
-		}).catch(() => {
-			log.failure("conversation_snapshot_failed");
-			throw new Error("Conversation snapshot unavailable");
+			const current = await this.store.snapshot(reference, Date.now()).catch(() => {
+				log.failure("conversation_snapshot_failed");
+				throw new Error("Conversation snapshot unavailable");
+			});
+			if (!current || !queued) return current;
+			const now = Date.now();
+			if (!generationInWindow(job.receivedAt, now)) return null;
+			if (!this.env.DB) throw Error("Missing generation database");
+			// Only idempotent cleanup and snapshot reads precede this permanent barrier.
+			return (await createGenerationClaims(this.env.DB).claim(job.eventId, now)) ? current : null;
 		});
 		if (!snapshot) return;
 		const quoted = job.quotedMessageId && this.photos.quoted(job.quotedMessageId, Date.now());

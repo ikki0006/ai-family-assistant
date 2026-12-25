@@ -23,6 +23,8 @@ export type FailureCode =
 	| "line_transport_failed"
 	| "internal_error"
 	| "generation_job_failed"
+	| "generation_before_claim_retry"
+	| "generation_after_claim_failed"
 	| "llm_not_configured"
 	| "llm_auth_failed"
 	| "llm_api_failed"

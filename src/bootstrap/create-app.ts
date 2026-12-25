@@ -21,6 +21,7 @@ export interface Bindings extends McpBindings, WebBindings {
 		get(id: DurableObjectId): {
 			receive(message: IncomingText): Promise<void>;
 			answer(job: GenerationJob): Promise<void>;
+			answerQueuedText(job: GenerationJob): Promise<void>;
 			deliver(job: ReminderJob): Promise<void>;
 			deliverTasks(): Promise<void>;
 			schedule(command: ScheduleCommand): Promise<string>;

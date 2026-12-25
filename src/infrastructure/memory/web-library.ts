@@ -7,18 +7,26 @@ import type {
 	SpacePage,
 } from "../../application/ports/library";
 import { type RunEvent, researchOverview } from "../../domain/jobs/overview";
-import { type ResearchJob, publicStatus } from "../../domain/jobs/research";
+import { publicStatus } from "../../domain/jobs/research";
 import type { ReportStorage } from "./report-storage";
 
 const size = 10;
 const editions = `SELECT d.locator, d.revision AS version, d.goal, d.created_at AS checked, d.markdown,
- w.ref,link.ref AS runRef, j.id AS job FROM web_editions d JOIN web_refs w ON w.source=d.source_job
- LEFT JOIN watch_publications p ON p.source=d.source_job LEFT JOIN research_jobs j ON j.id=COALESCE(p.job,d.source_job) LEFT JOIN web_refs link ON link.source=j.id`;
+ w.ref,coalesce(link.ref,h.ref) AS runRef, j.id AS job FROM web_editions d JOIN web_refs w ON w.source=d.source_job
+ LEFT JOIN watch_publications p ON p.source=d.source_job LEFT JOIN research_jobs j ON j.id=COALESCE(p.job,d.source_job) LEFT JOIN web_refs link ON link.source=j.id
+ LEFT JOIN saved_runs e ON e.publication=d.source_job LEFT JOIN saved_jobs h ON h.id=coalesce(e.job,d.source_job)`;
 type Row = Edition & {
 	locator: string;
 	markdown: string;
 	job: string | null;
 	runRef: string | null;
+};
+type Detail = Parameters<typeof researchOverview>[0] & {
+	id: string;
+	ref: string;
+	topic: string | null;
+	savedLocator: string | null;
+	savedVersion: number | null;
 };
 type Listing = Parameters<typeof researchOverview>[0] & {
 	ref: string;
@@ -216,7 +224,8 @@ export class WebLibrary {
 	private events(job: string, offset: number) {
 		return this.sql
 			.exec<RunEvent & { version: number }>(
-				"SELECT version,at,outcome FROM research_runs WHERE job=? ORDER BY version DESC LIMIT ? OFFSET ?",
+				"SELECT version,at,outcome FROM research_runs WHERE job=? UNION ALL SELECT version,at,outcome FROM saved_runs WHERE job=? ORDER BY version DESC LIMIT ? OFFSET ?",
+				job,
 				job,
 				size + 1,
 				offset,
@@ -226,7 +235,10 @@ export class WebLibrary {
 	private publication(job: string, version: number) {
 		return this.sql
 			.exec<{ key: string; version: number; ref: string }>(
-				"SELECT r.locator AS key,r.revision AS version,w.ref FROM watch_publications p JOIN document_revisions r ON r.source_job=p.source JOIN web_refs w ON w.source=p.source WHERE p.job=? AND p.version=?",
+				`SELECT r.locator AS key,r.revision AS version,w.ref FROM document_revisions r JOIN web_refs w ON w.source=r.source_job
+ WHERE r.source_job=coalesce((SELECT source FROM watch_publications WHERE job=? AND version=?),(SELECT publication FROM saved_runs WHERE job=? AND version=?))`,
+				job,
+				version,
 				job,
 				version,
 			)
@@ -242,14 +254,21 @@ export class WebLibrary {
  coalesce(r.at,j.due) AS recent
  FROM research_jobs j LEFT JOIN research_runs r ON r.job=j.id AND r.version=(
  SELECT max(version) FROM research_runs WHERE job=j.id)
- ORDER BY active DESC,recent DESC,j.id LIMIT ? OFFSET ?)
- SELECT j.goal,j.status,j.available,j.remaining,j.checked,j.workflow,
- CASE WHEN d.locator IS NULL THEN j.last ELSE '' END AS last,
- w.ref,t.ref AS topic,p.at,p.outcome,d.locator,d.revision,s.title,sw.ref AS spaceRef
- FROM page p JOIN research_jobs j ON j.id=p.id JOIN web_refs w ON w.source=j.id
+ UNION ALL
+ SELECT a.id,r.at,r.outcome,0,coalesce(r.at,a.due) FROM saved_jobs a
+ LEFT JOIN saved_runs r ON r.job=a.id AND r.version=(SELECT max(version) FROM saved_runs WHERE job=a.id)
+ ORDER BY active DESC,recent DESC,id LIMIT ? OFFSET ?)
+ SELECT coalesce(j.goal,a.goal) AS goal,coalesce(j.status,a.status) AS status,j.available,j.remaining,
+ coalesce(j.checked,a.checked) AS checked,j.workflow,
+ CASE WHEN d.locator IS NULL AND a.id IS NULL THEN j.last ELSE '' END AS last,
+ coalesce(w.ref,a.ref) AS ref,t.ref AS topic,p.at,p.outcome,
+ coalesce(d.locator,CASE WHEN a.anchor=a.id THEN r.locator END) AS locator,
+ coalesce(d.revision,CASE WHEN a.anchor=a.id THEN r.revision END) AS revision,s.title,sw.ref AS spaceRef
+ FROM page p LEFT JOIN research_jobs j ON j.id=p.id LEFT JOIN web_refs w ON w.source=j.id
+ LEFT JOIN saved_jobs a ON a.id=p.id LEFT JOIN document_revisions r ON r.source_job=a.anchor
  LEFT JOIN web_topics t ON t.thread=j.thread
  LEFT JOIN job_documents d ON d.job=j.id AND j.status='completed'
- LEFT JOIN documents doc ON doc.locator=d.locator
+ LEFT JOIN documents doc ON doc.locator=coalesce(d.locator,r.locator)
  LEFT JOIN space_plans plan ON plan.job=j.id
  LEFT JOIN document_watches watch ON watch.job=j.id
  LEFT JOIN spaces s ON s.id=coalesce(doc.space,plan.space,watch.space,
@@ -262,12 +281,9 @@ export class WebLibrary {
 			.toArray();
 		return { jobs: rows.slice(0, size).map(summary), more: rows.length > size };
 	}
-	private card(
-		job: ResearchJob & { ref: string; topic: string | null },
-		history: (RunEvent & { version: number })[],
-	): JobCard {
+	private card(job: Detail, history: (RunEvent & { version: number })[]): JobCard {
 		const row = this.sql.exec<Row>(`${editions} WHERE d.source_job=?`, job.id).toArray()[0];
-		const space = this.space(row?.locator ?? null, job.id);
+		const space = this.space(row?.locator ?? job.savedLocator, job.id);
 		const document = row
 			? { key: row.locator, version: row.version, markdown: row.markdown }
 			: undefined;
@@ -275,7 +291,11 @@ export class WebLibrary {
 			at,
 			outcome,
 			published: this.publication(job.id, version),
-			body: this.reports.result(job.id, version)?.body || null,
+			body: job.savedLocator
+				? version === job.savedVersion
+					? (row?.markdown ?? null)
+					: null
+				: this.reports.result(job.id, version)?.body || null,
 		}));
 		return {
 			...researchOverview(job, history, document),
@@ -291,8 +311,12 @@ export class WebLibrary {
 		const offset = (q.page - 1) * size;
 		if (!q.run) return this.list(offset);
 		const job = this.sql
-			.exec<ResearchJob & { ref: string; topic: string | null }>(
-				"SELECT j.*,w.ref,t.ref AS topic FROM research_jobs j JOIN web_refs w ON w.source=j.id LEFT JOIN web_topics t ON t.thread=j.thread WHERE w.ref=?",
+			.exec<Detail>(
+				`SELECT j.id,j.goal,j.status,j.available,j.remaining,j.checked,j.workflow,j.last,w.ref,t.ref AS topic,NULL AS savedLocator,NULL AS savedVersion
+ FROM research_jobs j JOIN web_refs w ON w.source=j.id LEFT JOIN web_topics t ON t.thread=j.thread WHERE w.ref=?
+ UNION ALL SELECT a.id,a.goal,a.status,0,0,a.checked,NULL,'',a.ref,NULL,r.locator,r.run_version
+ FROM saved_jobs a JOIN document_revisions r ON r.source_job=a.anchor WHERE a.ref=?`,
+				q.run,
 				q.run,
 			)
 			.toArray()[0];

@@ -1,4 +1,5 @@
 import { createRespondToMention } from "../application/conversation/respond-to-mention";
+import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
@@ -56,23 +57,36 @@ async function processTypedJob(body: unknown, env: Bindings): Promise<boolean> {
 	}
 }
 
+// Get a fresh RPC stub after a transport error. The DO also gates both calls with
+// the same atomic D1 insert, even if the first call is still running.
+async function dispatchText(env: Bindings, job: GenerationJob, db: D1Database) {
+	try {
+		await conversation(env, job.groupId).answerQueuedText(job);
+	} catch (error) {
+		if (await createGenerationClaims(db).has(job.eventId)) {
+			diagnostics.failure("generation_after_claim_failed");
+			throw error;
+		}
+		if (!generationInWindow(job.receivedAt, Date.now())) return;
+		diagnostics.failure("generation_before_claim_retry");
+		await conversation(env, job.groupId).answerQueuedText(job);
+	}
+}
+
 async function processGeneration(body: unknown, env: Bindings, fetcher: typeof fetch) {
 	const job = parseGenerationJob(body);
 	if (job.threadScan && (!env.CONVERSATIONS || !job.passive)) return;
 	const now = Date.now();
-	if (
-		job.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() ||
-		now - job.receivedAt > 10 * 60_000 ||
-		job.receivedAt > now + 60_000
-	)
+	if (job.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() || !generationInWindow(job.receivedAt, now))
 		return;
 	const gatewayId = env.AI_GATEWAY_ID?.trim();
 	const token = env.LINE_CHANNEL_ACCESS_TOKEN?.trim();
 	if (!env.AI || !gatewayId || !token || !env.DB)
 		throw new Error("Missing generation configuration");
+	if (env.CONVERSATIONS && job.memory && !job.imageId) return dispatchText(env, job, env.DB);
 	if (!(await createGenerationClaims(env.DB).claim(job.eventId, now))) return;
 	if (env.CONVERSATIONS) {
-		if (job.memory || job.imageId) await conversation(env, job.groupId).answer(job);
+		if (job.imageId) await conversation(env, job.groupId).answer(job);
 		return;
 	}
 	if (job.imageId) throw new Error("Missing conversations binding for image");

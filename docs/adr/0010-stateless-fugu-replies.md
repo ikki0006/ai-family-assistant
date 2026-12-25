@@ -8,6 +8,8 @@ Fugu接続は[ADR-0012](0012-workers-ai-budget.md)で置き換える。QueueとL
 
 モデルは[ADR-0016](0016-gemini-flash.md)、会話・記憶は[ADR-0014](0014-conversation-sessions.md)と[ADR-0019](0019-background-memory.md)で更新。QueueとReply/Pushの判断は継続する。
 
+通常会話のイベント確保と再試行は[ADR-0047](0047-generation-retry.md)で更新。
+
 ## Context
 
 家族グループで疎通ができたため、記憶機能に先立ってLLMを接続する。

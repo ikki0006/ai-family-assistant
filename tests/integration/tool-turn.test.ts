@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it, vi } from "vitest";
+import claims from "../../migrations/0001_generation_claims.sql?raw";
 import reminders from "../../migrations/0003_reminders.sql?raw";
 import memory from "../../migrations/0005_long_term_memories.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
@@ -10,8 +11,11 @@ import tasks from "../../migrations/0009_family_tasks.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
+import type { Bindings } from "../../src/bootstrap/create-app";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
+import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
+import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { createFamilyLists } from "../../src/infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
@@ -27,6 +31,7 @@ const speaker = `U${"a".repeat(32)}`;
 const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(0, 16)}:00+09:00`;
 const entry = { title: "架空の風船を準備する", kind: "weekly", at };
 beforeAll(async () => {
+	await db.exec(claims.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	for (const sql of [reminders, memory, calendar, eventTimeMigration, profiles, lists, tasks])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
@@ -1408,3 +1413,148 @@ it.each([
 		});
 	},
 );
+
+async function queuedConversation(instance: FamilyConversationAgent) {
+	const repo = createReminderRepository(db);
+	const previous = new Set((await repo.list(group)).map((row) => row.id));
+	async function created() {
+		return (await repo.list(group)).filter((row) => !previous.has(row.id));
+	}
+	const bindings = Reflect.get(instance, "env");
+	const enqueue = vi.fn();
+	Object.assign(bindings, {
+		LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+		JOBS_QUEUE: { send: enqueue },
+	});
+	const id = await spaceMessage(instance, "毎週風船を準備するよう通知して");
+	const job: GenerationJob = enqueue.mock.calls[0]?.[0];
+	if (!job?.memory) throw Error("Missing memory reference");
+	const rpc = vi.fn((input: GenerationJob) => instance.answerQueuedText(input));
+	const get = vi.fn(() => ({ answerQueuedText: rpc }));
+	const consumer: Bindings = { ...bindings, CONVERSATIONS: { get, idFromName: () => group } };
+	async function consume() {
+		const msg = { body: job, ack: vi.fn(), retry: vi.fn() };
+		await processGenerationBatch({ messages: [msg] } as unknown as MessageBatch<unknown>, consumer);
+		return msg;
+	}
+	return { consume, rpc, get, id, job, created };
+}
+
+it("reopens the DO on snapshot failure and commits only once even with duplicate delivery", async () => {
+	await withAgent(async (instance, run, _send, answers) => {
+		const { consume, get, created } = await queuedConversation(instance);
+		const spy = vi
+			.spyOn(SessionConversationStore.prototype, "snapshot")
+			.mockRejectedValueOnce(Error("temporary"));
+		run.mockResolvedValueOnce(response("create_reminder", entry));
+		try {
+			expect((await consume()).ack).toHaveBeenCalledOnce();
+			expect(get).toHaveBeenCalledTimes(2);
+			await Promise.all([consume(), consume()]);
+			expect(run).toHaveBeenCalledOnce();
+			expect(answers).toHaveLength(1);
+			expect(answers[0]).toContain("登録しました");
+			expect(await created()).toHaveLength(1);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+});
+it("rechecks an unsent source before retrying the RPC", async () => {
+	await withAgent(async (instance, run, _send, answers) => {
+		const { consume, rpc, id } = await queuedConversation(instance);
+		rpc.mockImplementationOnce(async () => {
+			await instance.receive({
+				messageId: id,
+				eventId: crypto.randomUUID(),
+				unsend: true,
+				chatType: "group",
+				groupId: group,
+				mentioned: false,
+				speaker,
+				text: "",
+				occurredAt: Date.now(),
+				replyToken: "token",
+			});
+			throw Error("stub unavailable");
+		});
+		expect((await consume()).ack).toHaveBeenCalledOnce();
+		expect(rpc).toHaveBeenCalledTimes(2);
+		expect(run).not.toHaveBeenCalled();
+		expect(answers).toHaveLength(0);
+	});
+});
+it("limits RPC recovery to one attempt and drops a job that expires in between", async () => {
+	await withAgent(async (instance, run) => {
+		const { consume, rpc, job } = await queuedConversation(instance);
+		rpc.mockRejectedValue(Error("unavailable"));
+		expect((await consume()).retry).toHaveBeenCalledOnce();
+		expect(rpc).toHaveBeenCalledTimes(2);
+		const clock = vi.spyOn(Date, "now").mockReturnValue(job.receivedAt);
+		try {
+			rpc.mockImplementationOnce(async () => {
+				clock.mockReturnValue(job.receivedAt + 600001);
+				throw Error("stale");
+			});
+			expect((await consume()).ack).toHaveBeenCalledOnce();
+			expect(rpc).toHaveBeenCalledTimes(3);
+			expect(run).not.toHaveBeenCalled();
+		} finally {
+			clock.mockRestore();
+		}
+	});
+});
+it.each(["transport", "record"])(
+	"never repeats the operation or LINE send after a %s failure",
+	async (stage) => {
+		await withAgent(async (instance, run, _send, answers) => {
+			const { consume, rpc, created } = await queuedConversation(instance);
+			run.mockResolvedValueOnce(response("create_reminder", entry));
+			const line = globalThis.fetch;
+			const send = vi.fn(line);
+			globalThis.fetch = send;
+			const record = vi.spyOn(SessionConversationStore.prototype, "appendAssistant");
+			if (stage === "transport") send.mockRejectedValueOnce(Error("unknown LINE outcome"));
+			else record.mockRejectedValueOnce(Error("recording failed"));
+			try {
+				expect((await consume()).retry).toHaveBeenCalledOnce();
+				expect(rpc).toHaveBeenCalledOnce();
+				expect((await consume()).ack).toHaveBeenCalledOnce();
+				expect(run).toHaveBeenCalledOnce();
+				expect(send).toHaveBeenCalledOnce();
+				expect(answers).toHaveLength(stage === "transport" ? 0 : 1);
+				expect(await created()).toHaveLength(1);
+			} finally {
+				globalThis.fetch = line;
+				record.mockRestore();
+			}
+		});
+	},
+);
+
+it("allows only one winner when the first RPC survives a lost response and races its retry", async () => {
+	await withAgent(async (instance, run, _send, answers) => {
+		const { consume, rpc, created } = await queuedConversation(instance);
+		run.mockResolvedValueOnce(response("create_reminder", entry));
+		let original: Promise<void> | undefined;
+		let resume: () => void = () => {};
+		const blocked = new Promise<void>((resolve) => {
+			resume = resolve;
+		});
+		rpc
+			.mockImplementationOnce(async (job) => {
+				original = blocked.then(() => instance.answerQueuedText(job));
+				throw Error("connection lost");
+			})
+			.mockImplementationOnce(async (job) => {
+				resume();
+				await instance.answerQueuedText(job);
+			});
+		expect((await consume()).ack).toHaveBeenCalledOnce();
+		await original;
+		expect(rpc).toHaveBeenCalledTimes(2);
+		expect(run).toHaveBeenCalledOnce();
+		expect(answers).toHaveLength(1);
+		expect(await created()).toHaveLength(1);
+	});
+});

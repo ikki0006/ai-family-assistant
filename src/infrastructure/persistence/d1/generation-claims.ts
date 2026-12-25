@@ -1,6 +1,14 @@
 // Operational deduplication only: no conversations or answers are stored here.
 export function createGenerationClaims(db: D1Database) {
 	return {
+		async has(eventId: string) {
+			return (
+				(await db
+					.prepare("SELECT 1 FROM generation_claims WHERE event_id=?")
+					.bind(eventId)
+					.first()) !== null
+			);
+		},
 		async claim(eventId: string, now: number): Promise<boolean> {
 			await db
 				.prepare("DELETE FROM generation_claims WHERE created_at < ?")

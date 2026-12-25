@@ -18,9 +18,22 @@ export interface CollectionCalendar {
 	rules: { label: string; weekday: number; weeks?: number[] | undefined }[];
 	days: { date: string; labels: string[]; unconfirmed: boolean }[];
 }
+export type SpaceOverview = {
+	active: { ref: string; goal: string; next: number | null; pending: number }[];
+	events: {
+		title: string;
+		at: number;
+		outcome: "created" | "reported" | "quiet" | "retry" | "failed";
+		run: string | null;
+		key: string | null;
+		version: number | null;
+		revision: string | null;
+	}[];
+};
 export type SpaceLink = { ref: string; title: string };
 export type Edition = { ref: string; goal: string; checked: number | null; version: number };
 export type SpacePage = {
+	overview?: SpaceOverview | undefined;
 	jobs?: Research[] | undefined;
 	topics?: Topic[] | undefined;
 	items: (SpaceLink & { count: number; pending: number })[];

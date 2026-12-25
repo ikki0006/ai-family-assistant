@@ -472,6 +472,16 @@ it("shows family topics, pending and unfiled reports without leaking raw identif
 	expect(await (await read("spaces", scoped)).json()).toMatchObject({
 		spaces: { jobs: [{ goal: "宿泊先", topic: ref }] },
 	});
+	const overview = { ...scoped, "X-Family-Catalog": "overview" };
+	expect((await read("spaces", overview, group)).status).toBe(404);
+	const dashboard = await (await read("spaces", overview)).json();
+	expect(dashboard).toMatchObject({
+		spaces: {
+			overview: { active: [{ goal: "宿泊先", pending: 1 }], events: [{ outcome: "created" }] },
+			documents: [],
+		},
+	});
+	expect(JSON.stringify(dashboard)).not.toContain("private-");
 	const related = { ...scoped, "X-Family-Catalog": "topics" };
 	expect(await (await read("spaces", related)).json()).toMatchObject({
 		spaces: { topics: [{ ref, count: 1 }] },
@@ -606,6 +616,20 @@ it("measures a page of ten jobs with thirty runs each while LINE delivery holds 
 				const calls = exec.mock.calls.length;
 				expect(again).toEqual(page);
 				const bytes = new TextEncoder().encode(JSON.stringify(page)).length;
+				const space = page.jobs[0]?.space?.ref;
+				if (!space) throw Error();
+				const overview = await instance.webSpaces({ space, page: 1, section: "overview" });
+				expect(overview.documents).toHaveLength(3);
+				expect(overview.more).toBe(true);
+				expect(overview.overview?.events).toHaveLength(10);
+				expect(overview.overview?.events[0]).toMatchObject({
+					title: "調査9",
+					at: 309,
+					version: 1,
+					revision: page.jobs[0]?.ref,
+				});
+				const continuation = await instance.webSpaces({ space, page: 2, section: "overview" });
+				expect(continuation.overview?.events[0]?.at).toBe(289);
 				expect(page.jobs[0]?.history).toHaveLength(1);
 				expect(page.jobs[0]?.document).toBeUndefined();
 				expect(page.jobs[0]?.last).toBe("");

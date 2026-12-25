@@ -57,7 +57,7 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 	const catalog = headers.get("X-Family-Catalog");
 	if (catalog === null) return query;
 	if (!query.space && catalog === "documents") return { ...query, all: true };
-	if (query.space && (catalog === "jobs" || catalog === "topics"))
+	if (query.space && (catalog === "jobs" || catalog === "topics" || catalog === "overview"))
 		return { ...query, section: catalog };
 	return;
 }

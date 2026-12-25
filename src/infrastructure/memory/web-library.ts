@@ -10,6 +10,7 @@ import { type RunEvent, researchOverview } from "../../domain/jobs/overview";
 import { publicStatus } from "../../domain/jobs/research";
 import { threadLifetime } from "../../domain/threads/thread";
 import type { ReportStorage } from "./report-storage";
+import { spaceOverview } from "./space-activity";
 
 const size = 10;
 const editions = `SELECT d.locator, d.revision AS version, d.goal, d.created_at AS checked, d.markdown,
@@ -134,19 +135,15 @@ export class WebLibrary {
 			return { selected, items: [], documents: [], jobs, more: !!more };
 		}
 		if (section === "topics") return this.spaceTopics(selected, offset);
-		const docs = this.sql
-			.exec<SpacePage["documents"][number]>(
-				`SELECT d.locator AS key,
- (SELECT goal FROM document_revisions WHERE locator=d.locator ORDER BY revision LIMIT 1) AS title,
- r.revision AS version,r.created_at AS checked FROM documents d JOIN web_refs w ON w.source=d.space
- JOIN document_revisions r ON r.locator=d.locator WHERE w.ref=?
- AND r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=d.locator)
- ORDER BY checked DESC,key LIMIT ? OFFSET ?`,
-				space,
-				size + 1,
-				offset,
-			)
-			.toArray();
+		if (section === "overview") {
+			return {
+				selected,
+				items: [],
+				documents: this.documents(space, 0, 3),
+				...spaceOverview(this.sql, space, offset, size),
+			};
+		}
+		const docs = this.documents(space, offset, size + 1);
 		const pending = this.sql
 			.exec<{ ref: string; goal: string }>(
 				"SELECT w.ref,j.goal FROM space_plans p JOIN web_refs sw ON sw.source=p.space JOIN research_jobs j ON j.id=p.job JOIN web_refs w ON w.source=j.id WHERE sw.ref=? ORDER BY j.due,j.id LIMIT ? OFFSET ?",
@@ -162,6 +159,21 @@ export class WebLibrary {
 			documents: docs.slice(0, size),
 			more: docs.length > size || pending.length > size,
 		};
+	}
+	private documents(space: string, offset: number, limit: number) {
+		return this.sql
+			.exec<SpacePage["documents"][number]>(
+				`SELECT d.locator AS key,
+ (SELECT goal FROM document_revisions WHERE locator=d.locator ORDER BY revision LIMIT 1) AS title,
+ r.revision AS version,r.created_at AS checked FROM documents d JOIN web_refs w ON w.source=d.space
+ JOIN document_revisions r ON r.locator=d.locator WHERE w.ref=?
+ AND r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=d.locator)
+ ORDER BY checked DESC,key LIMIT ? OFFSET ?`,
+				space,
+				limit,
+				offset,
+			)
+			.toArray();
 	}
 	private spaceTopics(selected: SpaceLink, offset: number): SpacePage {
 		const rows = this.sql

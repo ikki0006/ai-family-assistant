@@ -45,6 +45,7 @@ const extraPaths = [
 	"/app/api/tasks",
 	"/app/api/collections",
 	"/app/api/jobs",
+	"/app/api/report",
 ];
 async function headers(email = emails[0], aud = audience, expires = "5m") {
 	const jwt = await new SignJWT({ email })
@@ -255,5 +256,35 @@ it("uses the configured family for the read-only research view", async () => {
 				history: [],
 			},
 		],
+	});
+});
+
+it("returns only the requested latest document through Web Access", async () => {
+	const key = crypto.randomUUID();
+	const result = {
+		goal: "架空の展示",
+		status: "completed" as const,
+		next: null,
+		remaining: 0,
+		last: "非公開",
+		checked: 100,
+		history: [],
+		document: { key, version: 2, markdown: "**公開資料**" },
+	};
+	const app = createRouter({ getHealth, web: { ...web, verify, jobs: async () => [result] } });
+	const path = "/app/api/report";
+	const h = await headers();
+	expect((await app.request(path, { headers: h })).status).toBe(400);
+	expect(
+		(await app.request(path, { headers: { ...h, "X-Family-Document": crypto.randomUUID() } }))
+			.status,
+	).toBe(404);
+	const response = await app.request(path, { headers: { ...h, "X-Family-Document": key } });
+	expect(response.headers.get("Cache-Control")).toContain("no-store");
+	expect(await response.json()).toEqual({
+		goal: result.goal,
+		checked: 100,
+		version: 2,
+		markdown: "**公開資料**",
 	});
 });

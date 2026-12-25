@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
@@ -221,6 +222,82 @@ test("opens only the latest revision from a LINE document link", async ({ page }
 	await expect(page.getByText("候補一覧 2")).toBeVisible();
 	await expect(page.getByText("候補一覧 1")).toBeHidden();
 	expect(requested).toBe(key);
+});
+
+test("reports format legacy results without loading embedded content", async ({ page }, info) => {
+	const key = "00000000-0000-4000-8000-000000000003";
+	const markdown = [
+		"受付の前に、必要な書類を揃えましょう。",
+		"## 事前の確認",
+		"- **参加申込書（窓口）**：前日までに提出します。",
+		"- **本人確認書類**：当日お持ちください。",
+		"",
+		"| 項目 | 期限 | 申請先 |",
+		"| --- | --- | --- |",
+		"| 参加申込書 | 前日 | 窓口 |",
+		"",
+		"[参考資料](https://example.org/info)",
+		"",
+		"[危険](javascript:alert(1)) ![図](https://example.org/private.png)",
+		"",
+		"<img src=x>",
+	].join("\n");
+	const job = {
+		goal: "展示会の手続きを確認する",
+		status: "completed",
+		next: null,
+		remaining: 0,
+		history: [],
+		checked: date,
+		last: "**以前の結果**",
+	};
+	await page.route("**/app/api/jobs", (route) =>
+		route.fulfill({
+			json: {
+				jobs: [
+					{
+						...job,
+						document: { key, version: 1, markdown },
+					},
+					job,
+				],
+			},
+		}),
+	);
+	await page.goto(`/app/?view=jobs#doc-${key}`);
+	const report = page.locator("details article");
+	await expect(report.locator("li strong")).toHaveText(["参加申込書（窓口）", "本人確認書類"]);
+	await expect(report.getByRole("cell", { name: "前日" })).toBeVisible();
+	await expect(report.getByRole("link")).toHaveAttribute("href", "https://example.org/info");
+	await expect(report.locator("img")).toHaveCount(0);
+	await expect(report).toContainText("<img src=x>");
+	await expect(page.locator("strong", { hasText: "以前の結果" })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.getByRole("button", { name: "ダークモードに切り替え" }).click();
+	await page.screenshot({ path: info.outputPath("report.png"), fullPage: true });
+
+	await page.getByText("資料を保存").first().click();
+	async function download(name: string) {
+		const saving = page.waitForEvent("download");
+		await page.getByRole("button", { name, exact: true }).click();
+		return readFile(await (await saving).path(), "utf8");
+	}
+	expect(await download("Markdown")).toBe(markdown);
+	const html = await download("HTML");
+	expect(html).toContain("<strong>参加申込書（窓口）</strong>");
+	expect(html).not.toMatch(/<img|javascript:|<script/i);
+	const data = JSON.parse(await download("JSON"));
+	expect(data).toMatchObject({
+		markdown,
+		version: 1,
+		tables: [
+			[
+				["項目", "期限", "申請先"],
+				["参加申込書", "前日", "窓口"],
+			],
+		],
+	});
+	expect(data).not.toHaveProperty("key");
 });
 
 test("finished reminders align the date, time and wrapped title in dark mode", async ({

@@ -56,6 +56,16 @@ export function webRouter(web?: WebDependencies) {
 				200,
 			);
 		})
+		.get("/api/report", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			const key = c.req.header("X-Family-Document");
+			if (!key || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key))
+				return c.json({ error: "invalid_document" }, 400);
+			const [latest] = await web.jobs(key);
+			if (latest?.document?.key !== key) return c.json({ error: "not_found" }, 404);
+			const { version, markdown } = latest.document;
+			return c.json({ goal: latest.goal, checked: latest.checked, version, markdown }, 200);
+		})
 		.get("/api/tasks", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			return c.json({ tasks: await web.tasks() }, 200);

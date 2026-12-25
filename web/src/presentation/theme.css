@@ -40,3 +40,24 @@
  :focus-visible {outline:3px solid var(--color-primary);outline-offset:3px}
  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 }
+
+.report {
+ & > * + * {margin-top: .85rem}
+ & :is(h3,h4,h5,h6) {font-weight:700; line-height:1.55}
+ & h3 {margin-top:1.5rem; padding:.45rem .75rem; border-radius:.5rem; background:var(--color-secondary);color:var(--color-primary);font-size:1rem}
+ & > :first-child {margin-top:0}
+ & p {white-space:pre-line}
+ & ul {list-style:disc}
+ & ol {list-style:decimal}
+ & :is(ol,ul) {padding-left:1.35rem}
+ & li + li {margin-top:.65rem}
+ & li::marker {color:var(--color-primary);font-weight:bold}
+ & strong {font-weight:750}
+ & a {color:var(--color-primary);text-decoration:underline;text-underline-offset:.18em}
+ & blockquote {border-left:3px solid var(--color-primary);padding-left:.75rem}
+ & pre {overflow-x:auto;background:var(--color-muted);padding:.75rem}
+ & table {width:100%;font-size:.875rem;line-height:1.6}
+ & :is(th,td) {min-width:7rem;padding:.5rem .65rem;text-align:left;vertical-align:top}
+ & th {background:var(--color-muted)}
+ & tr + tr {border-top:1px solid var(--color-border)}
+}

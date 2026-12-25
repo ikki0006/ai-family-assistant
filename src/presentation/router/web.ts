@@ -51,6 +51,17 @@ function libraryQuery(headers: Headers): LibraryQuery | undefined {
 		...(space ? { space } : {}),
 	};
 }
+function spaceQuery(headers: Headers): LibraryQuery | undefined {
+	const query = libraryQuery(headers);
+	if (!query || query.document || query.run) return;
+	const catalog = headers.get("X-Family-Catalog");
+	if (catalog === null) return query;
+	if (!query.space && catalog === "documents") return { ...query, all: true };
+	if (query.space && (catalog === "jobs" || catalog === "topics"))
+		return { ...query, section: catalog };
+	return;
+}
+
 export interface WebDependencies {
 	webJobs(query: LibraryQuery): Promise<JobPage>;
 	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;
@@ -134,17 +145,9 @@ export function webRouter(web?: WebDependencies) {
 		})
 		.get("/api/spaces", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
-			const query = libraryQuery(c.req.raw.headers);
-			if (!query || query.document || query.run) return c.json({ error: "invalid_request" }, 400);
-			const catalog = c.req.header("X-Family-Catalog");
-			const section = catalog === "jobs" || catalog === "topics" ? catalog : undefined;
-			if (catalog !== undefined && !(query.space ? section : catalog === "documents"))
-				return c.json({ error: "invalid_request" }, 400);
-			const spaces = await web.webSpaces({
-				...query,
-				all: catalog === "documents",
-				...(section ? { section } : {}),
-			});
+			const query = spaceQuery(c.req.raw.headers);
+			if (!query) return c.json({ error: "invalid_request" }, 400);
+			const spaces = await web.webSpaces(query);
 			if (query.space && !spaces.selected) return c.json({ error: "not_found" }, 404);
 			return c.json({ spaces }, 200);
 		})

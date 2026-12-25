@@ -21,6 +21,8 @@ export interface CollectionCalendar {
 export type SpaceLink = { ref: string; title: string };
 export type Edition = { ref: string; goal: string; checked: number | null; version: number };
 export type SpacePage = {
+	jobs?: Research[] | undefined;
+	topics?: Topic[] | undefined;
 	items: (SpaceLink & { count: number; pending: number })[];
 	selected?: undefined | SpaceLink;
 	pending?: undefined | { ref: string; goal: string }[];

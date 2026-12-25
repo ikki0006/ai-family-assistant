@@ -24,7 +24,7 @@ const sections = {
 const groups = [
 	{ label: "予定", icon: CalendarDays, views: ["reminders", "recurring", "tasks"] },
 	{ label: "暮らし", icon: House, views: ["lists", "collections"] },
-	{ label: "会話・資料", icon: MessagesSquare, views: ["topics", "jobs", "spaces"] },
+	{ label: "くろひつじ", icon: MessagesSquare, views: ["spaces", "jobs", "topics"] },
 ] as const satisfies readonly { label: string; icon: typeof House; views: readonly Section[] }[];
 const keys = groups.flatMap(({ views }) => views as readonly Section[]);
 export function parseSection(view: unknown): Section {
@@ -50,6 +50,7 @@ function Navigation({ section }: { section: Section }) {
 						key={label}
 						to="/"
 						search={{ view: views[0] }}
+						activeProps={{ "aria-current": "true" }}
 						aria-current={active.views === views ? "true" : undefined}
 						className={`flex min-h-11 items-center justify-center gap-1 rounded-xl text-sm font-semibold sm:gap-2 ${active.views === views ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
 					>
@@ -64,6 +65,7 @@ function Navigation({ section }: { section: Section }) {
 						key={view}
 						to="/"
 						search={{ view }}
+						activeProps={{ "aria-current": view === section ? "page" : false }}
 						aria-current={view === section ? "page" : undefined}
 						className={`flex min-h-11 items-center justify-center border-b-2 px-4 text-sm font-semibold ${view === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
 					>
@@ -111,12 +113,12 @@ export function Portal({ load, section }: { load: LoadPage; section: Section }) 
 		gcTime: 0,
 	});
 	useEffect(() => {
-		document.title = `${sections[section].title} | くろひつじ`;
-	}, [section]);
+		document.title = `${hash.startsWith("doc-") ? "資料" : sections[section].title} | くろひつじ`;
+	}, [section, hash]);
 	const login = query.error instanceof SignInRequired;
 	return (
 		<>
-			<Header section={section} />
+			<Header section={section === "jobs" && hash.startsWith("doc-") ? "spaces" : section} />
 			<main className="mx-auto max-w-4xl px-4 pt-7 pb-14 sm:px-8 sm:pt-10">
 				<div className="mb-4 flex items-center justify-between sm:mb-6">
 					<h1 className="text-2xl font-bold tracking-tight sm:text-3xl">

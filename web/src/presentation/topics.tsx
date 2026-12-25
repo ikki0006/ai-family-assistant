@@ -38,7 +38,7 @@ function Related({ jobs }: { jobs: TopicPage["jobs"] }) {
 								{job.space}
 							</Jump>
 						)}
-						{job.document && <Jump hash={`doc-${job.document}`}>資料を読む</Jump>}
+						{job.document && <Jump hash={`doc-${job.document}`}>資料の最新版を読む</Jump>}
 					</div>
 				</article>
 			))}

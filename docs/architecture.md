@@ -1,7 +1,7 @@
 # アーキテクチャ
 
 core、domain、application、infrastructure、presentation、bootstrapからなる単一のCloudflare Worker。
-現在の機能はLINEでの会話、必要時の検索、記憶の保存・参照・削除、予定の管理と通知。
+LINEでの会話と検索、記憶、予定・タスク・リスト、お願いの実行、スペースへの資料保存を扱う。家族用Webは閲覧を担当し、MCPの操作範囲はモードと権限で制限する。
 会話はグループ別DOのSessionsで30日間保存する。定期通知はCronとD1の設定で処理する。
 TerraformでD1、ジョブ用Queue、DLQを先に定義し、アプリ配備はWorkers Buildsを使う。
 Queue consumerとDLQはTerraformで接続する。AI Gatewayの予算制限とCronもTerraformが管理する。
@@ -10,7 +10,7 @@ Queue consumerとDLQはTerraformで接続する。AI Gatewayの予算制限とCr
 
 | Webの層 | 責務 |
 | --- | --- |
-| domain | リマインダーの値とJSTの日時表示 |
+| domain | 家族向けの表示データ、JSTの日時、資料の行差分 |
 | application | 読み込みポート、状態別の選択・日付別の整理 |
 | infrastructure | Hono RPCクライアント。サーバーからはWebApi型だけをimport |
 | presentation | Reactの画面、TanStack Query、共通UI、テーマ |
@@ -22,10 +22,12 @@ Queue consumerとDLQはTerraformで接続する。AI Gatewayの予算制限とCr
 src/
 ├── core/                      FailureCodeなど、層に依存しない共通定義
 ├── domain/reminders/          繰り返し日時の純粋な計算
+├── domain/jobs/               お願いの計画・実行状態・次回日時
 ├── application/
 │   ├── ports/                 ReplySender、TextGenerator、GenerationQueueなど外部依存の契約
 │   ├── health/                ヘルスチェック
 │   ├── conversation/          会話入力、回答、検索、DB参照結果の組み立て
+│   ├── jobs/                  調査・改訂・保存先の提案と確認
 │   ├── improvements/          改善依頼の確認・承認
 │   ├── prompts/               秘書・要約のデフォルト指示
 │   ├── memory/                非同期要約・長期記憶の抽出と操作
@@ -87,6 +89,21 @@ coreは他層や外部パッケージに依存しない。domainはcoreを参照
 通知操作はD1へ保存し、5分Cron→Queue→家族DOからPushする。送信直前に状態とversionを照合する。
 許可グループの直近履歴と要約をAI Gateway経由でGeminiへ送る。
 本文と送信済み回答をDOへ保存する。QueueとDLQには本文を含めず、会話IDと世代番号を保持する。
+
+## お願いとスペース
+
+| 対象 | 正本と寿命 |
+| --- | --- |
+| 会話の話題 | 家族DOの `threads`。原文30日、話題要約180日。実行中のお願いがあれば話題の自然削除を保留する |
+| お願い | 同じDOの `research_jobs` が計画と現在の状態、`research_runs` が各回の履歴を持つ。定期調査の結果は `research_results` に残す |
+| 資料 | `documents` が資料と保存先、`document_revisions` が各版の本文を持つ。移行中の読み取りでは旧データも照合する |
+| スペース | 家族が保存した資料のまとまり。元の話題が自然失効しても版を保持する。送信取消・明示削除・リセットには削除規則を適用する |
+
+LINEでの依頼では、家族が対象や計画を承認した後に実行を登録する。Cronが期限を迎えた依頼をQueueに送り、家族DOがジョブIDと世代を照合して処理する。定期調査の自動追記は承認済みの版を起点とし、LINE配信後に版を公開する。他の改訂が入ると追記を停止する。
+
+WebはAccessで認証し、一覧・版・実行履歴を読み取る。実行と版は別々の参照を持ち、同じ定期調査から複数の版をたどれる。詳細は[Webの操作](web.md)、[保存と移行](adr/0044-report-storage.md)、[版の承認](adr/0046-watch-approval.md)を参照する。
+
+[PR #22時点の設計レビュー](architecture-review-22.md)に、未対応のリスクと検証案をまとめた。
 
 ## 回答と記憶整理
 

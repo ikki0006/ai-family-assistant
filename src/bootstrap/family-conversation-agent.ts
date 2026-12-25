@@ -647,7 +647,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const { operation, listVersion, owner } = prepared;
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
-			if (!this.answerIsCurrent(snapshot, job.followupId) || this.suggestionBlocked(routed)) return;
+			if (
+				!this.answerIsCurrent(snapshot, job.followupId) ||
+				this.suggestionBlocked(routed) ||
+				!planner.documentIsCurrent()
+			)
+				return;
 			this.quickReplies.clearConversation(owner);
 			if (job.followupId) this.closeQuestion(job.followupId);
 			let proposalButtons: QuickReply[] | undefined;

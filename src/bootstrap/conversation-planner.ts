@@ -1,5 +1,6 @@
 import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
+import { savedDocumentTool } from "../application/agent/saved-document";
 import { scheduleReadTools } from "../application/agent/schedule-tools";
 import { answerWithSearch } from "../application/conversation/answer-with-search";
 import {
@@ -16,7 +17,7 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
-import { documentLink } from "./document-link";
+import { documentAddress, documentLink } from "./document-link";
 
 import { relevantMemories } from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
@@ -60,8 +61,19 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private usedHistory = false;
+	private topic: string | undefined;
+	private documentStamp?: number;
+	private documentQuestion: string | undefined;
+	documentIsCurrent() {
+		return (
+			this.documentStamp === undefined ||
+			this.store.threads.jobs.spaces.stamp() === this.documentStamp
+		);
+	}
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
+		if (this.documentStamp !== undefined)
+			return "保存済み資料の照会です。内容は必要に応じて資料から再確認してください。";
 		return this.usedHistory
 			? "過去の会話を検索して回答しました。詳細は必要に応じて再検索してください。"
 			: text;
@@ -114,7 +126,10 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
-		return this.prepareReply(job, snapshot, mode, requireApproval);
+		const reply = await this.prepareReply(job, snapshot, mode, requireApproval);
+		if (this.documentStamp !== undefined && latest && reply?.generated)
+			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
+		return reply;
 	}
 	private async prepareReply(
 		job: GenerationJob,
@@ -181,6 +196,7 @@ export class ConversationPlanner {
 	}
 	private addResearch(input: GenerationInput, id: string) {
 		const topic = this.store.threads.anchor(id);
+		this.topic = topic;
 		if (topic) {
 			const jobs = this.store.threads.jobs
 				.list(topic)
@@ -213,7 +229,7 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw new Error("Missing latest message");
 		const tools = this.readTools(job, latest.text);
-		if (mode === "read") tools.push(...this.historyTools(snapshot, latest.occurredAt));
+		if (mode === "read") tools.push(...this.referenceTools(snapshot, job));
 		if (tools.length) input.system += `\n${readToolsPrompt}`;
 		return parseReplyChoices(
 			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
@@ -263,6 +279,32 @@ export class ConversationPlanner {
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
+	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {
+		const latest = snapshot.messages.at(-1);
+		if (!latest) return [];
+		const tools = this.historyTools(snapshot, latest.occurredAt);
+		const thread = this.topic;
+		if (thread && latest.speaker !== "unknown") {
+			const jobs = this.store.threads.jobs;
+			tools.push(
+				savedDocumentTool(
+					jobs.documents,
+					{
+						text: latest.text,
+						thread,
+						link: documentAddress(latest.text, this.env.MCP_RESOURCE),
+						quote: job.quotedMessageId,
+					},
+					(ask) => {
+						if (this.store.meta().revision !== snapshot.revision) throw Error("Stale request");
+						this.documentStamp = jobs.spaces.stamp();
+						this.documentQuestion = ask;
+					},
+				),
+			);
+		}
+		return tools;
+	}
 	private historyTools(snapshot: ConversationSnapshot, before: number): ReadTool[] {
 		return conversationTools(this.store, before).map((tool) => ({
 			...tool,
@@ -308,7 +350,9 @@ export class ConversationPlanner {
 		return planToolTurn({
 			passiveSuggestion,
 			requireApproval,
-			historyTools: this.historyTools(snapshot, latest.occurredAt),
+			historyTools: passiveSuggestion
+				? this.historyTools(snapshot, latest.occurredAt)
+				: this.referenceTools(snapshot, job),
 			log: this.log,
 			db,
 			ai,

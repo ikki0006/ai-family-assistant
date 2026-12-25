@@ -1,4 +1,5 @@
 import type { Destination } from "../../application/ports/spaces";
+import type { Notice } from "../../domain/jobs/document-edit";
 import {
 	type ResearchJob,
 	type ResearchPlan,
@@ -373,6 +374,31 @@ END`);
 				now,
 			)
 			.toArray()[0];
+	}
+	// Persist the outcome with the pending delivery so retries never publish a notice as a document.
+	stageNotice(job: ResearchJob, reason: Notice, text: string) {
+		return (
+			this.sql.exec(
+				"UPDATE research_jobs SET workflow=json_set(workflow,'$.notice',?),pending=? WHERE id=? AND version=? AND status='working' AND NOT EXISTS(SELECT 1 FROM job_documents WHERE job=research_jobs.id)",
+				reason,
+				text,
+				job.id,
+				job.version,
+			).rowsWritten > 0
+		);
+	}
+	finishNotice(job: ResearchJob, reason: Notice, text: string, now: number) {
+		this.sql.exec(
+			`UPDATE research_jobs SET status=?,remaining=0,attempts=0,last=?,checked=?,pending=NULL,version=version+1
+ WHERE id=? AND version=? AND status='working' AND json_extract(workflow,'$.notice')=? AND pending=?`,
+			reason === "unchanged" ? "completed" : "failed",
+			text,
+			now,
+			job.id,
+			job.version,
+			reason,
+			text,
+		);
 	}
 	stage(job: ResearchJob, text: string) {
 		return (

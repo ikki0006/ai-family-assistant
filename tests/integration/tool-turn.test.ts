@@ -845,7 +845,9 @@ it("links the approved document and revises it only in the original thread after
 			});
 			run
 				.mockResolvedValueOnce(change.clone())
-				.mockResolvedValueOnce(modelText("## 旅の準備\n- 傘\n- 帽子"));
+				.mockResolvedValueOnce(
+					modelText(JSON.stringify({ edits: [{ before: "- 傘", after: "- 傘\n- 帽子" }] })),
+				);
 			await send("さっきの資料に帽子を追加して");
 			expect(answers.at(-1)).toContain("第1版を更新");
 			expect(answers.at(-1)).toContain("保存先「旅行の準備」に新しい版");
@@ -1098,7 +1100,7 @@ it("requires independent selection and approval for saved documents with identic
 		const request = { goal: "料金を追記", revise: "展示", steps: [{ kind: "related" }] };
 		run
 			.mockResolvedValueOnce(response("plan_job", request))
-			.mockResolvedValueOnce(modelText("新しい料金表"));
+			.mockResolvedValueOnce(modelText(JSON.stringify({ append: "新しい料金表" })));
 		await send("前の展示の資料に料金を追記して");
 		expect(answers.at(-1)).toContain("更新する資料を選んで");
 		expect(buttons.at(-1)).toHaveLength(3);
@@ -1122,7 +1124,7 @@ it("requires independent selection and approval for saved documents with identic
 		expect(JSON.stringify(input)).not.toContain("旧案B");
 		expect((await instance.researchOverview(key))[0]?.document).toMatchObject({
 			version: 2,
-			markdown: "新しい料金表",
+			markdown: "旧案A\n\n新しい料金表",
 		});
 		expect((await instance.researchOverview(keys[1]))[0]?.document?.version).toBe(1);
 		expect(run).toHaveBeenCalledTimes(2);
@@ -1186,8 +1188,10 @@ it("reproposes a newer revision when two approved edits race and requires a new 
 			await instance.runResearch(job.id, job.version);
 		}
 		run
-			.mockResolvedValueOnce(modelText("金額あり"))
-			.mockResolvedValueOnce(modelText("金額と地図あり"));
+			.mockResolvedValueOnce(modelText(JSON.stringify({ append: "金額あり" })))
+			.mockResolvedValueOnce(
+				modelText(JSON.stringify({ edits: [{ before: "金額あり", after: "金額と地図あり" }] })),
+			);
 		await execute("地図追加");
 		const staleAnswer = button(buttons);
 		await spaceMessage(instance, "回答待ち");
@@ -1195,7 +1199,7 @@ it("reproposes a newer revision when two approved edits race and requires a new 
 		await execute("金額追加");
 		await execute("地図追加");
 		expect(answers.at(-1)).toContain("第2版を更新");
-		expect((await instance.researchOverview(key))[0]?.document?.markdown).toBe("金額あり");
+		expect((await instance.researchOverview(key))[0]?.document?.markdown).toBe("本文\n\n金額あり");
 		await click(button(buttons));
 		expect(answers.at(-1)).toContain("引き受けました");
 		await execute("地図追加");
@@ -1206,7 +1210,7 @@ it("reproposes a newer revision when two approved edits race and requires a new 
 		await execute("地図追加");
 		expect((await instance.researchOverview(key))[0]?.document).toMatchObject({
 			version: 3,
-			markdown: "金額と地図あり",
+			markdown: "本文\n\n金額と地図あり",
 		});
 	});
 });
@@ -1303,3 +1307,104 @@ it("appends only new findings to the approved document, links the run and stays 
 		}
 	});
 });
+
+it("edits the middle of a long saved report without saving the LINE excerpt", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		const body = `## 展示\n${"過去の追記\n".repeat(850)}| 大人 | 500円 |\n[出典](https://example.com/price)\n`;
+		const key = savedFixture(sql, "展示", body);
+		run
+			.mockResolvedValueOnce(
+				response("plan_job", {
+					goal: "大人料金を変更",
+					revise: "展示",
+					steps: [{ kind: "related" }],
+				}),
+			)
+			.mockResolvedValueOnce(
+				modelText(JSON.stringify({ edits: [{ before: "大人 | 500円", after: "大人 | 600円" }] })),
+			);
+		await send("展示の資料の大人料金を600円に修正して");
+		await click(button(buttons));
+		const job = sql
+			.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
+			.one();
+		await instance.runResearch(job.id, job.version);
+		const page = await instance.webJobs({ document: key, page: 1 });
+		expect(page.previous).toBe(body);
+		expect(page.jobs[0]?.document).toEqual({
+			key,
+			version: 2,
+			markdown: body.replace("500円", "600円"),
+		});
+		expect(answers.at(-1)?.length).toBeLessThan(5000);
+	});
+});
+
+it.each([
+	["MAX_TOKENS", "長さを超えた", "failed"],
+	['{"edits":[]}', "変更がない", "completed"],
+	['{"edits":[{"before":"料金","after":"費用"}]}', "特定できなかった", "failed"],
+	['{"edits":[', "安全に反映", "failed"],
+])(
+	"retries only the LINE notice for %s without ever publishing it",
+	async (raw, reason, status) => {
+		await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+			Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+			const key = savedFixture(sql, "展示", "料金\n料金");
+			run
+				.mockResolvedValueOnce(
+					response("plan_job", {
+						goal: "料金を変更",
+						revise: "展示",
+						steps: [{ kind: "related" }],
+					}),
+				)
+				.mockResolvedValueOnce(
+					raw === "MAX_TOKENS"
+						? Response.json({
+								candidates: [
+									{
+										finishReason: "MAX_TOKENS",
+										content: { parts: [{ text: JSON.stringify({ append: "partial" }) }] },
+									},
+								],
+							})
+						: modelText(raw),
+				);
+			await send("展示の資料の料金を修正して");
+			await click(button(buttons));
+			const current = () =>
+				sql
+					.exec<{ id: string; version: number; available: number; status: string }>(
+						"SELECT id,version,available,status FROM research_jobs",
+					)
+					.one();
+			const first = current();
+			const line = globalThis.fetch;
+			globalThis.fetch = async () => new Response(null, { status: 500 });
+			try {
+				await instance.runResearch(first.id, first.version);
+			} finally {
+				globalThis.fetch = line;
+			}
+			const next = current();
+			const clock = vi.spyOn(Date, "now").mockReturnValue(next.available + 1);
+			try {
+				await instance.runResearch(next.id, next.version);
+			} finally {
+				clock.mockRestore();
+			}
+			expect(answers.at(-1)).toContain(reason);
+			expect(current().status).toBe(status);
+			expect(run).toHaveBeenCalledTimes(2);
+			expect((await instance.webJobs({ document: key, page: 1 })).latest).toBe(1);
+			const ref = (await instance.webJobs({ page: 1 })).jobs[0]?.ref;
+			if (!ref) throw Error();
+			const detail = await instance.webJobs({ page: 1, run: ref });
+			expect(detail.jobs[0]?.events?.[0]?.body).toContain(reason);
+			expect(detail.jobs[0]?.document).toBeUndefined();
+			expect(sql.exec("SELECT * FROM job_documents").toArray()).toHaveLength(0);
+		});
+	},
+);

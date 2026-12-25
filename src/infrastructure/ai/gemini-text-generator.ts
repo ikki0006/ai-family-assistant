@@ -3,7 +3,10 @@ import type { GenerationInput } from "../../application/conversation/conversatio
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import type { AgentResult, CommandTool, ReadTool } from "../../application/ports/read-tools";
 import type { TextGenerator } from "../../application/ports/text-generator";
-import { AiUsageLimitError } from "../../application/ports/text-generator";
+import {
+	AiUsageLimitError,
+	IncompleteGenerationError,
+} from "../../application/ports/text-generator";
 
 class ModelFailure extends Error {
 	constructor(readonly code: "llm_tool_limit" | "llm_unexpected_tool" | "llm_empty_response") {
@@ -118,6 +121,7 @@ export function createGeminiToolAgent(
 		} catch (error) {
 			if (error instanceof AiUsageLimitError) throw error;
 			diagnostics?.failure(failureCode(error, signal.aborted));
+			if (error instanceof IncompleteGenerationError) throw error;
 			// Provider exceptions and response bodies may contain private data.
 			throw new Error("Gemini generation failed");
 		}
@@ -126,7 +130,12 @@ export function createGeminiToolAgent(
 
 function failureCode(error: unknown, aborted: boolean) {
 	if (error instanceof ModelFailure) return error.code;
-	if (error instanceof z.ZodError || error instanceof SyntaxError) return "llm_invalid_response";
+	if (
+		error instanceof IncompleteGenerationError ||
+		error instanceof z.ZodError ||
+		error instanceof SyntaxError
+	)
+		return "llm_invalid_response";
 	return aborted ? "llm_timeout" : "llm_generation_failed";
 }
 async function readResponse(
@@ -143,7 +152,12 @@ async function readResponse(
 	}
 	return response.json();
 }
+const truncated = z.object({
+	candidates: z.tuple([z.object({ finishReason: z.literal("MAX_TOKENS") })]),
+});
 function readCompletion(raw: unknown) {
+	if (truncated.safeParse(raw).success)
+		throw new IncompleteGenerationError("Gemini generation failed");
 	const answer = completion
 		.parse(raw)
 		.candidates[0]?.content.parts.filter((part) => !part.thought)

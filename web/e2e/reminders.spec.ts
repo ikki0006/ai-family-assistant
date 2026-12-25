@@ -91,6 +91,7 @@ test("family views keep schedules, assignments, lists and collections separate",
 	await page.clock.setFixedTime(date + 9 * hour);
 	const data = {
 		reminders,
+		topics: { items: [], messages: [], jobs: [], more: false },
 		recurring: reminders.filter((r) => r.recurring),
 		jobs: [
 			{
@@ -168,6 +169,12 @@ test("family views keep schedules, assignments, lists and collections separate",
 		["リスト", "lists", "1リットル"],
 		["ごみ", "collections", "収集なし"],
 	] as const) {
+		if (key === "jobs" || key === "lists") {
+			const group = key === "jobs" ? "会話・資料" : "暮らし";
+			await page.getByRole("link", { name: group }).click();
+			await expect(page.getByRole("navigation", { name: group })).toBeVisible();
+			await expect(page.getByRole("link", { name: "タスク" })).toHaveCount(0);
+		}
 		await page.getByRole("link", { name: label, exact: true }).click();
 		await expect(page.getByText(expected, { exact: true })).toBeVisible();
 		await expect(page.getByText("ピアノの発表会に出発")).toHaveCount(0);
@@ -448,8 +455,17 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 		return route.fulfill({ json: { topics } });
 	});
 	await page.goto("/app/?view=spaces");
+	await expect(page.getByRole("link", { name: "会話・資料" })).toHaveAttribute(
+		"aria-current",
+		"true",
+	);
+	await expect(page.getByRole("link", { name: "スペース", exact: true })).toHaveAttribute(
+		"aria-current",
+		"page",
+	);
 	await page.getByRole("link", { name: "すべての資料" }).click();
 	await expect(page.getByText("未分類")).toBeVisible();
+	await page.screenshot({ path: info.outputPath("documents.png"), fullPage: true });
 	await expect(page.getByRole("link", { name: /行程表/ })).toHaveAttribute(
 		"href",
 		new RegExp(`doc-${doc.key}`),

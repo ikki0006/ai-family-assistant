@@ -1,19 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
-import {
-	Bell,
-	Clock3,
-	FolderOpen,
-	ListChecks,
-	MessagesSquare,
-	Moon,
-	NotebookText,
-	Recycle,
-	RefreshCw,
-	Repeat2,
-	Search,
-	Sun,
-} from "lucide-react";
+import { CalendarDays, Clock3, House, MessagesSquare, Moon, RefreshCw, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type LoadPage, MissingItem, SignInRequired } from "../application/list";
 import type { PageData, Section } from "../domain/family";
@@ -25,16 +12,21 @@ import { Topics } from "./topics";
 import { Button } from "./ui/button";
 
 const sections = {
-	reminders: { title: "リマインダー", label: "通知", icon: Bell },
-	recurring: { title: "定期通知", label: "定期通知", icon: Repeat2 },
-	tasks: { title: "タスク", label: "タスク", icon: ListChecks },
-	topics: { title: "会話", label: "会話", icon: MessagesSquare },
-	jobs: { title: "お願い", label: "お願い", icon: Search },
-	spaces: { title: "スペース", label: "スペース", icon: FolderOpen },
-	lists: { title: "共有リスト", label: "リスト", icon: NotebookText },
-	collections: { title: "ごみ・資源", label: "ごみ", icon: Recycle },
+	reminders: { title: "リマインダー", label: "通知" },
+	recurring: { title: "定期通知", label: "定期通知" },
+	tasks: { title: "タスク", label: "タスク" },
+	topics: { title: "会話", label: "会話" },
+	jobs: { title: "お願い", label: "お願い" },
+	spaces: { title: "スペース", label: "スペース" },
+	lists: { title: "共有リスト", label: "リスト" },
+	collections: { title: "ごみ・資源", label: "ごみ" },
 };
-const keys = Object.keys(sections) as Section[];
+const groups = [
+	{ label: "予定", icon: CalendarDays, views: ["reminders", "recurring", "tasks"] },
+	{ label: "暮らし", icon: House, views: ["lists", "collections"] },
+	{ label: "会話・資料", icon: MessagesSquare, views: ["topics", "jobs", "spaces"] },
+] as const satisfies readonly { label: string; icon: typeof House; views: readonly Section[] }[];
+const keys = groups.flatMap(({ views }) => views as readonly Section[]);
 export function parseSection(view: unknown): Section {
 	return keys.find((key) => key === view) ?? "reminders";
 }
@@ -47,6 +39,40 @@ function Content({ data, hash }: { data: PageData; hash: string }) {
 	if ("spaces" in data) return <Spaces data={data.spaces} hash={hash} />;
 	if ("lists" in data) return <Lists lists={data.lists} />;
 	return <Collections schedule={data.collections} />;
+}
+function Navigation({ section }: { section: Section }) {
+	const active = groups.find(({ views }) => views.some((view) => view === section)) ?? groups[0];
+	return (
+		<div className="mx-auto max-w-4xl px-4 sm:px-8">
+			<nav aria-label="家族のメニュー" className="grid grid-cols-3 gap-1 rounded-2xl bg-muted p-1">
+				{groups.map(({ label, icon: Icon, views }) => (
+					<Link
+						key={label}
+						to="/"
+						search={{ view: views[0] }}
+						aria-current={active.views === views ? "true" : undefined}
+						className={`flex min-h-11 items-center justify-center gap-1 rounded-xl text-sm font-semibold sm:gap-2 ${active.views === views ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+					>
+						<Icon className="hidden min-[360px]:block" size={17} aria-hidden />
+						{label}
+					</Link>
+				))}
+			</nav>
+			<nav aria-label={active.label} className="mt-1 flex justify-center gap-2 sm:gap-6">
+				{active.views.map((view) => (
+					<Link
+						key={view}
+						to="/"
+						search={{ view }}
+						aria-current={view === section ? "page" : undefined}
+						className={`flex min-h-11 items-center justify-center border-b-2 px-4 text-sm font-semibold ${view === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+					>
+						{sections[view].label}
+					</Link>
+				))}
+			</nav>
+		</div>
+	);
 }
 function Header({ section }: { section: Section }) {
 	const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
@@ -70,26 +96,7 @@ function Header({ section }: { section: Section }) {
 					{dark ? <Sun size={21} /> : <Moon size={21} />}
 				</Button>
 			</div>
-			<nav
-				aria-label="家族のメニュー"
-				className="mx-auto grid max-w-4xl grid-cols-4 gap-1 px-3 pb-3 sm:grid-cols-8 sm:px-5"
-			>
-				{keys.map((key) => {
-					const { icon: Icon, label } = sections[key];
-					return (
-						<Link
-							key={key}
-							to="/"
-							search={{ view: key }}
-							aria-current={key === section ? "page" : undefined}
-							className={`flex min-h-11 flex-row items-center justify-center gap-1 rounded-xl text-xs font-semibold sm:min-h-14 sm:flex-col sm:text-sm ${key === section ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-muted"}`}
-						>
-							<Icon size={18} aria-hidden />
-							{label}
-						</Link>
-					);
-				})}
-			</nav>
+			<Navigation section={section} />
 		</header>
 	);
 }

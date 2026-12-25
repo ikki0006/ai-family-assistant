@@ -14,8 +14,17 @@ function libraryHeaders(hash: string, section: string) {
 		if (match[1] === "related") headers["X-Family-Related"] = "1";
 		return headers;
 	}
-	if (section === "spaces" && path === "documents")
-		return { ...headers, "X-Family-Catalog": "documents" };
+	if (section === "spaces") {
+		if (path === "documents") return { ...headers, "X-Family-Catalog": "documents" };
+		const match = /^space-([a-f0-9]{32})(?:\.(jobs|topics))?$/.exec(path);
+		if (!match?.[1]) throw new MissingItem();
+		headers["X-Family-Space"] = match[1];
+		if (match[2]) headers["X-Family-Catalog"] = match[2];
+		return headers;
+	}
+	return jobHeaders(path, headers);
+}
+function jobHeaders(path: string, headers: Record<string, string>) {
 	const doc = /^doc-([a-f0-9-]{36})(?:\.(\d+)\.([a-f0-9]{32}))?$/.exec(path);
 	if (doc?.[1]) {
 		headers["X-Family-Document"] = doc[1];
@@ -24,7 +33,6 @@ function libraryHeaders(hash: string, section: string) {
 			headers["X-Family-Revision"] = doc[3];
 		}
 	} else if (/^run-[a-f0-9]{32}$/.test(path)) headers["X-Family-Run"] = path.slice(4);
-	else if (/^space-[a-f0-9]{32}$/.test(path)) headers["X-Family-Space"] = path.slice(6);
 	else throw new MissingItem();
 	return headers;
 }

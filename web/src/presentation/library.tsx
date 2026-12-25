@@ -7,6 +7,7 @@ import { Jump, Pages } from "./library-links";
 import { Report } from "./report";
 import { ReportBody } from "./report-body";
 import { Empty, badge, card, dateTime, hint } from "./sections";
+import { SpaceSections, SpaceTopics } from "./space-sections";
 import { Timeline, useNow } from "./timeline";
 
 const jobLabels = {
@@ -108,13 +109,24 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 	const { selected, items, documents, pending = [] } = data;
 	const all = hash.split(":")[0] === "documents";
+	if (selected && (data.jobs || data.topics))
+		return (
+			<div className="space-y-4 [overflow-wrap:anywhere]">
+				<SpaceSections space={selected} hash={hash} />
+				{data.topics && <SpaceTopics topics={data.topics} />}
+				{data.jobs &&
+					(data.jobs.length ? (
+						<ResearchJobs jobs={data.jobs} />
+					) : (
+						<Empty text="このスペースにはまだお願いがありません。" />
+					))}
+				<Pages hash={hash} more={data.more} view="spaces" />
+			</div>
+		);
 	return (
 		<div className="space-y-4 [overflow-wrap:anywhere]">
 			{selected ? (
-				<div>
-					<Jump view="spaces">スペース一覧</Jump>
-					<h2 className="text-xl font-bold">{selected.title}</h2>
-				</div>
+				<SpaceSections space={selected} hash={hash} />
 			) : (
 				<>
 					<nav aria-label="資料の表示" className="flex rounded-xl bg-muted p-1">
@@ -127,6 +139,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 								to="/"
 								search={{ view: "spaces" }}
 								hash={tab.hash}
+								activeOptions={{ includeHash: true }}
 								aria-current={all === !!tab.hash ? "page" : undefined}
 								className={`flex min-h-11 flex-1 items-center justify-center rounded-lg text-sm font-semibold ${all === !!tab.hash ? "bg-card text-primary shadow-sm" : "text-muted-foreground"}`}
 							>
@@ -137,7 +150,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					<p className={hint}>
 						{all
 							? "保存先のない資料も含め、最新版を更新順に表示します。"
-							: "家族で保存した資料をテーマごとにまとめています。"}
+							: "テーマごとに資料、お願い、関連する会話を確認できます。"}
 					</p>
 				</>
 			)}
@@ -363,12 +376,14 @@ export function JobLibrary({ data, hash }: { data: Jobs; hash: string }) {
 			{hash.startsWith("run-") ? (
 				<Jump>お願い一覧</Jump>
 			) : (
-				<div className="mb-3 flex flex-wrap gap-x-5">
-					<Jump view="spaces">スペースを開く</Jump>
-					<Jump view="spaces" hash="documents">
-						すべての資料
-					</Jump>
-				</div>
+				hash.startsWith("doc-") && (
+					<div className="mb-3 flex flex-wrap gap-x-5">
+						<Jump view="spaces">スペースを開く</Jump>
+						<Jump view="spaces" hash="documents">
+							すべての資料
+						</Jump>
+					</div>
+				)
 			)}
 			{data.versions && data.latest && first ? (
 				<Reader

@@ -8,10 +8,15 @@ export type ConfirmedChange =
 	  }
 	| { type: "item"; collection: ListAction; version: number };
 export type ResearchAction =
-	| { proactive?: boolean; plan: import("../../domain/jobs/research").ResearchPlan; source: string }
+	| {
+			retry?: { id: string; version: number };
+			proactive?: boolean;
+			plan: import("../../domain/jobs/research").ResearchPlan;
+			source: string;
+	  }
 	| { cancel: string; version: number };
 export type ReplyChoice =
-	| { kind: "job_answer"; id: string; index: number; choice: number }
+	| { kind: "job_answer"; round?: number | undefined; id: string; index: number; choice: number }
 	| {
 			kind: "research";
 			request: ResearchAction;
@@ -20,6 +25,7 @@ export type ReplyChoice =
 			filed?: string;
 	  }
 	| { kind: "space"; change: SpaceChange; stamp: number; approve: boolean }
+	| { kind: "revision"; request: Extract<ResearchAction, { plan: unknown }> }
 	| { kind: "destinations"; request: Extract<ResearchAction, { plan: unknown }>; offset: number }
 	| { kind: "delete_thread"; stamp?: number; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }

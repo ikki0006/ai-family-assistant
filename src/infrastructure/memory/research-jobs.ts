@@ -131,6 +131,22 @@ END`);
 		this.spaces = new SpaceStore(sql);
 		this.library = new WebLibrary(sql, this.reports);
 	}
+	private prepare(
+		thread: string,
+		plan: ResearchPlan,
+		now: number,
+		destination?: Destination,
+	): { error: string } | { raw: string | null } {
+		if (destination && (!plan.steps || plan.update || !this.spaces.valid(destination)))
+			return { error: "保存先が変わりました。もう一度依頼してください。" };
+		if (plan.revise) return { error: "更新する資料を選んでください。" };
+		const prior = plan.update && this.documents.target(thread, plan.update);
+		if (plan.update && !prior)
+			return { error: "資料が更新または削除されました。最新の内容を確認してください。" };
+		if (!validPlan(plan, now)) return { error: "開始日時を未来の日本時間で指定し直してください。" };
+		const update = prior ? { ...plan.update, parent: prior.job } : undefined;
+		return { raw: plan.steps ? JSON.stringify({ update, steps: plan.steps, results: [] }) : null };
+	}
 	create(
 		thread: string,
 		source: string,
@@ -138,11 +154,8 @@ END`);
 		now: number,
 		destination?: Destination,
 	) {
-		if (destination && (!plan.steps || plan.update || !this.spaces.valid(destination)))
-			return "保存先が変わりました。もう一度依頼してください。";
-		if (plan.update && !this.documents.target(thread, plan.update))
-			return "資料が更新または削除されました。最新の内容を確認してください。";
-		if (!validPlan(plan, now)) return "開始日時を未来の日本時間で指定し直してください。";
+		const prepared = this.prepare(thread, plan, now, destination);
+		if ("error" in prepared) return prepared.error;
 		const due = plan.steps ? now : Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const result = this.sql.exec(
@@ -153,7 +166,7 @@ END`);
 			plan.goal,
 			plan.query,
 			plan.extraQuery ?? null,
-			plan.steps ? JSON.stringify({ update: plan.update, steps: plan.steps, results: [] }) : null,
+			prepared.raw,
 			due,
 			plan.days,
 			due,
@@ -167,6 +180,37 @@ END`);
 				? "引き受けました。進み具合は「お願い」で確認できます。"
 				: "調査を予約しました。結果はこのグループにお送りします。"
 			: "登録できませんでした。元の発言と予約件数（上限10件）を確認してください。";
+	}
+	retryRevision(
+		thread: string,
+		source: string,
+		retry: { id: string; version: number },
+		plan: ResearchPlan,
+		now: number,
+	) {
+		if (
+			!plan.steps ||
+			!plan.update?.space ||
+			!this.documents.target(thread, plan.update) ||
+			!validPlan(plan, now)
+		)
+			return "対象の資料を確認し直してください。";
+		const result = this.sql.exec(
+			`UPDATE research_jobs SET status='planned',version=version+1,attempts=0,available=?,due=?,workflow=?
+ WHERE id=? AND version=? AND thread=? AND source=? AND status='failed' AND json_extract(workflow,'$.update.key')=?
+ AND (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
+			now,
+			now,
+			JSON.stringify({ round: retry.version, update: plan.update, steps: plan.steps, results: [] }),
+			retry.id,
+			retry.version,
+			thread,
+			source,
+			plan.update.key,
+		);
+		return result.rowsWritten
+			? "最新版からの更新を引き受けました。"
+			: "依頼の状態が変わりました。もう一度確認してください。";
 	}
 	// The DO wraps registration and the topic creation in one SQLite transaction.
 	register(key: string, thread: string | undefined, plan: ResearchPlan, now: number) {
@@ -261,7 +305,7 @@ END`);
 			job.version,
 		);
 	}
-	resume(id: string, index: number, choice: number, now: number) {
+	resume(id: string, index: number, choice: number, now: number, round?: number) {
 		const row = this.sql
 			.exec<{ workflow: string }>(
 				"SELECT workflow FROM research_jobs WHERE id=? AND status='waiting' AND available>?",
@@ -272,7 +316,8 @@ END`);
 		if (!row) return false;
 		const state = workflow(row.workflow);
 		const step = state.steps[index];
-		if (state.results.length !== index || step?.kind !== "ask") return false;
+		if (state.round !== round || state.results.length !== index || step?.kind !== "ask")
+			return false;
 		const answer = step.choices[choice];
 		if (!answer) return false;
 		state.results.push(answer);
@@ -324,6 +369,7 @@ END`);
 		);
 	}
 	finish(job: ResearchJob, summary: string, now: number) {
+		if (job.workflow && this.current(job)) this.documents.prior(job);
 		const { due, remaining } = nextRun(job, now);
 		this.sql.exec(
 			`UPDATE research_jobs SET status=?,remaining=?,due=?,available=?,attempts=0,last=?,checked=?,pending=NULL,version=version+1

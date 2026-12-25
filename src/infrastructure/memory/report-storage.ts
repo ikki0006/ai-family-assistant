@@ -16,9 +16,18 @@ export class ReportStorage {
 		sql.exec(`CREATE TABLE IF NOT EXISTS research_results(
  job TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
  PRIMARY KEY(job,version), FOREIGN KEY(job,version) REFERENCES research_runs(job,version) ON DELETE CASCADE)`);
+		// Saved revisions must retain provenance without a cascading FK to another topic.
+		if (
+			sql
+				.exec(
+					"SELECT 1 FROM sqlite_master WHERE name='completed_reports' AND instr(sql,'$.update.parent')=0",
+				)
+				.toArray().length
+		)
+			sql.exec("DROP VIEW completed_reports");
 		sql.exec(`CREATE VIEW IF NOT EXISTS completed_reports AS
  SELECT j.rowid AS position,d.locator,d.revision,d.job AS source_job,j.version AS run_version,
- d.parent AS parent_job,j.checked AS created_at,j.goal,j.last AS markdown,j.thread
+ COALESCE(d.parent,json_extract(j.workflow,'$.update.parent')) AS parent_job,j.checked AS created_at,j.goal,j.last AS markdown,j.thread
  FROM job_documents d JOIN research_jobs j ON j.id=d.job WHERE j.status='completed'`);
 		sql.exec(`CREATE VIEW IF NOT EXISTS verified_reports AS
  SELECT c.*,r.markdown AS verified FROM completed_reports c

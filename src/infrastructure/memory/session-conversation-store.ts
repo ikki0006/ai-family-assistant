@@ -465,6 +465,10 @@ export class SessionConversationStore implements ConversationStore {
 		const deliveries = catalog.deliveries(change);
 		if (!catalog.apply(change, stamp, now)) return false;
 		if (deliveries.length) this.invalidate();
+		this.removeDeliveries(deliveries, now);
+		return true;
+	}
+	private removeDeliveries(deliveries: { id: string }[], now: number) {
 		for (const { id } of deliveries) {
 			this.sql.exec("INSERT OR REPLACE INTO thread_tombstones VALUES(?,?)", id, now);
 			this.sql.exec(
@@ -473,7 +477,18 @@ export class SessionConversationStore implements ConversationStore {
 			);
 			this.threads.invalidateSource(id);
 		}
-		return true;
+	}
+	private removeDerived(scope: "message" | "thread", value: string, now: number) {
+		const deliveries = this.sql
+			.exec<{ id: string }>(
+				`SELECT 'research:'||j.id||':'||j.due AS id FROM research_jobs j
+ JOIN job_documents d ON j.id=d.job WHERE EXISTS(
+ SELECT 1 FROM revision_sources s JOIN document_revisions r ON r.source_job=s.job
+ WHERE s.${scope}=? AND r.locator=d.locator AND r.revision<=d.revision)`,
+				value,
+			)
+			.toArray();
+		this.removeDeliveries(deliveries, now);
 	}
 	async deleteThread(id: string, version: number, now: number) {
 		await this.prune(now);
@@ -502,7 +517,9 @@ export class SessionConversationStore implements ConversationStore {
 			await this.session(row.day).deleteMessages([row.id]);
 			this.sql.exec("DELETE FROM family_messages WHERE id=?", row.id);
 		}
+		this.removeDerived("thread", id, now);
 		this.threads.remove(id);
+		await this.prune(now);
 		return true;
 	}
 	async forget(messageId: string, now: number, sharedSource = false): Promise<void> {
@@ -529,6 +546,7 @@ export class SessionConversationStore implements ConversationStore {
 			if (reply.line_id) this.sql.exec("DELETE FROM family_outgoing WHERE id=?", reply.line_id);
 			this.threads.invalidateSource(reply.id);
 		}
+		this.removeDerived("message", messageId, now);
 		this.threads.invalidateSource(messageId);
 		this.sql.exec(
 			"DELETE FROM family_outgoing WHERE id NOT IN (SELECT line_id FROM thread_members WHERE line_id IS NOT NULL)",

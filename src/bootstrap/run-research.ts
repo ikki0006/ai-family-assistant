@@ -1,5 +1,7 @@
 import { investigate } from "../application/jobs/research";
+import { revisionApproval } from "../application/jobs/revisions";
 import { type ResearchJob, nextRun } from "../domain/jobs/research";
+import { workflow } from "../domain/jobs/workflow";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
@@ -52,6 +54,51 @@ async function deliver(runtime: Runtime, job: ResearchJob, summary: string) {
 	await store.appendAssistant(key, text, Date.now(), lineId, job.thread);
 }
 
+async function handleFailure(runtime: Runtime, job: ResearchJob) {
+	const repo = runtime.store.threads.jobs;
+	if (!repo.current(job)) return;
+	const state = job.workflow ? workflow(job.workflow) : undefined;
+	const ref = state?.update;
+	const group = runtime.env.LINE_ALLOWED_GROUP_ID?.trim();
+	const token = runtime.env.LINE_CHANNEL_ACCESS_TOKEN;
+	const row = ref?.space ? repo.documents.search("", ref.key)[0] : undefined;
+	if (
+		!state ||
+		!ref ||
+		!row ||
+		row.update.space !== ref.space ||
+		row.update.parent === ref.parent ||
+		!job.source ||
+		!group ||
+		!token
+	)
+		return repo.fail(job, Date.now());
+	const menu = revisionApproval(
+		{
+			source: job.source,
+			retry: { id: job.id, version: job.version + 1 },
+			plan: { goal: job.goal, steps: state.steps, query: "", days: 1, at: "now" },
+		},
+		row,
+		true,
+	);
+	const buttons = runtime.replies.issue(menu.options, "family", Date.now());
+	const key = `conflict:${job.id}:${job.version}`;
+	try {
+		await createLinePushSender(token, fetch, diagnostics).push(group, menu.text, key, buttons);
+		runtime.replies.link(buttons, key);
+		await runtime.store.appendAssistant(
+			key,
+			"資料の更新が競合したため、再確認をお願いしました。",
+			Date.now(),
+			undefined,
+			job.thread,
+		);
+		repo.fail({ ...job, attempts: 3 }, Date.now());
+	} catch {
+		repo.fail(job, Date.now());
+	}
+}
 export async function runResearch(runtime: Runtime, id: string, version: number) {
 	const { locked, store } = runtime;
 	const repo = store.threads.jobs;
@@ -69,7 +116,7 @@ export async function runResearch(runtime: Runtime, id: string, version: number)
 			repo.finish(job, summary, Date.now());
 		});
 	} catch {
-		await locked(async () => repo.fail(job, Date.now()));
+		await locked(() => handleFailure(runtime, job));
 		diagnostics.failure("generation_job_failed");
 	}
 }

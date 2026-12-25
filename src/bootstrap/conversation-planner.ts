@@ -16,6 +16,8 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
+import { documentLink } from "./document-link";
+
 import { relevantMemories } from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
 import type { FamilyProfile } from "../application/ports/family-profiles";
@@ -85,7 +87,7 @@ export class ConversationPlanner {
 			);
 			if ("text" in result || result.call.name !== "plan_job") return;
 			const plan = lineWorkflowPlan(result.call.args);
-			if ("update" in plan || !validPlan(plan, Date.now())) return;
+			if ("update" in plan || "revise" in plan || !validPlan(plan, Date.now())) return;
 			if (!TAVILY_API_KEY?.trim() && plan.steps.some((s) => s.kind === "search")) return;
 			return preparedTurn(
 				{
@@ -133,7 +135,11 @@ export class ConversationPlanner {
 				const operation = await this.consult(job, snapshot, deadline, true);
 				return preparedTurn({ operation }, owner);
 			}
-			if (mode === "respond" && messageUrls(latest.text).length) {
+			if (
+				mode === "respond" &&
+				messageUrls(latest.text).length &&
+				documentLink(latest.text, this.env.MCP_RESOURCE) === undefined
+			) {
 				stage = "conversation_link_failed";
 				const result = await this.readConversationLink(
 					latest.text,

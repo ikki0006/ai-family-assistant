@@ -402,3 +402,50 @@ it("paginates requests and per-run results across tied dates without skipping ol
 		expect(last.jobs[0]?.events?.map((e) => e.body)).toEqual(["本文2", null]);
 	});
 });
+
+it("revises a filed document after the source expires and keeps deletion provenance across threads", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		const { jobs } = repo;
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const first = publish(repo, sql, "要旨に含まれる会場名");
+		expect(jobs.documents.search("会場名")).toEqual([]);
+		expect(
+			jobs.spaces.apply(
+				{ kind: "file", key: first.key, source: first.source, destination: { title: "展示" } },
+				jobs.spaces.stamp(),
+				due,
+			),
+		).toBe(true);
+		repo.pruneThreads(due);
+		expect(repo.get("topic")).toBeUndefined();
+		const [match] = jobs.documents.search("会場名");
+		if (!match) throw Error();
+		expect(jobs.documents.target("other", first)).toBeUndefined();
+		expect(jobs.documents.target("other", { ...match.update, space: "foreign" })).toBeUndefined();
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('other',?,?)", due, due);
+		sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES('edit','other')");
+		const change = {
+			...plan,
+			days: 1,
+			steps: [{ kind: "related" as const }],
+			update: match.update,
+		};
+		expect(jobs.create("other", "edit", change, due)).toContain("引き受け");
+		const { id } = sql.exec<{ id: string }>("SELECT id FROM research_jobs").one();
+		const job = jobs.claim(id, 1, due);
+		if (!job) throw Error();
+		expect(jobs.documents.prior(job)?.markdown).toBe("要旨に含まれる会場名");
+		expect(jobs.documents.stage(job)).toEqual({ key: first.key, version: 2 });
+		jobs.finish(job, "新版", due);
+		expect(jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(
+			sql.exec("SELECT parent_job FROM document_revisions WHERE revision=2").one().parent_job,
+		).toBe(first.source);
+		expect(jobs.library.report({ document: first.key, page: 1 }).latest).toBe(2);
+		repo.invalidateSource("要旨に含まれる会場名");
+		expect(jobs.library.report({ document: first.key, page: 1 }).jobs).toEqual([]);
+		expect(jobs.list()).toEqual([]);
+	});
+});

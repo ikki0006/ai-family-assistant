@@ -7,6 +7,7 @@ import { researchPlan, workflowInput, workflowPlan } from "./research-input";
 const linePlan = workflowInput.extend({
 	space: workflowInput.shape.goal.max(40).optional(),
 	once: z.boolean().optional(),
+	revise: workflowInput.shape.goal.max(80).optional(),
 	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
 });
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
@@ -77,8 +78,12 @@ export function lineCommands(search: boolean): CommandTool[] {
 }
 
 export function lineWorkflowPlan(args: unknown) {
-	const { update, space, once, ...input } = linePlan.parse(args);
-	return { ...workflowPlan(input), ...(update ? { update } : { space, once }) };
+	const { update, space, once, revise, ...input } = linePlan.parse(args);
+	if (revise && update) throw Error("Ambiguous revision");
+	return {
+		...workflowPlan(input),
+		...(update ? { update } : revise ? { revise } : { space, once }),
+	};
 }
 
 export function parseLineCommand({ name, args }: ToolCall, event: string) {

@@ -1210,3 +1210,96 @@ it("reproposes a newer revision when two approved edits race and requires a new 
 		});
 	});
 });
+
+it("restores an approved saved edition verbatim once without generation", async () => {
+	await withAgent(async (instance, run, _send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		const key = savedFixture(sql, "展示", "## 初版\n本文");
+		sql.exec(
+			"INSERT INTO document_revisions VALUES(?,2,?,1,NULL,2,'改訂','二版')",
+			key,
+			crypto.randomUUID(),
+		);
+		const request = `資料復元 #${key.slice(0, 8)} 1`;
+		await spaceMessage(instance, request);
+		expect(answers.at(-1)).toContain("第3版");
+		const approve = button(buttons);
+		await click(approve);
+		await click(approve);
+		const job = sql
+			.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
+			.one();
+		await instance.runResearch(job.id, job.version);
+		const page = await instance.webJobs({ document: key, page: 1 });
+		expect(page.previous).toBe("二版");
+		expect(page.jobs[0]?.document).toEqual({ key, version: 3, markdown: "## 初版\n本文" });
+		await spaceMessage(instance, request);
+		expect(answers.at(-1)).toContain("同じ本文");
+		expect(run).not.toHaveBeenCalled();
+	});
+});
+
+it("appends only new findings to the approved document, links the run and stays quiet on the last day", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), {
+			LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+			TAVILY_API_KEY: "synthetic",
+		});
+		const key = savedFixture(sql, "展示", "初版");
+		run.mockResolvedValueOnce(
+			response("schedule_research", {
+				goal: "展示の変更",
+				query: "展示",
+				at,
+				days: 4,
+				appendTo: "展示",
+			}),
+		);
+		await send("展示の資料に毎日変化を追記して");
+		expect(answers.at(-1)).toContain("自動追記");
+		expect(sql.exec("SELECT * FROM research_jobs").toArray()).toHaveLength(0);
+		await click(button(buttons));
+		const line = globalThis.fetch;
+		globalThis.fetch = async (url, init) =>
+			String(url).includes("tavily")
+				? Response.json({
+						results: [{ title: "催し", content: "開催", url: "https://example.com/event" }],
+					})
+				: line(url, init);
+		const clock = vi.spyOn(Date, "now");
+		try {
+			for (const [summary, notify] of [
+				["開幕", true],
+				["開幕", true],
+				["延長", true],
+				["変化なし", false],
+			] as const) {
+				const job = sql
+					.exec<{ id: string; version: number; due: number }>(
+						"SELECT id,version,due FROM research_jobs",
+					)
+					.one();
+				clock.mockReturnValue(job.due + 1);
+				run.mockResolvedValueOnce(modelText(JSON.stringify({ summary, notify })));
+				await instance.runResearch(job.id, job.version);
+				await instance.runResearch(job.id, job.version);
+			}
+			const page = await instance.webJobs({ document: key, page: 1 });
+			expect(page.latest).toBe(3);
+			expect(page.previous).toContain("開幕");
+			expect(page.jobs[0]?.document?.markdown).toContain("延長");
+			const ref = page.jobs[0]?.ref;
+			if (!ref) throw Error("missing run");
+			const detail = await instance.webJobs({ run: ref, page: 1 });
+			expect(detail.jobs[0]?.events?.map((e) => e.published?.version)).toEqual([
+				undefined,
+				3,
+				undefined,
+				2,
+			]);
+		} finally {
+			clock.mockRestore();
+			globalThis.fetch = line;
+		}
+	});
+});

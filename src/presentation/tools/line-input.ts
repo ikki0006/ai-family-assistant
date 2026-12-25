@@ -10,6 +10,7 @@ const linePlan = workflowInput.extend({
 	revise: workflowInput.shape.goal.max(80).optional(),
 	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
 });
+const scheduled = researchPlan.extend({ appendTo: workflowInput.shape.goal.max(80).optional() });
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
 const collection = z.strictObject({
 	op: z.enum(["show", "create", "rename", "delete", "add", "edit", "remove"]),
@@ -66,8 +67,8 @@ export function lineCommands(search: boolean): CommandTool[] {
 		tools.push({
 			name: "schedule_research",
 			description:
-				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、比較が必要なら追加検索語extraQueryを1件まで提案、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。不明点は先に尋ねる。",
-			parametersJsonSchema: parameters(researchPlan),
+				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、比較が必要なら追加検索語extraQueryを1件まで提案、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。既存の保存資料に変化を自動追記する明示依頼だけappendToに依頼文中の資料名や特徴語を入れる。リンク指定なら「直前」。不明点は先に尋ねる。",
+			parametersJsonSchema: parameters(scheduled),
 		});
 	tools.push({
 		name: "stop_research",
@@ -88,8 +89,10 @@ export function lineWorkflowPlan(args: unknown) {
 
 export function parseLineCommand({ name, args }: ToolCall, event: string) {
 	if (name === "plan_job") return { kind: "research" as const, plan: lineWorkflowPlan(args) };
-	if (name === "schedule_research")
-		return { kind: "research" as const, plan: researchPlan.parse(args) };
+	if (name === "schedule_research") {
+		const { appendTo, ...plan } = scheduled.parse(args);
+		return { kind: "research" as const, plan: appendTo ? { ...plan, revise: appendTo } : plan };
+	}
 	if (name === "stop_research") return { kind: "stop_research" as const, ...stop.parse(args) };
 	if (Object.hasOwn(scheduleInputs, name))
 		return { kind: "schedule" as const, command: scheduleCommand(name as WriteName, args, event) };

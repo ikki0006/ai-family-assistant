@@ -14,6 +14,10 @@ export type DocumentHead = {
 };
 
 export interface SpaceCatalog {
+	restore(
+		key: string,
+		version: number,
+	): { target: RevisionCandidate; source: string; identical: boolean } | undefined;
 	stamp(): number;
 	list(offset: number): Space[];
 	named(title: string): Space | undefined;

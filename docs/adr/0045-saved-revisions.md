@@ -21,3 +21,5 @@ LINEで家族が保存した資料に限り、同じ家族DOの別の話題か�
 ## Enforcement
 
 `tests/integration/research.test.ts` で自然失効と明示削除を、`tests/integration/tool-turn.test.ts` で選択、独立した承認、競合時の再承認と重複配信防止を確認する。
+
+定期調査の追記範囲は[ADR-0046](0046-watch-approval.md)で定める。

@@ -484,7 +484,11 @@ export class SessionConversationStore implements ConversationStore {
 				`SELECT 'research:'||j.id||':'||j.due AS id FROM research_jobs j
  JOIN job_documents d ON j.id=d.job WHERE EXISTS(
  SELECT 1 FROM revision_sources s JOIN document_revisions r ON r.source_job=s.job
+ WHERE s.${scope}=? AND r.locator=d.locator AND r.revision<=d.revision)
+ UNION SELECT p.delivery FROM watch_publications p JOIN document_revisions d ON d.source_job=p.source
+ WHERE EXISTS(SELECT 1 FROM revision_sources s JOIN document_revisions r ON r.source_job=s.job
  WHERE s.${scope}=? AND r.locator=d.locator AND r.revision<=d.revision)`,
+				value,
 				value,
 			)
 			.toArray();

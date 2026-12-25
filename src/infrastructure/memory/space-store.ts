@@ -51,6 +51,30 @@ export class SpaceStore implements SpaceCatalog {
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS clock_filing AFTER UPDATE OF space ON documents
  BEGIN UPDATE space_clock SET version=version+1; END`);
 	}
+	restore(key: string, version: number) {
+		const doc = this.document(key);
+		if (!doc?.space || version >= doc.version) return;
+		const row = this.sql
+			.exec<{ space: string; source: string; identical: number }>(
+				`SELECT d.space,r.source_job AS source,r.markdown=h.markdown AS identical FROM documents d
+ JOIN document_revisions r ON r.locator=d.locator JOIN document_revisions h ON h.source_job=?
+ WHERE d.locator=? AND r.revision=? AND d.space IS NOT NULL`,
+				doc.source,
+				doc.key,
+				version,
+			)
+			.toArray()[0];
+		if (!row) return;
+		return {
+			source: row.source,
+			identical: !!row.identical,
+			target: {
+				title: doc.title,
+				space: doc.space,
+				update: { key: doc.key, version: doc.version, parent: doc.source, space: row.space },
+			},
+		};
+	}
 	stamp() {
 		return this.sql.exec<{ version: number }>("SELECT version FROM space_clock WHERE id=1").one()
 			.version;
@@ -111,7 +135,9 @@ export class SpaceStore implements SpaceCatalog {
 			.exec<{ id: string }>(
 				`SELECT 'research:'||j.id||':'||j.due AS id FROM research_jobs j
  JOIN job_documents jd ON jd.job=j.id JOIN documents d ON d.locator=jd.locator
- WHERE d.${change.kind === "deleteDocument" ? "locator" : "space"}=?`,
+ WHERE d.${change.kind === "deleteDocument" ? "locator" : "space"}=?
+ UNION SELECT p.delivery FROM watch_publications p JOIN document_watches w ON w.job=p.job WHERE w.${change.kind === "deleteDocument" ? "locator" : "space"}=?`,
+				change.key,
 				change.key,
 			)
 			.toArray();
@@ -180,6 +206,11 @@ export class SpaceStore implements SpaceCatalog {
 		return true;
 	}
 	private eraseDocument(key: string, from = 1) {
+		this.sql.exec(
+			"DELETE FROM research_jobs WHERE id IN (SELECT job FROM document_watches WHERE locator=? AND revision>=?)",
+			key,
+			from,
+		);
 		this.sql.exec(
 			`DELETE FROM research_jobs WHERE id IN (SELECT job FROM job_documents WHERE locator=? AND revision>=?)
  OR (json_extract(workflow,'$.update.key')=? AND json_extract(workflow,'$.update.version')>=?)`,

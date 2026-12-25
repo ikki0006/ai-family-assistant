@@ -57,7 +57,9 @@ export class JobDocuments {
 		return this.sql
 			.exec<{ key: string }>(
 				`SELECT d.locator AS key FROM thread_members t JOIN research_jobs j ON t.message_id='research:'||j.id||':'||j.due
- JOIN job_documents d ON d.job=j.id WHERE t.line_id=? AND j.status='completed'`,
+ JOIN job_documents d ON d.job=j.id WHERE t.line_id=? AND j.status='completed'
+ UNION SELECT w.locator FROM thread_members t JOIN watch_publications p ON p.delivery=t.message_id JOIN document_watches w ON w.job=p.job WHERE t.line_id=?`,
+				lineId,
 				lineId,
 			)
 			.toArray()[0]?.key;
@@ -146,6 +148,17 @@ export class JobDocuments {
 		const ref = job.workflow && workflow(job.workflow).update;
 		const key = ref ? ref.key : crypto.randomUUID();
 		const version = (prior?.revision ?? 0) + 1;
+		if (
+			prior?.space &&
+			this.sql
+				.exec(
+					`SELECT 1 FROM document_watches w JOIN research_jobs j ON w.job=j.id
+ WHERE w.locator=? AND w.delivery IS NOT NULL AND j.status IN ('running','scheduled') LIMIT 1`,
+					key,
+				)
+				.toArray().length
+		)
+			throw Error("Edition reserved");
 		this.sql.exec(
 			"INSERT INTO job_documents(job,parent,locator,revision) VALUES(?,?,?,?)",
 			job.id,

@@ -19,12 +19,16 @@ export type JobCard = ResearchOverview & {
 	ref?: string;
 	space?: SpaceLink;
 	edition?: Edition;
-	events?: (RunEvent & { body: string | null })[];
+	events?: (RunEvent & {
+		body: string | null;
+		published?: undefined | { key: string; version: number; ref: string };
+	})[];
 };
 export interface JobPage {
 	jobs: JobCard[];
 	more?: boolean;
 	versions?: Edition[];
+	previous?: string | undefined;
 	latest?: number;
 }
 export interface SpacePage {

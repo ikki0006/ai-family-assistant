@@ -45,12 +45,15 @@ export function revisionApproval(
 	const prefix = changed
 		? "元の版が変わったため更新を止めました。最新版から改めて確認してください。\n"
 		: "";
-	const text = `${prefix}「${row.title}」第${row.update.version}版を更新します。\nスペース「${row.space}」・資料 #${row.update.key.slice(0, 8)}\n${describePlan(bound.plan)}\nこの内容で進めますか？`;
+	const action = request.plan.steps
+		? "更新します"
+		: "起点に、重要な変化があった回だけ調査結果と出典を末尾に自動追記します。期間中の追記は毎回の承認なしで行い、他の改訂が入ったら停止します";
+	const text = `${prefix}「${row.title}」第${row.update.version}版を${action}。\nスペース「${row.space}」・資料 #${row.update.key.slice(0, 8)}\n${describePlan(bound.plan)}\nこの内容で進めますか？`;
 	return { text, options: researchMenuOptions(bound, row.update.space) };
 }
 
 function researchMenuOptions(request: RevisionRequest, space?: string) {
-	return confirmOptions("更新する", (approve) => ({
+	return confirmOptions(request.plan.steps ? "更新する" : "自動追記を承認", (approve) => ({
 		kind: "research",
 		request,
 		approve,

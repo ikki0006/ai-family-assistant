@@ -100,13 +100,48 @@ function pageNumber(raw: string) {
 	return /^[1-9]\d{0,4}$/.test(raw) ? Number(raw) : 1;
 }
 
-export function spaceCommand(text: string, catalog: SpaceCatalog): Menu | undefined {
+function restore(raw: string, catalog: SpaceCatalog, source?: string): Menu {
+	const [, key, number] =
+		/^#?([a-f0-9]{8})\s+第?([1-9]\d{0,7})版?$/iu.exec(raw.normalize("NFKC")) ?? [];
+	if (!key || !source) return { text: "「資料復元 #資料番号 版番号」の形で指定してください。" };
+	const version = Number(number);
+	const row = catalog.restore(key, version);
+	if (!row)
+		return { text: "保存済み資料の旧版を確認できません。資料番号と版番号を確認してください。" };
+	if (row.identical) return { text: "最新版と同じ本文です。新しい版は作りません。" };
+	const { title, space, update } = row.target;
+	const goal = `「${title.slice(0, 90)}」を第${version}版から復元`;
+	const plan = {
+		goal,
+		query: "",
+		at: "now",
+		days: 1,
+		steps: [{ kind: "related" as const }],
+		update,
+		restore: { version, source: row.source },
+	};
+	return {
+		text: `スペース「${space}」の「${title}」${short(update.key)}を復元しますか？\n現在は第${update.version}版です。第${version}版の本文をそのまま第${update.version + 1}版として追加し、これまでの版は残します。`,
+		options: confirmOptions("復元する", (approve) => ({
+			kind: "research",
+			request: { source, plan },
+			approve,
+			...(update.space ? { filed: update.space } : {}),
+		})),
+	};
+}
+export function spaceCommand(
+	text: string,
+	catalog: SpaceCatalog,
+	source?: string,
+): Menu | undefined {
 	const match =
-		/^(スペース作成|スペース一覧|スペース詳細|スペース削除|資料一覧|資料保存|資料削除)(?:\s+([\s\S]+))?$/u.exec(
+		/^(スペース作成|スペース一覧|スペース詳細|スペース削除|資料一覧|資料保存|資料削除|資料復元)(?:\s+([\s\S]+))?$/u.exec(
 			text.trim(),
 		);
 	if (!match) return;
 	const [, op, raw = ""] = match;
+	if (op === "資料復元") return restore(raw, catalog, source);
 	if (op === "スペース作成") return create(catalog, raw);
 	if (op === "スペース一覧" || op === "資料一覧") {
 		const page = pageNumber(raw);

@@ -218,10 +218,12 @@ async function runTurns(
 	if (command) return command;
 	const followup = await readCalls(raw, tools, diagnostics);
 	if (!followup) return { text: readCompletion(raw) };
-	const historyTools = tools.filter((t) => t.parametersJsonSchema);
+	const historyTools = tools.filter((t) => t.parametersJsonSchema && !t.answerOnly);
 	if (historyTools.some((t) => followup.names.includes(t.name)))
 		return historyAnswer(request, [...history, ...followup.turns], historyTools, diagnostics);
-	const allowed = commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
+	const allowed = followup.answerOnly
+		? []
+		: commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
 	const final = await readResponse(
 		await request([...history, ...followup.turns], allowed),
 		diagnostics,
@@ -267,7 +269,11 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 		throw new ModelFailure("llm_tool_limit");
 	const validated = requested.map((call) => {
 		const tool = tools.find((t) => t.name === call.name);
-		if (!tool || (!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length))
+		if (
+			!tool ||
+			(tool.answerOnly && requested.length !== 1) ||
+			(!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length)
+		)
 			throw new ModelFailure("llm_unexpected_tool");
 		return { tool, call };
 	});
@@ -287,5 +293,9 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 			},
 		})),
 	);
-	return { turns: [turn, { role: "user", parts }], names: requested.map((c) => c.name) };
+	return {
+		answerOnly: validated.some(({ tool }) => tool.answerOnly),
+		turns: [turn, { role: "user", parts }],
+		names: requested.map((c) => c.name),
+	};
 }

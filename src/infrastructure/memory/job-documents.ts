@@ -14,10 +14,14 @@ export class JobDocuments {
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS clear_derived_report AFTER DELETE ON job_documents
  BEGIN UPDATE research_jobs SET last='',pending=NULL WHERE id=OLD.job; END`);
 	}
-	search(term: string, key?: string): RevisionCandidate[] {
+	search(
+		term: string,
+		key?: string,
+		scope?: { space?: string; thread?: string },
+	): RevisionCandidate[] {
 		const query = term.normalize("NFKC").trim().toLowerCase();
-		if (!key && (!query || query === "不明")) return [];
-		const recent = query === "直前" && !key;
+		if (!key && ((!query && !scope?.space && !scope?.thread) || query === "不明")) return [];
+		const recent = query === "直前" && !key && !scope;
 		const rows = this.sql
 			.exec<{
 				key: string;
@@ -32,10 +36,17 @@ export class JobDocuments {
  (SELECT goal FROM document_revisions WHERE locator=r.locator ORDER BY revision LIMIT 1) AS title,
  substr(r.markdown,1,200) AS summary FROM document_revisions r JOIN documents d ON d.locator=r.locator
  JOIN spaces s ON s.id=d.space WHERE r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=r.locator)
+ AND (? IS NULL OR s.title=? COLLATE NOCASE)
+ AND (? IS NULL OR EXISTS(SELECT 1 FROM revision_sources x JOIN document_revisions y
+ ON y.source_job=x.job WHERE x.thread=? AND y.locator=r.locator))
  AND NOT EXISTS(SELECT 1 FROM verified_reports v WHERE v.locator=r.locator AND verified IS NULL))
  SELECT key,version,parent,space,name,title FROM heads WHERE (? IS NOT NULL AND key=?) OR (? IS NULL AND
  (? OR instr(lower(name),?) OR instr(lower(title),?) OR instr(lower(summary),?) OR substr(key,1,8)=?))
  ORDER BY created_at DESC,key LIMIT ?`,
+				scope?.space ?? null,
+				scope?.space ?? null,
+				scope?.thread ?? null,
+				scope?.thread ?? null,
 				key ?? null,
 				key ?? null,
 				key ?? null,
@@ -52,6 +63,20 @@ export class JobDocuments {
 			space: name,
 			update: { key, version, parent, space },
 		}));
+	}
+	excerpt(key: string, version: number, revision?: string) {
+		return this.sql
+			.exec<{ text: string; truncated: number }>(
+				`SELECT substr(r.markdown,1,2000) AS text,length(r.markdown)>2000 AS truncated
+ FROM document_revisions r JOIN documents d ON d.locator=r.locator
+ JOIN web_refs w ON w.source=r.source_job
+ WHERE r.locator=? AND r.revision=? AND d.space IS NOT NULL AND (? IS NULL OR w.ref=?)`,
+				key,
+				version,
+				revision ?? null,
+				revision ?? null,
+			)
+			.toArray()[0];
 	}
 	quoted(lineId: string) {
 		return this.sql

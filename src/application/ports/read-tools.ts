@@ -1,4 +1,6 @@
 export interface ReadTool {
+	// Read in isolation, then allow a single text response with no further tools.
+	answerOnly?: true;
 	name: string;
 	description: string;
 	parametersJsonSchema?: Record<string, unknown>;

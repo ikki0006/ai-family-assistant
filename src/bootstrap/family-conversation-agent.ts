@@ -19,6 +19,7 @@ import {
 import { handleImprovement } from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
 import { researchOverview } from "../application/jobs/overview";
+import { destinations, researchMenu, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import {
 	memoryCommand,
@@ -246,6 +247,15 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			message.speaker === "unknown"
 		)
 			return false;
+		const menu = spaceCommand(message.text, this.store.threads.jobs.spaces);
+		if (menu) {
+			await sender.reply(
+				message.replyToken,
+				menu.text,
+				menu.options ? this.quickReplies.issue(menu.options, message.speaker, now) : undefined,
+			);
+			return true;
+		}
 		if (message.text.trim() === "回答待ち") {
 			const { text, buttons } = pendingChoices(
 				this.store.threads.jobs.list(),
@@ -268,6 +278,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			? this.quickReplies.issue(
 					confirmOptions("削除する", (approve) => ({
 						kind: "delete_thread",
+						stamp: this.store.threads.jobs.spaces.stamp(),
 						id: target.id,
 						version: target.version,
 						approve,
@@ -276,7 +287,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					now,
 				)
 			: undefined;
-		await sender.reply(message.replyToken, text, buttons);
+		await sender.reply(
+			message.replyToken,
+			target ? `${text}\n保存済みの関連資料と派生版も削除されます。` : text,
+			buttons,
+		);
 		return true;
 	}
 	private async askBeforeErase(incoming: IncomingText, now: number, sender: ReplySender) {
@@ -290,6 +305,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const buttons = this.quickReplies.issue(
 			confirmOptions("削除する", (approve) => ({
 				kind: "erase",
+				stamp: this.store.threads.jobs.spaces.stamp(),
 				text: incoming.text.trim(),
 				personal: request.personal,
 				approve,
@@ -299,12 +315,21 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		await sender.reply(
 			incoming.replyToken,
-			`${request.subject}を削除しますか？この操作は元に戻せません。`,
+			`${request.subject}を削除しますか？この操作は元に戻せません。\n${this.eraseScope(incoming.text)}`,
 			buttons,
 		);
 		return true;
 	}
 
+	private eraseScope(text: string) {
+		if (
+			text.trim() === "履歴リセット" ||
+			memoryCommand(text)?.type === "clear" ||
+			parseProfileCommand(text)?.type === "clear"
+		)
+			return "全スペース・全資料・実行結果も削除されます。";
+		return "削除対象の依頼から作った資料と派生版も削除されます。";
+	}
 	private async confirmErase(
 		message: IncomingText,
 		group: string,
@@ -345,6 +370,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				return;
 			}
 			const now = Date.now();
+			if (choice.kind === "erase" && choice.stamp !== this.store.threads.jobs.spaces.stamp())
+				return sender.reply(message.replyToken, "資料が変更されました。もう一度確認してください。");
 			if (choice.kind === "erase") return this.confirmErase(message, group, choice.text, sender);
 			await sender.reply(
 				message.replyToken,
@@ -391,6 +418,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	) {
 		if (!choice.approve) return "キャンセルしました。";
 		if (!this.env.DB) return "記憶の保存先を確認できませんでした。";
+		if (choice.stamp !== this.store.threads.jobs.spaces.stamp())
+			return "資料が変更されました。もう一度確認してください。";
 		if (!(await this.store.deleteThread(choice.id, choice.version, Date.now())))
 			return "話題が更新または削除されました。一覧から選び直してください。";
 		await this.flushMemoryDeletions(group);
@@ -429,17 +458,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			});
 			return null;
 		}
-		if (choice.kind === "research") {
-			await this.locked(async () => {
-				const thread = choice.origin && this.store.threads.anchor(choice.origin);
-				if (thread && !choice.approve && "plan" in choice.request && choice.request.proactive)
-					this.store.threads.jobs.dismiss(thread, Date.now());
-				const answer =
-					choice.approve && thread
-						? this.confirmResearch(thread, choice.request)
-						: "調査の変更はありません。";
-				await this.immediateSender(message).reply(message.replyToken, answer);
-			});
+		if (isResearchChoice(choice)) {
+			await this.locked(() => this.researchChoice(message, choice));
 			return null;
 		}
 		if (choice.kind === "delete_thread") {
@@ -472,6 +492,48 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		return this.choiceMessage(message, choice);
 	}
+	private async researchChoice(
+		message: IncomingText,
+		choice: Extract<ReplyChoice, { kind: "research" | "space" | "destinations" }> & {
+			origin?: string;
+		},
+	) {
+		await this.store.prune(Date.now());
+		const sender = this.immediateSender(message);
+		const thread = choice.origin && this.store.threads.anchor(choice.origin);
+		const jobs = this.store.threads.jobs;
+		if (!thread || !message.speaker)
+			return sender.reply(message.replyToken, "この確認は無効です。もう一度依頼してください。");
+		if (choice.kind === "destinations") {
+			const menu = destinations(jobs.spaces, choice.request, choice.offset);
+			return sender.reply(
+				message.replyToken,
+				menu.text,
+				this.quickReplies.issue(menu.options ?? [], message.speaker, Date.now()),
+			);
+		}
+		if (choice.kind === "space") {
+			const response = this.ctx.storage.transactionSync(() => this.spaceAction(choice));
+			return sender.reply(message.replyToken, response);
+		}
+		if (!choice.approve && "plan" in choice.request && choice.request.proactive)
+			jobs.dismiss(thread, Date.now());
+		const answer = choice.approve
+			? this.ctx.storage.transactionSync(() => this.confirmResearch(thread, choice))
+			: "調査の変更はありません。";
+		await sender.reply(message.replyToken, answer);
+	}
+
+	private spaceAction(choice: Extract<ReplyChoice, { kind: "space" }>) {
+		if (!choice.approve) return "キャンセルしました。";
+		const { change, stamp } = choice;
+		if (!this.store.applySpaceChange(change, stamp, Date.now()))
+			return "対象が変わったか、移行・更新中です。一覧から確認し直してください。";
+		if (change.kind === "create") return "スペースを作成しました。";
+		if (change.kind === "file") return "資料をすべての版とともに保存しました。";
+		return change.kind === "deleteSpace" ? "スペースを削除しました。" : "資料を削除しました。";
+	}
+
 	private choiceMessage(
 		message: IncomingText,
 		choice: Extract<ReplyChoice, { kind: "conversation" | "improvement" }>,
@@ -971,6 +1033,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 	private immediateHistory(request: string, answer: string) {
 		// Avoid copying another topic or a deletable inventory into a new summary.
+		if (
+			/^(?:スペース|資料)(?:作成|保存|一覧|詳細|削除)/.test(request.trim()) ||
+			request === "保存先を選ぶ" ||
+			request === "保存先を変える" ||
+			request === "次の候補" ||
+			request === "最初の候補"
+		)
+			return "資料の管理操作を案内しました。";
 		if (/^(?:話題|スレッド)(?:一覧|詳細|削除)/.test(request.trim()))
 			return "話題の情報を表示しました。";
 		if (memoryCommand(request)?.type === "list") return "記憶一覧を表示しました。";
@@ -1077,12 +1147,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now());
 	}
 
-	private confirmResearch(
-		thread: string,
-		request: import("../application/ports/quick-reply").ResearchAction,
-	) {
+	private confirmResearch(thread: string, choice: Extract<ReplyChoice, { kind: "research" }>) {
+		const { request, destination, filed } = choice;
 		const jobs = this.store.threads.jobs;
-		if ("plan" in request) return jobs.create(thread, request.source, request.plan, Date.now());
+		if ("plan" in request) {
+			if (request.plan.update && jobs.spaces.existing(request.plan.update.key)?.id !== filed)
+				return "保存先が変わりました。確認し直してください。";
+			return jobs.create(thread, request.source, request.plan, Date.now(), destination);
+		}
 		return jobs.cancel(request.cancel, request.version)
 			? "調査を停止しました。"
 			: "状態が変わりました。もう一度確認してください。";
@@ -1106,6 +1178,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			!this.env.TAVILY_API_KEY?.trim()
 		)
 			return { text: "外部検索の設定が必要です。", buttons: undefined, choices: [] };
+		const existing =
+			"plan" in request && request.plan.update
+				? this.store.threads.jobs.spaces.existing(request.plan.update.key)
+				: undefined;
 		const target =
 			"cancel" in request
 				? this.store.threads.jobs
@@ -1129,14 +1205,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices: [],
 				buttons: undefined,
 			};
+		const menu = researchMenu(this.store.threads.jobs.spaces, request, text, existing);
 		return {
-			text,
+			text: menu.text,
 			choices: [],
-			buttons: this.quickReplies.issue(
-				confirmOptions("実行する", (approve) => ({ kind: "research", request, approve })),
-				context.owner,
-				Date.now(),
-			),
+			buttons: this.quickReplies.issue(menu.options, context.owner, Date.now()),
 		};
 	}
 	private async applyOperation(
@@ -1332,7 +1405,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				await this.store.reset(incoming.eventId, incoming.occurredAt, now);
 				await this.flushMemoryDeletions(group);
 				response =
-					"会話履歴・要約・長期記憶を削除しました。登録した通知・共有リスト・家族プロフィールは残っています。";
+					"会話履歴・要約・長期記憶・スペース・資料を削除しました。登録した通知・共有リスト・家族プロフィールは残っています。";
 				break;
 			case "forget":
 				response = await this.forgetFact(repo, group, command.id, now);
@@ -1409,6 +1482,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await this.locked(() => this.store.prune(Date.now()));
 		await this.ctx.storage.setAlarm(Date.now() + 3600000);
 	}
+}
+
+function isResearchChoice(
+	choice: ReplyChoice,
+): choice is Extract<ReplyChoice, { kind: "research" | "space" | "destinations" }> {
+	return choice.kind === "research" || choice.kind === "space" || choice.kind === "destinations";
 }
 
 function isConfirmation(

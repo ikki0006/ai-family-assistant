@@ -1,3 +1,4 @@
+import type { Destination } from "../../application/ports/spaces";
 import {
 	type ResearchJob,
 	type ResearchPlan,
@@ -5,12 +6,14 @@ import {
 	validPlan,
 } from "../../domain/jobs/research";
 import { type Workflow, workflow } from "../../domain/jobs/workflow";
+import { SpaceStore } from "./space-store";
 
 import { JobDocuments } from "./job-documents";
 import { ReportStorage } from "./report-storage";
 export class ResearchJobs {
 	readonly documents: JobDocuments;
 	readonly reports: ReportStorage;
+	readonly spaces: SpaceStore;
 	history(id: string) {
 		return this.sql
 			.exec<{ at: number; outcome: "reported" | "quiet" | "retry" | "failed" }>(
@@ -122,17 +125,27 @@ CASE WHEN NEW.status='failed' THEN 'failed' WHEN NEW.attempts>0 THEN 'retry'
 WHEN OLD.pending IS NOT NULL THEN 'reported' ELSE 'quiet' END);
 END`);
 		this.reports = new ReportStorage(sql);
+		this.spaces = new SpaceStore(sql);
 	}
-	create(thread: string, source: string, plan: ResearchPlan, now: number) {
+	create(
+		thread: string,
+		source: string,
+		plan: ResearchPlan,
+		now: number,
+		destination?: Destination,
+	) {
+		if (destination && (!plan.steps || plan.update || !this.spaces.valid(destination)))
+			return "保存先が変わりました。もう一度依頼してください。";
 		if (plan.update && !this.documents.target(thread, plan.update))
 			return "資料が更新または削除されました。最新の内容を確認してください。";
 		if (!validPlan(plan, now)) return "開始日時を未来の日本時間で指定し直してください。";
 		const due = plan.steps ? now : Date.parse(plan.at);
+		const id = crypto.randomUUID();
 		const result = this.sql.exec(
 			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,workflow,due,remaining,available,status)
  SELECT ?,thread,message_id,?,?,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
-			crypto.randomUUID(),
+			id,
 			plan.goal,
 			plan.query,
 			plan.extraQuery ?? null,
@@ -144,6 +157,7 @@ END`);
 			thread,
 			source,
 		);
+		if (result.rowsWritten && destination) this.spaces.reserve(id, destination, now);
 		return result.rowsWritten
 			? plan.steps
 				? "引き受けました。進み具合は「お願い」で確認できます。"

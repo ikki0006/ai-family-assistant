@@ -5,6 +5,8 @@ import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-inpu
 
 import { researchPlan, workflowInput, workflowPlan } from "./research-input";
 const linePlan = workflowInput.extend({
+	space: workflowInput.shape.goal.max(40).optional(),
+	once: z.boolean().optional(),
 	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
 });
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
@@ -74,14 +76,13 @@ export function lineCommands(search: boolean): CommandTool[] {
 	return tools;
 }
 
+export function lineWorkflowPlan(args: unknown) {
+	const { update, space, once, ...input } = linePlan.parse(args);
+	return { ...workflowPlan(input), ...(update ? { update } : { space, once }) };
+}
+
 export function parseLineCommand({ name, args }: ToolCall, event: string) {
-	if (name === "plan_job") {
-		const { update, ...input } = linePlan.parse(args);
-		return {
-			kind: "research" as const,
-			plan: { ...workflowPlan(input), ...(update ? { update } : {}) },
-		};
-	}
+	if (name === "plan_job") return { kind: "research" as const, plan: lineWorkflowPlan(args) };
 	if (name === "schedule_research")
 		return { kind: "research" as const, plan: researchPlan.parse(args) };
 	if (name === "stop_research") return { kind: "stop_research" as const, ...stop.parse(args) };

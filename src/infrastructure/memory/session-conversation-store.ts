@@ -7,6 +7,7 @@ import type {
 	MemoryReference,
 } from "../../application/conversation/conversation";
 import type { ConversationStore } from "../../application/ports/conversation-store";
+import type { SpaceChange } from "../../application/ports/spaces";
 import type { HistoryEntry, HistoryFilter } from "../../application/ports/thread-repository";
 import { type OpenStatus, rawLifetime } from "../../domain/threads/thread";
 import { ThreadIndex } from "./thread-index";
@@ -459,6 +460,21 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("UPDATE family_meta SET revision=revision+1 WHERE id=1");
 		this.sql.exec("DELETE FROM family_summaries");
 	}
+	applySpaceChange(change: SpaceChange, stamp: number, now: number) {
+		const catalog = this.threads.jobs.spaces;
+		const deliveries = catalog.deliveries(change);
+		if (!catalog.apply(change, stamp, now)) return false;
+		if (deliveries.length) this.invalidate();
+		for (const { id } of deliveries) {
+			this.sql.exec("INSERT OR REPLACE INTO thread_tombstones VALUES(?,?)", id, now);
+			this.sql.exec(
+				"DELETE FROM family_outgoing WHERE id IN (SELECT line_id FROM thread_members WHERE message_id=?)",
+				id,
+			);
+			this.threads.invalidateSource(id);
+		}
+		return true;
+	}
 	async deleteThread(id: string, version: number, now: number) {
 		await this.prune(now);
 		if (this.threads.get(id)?.version !== version) return false;
@@ -529,6 +545,7 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("INSERT INTO family_resets VALUES (?,?)", eventId, now);
 		this.sql.exec("INSERT OR IGNORE INTO memory_deletions VALUES ('*')");
 		this.sql.exec("DELETE FROM threads");
+		this.threads.jobs.spaces.reset();
 		this.sql.exec("DELETE FROM memory_processed");
 		this.sql.exec("DELETE FROM memory_lease");
 		this.sql.exec(

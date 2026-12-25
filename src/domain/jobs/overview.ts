@@ -3,7 +3,10 @@ import { progress } from "./workflow";
 
 export type RunEvent = { at: number; outcome: "reported" | "quiet" | "retry" | "failed" };
 export function researchOverview(
-	job: ResearchJob,
+	job: Pick<
+		ResearchJob,
+		"workflow" | "goal" | "status" | "available" | "remaining" | "last" | "checked"
+	>,
 	history: RunEvent[],
 	document?: import("./workflow").DocumentRef & { markdown: string },
 ) {

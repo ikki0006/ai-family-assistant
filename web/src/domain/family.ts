@@ -34,6 +34,7 @@ export type SpacePage = {
 	more: boolean;
 };
 export interface Research {
+	published?: undefined | { key: string; version: number; ref: string };
 	topic?: undefined | string;
 	ref?: undefined | string;
 	edition?: undefined | Edition;

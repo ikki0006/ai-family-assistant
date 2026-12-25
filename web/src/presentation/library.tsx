@@ -68,6 +68,7 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 							report={job.document}
 						/>
 					) : (
+						!job.published &&
 						!job.events &&
 						job.checked !== null && (
 							<div className="space-y-2 rounded-xl bg-muted p-4">
@@ -220,6 +221,11 @@ function JobMeta({ job }: { job: Research }) {
 				<span className={hint}>
 					{dateTime(job.history[0].at)} · {runLabels[job.history[0].outcome]}
 				</span>
+			)}
+			{job.published && (
+				<Jump hash={versionHash(job.published.key, job.published)}>
+					資料を読む（第{job.published.version}版）
+				</Jump>
 			)}
 			{job.document && job.edition && (
 				<Jump hash={versionHash(job.document.key, job.edition)}>

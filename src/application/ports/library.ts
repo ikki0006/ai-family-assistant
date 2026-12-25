@@ -17,6 +17,7 @@ export type Edition = {
 	goal: string;
 };
 export type JobCard = ResearchOverview & {
+	published?: undefined | { key: string; version: number; ref: string };
 	topic?: string;
 	ref?: string;
 	space?: SpaceLink;

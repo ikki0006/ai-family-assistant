@@ -1575,16 +1575,14 @@ it("reads one saved document on demand, including a pinned edition, without enab
 			)
 			.one().ref;
 		const url = `https://example.org/app/?view=jobs#doc-${key}.1.${ref}`;
-		run
-			.mockResolvedValueOnce(response("read_saved_document"))
-			.mockResolvedValueOnce(
-				modelText(
-					JSON.stringify({
-						text: "屋上展示の第1版では北口です。",
-						choices: ["資料の機密", "選択しない"],
-					}),
-				),
-			);
+		run.mockResolvedValueOnce(response("read_saved_document")).mockResolvedValueOnce(
+			modelText(
+				JSON.stringify({
+					text: "屋上展示の第1版では北口です。",
+					choices: ["資料の機密", "選択しない"],
+				}),
+			),
+		);
 		await send(`${url}\n集合場所は？`);
 		expect(answers.at(-1)).toContain("北口");
 		expect(buttons.at(-1)).toEqual([]);

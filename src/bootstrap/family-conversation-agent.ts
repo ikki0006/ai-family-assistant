@@ -19,7 +19,7 @@ import {
 import { handleImprovement } from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
 import { researchOverview } from "../application/jobs/overview";
-import { destinations, researchOptions, spaceCommand } from "../application/jobs/spaces";
+import { destinations, researchMenu, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import {
 	memoryCommand,
@@ -1036,6 +1036,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (
 			/^(?:スペース|資料)(?:作成|保存|一覧|詳細|削除)/.test(request.trim()) ||
 			request === "保存先を選ぶ" ||
+			request === "保存先を変える" ||
 			request === "次の候補" ||
 			request === "最初の候補"
 		)
@@ -1204,14 +1205,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices: [],
 				buttons: undefined,
 			};
+		const menu = researchMenu(this.store.threads.jobs.spaces, request, text, existing);
 		return {
-			text: existing ? `${text}\n保存先「${existing.title}」に新しい版を追加します。` : text,
+			text: menu.text,
 			choices: [],
-			buttons: this.quickReplies.issue(
-				researchOptions(request, existing),
-				context.owner,
-				Date.now(),
-			),
+			buttons: this.quickReplies.issue(menu.options, context.owner, Date.now()),
 		};
 	}
 	private async applyOperation(

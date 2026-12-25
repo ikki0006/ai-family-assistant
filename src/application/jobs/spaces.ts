@@ -128,24 +128,60 @@ export function spaceCommand(text: string, catalog: SpaceCatalog): Menu | undefi
 }
 
 type Request = Extract<ResearchAction, { plan: unknown }>;
-export function researchOptions(request: ResearchAction, existing?: Destination): Option[] {
-	const selectable = "plan" in request && request.plan.steps && !request.plan.update;
-	const options = confirmOptions(selectable ? "今回だけ実行" : "実行する", (approve) => ({
+function proposedTitle(request: Request) {
+	const goal = request.plan.goal.normalize("NFKC").trim().replace(/\s+/gu, " ");
+	return name(request.plan.space ?? "") ?? Array.from(goal).slice(0, 40).join("").trim();
+}
+
+export function researchMenu(
+	catalog: SpaceCatalog,
+	request: ResearchAction,
+	text: string,
+	existing?: Destination,
+): Menu & { options: Option[] } {
+	const options = confirmOptions("実行する", (approve) => ({
 		kind: "research",
 		request,
 		approve,
 		...(existing?.id ? { filed: existing.id } : {}),
 	}));
-	if (selectable)
-		options.push({ label: "保存先を選ぶ", choice: { kind: "destinations", request, offset: 0 } });
-	return options;
+	if (!("plan" in request) || !request.plan.steps || request.plan.update)
+		return {
+			text: existing ? `${text}\n保存先「${existing.title}」に新しい版を追加します。` : text,
+			options,
+		};
+	const title = proposedTitle(request);
+	const match = catalog.named(title);
+	const destination = match ? { title: match.title, id: match.id } : { title };
+	const save: Option = {
+		label: "保存して実行",
+		choice: { kind: "research", request, approve: true, destination },
+	};
+	const once: Option = {
+		label: "今回だけ実行",
+		choice: { kind: "research", request, approve: true },
+	};
+	const change: Option = {
+		label: "保存先を変える",
+		choice: { kind: "destinations", request, offset: 0 },
+	};
+	const scope = request.plan.once
+		? "今回はスペースに保存せず、実行履歴に残します。"
+		: `保存先は${match ? "既存" : "新規"}の「${destination.title}」です。家族で共有し、会話の期限後も残ります。`;
+	return {
+		text: `${text}\n${scope}`,
+		options: [
+			request.plan.once ? once : save,
+			...options.slice(1),
+			change,
+			...(request.plan.once ? [] : [once]),
+		],
+	};
 }
 
 export function destinations(catalog: SpaceCatalog, request: Request, offset: number): Menu {
 	const rows = catalog.list(offset);
-	const proposed = Array.from(request.plan.goal.normalize("NFKC").trim().replace(/\s+/gu, " "))
-		.slice(0, 40)
-		.join("");
+	const proposed = proposedTitle(request);
 	const targets: Destination[] = rows.slice(0, 5).map(({ title, id }) => ({ title, id }));
 	const same = catalog.named(proposed);
 	if (proposed && !same) targets.push({ title: proposed });

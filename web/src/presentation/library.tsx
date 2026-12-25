@@ -107,6 +107,34 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 	);
 }
 
+function SpaceCards({ items }: { items: SpacePage["items"] }) {
+	if (!items.length) return null;
+	return (
+		<div className="grid gap-3 sm:grid-cols-2">
+			{items.map((s) => (
+				<Link
+					key={s.ref}
+					to="/"
+					search={{ view: "spaces" }}
+					hash={`space-${s.ref}.overview`}
+					className={`${card} flex items-center gap-4 p-5 hover:border-primary`}
+				>
+					<span className="rounded-xl bg-secondary p-3 text-primary">
+						<FolderOpen aria-hidden size={23} />
+					</span>
+					<div className="flex-1">
+						<h2 className="font-bold">{s.title}</h2>
+						<p className={hint}>
+							資料 {s.count}件{s.pending > 0 && ` · 保存待ち ${s.pending}件`}
+						</p>
+					</div>
+					<ChevronRight size={18} aria-hidden />
+				</Link>
+			))}
+		</div>
+	);
+}
+
 export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 	const { selected, items, documents, pending = [] } = data;
 	const all = hash.split(":")[0] === "documents";
@@ -169,30 +197,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					</div>
 				</>
 			)}
-			{items.length > 0 && (
-				<div className="grid gap-3 sm:grid-cols-2">
-					{items.map((s) => (
-						<Link
-							key={s.ref}
-							to="/"
-							search={{ view: "spaces" }}
-							hash={`space-${s.ref}.overview`}
-							className={`${card} flex items-center gap-4 p-5 hover:border-primary`}
-						>
-							<span className="rounded-xl bg-secondary p-3 text-primary">
-								<FolderOpen aria-hidden size={23} />
-							</span>
-							<div className="flex-1">
-								<h2 className="font-bold">{s.title}</h2>
-								<p className={hint}>
-									資料 {s.count}件{s.pending > 0 && ` · 保存待ち ${s.pending}件`}
-								</p>
-							</div>
-							<ChevronRight size={18} aria-hidden />
-						</Link>
-					))}
-				</div>
-			)}
+			<SpaceCards items={items} />
 			{pending.map((item) => (
 				<div key={item.ref} className={`${card} px-4 py-3`}>
 					<span className={badge}>保存待ち</span>

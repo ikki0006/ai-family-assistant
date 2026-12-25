@@ -11,6 +11,7 @@ export function Jump({
 			to="/"
 			search={{ view }}
 			hash={hash}
+			activeOptions={{ includeHash: true }}
 			className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline"
 		>
 			{children}

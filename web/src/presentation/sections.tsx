@@ -3,6 +3,7 @@ import type { CollectionCalendar, SharedList, Task } from "../domain/family";
 import { type Reminder, calendar, clock, startText } from "../domain/reminder";
 import { Mascot } from "./mascot";
 import { Report } from "./report";
+import { ReportBody } from "./report-body";
 
 const card = "rounded-2xl border bg-card";
 const hint = "text-sm leading-relaxed text-muted-foreground";
@@ -249,12 +250,19 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
 					)}
 					{job.document ? (
-						<Report first={index === 0} report={job.document} />
+						<Report
+							goal={job.goal}
+							checked={job.checked}
+							first={index === 0}
+							report={job.document}
+						/>
 					) : (
 						job.checked !== null && (
 							<div className="space-y-2 rounded-xl bg-muted p-4">
 								<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
-								<p className="whitespace-pre-wrap text-sm leading-relaxed">{job.last}</p>
+								<ReportBody
+									data={{ goal: job.goal, checked: job.checked, version: null, markdown: job.last }}
+								/>
 							</div>
 						)
 					)}

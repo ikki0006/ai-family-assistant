@@ -4,7 +4,7 @@ import type { ReplyChoice, ResearchAction } from "../ports/quick-reply";
 import type { Destination, SpaceCatalog, SpaceChange } from "../ports/spaces";
 
 type Option = { label: string; choice: ReplyChoice };
-type Menu = { text: string; options?: Option[] };
+export type Menu = { text: string; options?: Option[] };
 const short = (id: string) => `#${id.slice(0, 8)}`;
 function name(raw: string) {
 	const title = raw.normalize("NFKC").trim().replace(/\s+/gu, " ");
@@ -169,7 +169,7 @@ function proposedTitle(request: Request) {
 }
 
 export function researchMenu(
-	catalog: SpaceCatalog,
+	catalog: Pick<SpaceCatalog, "named">,
 	request: ResearchAction,
 	text: string,
 	existing?: Destination,
@@ -214,7 +214,11 @@ export function researchMenu(
 	};
 }
 
-export function destinations(catalog: SpaceCatalog, request: Request, offset: number): Menu {
+export function destinations(
+	catalog: Pick<SpaceCatalog, "named" | "list">,
+	request: Request,
+	offset: number,
+): Menu {
 	const rows = catalog.list(offset);
 	const proposed = proposedTitle(request);
 	const targets: Destination[] = rows.slice(0, 5).map(({ title, id }) => ({ title, id }));
@@ -240,5 +244,21 @@ export function destinations(catalog: SpaceCatalog, request: Request, offset: nu
 			"別の名前にする場合は「スペース作成 名前」で先に作成してください。",
 		].join("\n"),
 		options,
+	};
+}
+
+export function resolveSpaceChoice(
+	store: { applySpaceChange(change: SpaceChange, stamp: number, now: number): boolean },
+	choice: Extract<ReplyChoice, { kind: "space" }>,
+	now: number,
+): Menu {
+	if (!choice.approve) return { text: "キャンセルしました。" };
+	const { change, stamp } = choice;
+	if (!store.applySpaceChange(change, stamp, now))
+		return { text: "対象が変わったか、移行・更新中です。一覧から確認し直してください。" };
+	if (change.kind === "create") return { text: "スペースを作成しました。" };
+	if (change.kind === "file") return { text: "資料をすべての版とともに保存しました。" };
+	return {
+		text: change.kind === "deleteSpace" ? "スペースを削除しました。" : "資料を削除しました。",
 	};
 }

@@ -17,14 +17,10 @@ import {
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
 import { handleImprovement } from "../application/improvements/handle-improvement";
+import { type ResearchChoice, resolveResearchChoice } from "../application/jobs/approve-research";
 import { manageResearch } from "../application/jobs/manage-research";
-import {
-	type RevisionRequest,
-	revisionApproval,
-	revisionChoices,
-	revisionTerm,
-} from "../application/jobs/revisions";
-import { destinations, researchMenu, spaceCommand } from "../application/jobs/spaces";
+import { invalidResearch, proposeResearch } from "../application/jobs/propose-research";
+import { resolveSpaceChoice, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import {
 	memoryCommand,
@@ -53,7 +49,7 @@ import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
-import { describePlan, validPlan } from "../domain/jobs/research";
+
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
 import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
@@ -504,7 +500,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	}
 	private async researchChoice(
 		message: IncomingText,
-		choice: Extract<ReplyChoice, { kind: "research" | "space" | "destinations" | "revision" }> & {
+		choice: ResearchChoice & {
 			origin?: string;
 		},
 	) {
@@ -514,63 +510,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const jobs = this.store.threads.jobs;
 		if (!thread || !message.speaker)
 			return sender.reply(message.replyToken, "この確認は無効です。もう一度依頼してください。");
-		if (choice.kind === "destinations") {
-			const menu = destinations(jobs.spaces, choice.request, choice.offset);
-			return sender.reply(
-				message.replyToken,
-				menu.text,
-				this.quickReplies.issue(menu.options ?? [], message.speaker, Date.now()),
-			);
-		}
-		if (choice.kind === "space") {
-			const response = this.ctx.storage.transactionSync(() => this.spaceAction(choice));
-			return sender.reply(message.replyToken, response);
-		}
-		const review = this.revisionReview(choice);
-		if (review)
-			return sender.reply(
-				message.replyToken,
-				review.text,
-				review.options
-					? this.quickReplies.issue(review.options, message.speaker, Date.now())
-					: undefined,
-			);
-		if (choice.kind === "revision") return;
-		if (!choice.approve && "plan" in choice.request && choice.request.proactive)
-			jobs.dismiss(thread, Date.now());
-		const answer = choice.approve
-			? this.ctx.storage.transactionSync(() => this.confirmResearch(thread, choice))
-			: "調査の変更はありません。";
-		await sender.reply(message.replyToken, answer);
-	}
-
-	private revisionReview(choice: Extract<ReplyChoice, { kind: "revision" | "research" }>) {
-		const { request } = choice;
-		if (!("plan" in request) || !("update" in request.plan) || !request.plan.update?.space) return;
-		if (choice.kind === "research" && !choice.approve) return;
-		const ref = request.plan.update;
-		const [row] = this.store.threads.jobs.documents.search("", ref.key);
-		if (!row || row.update.space !== ref.space)
-			return {
-				text: "保存先または資料が削除されました。資料一覧を確認してください。",
-				options: undefined,
-			};
-		const changed = ref.version !== row.update.version || ref.parent !== row.update.parent;
-		if (changed && request.plan.restore)
-			return {
-				text: "最新版が変わりました。版履歴を確認してから復元を依頼し直してください。",
-				options: undefined,
-			};
-		if (changed || choice.kind === "revision") return revisionApproval(request, row, changed);
-	}
-	private spaceAction(choice: Extract<ReplyChoice, { kind: "space" }>) {
-		if (!choice.approve) return "キャンセルしました。";
-		const { change, stamp } = choice;
-		if (!this.store.applySpaceChange(change, stamp, Date.now()))
-			return "対象が変わったか、移行・更新中です。一覧から確認し直してください。";
-		if (change.kind === "create") return "スペースを作成しました。";
-		if (change.kind === "file") return "資料をすべての版とともに保存しました。";
-		return change.kind === "deleteSpace" ? "スペースを削除しました。" : "資料を削除しました。";
+		const menu = this.ctx.storage.transactionSync(() =>
+			choice.kind === "space"
+				? resolveSpaceChoice(this.store, choice, Date.now())
+				: resolveResearchChoice(jobs, choice, thread, Date.now()),
+		);
+		await sender.reply(
+			message.replyToken,
+			menu.text,
+			menu.options ? this.quickReplies.issue(menu.options, message.speaker, Date.now()) : undefined,
+		);
 	}
 
 	private choiceMessage(
@@ -1216,121 +1165,27 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now());
 	}
 
-	private confirmResearch(thread: string, choice: Extract<ReplyChoice, { kind: "research" }>) {
-		const { request, destination, filed } = choice;
-		const jobs = this.store.threads.jobs;
-		if ("plan" in request) {
-			if (request.plan.update && jobs.spaces.existing(request.plan.update.key)?.id !== filed)
-				return "保存先が変わりました。確認し直してください。";
-			if (request.retry)
-				return jobs.retryRevision(thread, request.source, request.retry, request.plan, Date.now());
-			return jobs.create(thread, request.source, request.plan, Date.now(), destination);
-		}
-		return jobs.cancel(request.cancel, request.version)
-			? "調査を停止しました。"
-			: "状態が変わりました。もう一度確認してください。";
-	}
-	private planText(plan: import("../domain/jobs/research").ResearchPlan, thread: string) {
-		if (!validPlan(plan, Date.now())) return "";
-		const target = plan.update && this.store.threads.jobs.documents.target(thread, plan.update);
-		if (plan.update && !target) return "";
-		// Bind the approval to this exact parent even if a deleted revision number is reused.
-		if (target && plan.update) {
-			plan.update.parent = target.job;
-			if (target.space) plan.update.space = target.space;
-		}
-		const title = target ? `「${target.goal}」第${target.revision}版を更新します。\n` : "";
-		return `${title}${describePlan(plan)}\nこの内容で進めますか？`;
-	}
-	private proposeRevision(
-		request: RevisionRequest,
-		context: OperationContext,
-	): OperationOutcome | undefined {
-		const { plan } = request;
-		if (request.proactive || !(plan.revise || plan.update)) return;
-		const link = documentLink(context.latestText, this.env.MCP_RESOURCE);
-		const docs = this.store.threads.jobs.documents;
-		const quote = context.job.quotedMessageId;
-		const key = link === undefined && quote ? docs.quoted(quote) : link;
-		if (!plan.revise && key === undefined) return;
-		if (key && plan.update?.key === key && docs.target(context.thread, plan.update)) return;
-		const term = plan.revise ?? "";
-		const unavailable = {
-			text: "更新する保存済み資料を特定できませんでした。資料名か、家族用Webの資料リンクと変更内容を教えてください。",
-			choices: [],
-			buttons: undefined,
-		};
-		if (key === null || context.owner === "unknown") return unavailable;
-		if (!key && !revisionTerm(context.latestText, term, quote)) return unavailable;
-		const rows = docs.search(term, key);
-		return this.offerRevision(request, rows, context.owner, unavailable);
-	}
-	private offerRevision(
-		request: RevisionRequest,
-		rows: import("../application/ports/spaces").RevisionCandidate[],
-		owner: string,
-		unavailable: OperationOutcome,
-	): OperationOutcome {
-		const first = rows[0];
-		if (!first) return unavailable;
-		if (rows.length > 5)
-			return {
-				...unavailable,
-				text: "候補が6件以上あります。資料名をもう少し詳しく指定するか、資料リンクを送ってください。",
-			};
-		const menu =
-			rows.length === 1 ? revisionApproval(request, first) : revisionChoices(request, rows);
-		return {
-			text: menu.text,
-			choices: [],
-			buttons: this.quickReplies.issue(menu.options, owner, Date.now()),
-		};
-	}
 	private proposeResearch(
 		request: import("../application/ports/quick-reply").ResearchAction,
 		context: OperationContext,
-	) {
-		if (
-			"plan" in request &&
-			(request.plan.steps?.some((step) => step.kind === "search") ||
-				(!request.plan.steps && request.plan.revise)) &&
-			!this.env.TAVILY_API_KEY?.trim()
-		)
-			return { text: "外部検索の設定が必要です。", buttons: undefined, choices: [] };
-		const revision = "plan" in request && this.proposeRevision(request, context);
-		if (revision) return revision;
-		const existing =
-			"plan" in request && request.plan.update
-				? this.store.threads.jobs.spaces.existing(request.plan.update.key)
-				: undefined;
-		const target =
-			"cancel" in request
-				? this.store.threads.jobs
-						.list(context.thread)
-						.find(
-							(j) =>
-								j.id === request.cancel &&
-								j.version === request.version &&
-								["scheduled", "running", "waiting"].includes(j.status),
-						)
-				: undefined;
-		const text =
-			"plan" in request
-				? this.planText(request.plan, context.thread)
-				: target
-					? `「${target.goal}」の調査を停止しますか？`
-					: "";
-		if (!text || context.owner === "unknown")
-			return {
-				text: "対象の調査や開始日時を確認して、もう一度お知らせください。",
-				choices: [],
-				buttons: undefined,
-			};
-		const menu = researchMenu(this.store.threads.jobs.spaces, request, text, existing);
+	): OperationOutcome {
+		const { thread, latestText, owner, job } = context;
+		const now = Date.now();
+		const menu =
+			owner === "unknown"
+				? invalidResearch
+				: proposeResearch(request, this.store.threads.jobs, {
+						thread,
+						latestText,
+						now,
+						quote: job.quotedMessageId,
+						link: documentLink(latestText, this.env.MCP_RESOURCE),
+						searchAvailable: !!this.env.TAVILY_API_KEY?.trim(),
+					});
 		return {
 			text: menu.text,
 			choices: [],
-			buttons: this.quickReplies.issue(menu.options, context.owner, Date.now()),
+			buttons: menu.options ? this.quickReplies.issue(menu.options, owner, now) : undefined,
 		};
 	}
 	private async applyOperation(
@@ -1605,9 +1460,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	}
 }
 
-function isResearchChoice(
-	choice: ReplyChoice,
-): choice is Extract<ReplyChoice, { kind: "research" | "space" | "destinations" | "revision" }> {
+function isResearchChoice(choice: ReplyChoice): choice is ResearchChoice {
 	return (
 		choice.kind === "revision" ||
 		choice.kind === "research" ||

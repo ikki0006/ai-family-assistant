@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
+import { resolveResearchChoice } from "../../src/application/jobs/approve-research";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { day } from "../../src/domain/jobs/research";
 import { ThreadRepository } from "../../src/infrastructure/memory/thread-repository";
@@ -500,3 +501,69 @@ it("keeps approved history on retry and cancellation, and stops a watch after a 
 		expect(jobs.documents.latest(key)?.revision).toBe(1);
 	});
 });
+
+it.each(["revision", "restore", "watch"])(
+	"publishes one immutable edition after a %s delivery is interrupted and resumed",
+	async (mode) => {
+		await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+			const sql = state.storage.sql;
+			const repo = new ThreadRepository(sql);
+			const { jobs } = repo;
+			sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+			const first = publish(repo, sql, "first");
+			const second = publish(repo, sql, "second", first);
+			const { key } = first;
+			expect(
+				jobs.spaces.apply(
+					{ kind: "file", key, source: second.source, destination: { title: "旅行" } },
+					jobs.spaces.stamp(),
+					due,
+				),
+			).toBe(true);
+			const update = jobs.documents.search("", key)[0]?.update;
+			if (!update?.space) throw Error("No saved document");
+			const filed = update.space;
+			const request = {
+				source: "approval",
+				plan: {
+					...plan,
+					days: 1,
+					update,
+					...(mode === "watch" ? {} : { steps: [{ kind: "related" as const }] }),
+					...(mode === "restore" ? { restore: { version: 1, source: first.source } } : {}),
+				},
+			};
+			sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES('approval','topic')");
+			state.storage.transactionSync(() =>
+				resolveResearchChoice(
+					jobs,
+					{ kind: "research", approve: true, request, filed },
+					"topic",
+					due - 1,
+				),
+			);
+			const { id } = sql
+				.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source='approval'")
+				.one();
+			const job = jobs.claim(id, 1, due);
+			if (!job) throw Error("Not scheduled");
+			const publication = mode === "watch" ? jobs.watches : jobs.documents;
+			const result = mode === "restore" ? "first" : "new";
+			expect(jobs.stage(job, result)).toBe(true);
+			expect(publication.stage(job)).toEqual({ key, version: 3 });
+			expect(jobs.library.report({ document: key, page: 1 }).latest).toBe(2);
+			// The lease expires after staging but before the delivery can be recorded.
+			const retry = jobs.claim(id, job.version, due + 300001);
+			if (!retry?.pending) throw Error("Missing pending delivery");
+			expect(publication.stage(retry)).toEqual({ key, version: 3 });
+			jobs.finish(retry, retry.pending, due + 300001);
+			jobs.finish(job, result, due + 300002);
+			const page = jobs.library.report({ document: key, page: 1 });
+			expect(page.latest).toBe(3);
+			expect(page.previous).toBe("second");
+			expect(page.jobs[0]?.document?.markdown).toContain(result);
+			expect(jobs.reports.revision(key, 1)?.markdown).toBe("first");
+			expect(jobs.history(id).map((event) => event.outcome)).toEqual(["reported", "retry"]);
+		});
+	},
+);

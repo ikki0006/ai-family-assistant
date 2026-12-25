@@ -2,6 +2,7 @@ import { type Step, stepLabel } from "./workflow";
 export const day = 86400000;
 export type ResearchPlan = {
 	steps?: Step[];
+	revise?: string;
 	space?: string | undefined;
 	once?: boolean | undefined;
 	update?: import("./workflow").DocumentRef;
@@ -12,6 +13,7 @@ export type ResearchPlan = {
 	days: number;
 };
 export type ResearchJob = {
+	source?: string | null;
 	id: string;
 	thread: string;
 	goal: string;
@@ -54,7 +56,7 @@ export function describePlan(plan: ResearchPlan) {
 	if (plan.steps)
 		return [
 			plan.goal,
-			...plan.steps.map((s, i) => `${i + 1}. ${stepLabel(s)}`),
+			...plan.steps.map((s, i) => `${i + 1}. ${stepLabel(s, plan.update)}`),
 			"結果をまとめて家族に報告します。",
 		].join("\n");
 	return `調査内容：${plan.goal}\n外部検索に送る語句：${plan.query}${plan.extraQuery ? `\n必要時の追加検索：${plan.extraQuery}` : ""}\n${plan.at.slice(0, 16).replace("T", " ")}（日本時間）から${plan.days === 1 ? "1回" : `毎日、計${plan.days}日間（条件に合う変化と最終結果を通知）`}`;

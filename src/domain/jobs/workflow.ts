@@ -3,12 +3,12 @@ export type Step =
 	| { kind: "search"; query: string }
 	| { kind: "wait"; at: string }
 	| { kind: "tasks" | "reminders" | "lists" | "related" };
-export type DocumentRef = { key: string; version: number; parent?: string };
-export type Workflow = { update?: DocumentRef; steps: Step[]; results: string[] };
+export type DocumentRef = { key: string; version: number; parent?: string; space?: string };
+export type Workflow = { round?: number; update?: DocumentRef; steps: Step[]; results: string[] };
 export function workflow(raw: string): Workflow {
 	return JSON.parse(raw);
 }
-export function stepLabel(step: Step) {
+export function stepLabel(step: Step, update?: DocumentRef) {
 	switch (step.kind) {
 		case "ask":
 			return `相談：${step.question}（${step.choices.join(" / ")}）`;
@@ -23,14 +23,14 @@ export function stepLabel(step: Step) {
 		case "lists":
 			return "共有リストを確認";
 		case "related":
-			return "同じ話題の調査結果と比較";
+			return update ? "元の資料を確認" : "同じ話題の調査結果と比較";
 	}
 }
 export function progress(raw: string) {
-	const { steps, results } = workflow(raw);
+	const { steps, results, update } = workflow(raw);
 	return {
 		steps: [
-			...steps.map((s) => (s.kind === "search" ? "Web検索" : stepLabel(s))),
+			...steps.map((s) => (s.kind === "search" ? "Web検索" : stepLabel(s, update))),
 			"結果をまとめて報告",
 		],
 		done: results.length,

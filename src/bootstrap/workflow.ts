@@ -22,6 +22,9 @@ export interface Runtime {
 	generator: (tools: import("../application/ports/read-tools").ReadTool[]) => TextGenerator;
 }
 
+function questionKey(id: string, index: number, round?: number) {
+	return round === undefined ? `ask:${id}:${index}` : `ask:${id}:${index}:${round}`;
+}
 async function ask(
 	rt: Runtime,
 	job: ResearchJob,
@@ -30,12 +33,13 @@ async function ask(
 ) {
 	const group = rt.env.LINE_ALLOWED_GROUP_ID?.trim();
 	if (!group || !rt.env.LINE_CHANNEL_ACCESS_TOKEN) throw Error("Missing LINE");
-	const key = `ask:${job.id}:${index}`;
+	const round = job.workflow ? workflow(job.workflow).round : undefined;
+	const key = questionKey(job.id, index, round);
 	const text = `${job.goal}\n${step.question}`;
 	const buttons = rt.replies.issue(
 		step.choices.map((label, choice) => ({
 			label,
-			choice: { kind: "job_answer", id: job.id, index, choice },
+			choice: { kind: "job_answer", round, id: job.id, index, choice },
 		})),
 		"family",
 		Date.now(),
@@ -72,7 +76,7 @@ export async function advanceWorkflow(rt: Runtime, job: ResearchJob, raw: string
 						(item) => item.status === "active",
 					);
 				case "related":
-					return jobs.related(job);
+					return workflow(raw).update ? [] : jobs.related(job);
 				case "search": {
 					const key = rt.env.TAVILY_API_KEY?.trim();
 					if (!key || !rt.reserve()) throw Error("No search");
@@ -102,13 +106,13 @@ export function pendingChoices(jobs: ResearchJob[], replies: Runtime["replies"],
 		buttons: replies.issue(
 			step.choices.map((label, choice) => ({
 				label,
-				choice: { kind: "job_answer", id: target.id, index, choice },
+				choice: { kind: "job_answer", round: state.round, id: target.id, index, choice },
 			})),
 			"family",
 			now,
 			target.available - now,
 		),
 	};
-	replies.link(result.buttons, `ask:${target.id}:${index}`);
+	replies.link(result.buttons, questionKey(target.id, index, state.round));
 	return result;
 }

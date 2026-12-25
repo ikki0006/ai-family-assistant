@@ -1074,3 +1074,139 @@ it("honors a one-off request without creating a permanent destination", async ()
 		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
 	});
 });
+
+function savedFixture(sql: SqlStorage, title: string, body: string) {
+	const key = crypto.randomUUID();
+	sql.exec("INSERT OR IGNORE INTO spaces VALUES('shared','週末のお出かけ',1)");
+	sql.exec("INSERT INTO documents VALUES(?,'shared')", key);
+	sql.exec(
+		"INSERT INTO document_revisions VALUES(?,1,?,1,NULL,1,?,?)",
+		key,
+		crypto.randomUUID(),
+		title,
+		body,
+	);
+	return key;
+}
+it("requires independent selection and approval for saved documents with identical names", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		const keys = [
+			savedFixture(sql, "展示の候補", "旧案A"),
+			savedFixture(sql, "展示の候補", "旧案B"),
+		];
+		const request = { goal: "料金を追記", revise: "展示", steps: [{ kind: "related" }] };
+		run
+			.mockResolvedValueOnce(response("plan_job", request))
+			.mockResolvedValueOnce(modelText("新しい料金表"));
+		await send("前の展示の資料に料金を追記して");
+		expect(answers.at(-1)).toContain("更新する資料を選んで");
+		expect(buttons.at(-1)).toHaveLength(3);
+		const key = keys[0];
+		if (!key) throw Error();
+		const index = answers.at(-1)?.split("\n")[1]?.includes(key.slice(0, 8)) ? 0 : 1;
+		await click(button(buttons, index));
+		expect(answers.at(-1)).toContain("第1版を更新");
+		expect(answers.at(-1)).toContain("料金を追記");
+		expect(await instance.researchOverview()).toHaveLength(0);
+		const approve = button(buttons);
+		await click(approve);
+		await click(approve);
+		const job = sql
+			.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
+			.one();
+		await instance.runResearch(job.id, job.version);
+		await instance.runResearch(job.id, job.version);
+		const input = JSON.parse(run.mock.calls[1]?.[0].query.contents[0].parts[0].text);
+		expect(input.prior).toBe("旧案A");
+		expect(JSON.stringify(input)).not.toContain("旧案B");
+		expect((await instance.researchOverview(key))[0]?.document).toMatchObject({
+			version: 2,
+			markdown: "新しい料金表",
+		});
+		expect((await instance.researchOverview(keys[1]))[0]?.document?.version).toBe(1);
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+});
+
+it("prioritizes a family document URL, rejects missing targets and rechecks the parent on approval", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { MCP_RESOURCE: "https://example.org/mcp" });
+		const key = savedFixture(sql, "展示", "要旨");
+		savedFixture(sql, "遠足", "予算");
+		const request = { goal: "費用を追記", revise: "遠足", steps: [{ kind: "related" }] };
+		run
+			.mockResolvedValueOnce(response("plan_job", { ...request, revise: "講演" }))
+			.mockResolvedValueOnce(response("plan_job", request));
+		await send("講演の資料を更新して");
+		expect(answers.at(-1)).toContain("特定できません");
+		expect(buttons.at(-1)).toEqual([]);
+		await send(`https://example.org/app/?view=jobs#doc-${key}\n費用を追記して`);
+		expect(answers.at(-1)).toContain("「展示」第1版");
+		sql.exec(
+			"INSERT INTO document_revisions VALUES(?,2,?,1,NULL,2,'変更','二版')",
+			key,
+			crypto.randomUUID(),
+		);
+		await click(button(buttons));
+		expect(answers.at(-1)).toContain("第2版を更新");
+		expect(await instance.researchOverview()).toHaveLength(0);
+		sql.exec("DELETE FROM documents WHERE locator=?", key);
+		await click(button(buttons));
+		expect(answers.at(-1)).toContain("削除");
+		expect(await instance.researchOverview()).toHaveLength(0);
+	});
+});
+
+it("reproposes a newer revision when two approved edits race and requires a new approval", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+		const key = savedFixture(sql, "展示", "本文");
+		for (const goal of ["金額追加", "地図追加"]) {
+			run.mockResolvedValueOnce(
+				response("plan_job", {
+					goal,
+					revise: "展示",
+					steps:
+						goal === "地図追加"
+							? [{ kind: "ask", question: "どこから？", choices: ["駅", "会場"] }]
+							: [{ kind: "related" }],
+				}),
+			);
+			await send(`展示の資料に${goal}して`);
+			await click(button(buttons));
+		}
+		async function execute(goal: string) {
+			const job = sql
+				.exec<{ id: string; version: number }>(
+					"SELECT id,version FROM research_jobs WHERE goal=?",
+					goal,
+				)
+				.one();
+			await instance.runResearch(job.id, job.version);
+		}
+		run
+			.mockResolvedValueOnce(modelText("金額あり"))
+			.mockResolvedValueOnce(modelText("金額と地図あり"));
+		await execute("地図追加");
+		const staleAnswer = button(buttons);
+		await spaceMessage(instance, "回答待ち");
+		await click(button(buttons));
+		await execute("金額追加");
+		await execute("地図追加");
+		expect(answers.at(-1)).toContain("第2版を更新");
+		expect((await instance.researchOverview(key))[0]?.document?.markdown).toBe("金額あり");
+		await click(button(buttons));
+		expect(answers.at(-1)).toContain("引き受けました");
+		await execute("地図追加");
+		const answer = button(buttons);
+		await click(staleAnswer);
+		expect(answers.at(-1)).toContain("終了");
+		await click(answer);
+		await execute("地図追加");
+		expect((await instance.researchOverview(key))[0]?.document).toMatchObject({
+			version: 3,
+			markdown: "金額と地図あり",
+		});
+	});
+});

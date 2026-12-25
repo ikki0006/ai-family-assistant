@@ -21,3 +21,8 @@ export interface SpaceCatalog {
 	documents(offset: number, space?: string): DocumentHead[];
 	document(prefix: string): DocumentHead | undefined;
 }
+export type RevisionCandidate = {
+	title: string;
+	space: string;
+	update: import("../../domain/jobs/workflow").DocumentRef;
+};

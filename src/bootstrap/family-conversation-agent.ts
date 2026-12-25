@@ -18,6 +18,12 @@ import {
 } from "../application/conversation/respond-to-mention";
 import { handleImprovement } from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
+import {
+	type RevisionRequest,
+	revisionApproval,
+	revisionChoices,
+	revisionTerm,
+} from "../application/jobs/revisions";
 import { destinations, researchMenu, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import {
@@ -74,6 +80,7 @@ import { createGenerationQueue } from "../infrastructure/queue/generation-queue"
 import { reserveSearch } from "../infrastructure/search/search-quota";
 import { ConversationPlanner } from "./conversation-planner";
 import type { Bindings } from "./create-app";
+import { documentLink } from "./document-link";
 import { familyMode } from "./mcp";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { routeThread } from "./route-thread";
@@ -81,6 +88,7 @@ import { runResearch } from "./run-research";
 import { pendingChoices } from "./workflow";
 
 interface OperationContext {
+	latestText: string;
 	thread: string;
 	job: GenerationJob;
 	owner: string;
@@ -450,6 +458,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					choice.index,
 					choice.choice,
 					Date.now(),
+					choice.round,
 				);
 				await this.immediateSender(message).reply(
 					message.replyToken,
@@ -494,7 +503,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	}
 	private async researchChoice(
 		message: IncomingText,
-		choice: Extract<ReplyChoice, { kind: "research" | "space" | "destinations" }> & {
+		choice: Extract<ReplyChoice, { kind: "research" | "space" | "destinations" | "revision" }> & {
 			origin?: string;
 		},
 	) {
@@ -516,6 +525,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const response = this.ctx.storage.transactionSync(() => this.spaceAction(choice));
 			return sender.reply(message.replyToken, response);
 		}
+		const review = this.revisionReview(choice);
+		if (review)
+			return sender.reply(
+				message.replyToken,
+				review.text,
+				review.options
+					? this.quickReplies.issue(review.options, message.speaker, Date.now())
+					: undefined,
+			);
+		if (choice.kind === "revision") return;
 		if (!choice.approve && "plan" in choice.request && choice.request.proactive)
 			jobs.dismiss(thread, Date.now());
 		const answer = choice.approve
@@ -524,6 +543,20 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await sender.reply(message.replyToken, answer);
 	}
 
+	private revisionReview(choice: Extract<ReplyChoice, { kind: "revision" | "research" }>) {
+		const { request } = choice;
+		if (!("plan" in request) || !("update" in request.plan) || !request.plan.update?.space) return;
+		if (choice.kind === "research" && !choice.approve) return;
+		const ref = request.plan.update;
+		const [row] = this.store.threads.jobs.documents.search("", ref.key);
+		if (!row || row.update.space !== ref.space)
+			return {
+				text: "保存先または資料が削除されました。資料一覧を確認してください。",
+				options: undefined,
+			};
+		const changed = ref.version !== row.update.version || ref.parent !== row.update.parent;
+		if (changed || choice.kind === "revision") return revisionApproval(request, row, changed);
+	}
 	private spaceAction(choice: Extract<ReplyChoice, { kind: "space" }>) {
 		if (!choice.approve) return "キャンセルしました。";
 		const { change, stamp } = choice;
@@ -653,7 +686,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 			const outcome = await this.applyOperation(
 				operation,
-				{ job, owner, listVersion, thread: routed.thread },
+				{
+					job,
+					owner,
+					listVersion,
+					thread: routed.thread,
+					latestText: routed.snapshot.messages.at(-1)?.text ?? "",
+				},
 				choices,
 				commit,
 			).catch(() => {
@@ -1161,6 +1200,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if ("plan" in request) {
 			if (request.plan.update && jobs.spaces.existing(request.plan.update.key)?.id !== filed)
 				return "保存先が変わりました。確認し直してください。";
+			if (request.retry)
+				return jobs.retryRevision(thread, request.source, request.retry, request.plan, Date.now());
 			return jobs.create(thread, request.source, request.plan, Date.now(), destination);
 		}
 		return jobs.cancel(request.cancel, request.version)
@@ -1172,9 +1213,56 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const target = plan.update && this.store.threads.jobs.documents.target(thread, plan.update);
 		if (plan.update && !target) return "";
 		// Bind the approval to this exact parent even if a deleted revision number is reused.
-		if (target && plan.update) plan.update.parent = target.job;
+		if (target && plan.update) {
+			plan.update.parent = target.job;
+			if (target.space) plan.update.space = target.space;
+		}
 		const title = target ? `「${target.goal}」第${target.revision}版を更新します。\n` : "";
 		return `${title}${describePlan(plan)}\nこの内容で進めますか？`;
+	}
+	private proposeRevision(
+		request: RevisionRequest,
+		context: OperationContext,
+	): OperationOutcome | undefined {
+		const { plan } = request;
+		if (!plan.steps || request.proactive || !(plan.revise || plan.update)) return;
+		const link = documentLink(context.latestText, this.env.MCP_RESOURCE);
+		const docs = this.store.threads.jobs.documents;
+		const quote = context.job.quotedMessageId;
+		const key = link === undefined && quote ? docs.quoted(quote) : link;
+		if (!plan.revise && key === undefined) return;
+		if (key && plan.update?.key === key && docs.target(context.thread, plan.update)) return;
+		const term = plan.revise ?? "";
+		const unavailable = {
+			text: "更新する保存済み資料を特定できませんでした。資料名か、家族用Webの資料リンクと変更内容を教えてください。",
+			choices: [],
+			buttons: undefined,
+		};
+		if (key === null || context.owner === "unknown") return unavailable;
+		if (!key && !revisionTerm(context.latestText, term, quote)) return unavailable;
+		const rows = docs.search(term, key);
+		return this.offerRevision(request, rows, context.owner, unavailable);
+	}
+	private offerRevision(
+		request: RevisionRequest,
+		rows: import("../application/ports/spaces").RevisionCandidate[],
+		owner: string,
+		unavailable: OperationOutcome,
+	): OperationOutcome {
+		const first = rows[0];
+		if (!first) return unavailable;
+		if (rows.length > 5)
+			return {
+				...unavailable,
+				text: "候補が6件以上あります。資料名をもう少し詳しく指定するか、資料リンクを送ってください。",
+			};
+		const menu =
+			rows.length === 1 ? revisionApproval(request, first) : revisionChoices(request, rows);
+		return {
+			text: menu.text,
+			choices: [],
+			buttons: this.quickReplies.issue(menu.options, owner, Date.now()),
+		};
 	}
 	private proposeResearch(
 		request: import("../application/ports/quick-reply").ResearchAction,
@@ -1186,6 +1274,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			!this.env.TAVILY_API_KEY?.trim()
 		)
 			return { text: "外部検索の設定が必要です。", buttons: undefined, choices: [] };
+		const revision = "plan" in request && this.proposeRevision(request, context);
+		if (revision) return revision;
 		const existing =
 			"plan" in request && request.plan.update
 				? this.store.threads.jobs.spaces.existing(request.plan.update.key)
@@ -1494,8 +1584,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 function isResearchChoice(
 	choice: ReplyChoice,
-): choice is Extract<ReplyChoice, { kind: "research" | "space" | "destinations" }> {
-	return choice.kind === "research" || choice.kind === "space" || choice.kind === "destinations";
+): choice is Extract<ReplyChoice, { kind: "research" | "space" | "destinations" | "revision" }> {
+	return (
+		choice.kind === "revision" ||
+		choice.kind === "research" ||
+		choice.kind === "space" ||
+		choice.kind === "destinations"
+	);
 }
 
 function isConfirmation(

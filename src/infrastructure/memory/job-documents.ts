@@ -1,3 +1,4 @@
+import type { RevisionCandidate } from "../../application/ports/spaces";
 import type { ResearchJob } from "../../domain/jobs/research";
 import { type DocumentRef, workflow } from "../../domain/jobs/workflow";
 
@@ -13,6 +14,54 @@ export class JobDocuments {
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS clear_derived_report AFTER DELETE ON job_documents
  BEGIN UPDATE research_jobs SET last='',pending=NULL WHERE id=OLD.job; END`);
 	}
+	search(term: string, key?: string): RevisionCandidate[] {
+		const query = term.normalize("NFKC").trim().toLowerCase();
+		if (!key && (!query || query === "不明")) return [];
+		const recent = query === "直前" && !key;
+		const rows = this.sql
+			.exec<{
+				key: string;
+				title: string;
+				version: number;
+				parent: string;
+				space: string;
+				name: string;
+			}>(
+				`WITH heads AS (
+ SELECT r.locator AS key,r.revision AS version,r.source_job AS parent,r.created_at,d.space,s.title AS name,
+ (SELECT goal FROM document_revisions WHERE locator=r.locator ORDER BY revision LIMIT 1) AS title,
+ substr(r.markdown,1,200) AS summary FROM document_revisions r JOIN documents d ON d.locator=r.locator
+ JOIN spaces s ON s.id=d.space WHERE r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=r.locator)
+ AND NOT EXISTS(SELECT 1 FROM verified_reports v WHERE v.locator=r.locator AND verified IS NULL))
+ SELECT key,version,parent,space,name,title FROM heads WHERE (? IS NOT NULL AND key=?) OR (? IS NULL AND
+ (? OR instr(lower(name),?) OR instr(lower(title),?) OR instr(lower(summary),?) OR substr(key,1,8)=?))
+ ORDER BY created_at DESC,key LIMIT ?`,
+				key ?? null,
+				key ?? null,
+				key ?? null,
+				Number(recent),
+				query,
+				query,
+				query,
+				query.replace(/^#/, ""),
+				recent ? 1 : 6,
+			)
+			.toArray();
+		return rows.map(({ key, version, parent, space, name, title }) => ({
+			title,
+			space: name,
+			update: { key, version, parent, space },
+		}));
+	}
+	quoted(lineId: string) {
+		return this.sql
+			.exec<{ key: string }>(
+				`SELECT d.locator AS key FROM thread_members t JOIN research_jobs j ON t.message_id='research:'||j.id||':'||j.due
+ JOIN job_documents d ON d.job=j.id WHERE t.line_id=? AND j.status='completed'`,
+				lineId,
+			)
+			.toArray()[0]?.key;
+	}
 	reference(job: string) {
 		const doc = this.get(job);
 		if (doc && this.latest(doc.key)?.job === job) return { key: doc.key, version: doc.version };
@@ -27,8 +76,40 @@ export class JobDocuments {
 			.toArray()[0];
 	}
 	latest(key: string) {
+		const saved = this.sql
+			.exec<{
+				job: string;
+				thread: string | null;
+				goal: string;
+				revision: number;
+				markdown: string;
+				space: string;
+			}>(
+				`SELECT r.source_job AS job,j.thread,r.goal,r.revision,r.markdown,d.space
+ FROM document_revisions r JOIN documents d ON d.locator=r.locator
+ LEFT JOIN research_jobs j ON j.id=r.source_job
+ WHERE r.locator=? AND d.space IS NOT NULL ORDER BY r.revision DESC LIMIT 1`,
+				key,
+			)
+			.toArray()[0];
+		if (saved) {
+			if (
+				this.sql
+					.exec("SELECT 1 FROM verified_reports WHERE locator=? AND verified IS NULL LIMIT 1", key)
+					.toArray().length
+			)
+				return;
+			return saved;
+		}
 		return this.sql
-			.exec<{ job: string; thread: string; goal: string; revision: number; markdown: string }>(
+			.exec<{
+				job: string;
+				thread: string;
+				goal: string;
+				revision: number;
+				markdown: string;
+				space?: string;
+			}>(
 				`SELECT c.source_job AS job,c.thread,c.goal,c.revision,COALESCE(c.verified,c.markdown) AS markdown
  FROM verified_reports c
  WHERE c.locator=? ORDER BY c.revision DESC LIMIT 1`,
@@ -39,7 +120,8 @@ export class JobDocuments {
 	target(thread: string, ref: DocumentRef) {
 		const row = this.latest(ref.key);
 		if (
-			row?.thread === thread &&
+			row &&
+			(ref.space ? row.space === ref.space && row.job === ref.parent : row.thread === thread) &&
 			row.revision === ref.version &&
 			(!ref.parent || row.job === ref.parent)
 		)
@@ -59,15 +141,15 @@ export class JobDocuments {
 				job.id,
 			)
 			.toArray()[0];
-		if (existing) return existing;
 		const prior = this.prior(job);
+		if (existing) return existing;
 		const ref = job.workflow && workflow(job.workflow).update;
 		const key = ref ? ref.key : crypto.randomUUID();
 		const version = (prior?.revision ?? 0) + 1;
 		this.sql.exec(
 			"INSERT INTO job_documents(job,parent,locator,revision) VALUES(?,?,?,?)",
 			job.id,
-			prior?.job ?? null,
+			prior?.space ? null : (prior?.job ?? null),
 			key,
 			version,
 		);

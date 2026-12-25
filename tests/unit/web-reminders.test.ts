@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { listView } from "../../web/src/application/list";
+import { listView, taskView } from "../../web/src/application/list";
 import { type Reminder, calendar, startText } from "../../web/src/domain/reminder";
 
 const now = Date.parse("2026-12-31T23:00:00+09:00");
@@ -30,4 +30,31 @@ it("filters before selecting the next notification and keeps the counts stable",
 	});
 	expect(listView(items, "active", "映画", now).groups[0]?.rows).toEqual([first]);
 	expect(listView(items, "paused", "", now).featured).toBeUndefined();
+});
+
+it("keeps finished reminders in reverse order within each Tokyo day", () => {
+	const firstDone = { ...first, status: "done" as const };
+	const last = { ...firstDone, notificationAt: now + 60000 };
+	const next = { ...firstDone, notificationAt: now + 3600000 };
+	const view = listView([firstDone, next, last], "done", "", now);
+	expect(view.groups.map((g) => g.rows)).toEqual([[next], [last, firstDone]]);
+});
+
+it("groups assignees by deadline, retaining counts and separating completed members", () => {
+	const members = [
+		{ name: "A", dueAt: now + 3600000, pending: 0 },
+		{ name: "B", dueAt: now, pending: 2 },
+		{ name: "C", dueAt: null, pending: 0 },
+		{ name: "D", dueAt: now, pending: 1 },
+	];
+	const { groups, completed } = taskView(
+		[{ title: "掃除", status: "paused", recurrence: "毎週", members }],
+		now,
+	);
+	expect(groups.map((g) => g.day.label)).toEqual(["今日", "明日"]);
+	expect(groups[0]?.rows).toMatchObject([
+		{ at: now, status: "paused", members: [members[1], members[3]] },
+	]);
+	expect(groups[1]?.rows[0]?.members).toEqual([members[0]]);
+	expect(completed[0]?.members).toEqual([members[2]]);
 });

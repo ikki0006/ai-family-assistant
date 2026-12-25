@@ -299,3 +299,35 @@ test("reports format legacy results without loading embedded content", async ({ 
 	});
 	expect(data).not.toHaveProperty("key");
 });
+
+test("finished reminders align the date, time and wrapped title in dark mode", async ({
+	page,
+}, info) => {
+	await page.clock.setFixedTime(date + 9 * hour);
+	const finished = [
+		{
+			...once,
+			title: "展示会に向けてチケットと案内状を準備して出発する",
+			notificationAt: date - day + 18.5 * hour,
+		},
+		{ ...once, title: "図書館の本を返す", notificationAt: date - 2 * day + 7 * hour },
+		{ ...once, title: "花の水やり", notificationAt: date - 3 * day + 12 * hour },
+	].map((row) => ({ ...row, status: "done" }));
+	await page.route("**/app/api/reminders", (route) =>
+		route.fulfill({ json: { reminders: finished } }),
+	);
+	await page.goto("/app/");
+	await page.getByRole("button", { name: "終了", exact: false }).click();
+	await page.getByRole("button", { name: "ダークモードに切り替え" }).click();
+	const times = page.locator("main ol time");
+	await expect(times).toHaveText(["18:30", "07:00", "12:00"]);
+	const dateBox = await page.locator("main h2 time").first().boundingBox();
+	const clockBox = await times.first().boundingBox();
+	const titleBox = await page.getByText(/展示会に向けて/).boundingBox();
+	if (!dateBox || !clockBox || !titleBox) throw Error("Missing timeline");
+	expect(clockBox.x).toBeLessThan(dateBox.x + dateBox.width);
+	expect(clockBox.y).toBeGreaterThan(dateBox.y);
+	expect(titleBox.y).toBeGreaterThan(clockBox.y);
+	expect(titleBox.x).toBe(clockBox.x);
+	await page.screenshot({ path: info.outputPath("finished.png"), fullPage: true });
+});

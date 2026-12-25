@@ -1,9 +1,11 @@
-import { ChevronDown, ListChecks, NotebookText, Pause, Recycle, Repeat2 } from "lucide-react";
+import { ChevronDown, NotebookText, Recycle } from "lucide-react";
+import { groupDays, taskView } from "../application/list";
 import type { CollectionCalendar, SharedList, Task } from "../domain/family";
-import { type Reminder, calendar, clock, startText } from "../domain/reminder";
+import { type Reminder, calendar, clock } from "../domain/reminder";
 import { Mascot } from "./mascot";
 import { Report } from "./report";
 import { ReportBody } from "./report-body";
+import { ReminderTimeline, Timeline, useNow } from "./timeline";
 
 const card = "rounded-2xl border bg-card";
 const hint = "text-sm leading-relaxed text-muted-foreground";
@@ -23,39 +25,23 @@ function dateTime(at: number) {
 }
 
 export function Recurring({ items }: { items: Reminder[] }) {
+	const now = useNow();
 	if (!items.length) return <Empty text="繰り返しのリマインダーはありません。" />;
 	return (
 		<div className="space-y-6">
 			{(["active", "paused"] as const).map((status) => {
 				const paused = status === "paused";
-				const rows = items.filter((r) => r.status === status);
+				const rows = items
+					.filter((r) => r.status === status)
+					.sort((a, b) => a.notificationAt - b.notificationAt);
 				if (!rows.length) return null;
 				return (
 					<section key={status}>
 						<h2 className="mb-3 font-bold">
 							{paused ? "停止中" : "通知予定"} <span className={hint}>{rows.length}件</span>
 						</h2>
-						<ul className={`${card} divide-y`}>
-							{rows.map((r, i) => (
-								<li key={`${r.title}-${i}`} className="flex items-start gap-3 p-5">
-									<span className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-primary">
-										{paused ? <Pause size={18} /> : <Repeat2 size={18} />}
-									</span>
-									<div className="min-w-0 flex-1 space-y-1">
-										<div className="flex flex-wrap items-center justify-between gap-2">
-											<h3 className="font-bold">{r.title}</h3>
-											<span className={badge}>{r.recurrence}</span>
-										</div>
-										<p className={hint}>
-											{paused ? "停止時の予定" : "次回"}
-											{"　"}
-											{calendar(r.notificationAt, Date.now()).date} {clock(r.notificationAt)}
-										</p>
-										{r.eventAt !== null && <p className={hint}>{startText(r)}</p>}
-									</div>
-								</li>
-							))}
-						</ul>
+						{paused && <p className={hint}>停止した時点の通知予定です。</p>}
+						<ReminderTimeline nested groups={groupDays(rows, now, (r) => r.notificationAt)} />
 					</section>
 				);
 			})}
@@ -63,43 +49,53 @@ export function Recurring({ items }: { items: Reminder[] }) {
 	);
 }
 
-export function Tasks({ tasks }: { tasks: Task[] }) {
-	if (!tasks.length) return <Empty text="登録されたタスクはありません。" />;
+function TaskDetails({ task }: { task: Task }) {
 	return (
-		<div className="space-y-4">
+		<>
+			<p className="font-semibold leading-relaxed">{task.title}</p>
+			<div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground sm:text-sm">
+				<span>{task.recurrence}</span>
+				{task.status === "paused" && <span>通知停止中</span>}
+			</div>
+			<ul className="mt-2 space-y-1">
+				{task.members.map((m, i) => (
+					<li key={`${m.name}-${i}`} className="flex flex-wrap items-center gap-2 text-sm">
+						<span>{m.name}</span>
+						{m.pending > 0 && (
+							<span className="rounded-full bg-warm px-2 py-0.5 text-xs font-bold text-warm-ink">
+								未完了 {m.pending}件
+							</span>
+						)}
+						{m.pending > 1 && <span className={hint}>最初の期限を表示</span>}
+					</li>
+				))}
+			</ul>
+		</>
+	);
+}
+
+export function Tasks({ tasks }: { tasks: Task[] }) {
+	const now = useNow();
+	if (!tasks.length) return <Empty text="登録されたタスクはありません。" />;
+	const { groups, completed } = taskView(tasks, now);
+	return (
+		<div>
 			<p className={hint}>期限を過ぎたタスクは、完了するまで毎日LINEでお知らせします。</p>
-			{tasks.map((task, i) => (
-				<section key={`${task.title}-${i}`} className={`${card} p-5`}>
-					<div className="mb-4 flex flex-wrap items-center gap-2">
-						<ListChecks className="text-primary" size={21} />
-						<h2 className="font-bold">{task.title}</h2>
-						<span className={badge}>{task.recurrence}</span>
-						{task.status === "paused" && <span className={hint}>通知停止中</span>}
-					</div>
-					<ul className="divide-y border-t">
-						{task.members.map((m, j) => (
-							<li
-								key={`${m.name}-${j}`}
-								className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-3 text-sm last:pb-0"
-							>
-								<span className="font-semibold">{m.name}</span>
-								<div className="flex flex-wrap items-center gap-2">
-									{m.pending > 0 && (
-										<span className="rounded-full bg-warm px-3 py-1 text-xs font-bold text-warm-ink">
-											未完了 {m.pending}件
-										</span>
-									)}
-									<span className="text-muted-foreground">
-										{m.dueAt === null
-											? "完了"
-											: `${m.pending > 1 ? "最初の期限" : "期限"}　${dateTime(m.dueAt)}`}
-									</span>
-								</div>
+			<Timeline groups={groups} at={(row) => row.at}>
+				{(task) => <TaskDetails task={task} />}
+			</Timeline>
+			{completed.length > 0 && (
+				<section className="mt-6">
+					<h2 className="mb-3 font-bold">完了</h2>
+					<ul className={`${card} divide-y`}>
+						{completed.map((task, i) => (
+							<li key={`${task.title}-${i}`} className="p-4">
+								<TaskDetails task={task} />
 							</li>
 						))}
 					</ul>
 				</section>
-			))}
+			)}
 		</div>
 	);
 }

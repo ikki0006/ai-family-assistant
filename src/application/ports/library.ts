@@ -7,6 +7,7 @@ export type LibraryQuery = {
 	document?: string;
 	version?: number;
 	revision?: string;
+	all?: boolean;
 };
 export type SpaceLink = { ref: string; title: string };
 export type Edition = {
@@ -16,6 +17,7 @@ export type Edition = {
 	goal: string;
 };
 export type JobCard = ResearchOverview & {
+	topic?: string;
 	ref?: string;
 	space?: SpaceLink;
 	edition?: Edition;
@@ -34,6 +36,28 @@ export interface JobPage {
 export interface SpacePage {
 	items: (SpaceLink & { count: number; pending: number })[];
 	selected?: SpaceLink;
-	documents: { key: string; title: string; version: number; checked: number | null }[];
+	pending?: undefined | { ref: string; goal: string }[];
+	documents: {
+		space?: string | null;
+		key: string;
+		title: string;
+		version: number;
+		checked: number | null;
+	}[];
 	more: boolean;
 }
+export type Topic = { ref: string; title: string; updated: number; count: number };
+export type TopicPage = {
+	items: Topic[];
+	selected?: undefined | (Topic & { summary: string });
+	messages: { role: "user" | "assistant"; text: string; at: number }[];
+	jobs: {
+		ref: string;
+		goal: string;
+		document: string | null;
+		space: string | null;
+		spaceRef: string | null;
+	}[];
+	more: boolean;
+};
+export type TopicQuery = { page: number; topic?: string; related?: boolean };

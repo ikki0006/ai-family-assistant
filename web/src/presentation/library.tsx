@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, FileText, FolderOpen } from "lucide-react";
-import type { ReactNode } from "react";
 import { groupDays } from "../application/list";
 import type { Edition, PageData, Research, SpacePage } from "../domain/family";
 import { Changes } from "./changes";
+import { Jump, Pages } from "./library-links";
 import { Report } from "./report";
 import { ReportBody } from "./report-body";
 import { Empty, badge, card, dateTime, hint } from "./sections";
@@ -103,57 +103,44 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 	);
 }
 
-function Jump({
-	hash = "",
-	spaces = false,
-	children,
-}: { hash?: string; spaces?: boolean; children: ReactNode }) {
-	return (
-		<Link
-			to="/"
-			search={{ view: spaces ? "spaces" : "jobs" }}
-			hash={hash}
-			className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline"
-		>
-			{children}
-			<ChevronRight aria-hidden size={16} />
-		</Link>
-	);
-}
-function Pages({ hash, more, spaces = false }: { hash: string; more: boolean; spaces?: boolean }) {
-	const [path = "", raw = "1"] = hash.split(":");
-	const page = Number(raw);
-	if (!more && page === 1) return null;
-	return (
-		<nav aria-label="ページ移動" className="mt-5 flex items-center justify-center gap-6 text-sm">
-			{page > 1 && (
-				<Jump spaces={spaces} hash={page === 2 ? path : `${path}:${page - 1}`}>
-					前へ
-				</Jump>
-			)}
-			{page}ページ
-			{more && (
-				<Jump spaces={spaces} hash={`${path}:${page + 1}`}>
-					次へ
-				</Jump>
-			)}
-		</nav>
-	);
-}
 export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
-	const { selected, items, documents } = data;
+	const { selected, items, documents, pending = [] } = data;
+	const all = hash.split(":")[0] === "documents";
 	return (
 		<div className="space-y-4 [overflow-wrap:anywhere]">
 			{selected ? (
 				<div>
-					<Jump spaces>スペース一覧</Jump>
+					<Jump view="spaces">スペース一覧</Jump>
 					<h2 className="text-xl font-bold">{selected.title}</h2>
 				</div>
 			) : (
-				<p className={hint}>家族で保存した資料をテーマごとにまとめています。</p>
+				<>
+					<nav aria-label="資料の表示" className="flex rounded-xl bg-muted p-1">
+						{[
+							{ label: "保存先別", hash: "" },
+							{ label: "すべての資料", hash: "documents" },
+						].map((tab) => (
+							<Link
+								key={tab.label}
+								to="/"
+								search={{ view: "spaces" }}
+								hash={tab.hash}
+								aria-current={all === !!tab.hash ? "page" : undefined}
+								className={`flex min-h-11 flex-1 items-center justify-center rounded-lg text-sm font-semibold ${all === !!tab.hash ? "bg-card text-primary shadow-sm" : "text-muted-foreground"}`}
+							>
+								{tab.label}
+							</Link>
+						))}
+					</nav>
+					<p className={hint}>
+						{all
+							? "保存先のない資料も含め、最新版を更新順に表示します。"
+							: "家族で保存した資料をテーマごとにまとめています。"}
+					</p>
+				</>
 			)}
-			{!selected && !items.length && (
-				<Empty text="LINEのお願いで「保存して実行」を選ぶと、ここにスペースができます。" />
+			{!all && !selected && !items.length && (
+				<Empty text="スペースはまだありません。「すべての資料」で保存先のない資料も確認できます。" />
 			)}
 			<div className="grid gap-3 sm:grid-cols-2">
 				{items.map((s) => (
@@ -177,7 +164,18 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					</Link>
 				))}
 			</div>
-			{selected && !documents.length && <Empty text="保存済みの資料はまだありません。" />}
+			{pending.map((item) => (
+				<div key={item.ref} className={`${card} px-4 py-3`}>
+					<span className={badge}>保存待ち</span>
+					<div>
+						<Jump hash={`run-${item.ref}`}>{item.goal}</Jump>
+					</div>
+				</div>
+			))}
+			{all && !documents.length && <Empty text="まだ資料はありません。" />}
+			{selected && !pending.length && !documents.length && (
+				<Empty text="保存済みの資料はまだありません。" />
+			)}
 			{documents.map((d) => (
 				<Link
 					key={d.key}
@@ -188,6 +186,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 				>
 					<FileText className="shrink-0 text-primary" aria-hidden size={20} />
 					<div className="flex-1">
+						{all && <span className={badge}>{d.space ?? "未分類"}</span>}
 						<h3 className="font-semibold">{d.title}</h3>
 						<p className={hint}>
 							第{d.version}版 {d.checked !== null && ` · ${dateTime(d.checked)} 更新`}
@@ -196,7 +195,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					<ChevronRight size={18} aria-hidden />
 				</Link>
 			))}
-			<Pages hash={hash} more={data.more} spaces />
+			<Pages hash={hash} more={data.more} view="spaces" />
 		</div>
 	);
 }
@@ -207,9 +206,14 @@ function JobMeta({ job }: { job: Research }) {
 	return (
 		<div className="flex flex-wrap items-center gap-x-5 text-sm">
 			{job.space && (
-				<Jump spaces hash={`space-${job.space.ref}`}>
+				<Jump view="spaces" hash={`space-${job.space.ref}`}>
 					<FolderOpen size={16} />
 					{job.space.title}
+				</Jump>
+			)}
+			{job.topic && (
+				<Jump view="topics" hash={`topic-${job.topic}`}>
+					元の会話
 				</Jump>
 			)}
 			{job.ref && !job.events && job.history[0] && (
@@ -274,7 +278,7 @@ function Reader({
 		<div className="space-y-4 [overflow-wrap:anywhere]">
 			<div className="flex flex-wrap items-center gap-x-5">
 				{job.space && (
-					<Jump spaces hash={`space-${job.space.ref}`}>
+					<Jump view="spaces" hash={`space-${job.space.ref}`}>
 						<FolderOpen size={16} />
 						{job.space.title}
 					</Jump>
@@ -349,7 +353,16 @@ export function JobLibrary({ data, hash }: { data: Jobs; hash: string }) {
 	const first = data.jobs[0];
 	return (
 		<>
-			{hash.startsWith("run-") && <Jump>お願い一覧</Jump>}
+			{hash.startsWith("run-") ? (
+				<Jump>お願い一覧</Jump>
+			) : (
+				<div className="mb-3 flex flex-wrap gap-x-5">
+					<Jump view="spaces">スペースを開く</Jump>
+					<Jump view="spaces" hash="documents">
+						すべての資料
+					</Jump>
+				</div>
+			)}
 			{data.versions && data.latest && first ? (
 				<Reader
 					job={first}

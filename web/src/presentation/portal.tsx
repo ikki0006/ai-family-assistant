@@ -5,6 +5,7 @@ import {
 	Clock3,
 	FolderOpen,
 	ListChecks,
+	MessagesSquare,
 	Moon,
 	NotebookText,
 	Recycle,
@@ -20,12 +21,14 @@ import { JobLibrary, Spaces } from "./library";
 import { Mascot } from "./mascot";
 import { Schedule } from "./reminders";
 import { Collections, Lists, Recurring, Tasks } from "./sections";
+import { Topics } from "./topics";
 import { Button } from "./ui/button";
 
 const sections = {
 	reminders: { title: "リマインダー", label: "通知", icon: Bell },
 	recurring: { title: "定期通知", label: "定期通知", icon: Repeat2 },
 	tasks: { title: "タスク", label: "タスク", icon: ListChecks },
+	topics: { title: "会話", label: "会話", icon: MessagesSquare },
 	jobs: { title: "お願い", label: "お願い", icon: Search },
 	spaces: { title: "スペース", label: "スペース", icon: FolderOpen },
 	lists: { title: "共有リスト", label: "リスト", icon: NotebookText },
@@ -39,6 +42,7 @@ function Content({ data, hash }: { data: PageData; hash: string }) {
 	if ("reminders" in data) return <Schedule items={data.reminders} />;
 	if ("recurring" in data) return <Recurring items={data.recurring} />;
 	if ("tasks" in data) return <Tasks tasks={data.tasks} />;
+	if ("topics" in data) return <Topics data={data.topics} hash={hash} />;
 	if ("jobs" in data) return <JobLibrary data={data} hash={hash} />;
 	if ("spaces" in data) return <Spaces data={data.spaces} hash={hash} />;
 	if ("lists" in data) return <Lists lists={data.lists} />;
@@ -68,7 +72,7 @@ function Header({ section }: { section: Section }) {
 			</div>
 			<nav
 				aria-label="家族のメニュー"
-				className="mx-auto grid max-w-4xl grid-cols-7 gap-0.5 px-1 pb-3 sm:gap-2 sm:px-8"
+				className="mx-auto grid max-w-4xl grid-cols-4 gap-1 px-3 pb-3 sm:grid-cols-8 sm:px-5"
 			>
 				{keys.map((key) => {
 					const { icon: Icon, label } = sections[key];
@@ -78,9 +82,9 @@ function Header({ section }: { section: Section }) {
 							to="/"
 							search={{ view: key }}
 							aria-current={key === section ? "page" : undefined}
-							className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-[10px] min-[375px]:text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:text-sm ${key === section ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-muted"}`}
+							className={`flex min-h-11 flex-row items-center justify-center gap-1 rounded-xl text-xs font-semibold sm:min-h-14 sm:flex-col sm:text-sm ${key === section ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-muted"}`}
 						>
-							<Icon size={19} />
+							<Icon size={18} aria-hidden />
 							{label}
 						</Link>
 					);

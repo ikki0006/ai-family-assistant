@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { JobPage, LibraryQuery, SpacePage } from "../../application/ports/library";
+import type {
+	JobPage,
+	LibraryQuery,
+	SpacePage,
+	TopicPage,
+	TopicQuery,
+} from "../../application/ports/library";
 import type { listFamilyReminders } from "../../application/reminders/list-family-reminders";
 import type {
 	familyCollections,
@@ -47,6 +53,7 @@ function libraryQuery(headers: Headers): LibraryQuery | undefined {
 }
 export interface WebDependencies {
 	webJobs(query: LibraryQuery): Promise<JobPage>;
+	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;
 	webSpaces(query: LibraryQuery): Promise<SpacePage>;
 	jobs(
 		document?: string,
@@ -103,11 +110,36 @@ export function webRouter(web?: WebDependencies) {
 				return c.json({ error: "not_found" }, 404);
 			return c.json(data, 200);
 		})
+		.get("/api/topics", async (c) => {
+			if (!web) return c.json({ error: "unavailable" }, 503);
+			const query = libraryQuery(c.req.raw.headers);
+			const topic = ref.optional().safeParse(c.req.header("X-Family-Topic"));
+			const related = c.req.header("X-Family-Related");
+			if (
+				!query ||
+				query.document ||
+				query.run ||
+				query.space ||
+				!topic.success ||
+				(related !== undefined && (!topic.data || related !== "1"))
+			)
+				return c.json({ error: "invalid_request" }, 400);
+			const topics = await web.webTopics({
+				page: query.page,
+				...(topic.data ? { topic: topic.data } : {}),
+				related: related === "1",
+			});
+			if (!topics) return c.json({ error: "not_found" }, 404);
+			return c.json({ topics }, 200);
+		})
 		.get("/api/spaces", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			const query = libraryQuery(c.req.raw.headers);
 			if (!query || query.document || query.run) return c.json({ error: "invalid_request" }, 400);
-			const spaces = await web.webSpaces(query);
+			const catalog = c.req.header("X-Family-Catalog");
+			if (catalog !== undefined && (catalog !== "documents" || query.space))
+				return c.json({ error: "invalid_request" }, 400);
+			const spaces = await web.webSpaces({ ...query, all: catalog === "documents" });
 			if (query.space && !spaces.selected) return c.json({ error: "not_found" }, 404);
 			return c.json({ spaces }, 200);
 		})

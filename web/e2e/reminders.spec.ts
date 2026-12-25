@@ -408,3 +408,67 @@ test("moves between a space, a pinned edition and its own run", async ({ page },
 	await page.getByRole("link", { name: "最新版を読む" }).click();
 	await expect(page.getByRole("heading", { name: "料金を含む比較" })).toBeVisible();
 });
+
+test("opens pending jobs, unfiled documents and related spaces from a conversation", async ({
+	page,
+}, info) => {
+	const space = { ref: "e".repeat(32), title: "週末の旅", count: 0, pending: 1 };
+	const topic = { ref: "a".repeat(32), title: "京都の旅行", updated: date, count: 1 };
+	const run = { ref: "b".repeat(32), goal: "宿泊先を調べる" };
+	const doc = {
+		key: "12345678-1234-1234-1234-123456789012",
+		title: "行程表",
+		version: 1,
+		checked: date,
+		space: null,
+	};
+	await page.route("**/app/api/spaces", (route) => {
+		const h = route.request().headers();
+		const spaces = h["x-family-space"]
+			? { selected: space, pending: [run], items: [], documents: [], more: false }
+			: h["x-family-catalog"]
+				? { items: [], documents: [doc], more: false }
+				: { items: [space], documents: [], more: false };
+		return route.fulfill({ json: { spaces } });
+	});
+	await page.route("**/app/api/topics", (route) => {
+		const detail = route.request().headers()["x-family-topic"] === topic.ref;
+		const topics = detail
+			? {
+					items: [],
+					selected: { ...topic, summary: "週末の予定を相談中" },
+					jobs: [{ ...run, space: space.title, spaceRef: space.ref, document: null }],
+					messages: [
+						{ role: "user", at: date, text: "朝に出発したい" },
+						{ role: "assistant", at: date + 1000, text: "駅で待ち合わせましょう。" },
+					],
+					more: false,
+				}
+			: { items: [topic], jobs: [], messages: [], more: false };
+		return route.fulfill({ json: { topics } });
+	});
+	await page.goto("/app/?view=spaces");
+	await page.getByRole("link", { name: "すべての資料" }).click();
+	await expect(page.getByText("未分類")).toBeVisible();
+	await expect(page.getByRole("link", { name: /行程表/ })).toHaveAttribute(
+		"href",
+		new RegExp(`doc-${doc.key}`),
+	);
+	await page.getByRole("link", { name: "会話", exact: true }).click();
+	await page.getByRole("link", { name: /京都の旅行/ }).click();
+	await expect(page.getByText("週末の予定を相談中")).toBeVisible();
+	await expect(page.getByText("朝に出発したい")).toBeVisible();
+	await expect(page.getByText("駅で待ち合わせましょう。")).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.screenshot({ path: info.outputPath("topic.png"), fullPage: true });
+	expect(
+		(await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
+			.violations,
+	).toEqual([]);
+	await page.getByRole("link", { name: "週末の旅" }).click();
+	await expect(page.getByText("保存待ち")).toBeVisible();
+	await expect(page.getByRole("link", { name: run.goal })).toHaveAttribute(
+		"href",
+		new RegExp(`run-${run.ref}`),
+	);
+});

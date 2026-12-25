@@ -3,10 +3,19 @@ import type { WebApi } from "../../../src/presentation/router/web";
 import { type LoadPage, MissingItem, SignInRequired } from "../application/list";
 
 const client = hc<WebApi>("/app");
-function libraryHeaders(hash: string) {
+function libraryHeaders(hash: string, section: string) {
 	const [path = "", page = "1"] = hash.split(":");
 	const headers: Record<string, string> = { "X-Family-Page": page };
 	if (!path) return headers;
+	if (section === "topics") {
+		const match = /^(topic|related)-([a-f0-9]{32})$/.exec(path);
+		if (!match?.[2]) throw new MissingItem();
+		headers["X-Family-Topic"] = match[2];
+		if (match[1] === "related") headers["X-Family-Related"] = "1";
+		return headers;
+	}
+	if (section === "spaces" && path === "documents")
+		return { ...headers, "X-Family-Catalog": "documents" };
 	const doc = /^doc-([a-f0-9-]{36})(?:\.(\d+)\.([a-f0-9]{32}))?$/.exec(path);
 	if (doc?.[1]) {
 		headers["X-Family-Document"] = doc[1];
@@ -24,7 +33,10 @@ export const loadPage: LoadPage = async (section, hash) => {
 		{},
 		{
 			init: {
-				headers: section === "jobs" || section === "spaces" ? libraryHeaders(hash) : {},
+				headers:
+					section === "jobs" || section === "spaces" || section === "topics"
+						? libraryHeaders(hash, section)
+						: {},
 				cache: "no-store",
 				redirect: "manual",
 			},

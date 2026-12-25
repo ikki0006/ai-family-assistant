@@ -25,6 +25,7 @@ export function createWeb(
 			get(id: DurableObjectId): {
 				researchOverview?: WebDependencies["jobs"];
 				webJobs?: WebDependencies["webJobs"];
+				webTopics?: WebDependencies["webTopics"];
 				webSpaces?: WebDependencies["webSpaces"];
 			};
 		};
@@ -58,6 +59,12 @@ export function createWeb(
 			const agent = ns?.get(ns.idFromName(group));
 			if (!agent?.webJobs) throw Error("Research unavailable");
 			return agent.webJobs(query);
+		},
+		webTopics: async (query) => {
+			const ns = env.CONVERSATIONS;
+			const agent = ns?.get(ns.idFromName(group));
+			if (!agent?.webTopics) throw Error("Topics unavailable");
+			return agent.webTopics(query);
 		},
 		webSpaces: async (query) => {
 			const ns = env.CONVERSATIONS;

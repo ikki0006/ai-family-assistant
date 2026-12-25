@@ -6,9 +6,11 @@ import {
 	threadLifetime,
 } from "../../domain/threads/thread";
 import { ResearchJobs } from "./research-jobs";
+import { WebTopics } from "./web-topics";
 
 export class ThreadRepository {
 	readonly jobs: ResearchJobs;
+	readonly webTopics: WebTopics;
 	constructor(protected readonly sql: SqlStorage) {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',created_at INTEGER NOT NULL,last_message_at INTEGER NOT NULL,summarized_through INTEGER NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 1)",
@@ -19,6 +21,7 @@ export class ThreadRepository {
 			"CREATE TABLE IF NOT EXISTS thread_sources(message_id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, summarized INTEGER NOT NULL DEFAULT 0)",
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS sources_by_thread ON thread_sources(thread)");
+		this.webTopics = new WebTopics(sql);
 		this.jobs = new ResearchJobs(sql);
 	}
 	protected migrate() {

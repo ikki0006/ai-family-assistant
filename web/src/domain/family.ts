@@ -23,10 +23,18 @@ export type Edition = { ref: string; goal: string; checked: number | null; versi
 export type SpacePage = {
 	items: (SpaceLink & { count: number; pending: number })[];
 	selected?: undefined | SpaceLink;
-	documents: { key: string; title: string; version: number; checked: number | null }[];
+	pending?: undefined | { ref: string; goal: string }[];
+	documents: {
+		space?: string | null | undefined;
+		key: string;
+		title: string;
+		version: number;
+		checked: number | null;
+	}[];
 	more: boolean;
 };
 export interface Research {
+	topic?: undefined | string;
 	ref?: undefined | string;
 	edition?: undefined | Edition;
 	space?: undefined | SpaceLink;
@@ -49,6 +57,7 @@ export interface Research {
 export interface Sections {
 	jobs: Research[];
 	spaces: SpacePage;
+	topics: TopicPage;
 	reminders: Reminder[];
 	recurring: Reminder[];
 	tasks: Task[];
@@ -64,3 +73,17 @@ export type PageData = {
 		latest?: undefined | number;
 	};
 }[Section];
+export type Topic = { ref: string; title: string; updated: number; count: number };
+export type TopicPage = {
+	items: Topic[];
+	selected?: undefined | (Topic & { summary: string });
+	messages: { role: "user" | "assistant"; text: string; at: number }[];
+	jobs: {
+		ref: string;
+		goal: string;
+		document: string | null;
+		space: string | null;
+		spaceRef: string | null;
+	}[];
+	more: boolean;
+};

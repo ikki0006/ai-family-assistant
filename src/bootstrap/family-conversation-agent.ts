@@ -57,7 +57,11 @@ import { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import { PhotoReferences } from "../infrastructure/memory/photo-references";
 import { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
-import { conversationLog, diagnostics } from "../infrastructure/observability/diagnostics";
+import {
+	conversationLog,
+	diagnostics,
+	reportMigration,
+} from "../infrastructure/observability/diagnostics";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
@@ -795,7 +799,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async scheduleResearch(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
 		if (!group || !this.env.JOBS_QUEUE) return;
-		const jobs = await this.locked(async () => this.store.threads.jobs.due(now));
+		const jobs = await this.locked(async () => {
+			const repo = this.store.threads.jobs;
+			try {
+				const progress = repo.reports.migrate();
+				if (progress) reportMigration(progress);
+			} catch {
+				diagnostics.failure("report_migration_failed");
+			}
+			return repo.due(now);
+		});
 		if (jobs.length)
 			await this.env.JOBS_QUEUE.sendBatch(
 				jobs.map((job) => ({ body: { type: "research", groupId: group, ...job } })),

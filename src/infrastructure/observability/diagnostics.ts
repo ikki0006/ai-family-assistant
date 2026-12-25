@@ -54,3 +54,11 @@ export function conversationLog() {
 	return { ...log, reference, routing, context };
 }
 export type ConversationLog = ReturnType<typeof conversationLog>;
+
+export function reportMigration({
+	checked,
+	mismatches,
+	done,
+}: { checked: number; mismatches: number; done: boolean }) {
+	console.info(JSON.stringify({ event: "report_migration", checked, mismatches, done }));
+}

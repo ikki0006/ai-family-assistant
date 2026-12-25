@@ -7,8 +7,10 @@ import {
 import { type Workflow, workflow } from "../../domain/jobs/workflow";
 
 import { JobDocuments } from "./job-documents";
+import { ReportStorage } from "./report-storage";
 export class ResearchJobs {
 	readonly documents: JobDocuments;
+	readonly reports: ReportStorage;
 	history(id: string) {
 		return this.sql
 			.exec<{ at: number; outcome: "reported" | "quiet" | "retry" | "failed" }>(
@@ -119,6 +121,7 @@ CASE WHEN NEW.attempts=0 THEN NEW.checked ELSE unixepoch()*1000 END,
 CASE WHEN NEW.status='failed' THEN 'failed' WHEN NEW.attempts>0 THEN 'retry'
 WHEN OLD.pending IS NOT NULL THEN 'reported' ELSE 'quiet' END);
 END`);
+		this.reports = new ReportStorage(sql);
 	}
 	create(thread: string, source: string, plan: ResearchPlan, now: number) {
 		if (plan.update && !this.documents.target(thread, plan.update))
@@ -306,7 +309,8 @@ END`);
 		const { due, remaining } = nextRun(job, now);
 		this.sql.exec(
 			`UPDATE research_jobs SET status=?,remaining=?,due=?,available=?,attempts=0,last=?,checked=?,pending=NULL,version=version+1
- WHERE id=? AND version=?`,
+ WHERE id=? AND version=? AND status IN ('working','running')
+ AND (workflow IS NULL OR EXISTS(SELECT 1 FROM job_documents WHERE job=research_jobs.id))`,
 			remaining ? "scheduled" : "completed",
 			remaining,
 			remaining ? due : job.due,

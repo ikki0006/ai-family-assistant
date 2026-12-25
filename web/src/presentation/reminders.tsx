@@ -1,8 +1,9 @@
-import { Bell, BellRing, CalendarClock, Check, Pause, Repeat2, Search, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Bell, BellRing, CalendarClock, Repeat2, Search, X } from "lucide-react";
+import { useState } from "react";
 import { listView } from "../application/list";
 import { type Reminder, type Status, calendar, clock, startText } from "../domain/reminder";
 import { Mascot } from "./mascot";
+import { ReminderTimeline, useNow } from "./timeline";
 import { Button } from "./ui/button";
 
 const labels = { active: "通知予定", paused: "停止中", done: "終了" };
@@ -30,11 +31,13 @@ function Next({ item, now }: { item: Reminder; now: number }) {
 					<BellRing size={17} />
 					次の通知
 				</h2>
-				<div className="mt-3 flex flex-wrap items-baseline gap-x-2 sm:gap-x-3">
+				<div className="mt-3 flex flex-col gap-1">
+					<span className="text-sm font-semibold sm:text-base">
+						{day.label} {day.date}
+					</span>
 					<strong className="text-4xl font-bold tracking-tight sm:text-5xl">
 						{clock(item.notificationAt)}
 					</strong>
-					<span className="text-sm font-semibold sm:text-base">{day.label || day.date}</span>
 				</div>
 				<p className="mt-2 font-bold text-base leading-relaxed sm:text-xl">{item.title}</p>
 				<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-highlight-label sm:text-sm">
@@ -56,55 +59,11 @@ function Next({ item, now }: { item: Reminder; now: number }) {
 	);
 }
 
-function Row({ item }: { item: Reminder }) {
-	const active = item.status === "active";
-	const Icon = active
-		? item.recurring
-			? Repeat2
-			: Bell
-		: item.status === "paused"
-			? Pause
-			: Check;
-	const tone = active
-		? item.recurring
-			? "bg-secondary text-primary"
-			: "bg-warm text-warm-ink"
-		: "bg-muted text-muted-foreground";
-	return (
-		<li className="flex items-start gap-3 px-4 py-4 sm:items-center sm:gap-5 sm:px-6 sm:py-5">
-			<span className={`grid size-10 shrink-0 place-items-center rounded-full ${tone}`}>
-				<Icon size={19} />
-			</span>
-			<div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:flex-nowrap">
-				<div className="flex min-w-0 flex-1 flex-col gap-1">
-					<p className="font-semibold leading-relaxed">{item.title}</p>
-					<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground sm:text-sm">
-						<span>{item.recurrence}</span>
-						{item.eventAt !== null && (
-							<span className="inline-flex items-center gap-1">
-								<CalendarClock size={14} />
-								{startText(item)}
-							</span>
-						)}
-					</div>
-				</div>
-				<span className="self-start text-lg font-semibold tracking-tight sm:self-center sm:text-xl">
-					{clock(item.notificationAt)}
-				</span>
-			</div>
-		</li>
-	);
-}
-
 export function Schedule({ items }: { items: Reminder[] }) {
 	const [status, setStatus] = useState<Status>("active");
 	const [search, setSearch] = useState("");
 	const [searching, toggle] = useState(false);
-	const [now, setNow] = useState(Date.now);
-	useEffect(() => {
-		const id = setInterval(() => setNow(Date.now()), 30000);
-		return () => clearInterval(id);
-	}, []);
+	const now = useNow();
 	const { counts, groups, featured } = listView(items, status, search, now);
 	return (
 		<>
@@ -163,21 +122,7 @@ export function Schedule({ items }: { items: Reminder[] }) {
 					{search.trim() ? "一致するリマインダーはありません。" : empty[status]}
 				</div>
 			)}
-			{groups.map(({ day, rows }) => (
-				<section key={day.key} className="mt-7">
-					<h2 className="mb-3 flex items-baseline gap-2 font-bold">
-						{day.label}
-						<span className={day.label ? "text-sm font-medium text-muted-foreground" : ""}>
-							{day.date}
-						</span>
-					</h2>
-					<ul className="divide-y overflow-hidden rounded-2xl border bg-card">
-						{rows.map((item, i) => (
-							<Row key={`${item.notificationAt}-${i}`} item={item} />
-						))}
-					</ul>
-				</section>
-			))}
+			<ReminderTimeline groups={groups} />
 		</>
 	);
 }

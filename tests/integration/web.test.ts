@@ -466,6 +466,16 @@ it("shows family topics, pending and unfiled reports without leaking raw identif
 	expect(data.topics.jobs[1]?.document).toBe(key);
 	const space = data.topics.jobs[0]?.spaceRef;
 	if (!space) throw Error();
+	const scoped = { "X-Family-Space": space, "X-Family-Catalog": "jobs" };
+	expect((await read("spaces", scoped, group)).status).toBe(404);
+	expect((await read("spaces", { "X-Family-Catalog": "jobs" })).status).toBe(400);
+	expect(await (await read("spaces", scoped)).json()).toMatchObject({
+		spaces: { jobs: [{ goal: "宿泊先", topic: ref }] },
+	});
+	const related = { ...scoped, "X-Family-Catalog": "topics" };
+	expect(await (await read("spaces", related)).json()).toMatchObject({
+		spaces: { topics: [{ ref, count: 1 }] },
+	});
 	expect(await (await read("spaces", { "X-Family-Space": space })).json()).toMatchObject({
 		spaces: { pending: [{ goal: "宿泊先" }] },
 	});
@@ -491,6 +501,12 @@ it("shows family topics, pending and unfiled reports without leaking raw identif
 		await (await read("spaces", { "X-Family-Space": space, "X-Family-Page": "2" })).json(),
 	).toMatchObject({
 		spaces: { pending: [{ goal: "追加10" }], more: false },
+	});
+	expect(await (await read("spaces", related)).json()).toMatchObject({
+		spaces: { topics: [{ ref, count: 11 }] },
+	});
+	expect(await (await read("spaces", { ...scoped, "X-Family-Page": "2" })).json()).toMatchObject({
+		spaces: { jobs: [{ goal: "宿泊先" }], more: false },
 	});
 	await runInDurableObject(stub, async (instance, state) => {
 		const store = new SessionConversationStore(state.storage.sql, instance.sessions);

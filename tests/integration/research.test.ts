@@ -552,6 +552,12 @@ it("preserves only filed execution records on natural expiry and erases them wit
 		);
 		expect(jobs.library.report({ page: 1, document: unfiled.key }).jobs).toEqual([]);
 		const library = new ThreadRepository(sql).jobs.library;
+		const spaceRef = library.spaces({ page: 1 }).items[0]?.ref;
+		if (!spaceRef) throw Error();
+		expect(library.spaces({ space: spaceRef, page: 1, section: "jobs" }).jobs).toMatchObject([
+			{ ref: run },
+		]);
+		expect(library.spaces({ space: spaceRef, page: 1, section: "topics" }).topics).toEqual([]);
 		const list = library.jobs({ page: 1 });
 		expect(list.jobs).toHaveLength(1);
 		expect(list.jobs[0]).toMatchObject({

@@ -137,9 +137,14 @@ export function webRouter(web?: WebDependencies) {
 			const query = libraryQuery(c.req.raw.headers);
 			if (!query || query.document || query.run) return c.json({ error: "invalid_request" }, 400);
 			const catalog = c.req.header("X-Family-Catalog");
-			if (catalog !== undefined && (catalog !== "documents" || query.space))
+			const section = catalog === "jobs" || catalog === "topics" ? catalog : undefined;
+			if (catalog !== undefined && !(query.space ? section : catalog === "documents"))
 				return c.json({ error: "invalid_request" }, 400);
-			const spaces = await web.webSpaces({ ...query, all: catalog === "documents" });
+			const spaces = await web.webSpaces({
+				...query,
+				all: catalog === "documents",
+				...(section ? { section } : {}),
+			});
 			if (query.space && !spaces.selected) return c.json({ error: "not_found" }, 404);
 			return c.json({ spaces }, 200);
 		})

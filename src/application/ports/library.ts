@@ -8,7 +8,19 @@ export type LibraryQuery = {
 	version?: number;
 	revision?: string;
 	all?: boolean;
-	section?: "jobs" | "topics";
+	section?: "jobs" | "topics" | "overview";
+};
+export type SpaceOverview = {
+	active: { ref: string; goal: string; next: number | null; pending: number }[];
+	events: {
+		title: string;
+		at: number;
+		outcome: "created" | "reported" | "quiet" | "retry" | "failed";
+		run: string | null;
+		key: string | null;
+		version: number | null;
+		revision: string | null;
+	}[];
 };
 export type SpaceLink = { ref: string; title: string };
 export type Edition = {
@@ -36,6 +48,7 @@ export interface JobPage {
 	latest?: number;
 }
 export interface SpacePage {
+	overview?: SpaceOverview;
 	jobs?: JobCard[];
 	topics?: Topic[];
 	items: (SpaceLink & { count: number; pending: number })[];

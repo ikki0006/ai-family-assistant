@@ -13,6 +13,7 @@ export function SpaceSections({ space, hash }: { space: SpaceLink; hash: string 
 			<h2 className="mb-4 text-xl font-bold">{space.title}</h2>
 			<nav aria-label="スペース内" className="flex rounded-xl bg-muted p-1">
 				{[
+					{ label: "概要", target: `${root}.overview` },
 					{ label: "資料", target: root },
 					{ label: "お願い", target: `${root}.jobs` },
 					{ label: "会話", target: `${root}.topics` },

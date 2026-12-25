@@ -458,6 +458,34 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 	};
 	await page.route("**/app/api/spaces", (route) => {
 		const h = route.request().headers();
+		if (h["x-family-space"] === space.ref && h["x-family-catalog"] === "overview") {
+			const overview = {
+				active: [{ ...run, next: date + day, pending: 1 }],
+				events: [
+					{
+						title: "行程表を作成",
+						at: date,
+						outcome: "reported",
+						run: run.ref,
+						key: doc.key,
+						version: 1,
+						revision: "a".repeat(32),
+					},
+					{
+						title: "スペースを作成",
+						at: date - hour,
+						outcome: "created",
+						run: null,
+						key: null,
+						version: null,
+						revision: null,
+					},
+				],
+			};
+			return route.fulfill({
+				json: { spaces: { selected: space, items: [], documents: [doc], overview, more: false } },
+			});
+		}
 		if (h["x-family-space"] === space.ref && h["x-family-catalog"]) {
 			const scoped =
 				h["x-family-catalog"] === "jobs"
@@ -512,6 +540,19 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 		"aria-current",
 		"page",
 	);
+	await page.getByRole("link", { name: /週末の旅/ }).click();
+	await expect(page.getByRole("heading", { name: "活動履歴" })).toBeVisible();
+	await expect(page.getByRole("link", { name: "第1版を読む" })).toHaveAttribute(
+		"href",
+		new RegExp(`doc-${doc.key}\\.1\\.a{32}$`),
+	);
+	await expect(page.getByText("進行中のお願い")).toBeVisible();
+	await page.screenshot({ path: info.outputPath("space-overview.png"), fullPage: true });
+	expect(
+		(await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
+			.violations,
+	).toEqual([]);
+	await page.getByRole("link", { name: "スペース一覧" }).click();
 	await page.getByRole("link", { name: "すべての資料" }).click();
 	await expect(page.getByText("未分類")).toBeVisible();
 	await page.screenshot({ path: info.outputPath("documents.png"), fullPage: true });

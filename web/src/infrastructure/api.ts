@@ -16,7 +16,7 @@ function libraryHeaders(hash: string, section: string) {
 	}
 	if (section === "spaces") {
 		if (path === "documents") return { ...headers, "X-Family-Catalog": "documents" };
-		const match = /^space-([a-f0-9]{32})(?:\.(jobs|topics))?$/.exec(path);
+		const match = /^space-([a-f0-9]{32})(?:\.(jobs|topics|overview))?$/.exec(path);
 		if (!match?.[1]) throw new MissingItem();
 		headers["X-Family-Space"] = match[1];
 		if (match[2]) headers["X-Family-Catalog"] = match[2];

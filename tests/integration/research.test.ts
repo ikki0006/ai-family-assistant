@@ -512,10 +512,21 @@ it.each([false, true])(
 				events: [{ outcome: "reported", published: { key, version: 2 } }, { outcome: "retry" }],
 			});
 			if (expire) expect(archived?.topic).toBeUndefined();
+			const space = archived?.space?.ref;
+			if (!space) throw Error();
+			const activity = () =>
+				jobs.library.spaces({ page: 1, space, section: "overview" }).overview?.events;
+			expect(activity()).toContainEqual(
+				expect.objectContaining({ run: original.ref, key, version: 2, outcome: "reported" }),
+			);
+			expect(activity()).toContainEqual(
+				expect.objectContaining({ run: original.ref, version: null, outcome: "retry" }),
+			);
 			expect(jobs.library.report({ document: key, version: 2, page: 1 }).jobs[0]?.ref).toBe(
 				original.ref,
 			);
 			repo.invalidateSource("watch");
+			expect(activity()?.some((e) => e.run === original.ref)).toBe(false);
 			expect(jobs.library.jobs({ page: 1, run: original.ref }).jobs).toEqual([]);
 			expect(jobs.library.jobs({ page: 1 }).jobs).toHaveLength(1);
 			expect(jobs.documents.latest(key)?.revision).toBe(1);

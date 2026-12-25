@@ -7,6 +7,7 @@ import { Jump, Pages } from "./library-links";
 import { Report } from "./report";
 import { ReportBody } from "./report-body";
 import { Empty, badge, card, dateTime, hint } from "./sections";
+import { Activity, SpaceSummary } from "./space-overview";
 import { SpaceSections, SpaceTopics } from "./space-sections";
 import { Timeline, useNow } from "./timeline";
 
@@ -157,28 +158,41 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 			{!all && !selected && !items.length && (
 				<Empty text="スペースはまだありません。「すべての資料」で保存先のない資料も確認できます。" />
 			)}
-			<div className="grid gap-3 sm:grid-cols-2">
-				{items.map((s) => (
-					<Link
-						key={s.ref}
-						to="/"
-						search={{ view: "spaces" }}
-						hash={`space-${s.ref}`}
-						className={`${card} flex items-center gap-4 p-5 hover:border-primary`}
-					>
-						<span className="rounded-xl bg-secondary p-3 text-primary">
-							<FolderOpen aria-hidden size={23} />
-						</span>
-						<div className="flex-1">
-							<h2 className="font-bold">{s.title}</h2>
-							<p className={hint}>
-								資料 {s.count}件{s.pending > 0 && ` · 保存待ち ${s.pending}件`}
-							</p>
-						</div>
-						<ChevronRight size={18} aria-hidden />
-					</Link>
-				))}
-			</div>
+			{selected && data.overview && (
+				<>
+					<SpaceSummary space={selected} overview={data.overview} />
+					<div className="flex items-center justify-between">
+						<h3 className="font-bold">最近の資料</h3>
+						<Jump view="spaces" hash={`space-${selected.ref}`}>
+							資料一覧
+						</Jump>
+					</div>
+				</>
+			)}
+			{items.length > 0 && (
+				<div className="grid gap-3 sm:grid-cols-2">
+					{items.map((s) => (
+						<Link
+							key={s.ref}
+							to="/"
+							search={{ view: "spaces" }}
+							hash={`space-${s.ref}.overview`}
+							className={`${card} flex items-center gap-4 p-5 hover:border-primary`}
+						>
+							<span className="rounded-xl bg-secondary p-3 text-primary">
+								<FolderOpen aria-hidden size={23} />
+							</span>
+							<div className="flex-1">
+								<h2 className="font-bold">{s.title}</h2>
+								<p className={hint}>
+									資料 {s.count}件{s.pending > 0 && ` · 保存待ち ${s.pending}件`}
+								</p>
+							</div>
+							<ChevronRight size={18} aria-hidden />
+						</Link>
+					))}
+				</div>
+			)}
 			{pending.map((item) => (
 				<div key={item.ref} className={`${card} px-4 py-3`}>
 					<span className={badge}>保存待ち</span>
@@ -210,7 +224,11 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					<ChevronRight size={18} aria-hidden />
 				</Link>
 			))}
-			<Pages hash={hash} more={data.more} view="spaces" />
+			{data.overview ? (
+				<Activity overview={data.overview} hash={hash} more={data.more} />
+			) : (
+				<Pages hash={hash} more={data.more} view="spaces" />
+			)}
 		</div>
 	);
 }

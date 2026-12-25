@@ -1,0 +1,208 @@
+import type {
+	Edition,
+	JobCard,
+	JobPage,
+	LibraryQuery,
+	SpaceLink,
+	SpacePage,
+} from "../../application/ports/library";
+import { type RunEvent, researchOverview } from "../../domain/jobs/overview";
+import { type ResearchJob, publicStatus } from "../../domain/jobs/research";
+import type { ReportStorage } from "./report-storage";
+
+const size = 10;
+const editions = `SELECT d.locator, d.revision AS version, d.goal, d.created_at AS checked, d.markdown,
+ w.ref, j.id AS job FROM web_editions d JOIN web_refs w ON w.source=d.source_job
+ LEFT JOIN research_jobs j ON j.id=d.source_job`;
+type Row = Edition & { locator: string; markdown: string; job: string | null };
+function edition({ version, goal, checked, ref }: Edition): Edition {
+	return { version, goal, checked, ref };
+}
+
+// Opaque links survive natural expiry with a saved revision. Never expose a LINE, thread or job ID.
+export class WebLibrary {
+	constructor(
+		private sql: SqlStorage,
+		private reports: ReportStorage,
+	) {
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS web_refs(source TEXT PRIMARY KEY, ref TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))))",
+		);
+		for (const [table, field] of [
+			["research_jobs", "id"],
+			["spaces", "id"],
+			["document_revisions", "source_job"],
+		] as const) {
+			if (
+				!sql
+					.exec("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?", `web_add_${table}`)
+					.toArray().length
+			) {
+				sql.exec(`INSERT OR IGNORE INTO web_refs(source) SELECT ${field} FROM ${table}`);
+				sql.exec(
+					`CREATE TRIGGER web_add_${table} AFTER INSERT ON ${table} BEGIN INSERT OR IGNORE INTO web_refs(source) SELECT NEW.${field} WHERE NOT EXISTS(SELECT 1 FROM web_refs WHERE source=NEW.${field}); END`,
+				);
+			}
+			sql.exec(`CREATE TRIGGER IF NOT EXISTS web_drop_${table} AFTER DELETE ON ${table} BEGIN
+ DELETE FROM web_refs WHERE source=OLD.${field} AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE id=web_refs.source)
+ AND NOT EXISTS(SELECT 1 FROM document_revisions WHERE source_job=web_refs.source)
+ AND NOT EXISTS(SELECT 1 FROM spaces WHERE id=source); END`);
+		}
+		sql.exec(`CREATE VIEW IF NOT EXISTS web_editions AS
+ SELECT locator,revision,source_job,goal,created_at,markdown FROM completed_reports
+ UNION ALL SELECT r.locator,r.revision,r.source_job,r.goal,r.created_at,r.markdown FROM document_revisions r
+ JOIN documents d ON d.locator=r.locator WHERE d.space IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM completed_reports c WHERE c.locator=r.locator AND c.revision=r.revision)`);
+	}
+	spaces({ space, page }: LibraryQuery): SpacePage {
+		const offset = (page - 1) * size;
+		if (!space) {
+			const rows = this.sql
+				.exec<SpacePage["items"][number]>(
+					`SELECT w.ref,s.title,
+ (SELECT count(*) FROM documents WHERE space=s.id) AS count,
+ (SELECT count(*) FROM space_plans WHERE space=s.id) AS pending
+ FROM spaces s JOIN web_refs w ON w.source=s.id ORDER BY s.created_at DESC,s.id LIMIT ? OFFSET ?`,
+					size + 1,
+					offset,
+				)
+				.toArray();
+			return { items: rows.slice(0, size), documents: [], more: rows.length > size };
+		}
+		const selected = this.sql
+			.exec<SpaceLink>(
+				"SELECT w.ref,s.title FROM spaces s JOIN web_refs w ON w.source=s.id WHERE w.ref=?",
+				space,
+			)
+			.toArray()[0];
+		if (!selected) return { items: [], documents: [], more: false };
+		const docs = this.sql
+			.exec<SpacePage["documents"][number]>(
+				`SELECT d.locator AS key,
+ (SELECT goal FROM document_revisions WHERE locator=d.locator ORDER BY revision LIMIT 1) AS title,
+ r.revision AS version,r.created_at AS checked FROM documents d JOIN web_refs w ON w.source=d.space
+ JOIN document_revisions r ON r.locator=d.locator WHERE w.ref=?
+ AND r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=d.locator)
+ ORDER BY checked DESC,key LIMIT ? OFFSET ?`,
+				space,
+				size + 1,
+				offset,
+			)
+			.toArray();
+		return { selected, items: [], documents: docs.slice(0, size), more: docs.length > size };
+	}
+	private space(key: string | null, job: string | null) {
+		return this.sql
+			.exec<SpaceLink>(
+				`SELECT w.ref,s.title FROM spaces s JOIN web_refs w ON w.source=s.id
+ WHERE s.id=COALESCE((SELECT space FROM documents WHERE locator=?),(SELECT space FROM space_plans WHERE job=?),
+ (SELECT d.space FROM documents d JOIN research_jobs j ON d.locator=json_extract(j.workflow,'$.update.key') WHERE j.id=?))`,
+				key,
+				job,
+				job,
+			)
+			.toArray()[0];
+	}
+	report(q: LibraryQuery): JobPage {
+		const key = q.document ?? "";
+		const latest = this.sql
+			.exec<Row>(`${editions} WHERE d.locator=? ORDER BY d.revision DESC LIMIT 1`, key)
+			.toArray()[0];
+		const row =
+			q.version === undefined
+				? latest
+				: this.sql
+						.exec<Row>(`${editions} WHERE d.locator=? AND d.revision=?`, key, q.version)
+						.toArray()[0];
+		if (!row || !latest || (q.revision && row.ref !== q.revision)) return { jobs: [] };
+		const versions = this.sql
+			.exec<Edition>(
+				`SELECT d.revision AS version,d.goal,d.created_at AS checked,w.ref
+ FROM web_editions d JOIN web_refs w ON w.source=d.source_job WHERE d.locator=? ORDER BY d.revision DESC LIMIT ? OFFSET ?`,
+				key,
+				size + 1,
+				(q.page - 1) * size,
+			)
+			.toArray();
+		const space = this.space(key, row.job);
+		return {
+			jobs: [
+				{
+					goal: row.goal,
+					status: "completed",
+					next: null,
+					remaining: 0,
+					checked: row.checked,
+					last: row.markdown,
+					history: [],
+					document: { key, version: row.version, markdown: row.markdown },
+					edition: edition(row),
+					...(space ? { space } : {}),
+					...(row.job ? { ref: row.ref } : {}),
+				},
+			],
+			versions: versions.slice(0, size),
+			latest: latest.version,
+			more: versions.length > size,
+		};
+	}
+	private events(job: string, offset: number) {
+		return this.sql
+			.exec<RunEvent & { version: number }>(
+				"SELECT version,at,outcome FROM research_runs WHERE job=? ORDER BY version DESC LIMIT ? OFFSET ?",
+				job,
+				size + 1,
+				offset,
+			)
+			.toArray();
+	}
+	private card(
+		job: ResearchJob & { ref: string },
+		history: (RunEvent & { version: number })[],
+		detail: boolean,
+	): JobCard {
+		const row = this.sql.exec<Row>(`${editions} WHERE d.source_job=?`, job.id).toArray()[0];
+		const space = this.space(row?.locator ?? null, job.id);
+		const document = row
+			? { key: row.locator, version: row.version, markdown: row.markdown }
+			: undefined;
+		const events = history.map(({ at, outcome, version }) => ({
+			at,
+			outcome,
+			body: detail ? this.reports.result(job.id, version)?.body || null : null,
+		}));
+		return {
+			...researchOverview(job, history, document),
+			ref: job.ref,
+			...(space ? { space } : {}),
+			...(row ? { edition: edition(row) } : {}),
+			...(detail ? { events } : {}),
+		};
+	}
+	jobs(q: LibraryQuery): JobPage {
+		if (q.document) return this.report(q);
+		const offset = (q.page - 1) * size;
+		const rows = this.sql
+			.exec<ResearchJob & { ref: string }>(
+				`SELECT j.*,w.ref FROM research_jobs j JOIN web_refs w ON w.source=j.id
+ WHERE (? IS NULL OR w.ref=?) ORDER BY j.status IN ('scheduled','running','waiting','planned','working') DESC,
+ COALESCE((SELECT at FROM research_runs WHERE job=j.id ORDER BY version DESC LIMIT 1),j.due) DESC,j.id LIMIT ? OFFSET ?`,
+				q.run ?? null,
+				q.run ?? null,
+				size + 1,
+				q.run ? 0 : offset,
+			)
+			.toArray();
+		let more = rows.length > size;
+		const jobs = rows.slice(0, size).map((job) => {
+			const history = this.events(job.id, q.run ? offset : 0);
+			if (q.run) more = history.length > size;
+			return this.card(
+				{ ...job, status: publicStatus(job.status) },
+				history.slice(0, size),
+				!!q.run,
+			);
+		});
+		return { jobs, more };
+	}
+}

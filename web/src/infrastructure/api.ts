@@ -1,15 +1,30 @@
 import { hc } from "hono/client";
 import type { WebApi } from "../../../src/presentation/router/web";
-import { type LoadPage, SignInRequired } from "../application/list";
+import { type LoadPage, MissingItem, SignInRequired } from "../application/list";
 
 const client = hc<WebApi>("/app");
-export const loadPage: LoadPage = async (section) => {
-	const key = section === "jobs" && /^#doc-([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+function libraryHeaders(hash: string) {
+	const [path = "", page = "1"] = hash.split(":");
+	const headers: Record<string, string> = { "X-Family-Page": page };
+	if (!path) return headers;
+	const doc = /^doc-([a-f0-9-]{36})(?:\.(\d+)\.([a-f0-9]{32}))?$/.exec(path);
+	if (doc?.[1]) {
+		headers["X-Family-Document"] = doc[1];
+		if (doc[2] && doc[3]) {
+			headers["X-Family-Version"] = doc[2];
+			headers["X-Family-Revision"] = doc[3];
+		}
+	} else if (/^run-[a-f0-9]{32}$/.test(path)) headers["X-Family-Run"] = path.slice(4);
+	else if (/^space-[a-f0-9]{32}$/.test(path)) headers["X-Family-Space"] = path.slice(6);
+	else throw new MissingItem();
+	return headers;
+}
+export const loadPage: LoadPage = async (section, hash) => {
 	const response = await client.api[section].$get(
 		{},
 		{
 			init: {
-				headers: key ? { "X-Family-Document": key } : {},
+				headers: section === "jobs" || section === "spaces" ? libraryHeaders(hash) : {},
 				cache: "no-store",
 				redirect: "manual",
 			},
@@ -17,6 +32,7 @@ export const loadPage: LoadPage = async (section) => {
 	);
 	if ([401, 403].includes(response.status) || response.type === "opaqueredirect")
 		throw new SignInRequired();
+	if (response.status === 404) throw new MissingItem();
 	if (!response.ok) throw new Error("unavailable");
 	return response.json();
 };

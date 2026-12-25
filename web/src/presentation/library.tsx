@@ -1,0 +1,337 @@
+import { Link } from "@tanstack/react-router";
+import { ChevronRight, FileText, FolderOpen } from "lucide-react";
+import type { ReactNode } from "react";
+import { groupDays } from "../application/list";
+import type { Edition, PageData, Research, SpacePage } from "../domain/family";
+import { Report } from "./report";
+import { ReportBody } from "./report-body";
+import { Empty, badge, card, dateTime, hint } from "./sections";
+import { Timeline, useNow } from "./timeline";
+
+const jobLabels = {
+	waiting: "回答待ち",
+	scheduled: "予約中",
+	running: "調査中",
+	failed: "要確認",
+	cancelled: "停止済み",
+	completed: "完了",
+};
+const runLabels = { reported: "LINEに報告", quiet: "通知なし", retry: "再試行", failed: "失敗" };
+export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
+	if (!jobs.length)
+		return (
+			<Empty text="まだお願いはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
+		);
+	return (
+		<div className="space-y-4">
+			<p className={hint}>
+				お願いの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
+			</p>
+			{jobs.map((job, index) => (
+				<section
+					key={job.ref ?? `${job.goal}-${index}`}
+					className={`${card} space-y-3 p-5 [overflow-wrap:anywhere]`}
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="font-bold">{job.goal}</h2>
+						<span className={badge}>{jobLabels[job.status]}</span>
+					</div>
+					<JobMeta job={job} />
+					{job.progress && (
+						<ol className={hint}>
+							{job.progress.steps.map((title, i) => (
+								<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
+									{i < (job.progress?.done ?? 0) || job.status === "completed"
+										? "✓"
+										: i === job.progress?.done
+											? "→"
+											: "・"}{" "}
+									{title}
+								</li>
+							))}
+						</ol>
+					)}
+					{job.next !== null && (
+						<p className="text-sm">
+							次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
+						</p>
+					)}
+					{job.status === "failed" && (
+						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
+					)}
+					{job.document ? (
+						<Report
+							goal={job.goal}
+							checked={job.checked}
+							first={index === 0}
+							report={job.document}
+						/>
+					) : (
+						!job.events &&
+						job.checked !== null && (
+							<div className="space-y-2 rounded-xl bg-muted p-4">
+								<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
+								<ReportBody
+									data={{ goal: job.goal, checked: job.checked, version: null, markdown: job.last }}
+								/>
+							</div>
+						)
+					)}
+					{job.events ? (
+						<RunHistory job={job} events={job.events} />
+					) : job.ref ? (
+						<Jump hash={`run-${job.ref}`}>実行履歴を見る</Jump>
+					) : (
+						job.history.length > 0 && (
+							<details className="border-t pt-3 text-sm">
+								<summary className="cursor-pointer font-semibold">実行履歴</summary>
+								<ul className="mt-2 divide-y">
+									{job.history.map((run, i) => (
+										<li key={`${run.at}-${i}`} className="flex justify-between gap-2 py-2">
+											<span className={hint}>{dateTime(run.at)}</span>
+											<span>{runLabels[run.outcome]}</span>
+										</li>
+									))}
+								</ul>
+							</details>
+						)
+					)}
+				</section>
+			))}
+		</div>
+	);
+}
+
+function Jump({
+	hash = "",
+	spaces = false,
+	children,
+}: { hash?: string; spaces?: boolean; children: ReactNode }) {
+	return (
+		<Link
+			to="/"
+			search={{ view: spaces ? "spaces" : "jobs" }}
+			hash={hash}
+			className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline"
+		>
+			{children}
+			<ChevronRight aria-hidden size={16} />
+		</Link>
+	);
+}
+function Pages({ hash, more, spaces = false }: { hash: string; more: boolean; spaces?: boolean }) {
+	const [path = "", raw = "1"] = hash.split(":");
+	const page = Number(raw);
+	if (!more && page === 1) return null;
+	return (
+		<nav aria-label="ページ移動" className="mt-5 flex items-center justify-center gap-6 text-sm">
+			{page > 1 && (
+				<Jump spaces={spaces} hash={page === 2 ? path : `${path}:${page - 1}`}>
+					前へ
+				</Jump>
+			)}
+			{page}ページ
+			{more && (
+				<Jump spaces={spaces} hash={`${path}:${page + 1}`}>
+					次へ
+				</Jump>
+			)}
+		</nav>
+	);
+}
+export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
+	const { selected, items, documents } = data;
+	return (
+		<div className="space-y-4 [overflow-wrap:anywhere]">
+			{selected ? (
+				<div>
+					<Jump spaces>スペース一覧</Jump>
+					<h2 className="text-xl font-bold">{selected.title}</h2>
+				</div>
+			) : (
+				<p className={hint}>家族で保存した資料をテーマごとにまとめています。</p>
+			)}
+			{!selected && !items.length && (
+				<Empty text="LINEのお願いで「保存して実行」を選ぶと、ここにスペースができます。" />
+			)}
+			<div className="grid gap-3 sm:grid-cols-2">
+				{items.map((s) => (
+					<Link
+						key={s.ref}
+						to="/"
+						search={{ view: "spaces" }}
+						hash={`space-${s.ref}`}
+						className={`${card} flex items-center gap-4 p-5 hover:border-primary`}
+					>
+						<span className="rounded-xl bg-secondary p-3 text-primary">
+							<FolderOpen aria-hidden size={23} />
+						</span>
+						<div className="flex-1">
+							<h2 className="font-bold">{s.title}</h2>
+							<p className={hint}>
+								資料 {s.count}件{s.pending > 0 && ` · 保存待ち ${s.pending}件`}
+							</p>
+						</div>
+						<ChevronRight size={18} aria-hidden />
+					</Link>
+				))}
+			</div>
+			{selected && !documents.length && <Empty text="保存済みの資料はまだありません。" />}
+			{documents.map((d) => (
+				<Link
+					key={d.key}
+					to="/"
+					search={{ view: "jobs" }}
+					hash={`doc-${d.key}`}
+					className={`${card} flex items-center gap-3 p-4 hover:border-primary`}
+				>
+					<FileText className="shrink-0 text-primary" aria-hidden size={20} />
+					<div className="flex-1">
+						<h3 className="font-semibold">{d.title}</h3>
+						<p className={hint}>
+							第{d.version}版 {d.checked !== null && ` · ${dateTime(d.checked)} 更新`}
+						</p>
+					</div>
+					<ChevronRight size={18} aria-hidden />
+				</Link>
+			))}
+			<Pages hash={hash} more={data.more} spaces />
+		</div>
+	);
+}
+function versionHash(key: string, v: Edition) {
+	return `doc-${key}.${v.version}.${v.ref}`;
+}
+function JobMeta({ job }: { job: Research }) {
+	return (
+		<div className="flex flex-wrap items-center gap-x-5 text-sm">
+			{job.space && (
+				<Jump spaces hash={`space-${job.space.ref}`}>
+					<FolderOpen size={16} />
+					{job.space.title}
+				</Jump>
+			)}
+			{job.ref && !job.events && job.history[0] && (
+				<span className={hint}>
+					{dateTime(job.history[0].at)} · {runLabels[job.history[0].outcome]}
+				</span>
+			)}
+			{job.document && job.edition && (
+				<Jump hash={versionHash(job.document.key, job.edition)}>
+					第{job.edition.version}版と版履歴
+				</Jump>
+			)}
+		</div>
+	);
+}
+function RunHistory({ job, events }: { job: Research; events: NonNullable<Research["events"]> }) {
+	const now = useNow();
+	const rows = events.map((e) => ({ ...e, title: runLabels[e.outcome], recurrence: "" }));
+	return (
+		<div className="border-t pt-4">
+			<h3 className="mb-4 font-bold">実行履歴</h3>
+			{!rows.length && <p className={hint}>このページに実行記録はありません。</p>}
+			<Timeline groups={groupDays(rows, now, (e) => e.at)} at={(e) => e.at} nested>
+				{(e) => (
+					<>
+						<p className="font-semibold">{e.title}</p>
+						{e.body === null ? (
+							<p className={hint}>本文の記録なし</p>
+						) : job.document && job.edition ? (
+							<Jump hash={versionHash(job.document.key, job.edition)}>
+								第{job.edition.version}版を読む
+							</Jump>
+						) : (
+							<details className="mt-2 rounded-xl bg-muted p-3">
+								<summary className="cursor-pointer text-sm font-semibold">この回の結果</summary>
+								<ReportBody
+									data={{ goal: job.goal, version: null, checked: e.at, markdown: e.body }}
+								/>
+							</details>
+						)}
+					</>
+				)}
+			</Timeline>
+		</div>
+	);
+}
+type Jobs = Extract<PageData, { jobs: Research[] }>;
+function Reader({ job, versions, latest }: { job: Research; versions: Edition[]; latest: number }) {
+	const doc = job.document;
+	if (!doc) return null;
+	return (
+		<div className="space-y-4 [overflow-wrap:anywhere]">
+			<div className="flex flex-wrap items-center gap-x-5">
+				{job.space && (
+					<Jump spaces hash={`space-${job.space.ref}`}>
+						<FolderOpen size={16} />
+						{job.space.title}
+					</Jump>
+				)}
+				{job.ref ? (
+					<Jump hash={`run-${job.ref}`}>この版の実行履歴</Jump>
+				) : (
+					<p className={hint}>実行履歴の保存期間が終了しました。</p>
+				)}
+			</div>
+			<section className={`${card} space-y-4 p-5 sm:p-7`}>
+				<div className="flex flex-wrap items-center gap-3">
+					<span className={badge}>
+						第{doc.version}版{doc.version === latest ? " · 最新" : ""}
+					</span>
+					{job.checked !== null && <span className={hint}>{dateTime(job.checked)}</span>}
+					{doc.version !== latest && <Jump hash={`doc-${doc.key}`}>最新版を読む</Jump>}
+				</div>
+				<h2 className="text-lg font-bold">{job.goal}</h2>
+				<ReportBody
+					data={{
+						goal: job.goal,
+						checked: job.checked,
+						version: doc.version,
+						markdown: doc.markdown,
+					}}
+				/>
+			</section>
+			<section className={`${card} p-5`}>
+				<h2 className="mb-2 font-bold">版履歴</h2>
+				<ol className="divide-y">
+					{versions.map((v) => (
+						<li key={v.ref}>
+							<Link
+								to="/"
+								search={{ view: "jobs" }}
+								hash={versionHash(doc.key, v)}
+								className="flex items-center gap-3 py-3 hover:text-primary"
+							>
+								<span className={badge}>第{v.version}版</span>
+								<div className="flex-1 text-sm">
+									{v.goal}
+									<p className={hint}>{v.checked !== null && dateTime(v.checked)}</p>
+								</div>
+								{doc.version === v.version ? (
+									<span className="text-xs font-bold text-primary">表示中</span>
+								) : (
+									<ChevronRight size={16} aria-hidden />
+								)}
+							</Link>
+						</li>
+					))}
+				</ol>
+			</section>
+		</div>
+	);
+}
+export function JobLibrary({ data, hash }: { data: Jobs; hash: string }) {
+	const first = data.jobs[0];
+	return (
+		<>
+			{hash.startsWith("run-") && <Jump>お願い一覧</Jump>}
+			{data.versions && data.latest && first ? (
+				<Reader job={first} versions={data.versions} latest={data.latest} />
+			) : (
+				<ResearchJobs jobs={data.jobs} />
+			)}
+			<Pages hash={hash} more={!!data.more} />
+		</>
+	);
+}

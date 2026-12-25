@@ -1,11 +1,11 @@
-import type { ResearchJob } from "../../domain/jobs/research";
-import { progress } from "../../domain/jobs/workflow";
+import type { ResearchJob } from "./research";
+import { progress } from "./workflow";
 
 export type RunEvent = { at: number; outcome: "reported" | "quiet" | "retry" | "failed" };
 export function researchOverview(
 	job: ResearchJob,
 	history: RunEvent[],
-	document?: import("../../domain/jobs/workflow").DocumentRef & { markdown: string },
+	document?: import("./workflow").DocumentRef & { markdown: string },
 ) {
 	return {
 		...(document ? { document } : {}),

@@ -1,7 +1,7 @@
+import { type RunEvent, researchOverview } from "../../domain/jobs/overview";
 import type { ResearchJob, ResearchPlan } from "../../domain/jobs/research";
 import type { ResearchCommand } from "../ports/research";
 import type { ThreadRepository } from "../ports/thread-repository";
-import { type RunEvent, researchOverview } from "./overview";
 
 interface ResearchStore {
 	list(thread?: string): ResearchJob[];

@@ -63,3 +63,9 @@ export function nextRun(job: ResearchJob, now: number) {
 	const elapsed = Math.max(1, Math.floor((now - job.due) / day) + 1);
 	return { due: job.due + elapsed * day, remaining: Math.max(0, job.remaining - elapsed) };
 }
+
+export function publicStatus(
+	status: ResearchJob["status"] | "planned" | "working",
+): ResearchJob["status"] {
+	return status === "planned" ? "scheduled" : status === "working" ? "running" : status;
+}

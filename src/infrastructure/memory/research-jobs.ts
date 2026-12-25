@@ -3,16 +3,19 @@ import {
 	type ResearchJob,
 	type ResearchPlan,
 	nextRun,
+	publicStatus,
 	validPlan,
 } from "../../domain/jobs/research";
 import { type Workflow, workflow } from "../../domain/jobs/workflow";
 import { SpaceStore } from "./space-store";
+import { WebLibrary } from "./web-library";
 
 import { JobDocuments } from "./job-documents";
 import { ReportStorage } from "./report-storage";
 export class ResearchJobs {
 	readonly documents: JobDocuments;
 	readonly reports: ReportStorage;
+	readonly library: WebLibrary;
 	readonly spaces: SpaceStore;
 	history(id: string) {
 		return this.sql
@@ -126,6 +129,7 @@ WHEN OLD.pending IS NOT NULL THEN 'reported' ELSE 'quiet' END);
 END`);
 		this.reports = new ReportStorage(sql);
 		this.spaces = new SpaceStore(sql);
+		this.library = new WebLibrary(sql, this.reports);
 	}
 	create(
 		thread: string,
@@ -344,10 +348,4 @@ END`);
 			job.version,
 		);
 	}
-}
-
-function publicStatus(
-	status: ResearchJob["status"] | "planned" | "working",
-): ResearchJob["status"] {
-	return status === "planned" ? "scheduled" : status === "working" ? "running" : status;
 }

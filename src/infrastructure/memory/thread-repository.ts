@@ -6,6 +6,7 @@ import {
 	threadLifetime,
 } from "../../domain/threads/thread";
 import { ResearchJobs } from "./research-jobs";
+import { installSavedJobs } from "./saved-jobs";
 import { WebTopics } from "./web-topics";
 
 export class ThreadRepository {
@@ -23,6 +24,7 @@ export class ThreadRepository {
 		sql.exec("CREATE INDEX IF NOT EXISTS sources_by_thread ON thread_sources(thread)");
 		this.webTopics = new WebTopics(sql);
 		this.jobs = new ResearchJobs(sql);
+		installSavedJobs(sql);
 	}
 	protected migrate() {
 		this.sql.exec(
@@ -126,7 +128,7 @@ export class ThreadRepository {
 	}
 	pruneThreads(now: number) {
 		this.sql.exec(
-			"DELETE FROM threads WHERE last_message_at<? AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=threads.id AND status IN ('scheduled','running','waiting','planned','working'))",
+			"DELETE FROM expiring_threads WHERE last_message_at<? AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=expiring_threads.id AND status IN ('scheduled','running','waiting','planned','working'))",
 			now - threadLifetime,
 		);
 		this.sql.exec(

@@ -227,6 +227,7 @@ export class SpaceStore implements SpaceCatalog {
 		);
 	}
 	forget(scope: "message" | "thread", value: string) {
+		this.sql.exec(`DELETE FROM saved_jobs WHERE ${scope}=?`, value);
 		const rows = this.sql
 			.exec<{ locator: string; first: number }>(
 				`SELECT r.locator,min(r.revision) AS first FROM revision_sources s

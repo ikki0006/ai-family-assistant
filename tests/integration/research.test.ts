@@ -451,54 +451,124 @@ it("revises a filed document after the source expires and keeps deletion provena
 	});
 });
 
-it("keeps approved history on retry and cancellation, and stops a watch after a manual edit", async () => {
+it.each([false, true])(
+	"keeps approved history on retry and cancellation, and stops a watch after a manual edit (expiry %s)",
+	async (expire) => {
+		await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+			const sql = state.storage.sql;
+			const repo = new ThreadRepository(sql);
+			const { jobs } = repo;
+			sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+			const first = publish(repo, sql, "first");
+			const { key } = first;
+			expect(
+				jobs.spaces.apply(
+					{ kind: "file", key, source: first.source, destination: { title: "展示" } },
+					jobs.spaces.stamp(),
+					due,
+				),
+			).toBe(true);
+			function start(source: string) {
+				const update = jobs.documents.search("", key)[0]?.update;
+				if (!update) throw Error();
+				sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
+				expect(jobs.create("topic", source, { ...plan, update }, due - day)).toContain(
+					"予約しました",
+				);
+				return sql.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source=?", source).one()
+					.id;
+			}
+			const id = start("watch");
+			const job = jobs.claim(id, 1, due);
+			if (!job) throw Error();
+			jobs.stage(job, "開幕");
+			jobs.watches.stage(job);
+			jobs.fail(job, due);
+			expect(jobs.documents.latest(key)?.revision).toBe(1);
+			const retry = jobs.claim(id, job.version + 1, due + 300000);
+			if (!retry?.pending) throw Error();
+			jobs.watches.stage(retry);
+			jobs.finish(retry, retry.pending, due + 300000);
+			expect(jobs.cancel(id, retry.version + 1)).toBe(true);
+			expect(jobs.documents.latest(key)?.revision).toBe(2);
+			const other = start("other");
+			const active = jobs.claim(other, 1, due);
+			if (!active) throw Error();
+			const update = jobs.documents.search("", key)[0]?.update;
+			publish(repo, sql, "manual", update);
+			expect(jobs.stage(active, "競合")).toBe(false);
+			expect(jobs.list().find((j) => j.id === other)?.status).toBe("cancelled");
+			expect(jobs.documents.latest(key)?.revision).toBe(3);
+			const original = jobs.library.report({ document: key, version: 2, page: 1 }).jobs[0];
+			if (!original?.ref) throw Error();
+			if (expire) {
+				repo.pruneThreads(due);
+				expect(jobs.list()).toHaveLength(0);
+			}
+			const archived = jobs.library.jobs({ page: 1, run: original.ref }).jobs[0];
+			expect(archived).toMatchObject({
+				status: "cancelled",
+				space: { title: "展示" },
+				events: [{ outcome: "reported", published: { key, version: 2 } }, { outcome: "retry" }],
+			});
+			if (expire) expect(archived?.topic).toBeUndefined();
+			expect(jobs.library.report({ document: key, version: 2, page: 1 }).jobs[0]?.ref).toBe(
+				original.ref,
+			);
+			repo.invalidateSource("watch");
+			expect(jobs.library.jobs({ page: 1, run: original.ref }).jobs).toEqual([]);
+			expect(jobs.library.jobs({ page: 1 }).jobs).toHaveLength(1);
+			expect(jobs.documents.latest(key)?.revision).toBe(1);
+		});
+	},
+);
+
+it("preserves only filed execution records on natural expiry and erases them with the space", async () => {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
 		const sql = state.storage.sql;
 		const repo = new ThreadRepository(sql);
 		const { jobs } = repo;
 		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
-		const first = publish(repo, sql, "first");
-		const { key } = first;
+		const first = publish(repo, sql, "filed");
+		const unfiled = publish(repo, sql, "unfiled");
 		expect(
 			jobs.spaces.apply(
-				{ kind: "file", key, source: first.source, destination: { title: "展示" } },
+				{ kind: "file", key: first.key, source: first.source, destination: { title: "資料" } },
 				jobs.spaces.stamp(),
 				due,
 			),
 		).toBe(true);
-		function start(source: string) {
-			const update = jobs.documents.search("", key)[0]?.update;
-			if (!update) throw Error();
-			sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
-			expect(jobs.create("topic", source, { ...plan, update }, due - day)).toContain(
-				"予約しました",
-			);
-			return sql.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source=?", source).one()
-				.id;
+		const run = jobs.library.report({ page: 1, document: first.key }).jobs[0]?.ref;
+		if (!run) throw Error();
+		sql.exec("UPDATE research_jobs SET query='sensitive-query' WHERE id=?", first.source);
+		repo.pruneThreads(due);
+		repo.pruneThreads(due + 1);
+		expect(repo.get("topic")).toBeUndefined();
+		for (const table of ["thread_sources", "research_jobs", "research_results", "research_runs"]) {
+			expect(sql.exec(`SELECT * FROM ${table}`).toArray()).toEqual([]);
 		}
-		const id = start("watch");
-		const job = jobs.claim(id, 1, due);
-		if (!job) throw Error();
-		jobs.stage(job, "開幕");
-		jobs.watches.stage(job);
-		jobs.fail(job, due);
-		expect(jobs.documents.latest(key)?.revision).toBe(1);
-		const retry = jobs.claim(id, job.version + 1, due + 300000);
-		if (!retry?.pending) throw Error();
-		jobs.watches.stage(retry);
-		jobs.finish(retry, retry.pending, due + 300000);
-		expect(jobs.cancel(id, retry.version + 1)).toBe(true);
-		expect(jobs.documents.latest(key)?.revision).toBe(2);
-		const other = start("other");
-		const active = jobs.claim(other, 1, due);
-		if (!active) throw Error();
-		const update = jobs.documents.search("", key)[0]?.update;
-		publish(repo, sql, "manual", update);
-		expect(jobs.stage(active, "競合")).toBe(false);
-		expect(jobs.list().find((j) => j.id === other)?.status).toBe("cancelled");
-		expect(jobs.documents.latest(key)?.revision).toBe(3);
-		repo.invalidateSource("watch");
-		expect(jobs.documents.latest(key)?.revision).toBe(1);
+		expect(JSON.stringify(sql.exec("SELECT * FROM saved_jobs").toArray())).not.toContain(
+			"sensitive-query",
+		);
+		expect(jobs.library.report({ page: 1, document: unfiled.key }).jobs).toEqual([]);
+		const library = new ThreadRepository(sql).jobs.library;
+		const list = library.jobs({ page: 1 });
+		expect(list.jobs).toHaveLength(1);
+		expect(list.jobs[0]).toMatchObject({
+			ref: run,
+			space: { title: "資料" },
+			published: { key: first.key, version: 1 },
+		});
+		expect(list.jobs[0]?.topic).toBeUndefined();
+		expect(library.jobs({ page: 1, run }).jobs[0]?.events?.[0]?.body).toBe("filed");
+		expect(library.report({ page: 1, document: first.key }).jobs[0]?.ref).toBe(run);
+		const space = jobs.spaces.named("資料");
+		if (!space) throw Error();
+		expect(
+			jobs.spaces.apply({ kind: "deleteSpace", key: space.id }, jobs.spaces.stamp(), due),
+		).toBe(true);
+		expect(library.jobs({ page: 1, run }).jobs).toEqual([]);
+		expect(sql.exec("SELECT * FROM saved_runs").toArray()).toEqual([]);
 	});
 });
 

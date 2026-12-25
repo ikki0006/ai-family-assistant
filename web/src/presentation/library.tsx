@@ -70,6 +70,7 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 					) : (
 						!job.published &&
 						!job.events &&
+						job.last &&
 						job.checked !== null && (
 							<div className="space-y-2 rounded-xl bg-muted p-4">
 								<h3 className={hint}>前回の結果　{dateTime(job.checked)}</h3>
@@ -252,7 +253,7 @@ function RunHistory({ job, events }: { job: Research; events: NonNullable<Resear
 							</Jump>
 						)}
 						{e.body === null ? (
-							<p className={hint}>本文の記録なし</p>
+							!e.published && <p className={hint}>本文の記録なし</p>
 						) : job.document && job.edition ? (
 							<Jump hash={versionHash(job.document.key, job.edition)}>
 								第{job.edition.version}版を読む

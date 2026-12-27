@@ -1,4 +1,4 @@
 [tools]
-node = "22.22.3"
-pnpm = "10.11.0"
+node = "26.15.1"
+pnpm = "12.31.0"
 terraform = "1.12.2"

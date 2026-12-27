@@ -3,10 +3,10 @@
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",
-	"packageManager": "pnpm@10.11.0",
+	"packageManager": "pnpm@12.31.0",
 	"engines": {
-		"node": ">=22.22.3 <23",
-		"pnpm": "10.11.0"
+		"node": ">=26.15.1 <27",
+		"pnpm": "12.31.0"
 	},
 	"scripts": {
 		"preinstall": "node scripts/require-pnpm.mjs",
@@ -45,7 +45,7 @@
 		"agents": "0.26.0",
 		"class-variance-authority": "0.7.1",
 		"clsx": "2.1.1",
-		"hono": "4.13.14",
+		"hono": "4.13.28",
 		"jose": "6.2.15",
 		"lucide-react": "1.96.0",
 		"openai": "7.45.0",
@@ -63,14 +63,14 @@
 		"@cloudflare/workers-types": "5.20261026.1",
 		"@playwright/test": "1.66.1",
 		"@tailwindcss/vite": "4.3.5",
-		"@types/node": "22.19.21",
+		"@types/node": "26.6.12",
 		"@types/react": "19.3.4",
 		"@types/react-dom": "19.3.0",
 		"dependency-cruiser": "18.7.0",
 		"lefthook": "1.12.4",
 		"tailwindcss": "4.3.5",
 		"typescript": "5.9.3",
-		"vite": "8.3.5",
+		"vite": "8.3.8",
 		"vitest": "4.1.12",
 		"wrangler": "4.153.0"
 	}

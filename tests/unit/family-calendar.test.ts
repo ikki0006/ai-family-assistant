@@ -1,9 +1,21 @@
 import { exportPKCS8, generateKeyPair, jwtVerify } from "jose";
 import { expect, it, vi } from "vitest";
-import { calendarTool, calendarWeek } from "../../src/application/agent/calendar";
+import { calendarAccessTool, calendarTool } from "../../src/application/agent/calendar";
+import type { FamilyCalendar } from "../../src/application/ports/family-calendar";
 import { googleCalendar } from "../../src/infrastructure/google-calendar/client";
 
 const now = Date.parse("2026-12-31T15:00:00Z");
+async function week(calendar: FamilyCalendar) {
+	const tool = calendarTool(
+		calendar,
+		{ list: async () => [] },
+		"group",
+		"今週の予定",
+		now,
+		vi.fn(),
+	);
+	return JSON.parse(await tool.read({ start: "2027-01-01", days: 7 })).google.schedule as string;
+}
 it("uses a signed read-only assertion and only the configured calendar across JST midnight", async () => {
 	const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
 	const email = "fixture@example.invalid";
@@ -29,7 +41,7 @@ it("uses a signed read-only assertion and only the configured calendar across JS
 				nextPageToken: "more",
 			}),
 		);
-	const result = await calendarWeek(googleCalendar(json, "example#family", request), now);
+	const result = await week(googleCalendar(json, "example#family", request));
 	expect(request).toHaveBeenCalledTimes(2);
 	const [auth, events] = request.mock.calls;
 	expect(auth?.[0]).toBe("https://oauth2.googleapis.com/token");
@@ -65,10 +77,10 @@ it("rejects unexpected input before reading, keeps reminders when Google fails a
 		google: { unavailable: true },
 		notifications: { available: true },
 	});
-	expect(await calendarWeek({ list }, now)).toContain("取得できません");
-	expect(
-		await calendarWeek({ list: async () => ({ events: [], truncated: false }) }, now),
-	).toContain("予定はありません");
+	expect(await calendarAccessTool({ list }, now, vi.fn()).read()).toContain("取得できません");
+	expect(await week({ list: async () => ({ events: [], truncated: false }) })).toContain(
+		"予定はありません",
+	);
 });
 it("retains the overflow notice without splitting a title at the LINE response limit", async () => {
 	const events = Array.from({ length: 20 }, () => ({
@@ -77,7 +89,20 @@ it("retains the overflow notice without splitting a title at the LINE response l
 		endExclusive: "2027-01-01 13:00",
 		allDay: false,
 	}));
-	const text = await calendarWeek({ list: async () => ({ events, truncated: false }) }, now);
+	const text = await week({ list: async () => ({ events, truncated: false }) });
 	expect(text.length).toBeLessThanOrEqual(2000);
 	expect(text).toContain("続き");
+});
+
+it("checks actual access without revealing whether the calendar contains appointments", async () => {
+	const list = vi
+		.fn()
+		.mockResolvedValueOnce({ events: [], truncated: false })
+		.mockResolvedValueOnce({ events: [{ title: "fixture" }], truncated: false });
+	const tool = calendarAccessTool({ list }, now, vi.fn());
+	const empty = await tool.read();
+	expect(empty).toContain("確認できました");
+	expect(await tool.read()).toBe(empty);
+	expect(list).toHaveBeenCalledWith("2027-01-01", "2027-01-02");
+	expect(list).toHaveBeenCalledTimes(2);
 });

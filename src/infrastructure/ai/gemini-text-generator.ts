@@ -218,6 +218,7 @@ async function runTurns(
 	if (command) return command;
 	const followup = await readCalls(raw, tools, diagnostics);
 	if (!followup) return { text: readCompletion(raw) };
+	if (followup.directReply !== undefined) return { text: followup.directReply };
 	const historyTools = tools.filter((t) => t.parametersJsonSchema && !t.answerOnly);
 	if (historyTools.some((t) => followup.names.includes(t.name)))
 		return historyAnswer(request, [...history, ...followup.turns], historyTools, diagnostics);
@@ -294,6 +295,10 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 		})),
 	);
 	return {
+		directReply:
+			validated[0]?.tool.answerOnly === "direct"
+				? parts[0]?.functionResponse.response.output
+				: undefined,
 		answerOnly: validated.some(({ tool }) => tool.answerOnly),
 		turns: [turn, { role: "user", parts }],
 		names: requested.map((c) => c.name),

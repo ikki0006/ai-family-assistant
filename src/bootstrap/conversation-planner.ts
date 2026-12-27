@@ -18,6 +18,7 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
+import { familyAssetQuery } from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
@@ -64,6 +65,7 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private usedHistory = false;
+	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
 	private calendarCurrent?: () => Promise<boolean>;
@@ -81,6 +83,7 @@ export class ConversationPlanner {
 	}
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
+		if (this.assetCommit) return "家族の資産を照会しました。最新の状況は再確認してください。";
 		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
 		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
 		if (this.documentStamp !== undefined)
@@ -138,6 +141,8 @@ export class ConversationPlanner {
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
 		const reply = await this.prepareReply(job, snapshot, mode, requireApproval);
+		if (this.assetCommit && latest && reply?.generated)
+			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
 		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
 		return reply;
@@ -294,6 +299,18 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
+		if (
+			!job.passive &&
+			latest.speaker !== "unknown" &&
+			this.env.DB &&
+			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
+		) {
+			tools.push(
+				familyAssetQuery(this.env.DB, job.groupId, (commit) => {
+					this.assetCommit = commit;
+				}),
+			);
+		}
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
 		});

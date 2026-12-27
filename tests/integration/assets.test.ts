@@ -9,7 +9,9 @@ import { createBalanceRepository } from "../../src/infrastructure/persistence/d1
 import { assetRouter } from "../../src/presentation/router/assets";
 import type { WebContext } from "../../src/presentation/router/calendar";
 const db = (env as unknown as { DB: D1Database }).DB;
+import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(assetSettings.replaceAll("\n", " "));
 	for (const sql of [accounts, assets])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
@@ -205,4 +207,26 @@ it("distinguishes zero from missing balances and flags a misclassified liability
 		complete: true,
 		accounts: [{ invalid: false }],
 	});
+});
+
+it("shares one goal and report preference per family with versioned edits and explicit clearing", async () => {
+	const goal = { yen: 3200000, month: "2031-10" };
+	const save = { type: "settings", version: 0, report: true, goal };
+	expect((await panel.load()).settings).toEqual({ version: 0, report: false, goal: null });
+	expect((await post({ ...save, goal: { ...goal, month: "2031-13" } })).status).toBe(400);
+	expect((await post({ ...save, goal: { ...goal, yen: 0 } })).status).toBe(400);
+	expect((await post(save, "https://invalid.test")).status).toBe(403);
+	expect((await post(save)).status).toBe(200);
+	expect((await post(save)).status).toBe(409);
+	expect((await panel.load()).settings).toEqual({ version: 1, report: true, goal });
+	expect((await assetPanel(db, "elsewhere").load()).settings).toEqual({
+		version: 0,
+		report: false,
+		goal: null,
+	});
+	expect(
+		await panel.change("another", { type: "settings", version: 1, goal: null, report: true }),
+	).toBe("ok");
+	expect((await post({ ...save, version: 1 })).status).toBe(409);
+	expect((await panel.load()).settings).toEqual({ version: 2, goal: null, report: true });
 });

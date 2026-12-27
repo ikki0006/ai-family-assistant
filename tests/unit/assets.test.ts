@@ -64,3 +64,38 @@ it("protects pension deposits and surfaces mistaken liability signs", () => {
 	a.profile.category = "借入";
 	expect(summarize([a], now).invalid).toEqual([a.id]);
 });
+
+import { assetAnswer, monthlyReport } from "../../src/application/balances/asset-report";
+import { goalProgress } from "../../src/domain/assets/summary";
+it("reports only confirmed comparisons and withholds progress until the whole family has updated", () => {
+	const a = account(bank);
+	const goal = { month: "2026-04", yen: 181 };
+	a.history.push({ seq: 0, at: "2025-12-05T00:00:00Z", yen: 170, details: null });
+	const report = (date: string) => {
+		const summary = summarize([a], date);
+		return {
+			summary,
+			settings: { report: true, version: 1, goal },
+			accounts: [a],
+			progress: goalProgress(goal, summary.trend[0]),
+		};
+	};
+	const data = report(now);
+	expect(data.progress).toEqual({ percent: "99", remaining: "1" });
+	expect(assetAnswer(data, "summary")).toContain("+10円");
+	expect(assetAnswer(data, "goal")).toContain("あと1円");
+	expect(assetAnswer(data, "liquidity")).toContain("180円");
+	expect(assetAnswer(data, "breakdown")).toContain("預貯金");
+	const feb = report("2026-02-01T00:00:00Z");
+	expect(feb.progress).toBeNull();
+	expect(monthlyReport(feb, "2026-02-01")).toContain("+10円");
+	expect(monthlyReport(feb, "2026-02-15")).toContain("暫定");
+	expect(monthlyReport(feb, "2026-02-15")).not.toContain("+10円");
+	expect(assetAnswer(feb, "updates")).toContain("架空");
+	expect(assetAnswer(feb, "liquidity")).not.toContain("180円");
+	feb.settings.report = false;
+	expect(monthlyReport(feb, "2026-02-01")).toBe("");
+	expect(monthlyReport(feb, "2026-02-15")).toBe("");
+	a.profile.included = false;
+	expect(assetAnswer(report(now), "updates")).not.toContain("架空");
+});

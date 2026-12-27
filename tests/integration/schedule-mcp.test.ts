@@ -34,7 +34,9 @@ const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(
 const entry = { title: "架空の当番", kind: "weekly" as const, at };
 const repo = createReminderRepository(db);
 const taskRepo = createFamilyTasks(db);
+import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(assetSettings.replaceAll("\n", " "));
 	for (const sql of [reminders, calendar, eventTimeMigration, profiles, tasks, accounts, assets])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });

@@ -6,6 +6,11 @@ function add(bucket: Bucket, label: string, yen: number) {
 function breakdown(bucket: Bucket) {
 	return [...bucket].map(([name, value]) => ({ name, yen: String(value) }));
 }
+export type AssetSettings = {
+	version: number;
+	goal: { yen: number; month: string } | null;
+	report: boolean;
+};
 function jst(value: string) {
 	return new Date(Date.parse(value) + 9 * 3600000);
 }
@@ -78,6 +83,21 @@ function month(accounts: Account[], key: string) {
 		complete: count > 0 && confirmed === accounts.length,
 	};
 }
+type Month = ReturnType<typeof month>;
+export function monthlyDelta(current?: Month, previous?: Month) {
+	if (!current?.complete || !previous?.complete || current.net === null || previous.net === null)
+		return null;
+	return String(BigInt(current.net) - BigInt(previous.net));
+}
+export function goalProgress(goal: AssetSettings["goal"], latest: Month | undefined) {
+	if (!goal || !latest?.complete || latest.net === null) return null;
+	const net = BigInt(latest.net);
+	const target = BigInt(goal.yen);
+	return {
+		remaining: String(net >= target ? 0n : target - net),
+		percent: String((net * 100n) / target),
+	};
+}
 export function summarize(rows: Account[], at: string) {
 	const accounts = rows.filter((a) => a.profile.included);
 	const now = jst(at);
@@ -86,12 +106,19 @@ export function summarize(rows: Account[], at: string) {
 		return month(accounts, date.toISOString().slice(0, 7));
 	});
 	const [latest, prior] = trend;
-	const delta =
-		latest?.complete && prior?.complete
-			? String(BigInt(latest.net ?? 0) - BigInt(prior.net ?? 0))
-			: null;
+	const delta = monthlyDelta(latest, prior);
 	const invalid = accounts
 		.filter((a) => a.history[0] && mismatch(a, a.history[0]))
 		.map((a) => a.id);
-	return { invalid, ...current(accounts), count: accounts.length, trend, delta };
+	const pending = accounts
+		.filter(
+			(a) =>
+				!a.history[0] ||
+				invalid.includes(a.id) ||
+				!jst(a.history[0].at)
+					.toISOString()
+					.startsWith(latest?.month ?? ""),
+		)
+		.map((a) => a.name);
+	return { pending, invalid, ...current(accounts), count: accounts.length, trend, delta };
 }

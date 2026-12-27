@@ -29,6 +29,17 @@ const details = z.strictObject({
 	fx: fx.nullable(),
 });
 const command = z.discriminatedUnion("type", [
+	z.strictObject({
+		type: z.literal("settings"),
+		version: z.int().nonnegative(),
+		report: z.boolean(),
+		goal: z
+			.strictObject({
+				yen: z.int().positive(),
+				month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
+			})
+			.nullable(),
+	}),
 	z.strictObject({ type: z.literal("create"), id: z.uuid(), name: name.min(1), profile }),
 	z.strictObject({ type: z.literal("profile"), ...target, profile }),
 	z.strictObject({

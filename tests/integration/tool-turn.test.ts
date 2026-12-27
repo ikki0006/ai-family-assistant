@@ -33,7 +33,13 @@ const group = `C${"a".repeat(32)}`;
 const speaker = `U${"a".repeat(32)}`;
 const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(0, 16)}:00+09:00`;
 const entry = { title: "架空の風船を準備する", kind: "weekly", at };
+import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
+import assetSchema from "../../migrations/0016_assets.sql?raw";
+import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(assetSettings.replaceAll("\n", " "));
+	for (const sql of [balanceSchema, assetSchema])
+		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(briefingMigration.replaceAll("\n", " "));
 	await briefingSettings(db, group).save({ ...defaults, quietTo: defaults.quietFrom });
 	await db.exec(claims.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
@@ -1842,5 +1848,54 @@ it("proposes LINE calendar changes and checks actor, permission, source and Goog
 		expect(writes[2]?.method).toBe("DELETE");
 		expect(writes[2]?.headers.get("If-Match")).toBe(event.etag);
 		expect(answers.at(-1)).toContain("削除しました");
+	});
+});
+
+import { assetPanel } from "../../src/bootstrap/assets";
+it("resolves family amounts after a single direct tool call and keeps them out of conversation memory", async () => {
+	const panel = assetPanel(db, group);
+	const id = crypto.randomUUID();
+	const part = { category: "預貯金", plan: "通常", liquid: "すぐ使える", yen: 8765432 } as const;
+	expect(
+		await panel.change("test", {
+			type: "create",
+			id,
+			name: "架空口座",
+			profile: { ...part, holder: "", bank: "", included: true },
+		}),
+	).toBe("ok");
+	expect(
+		await panel.change("test", {
+			type: "record",
+			id,
+			head: 0,
+			version: 1,
+			key: crypto.randomUUID(),
+			at: new Date().toISOString(),
+			yen: part.yen,
+			details: { parts: [part], fx: null },
+		}),
+	).toBe("ok");
+	await withAgent(async (_, run, send, answers, buttons, _click, sql) => {
+		run.mockResolvedValueOnce(response("read_family_assets", { view: "summary" }));
+		await send("くろちゃん、家族の純資産いくら？", false);
+		expect(answers[0]).toContain("8,765,432円");
+		expect(buttons[0]).toEqual([]);
+		expect(run).toHaveBeenCalledOnce();
+		const stored = JSON.stringify(sql.exec("SELECT text FROM family_outgoing").toArray());
+		expect(stored).toContain("家族の資産を照会");
+		expect(stored).not.toContain("8,765,432");
+		run.mockResolvedValueOnce(
+			response("read_family_assets", { view: "summary", group: "another" }),
+		);
+		await send("資産を確認して");
+		expect(answers.at(-1)).not.toContain("8,765,432");
+		expect(JSON.stringify(run.mock.calls)).not.toMatch(/8,765,432|8765432|架空口座/);
+	});
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(response("read_family_assets", { view: "summary" }));
+		await send("今の貯金はどれくらいかな", false);
+		expect(JSON.stringify(run.mock.calls)).not.toContain("read_family_assets");
+		expect(JSON.stringify(answers)).not.toContain("8,765,432");
 	});
 });

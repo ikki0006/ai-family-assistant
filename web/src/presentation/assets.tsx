@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AssetApi, Portfolio } from "../application/assets";
 import { Updates } from "./asset-editor";
+import { FamilyGoal } from "./asset-goal";
 import { Dashboard } from "./asset-summary";
 import { Header } from "./portal";
 import { Button } from "./ui/button";
@@ -116,7 +117,14 @@ export function Assets({ api }: { api: AssetApi }) {
 								</Button>
 							</div>
 							{!edit && (
-								<Dashboard data={data} history={(account) => <History account={account} />} />
+								<Dashboard data={data} history={(account) => <History account={account} />}>
+									<FamilyGoal
+										key={data.viewer + data.settings.version}
+										data={data}
+										api={api}
+										refresh={() => reload((n) => n + 1)}
+									/>
+								</Dashboard>
 							)}
 							<div hidden={!edit}>
 								<p className="mb-3 text-sm">

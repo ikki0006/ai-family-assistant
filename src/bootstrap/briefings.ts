@@ -2,6 +2,7 @@ import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { reactions } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
+import { assetBriefing } from "./assets";
 
 import { type Suggestion, candidates, chooseSuggestion } from "../application/proactive/suggest";
 import { type Preferences, type Slot, quiet, slots } from "../domain/proactive/schedule";
@@ -82,6 +83,10 @@ async function select(
 		p,
 		tick,
 		createGeminiTextGenerator(env.AI, env.AI_GATEWAY_ID, diagnostics, 10000),
+		!quiet(p, tick) &&
+			(await assetBriefing(ctx.db, ctx.group)
+				.enabled()
+				.catch(() => false)),
 	);
 }
 function relevant(ctx: Context, choice: Suggestion) {
@@ -96,7 +101,13 @@ function relevant(ctx: Context, choice: Suggestion) {
 			t.source === choice.topic.source,
 	);
 }
-async function send(ctx: Context, slot: Slot, agenda: string, choice: Suggestion | undefined) {
+async function send(
+	ctx: Context,
+	slot: Slot,
+	agenda: string,
+	choice: Suggestion | undefined,
+	budget: string,
+) {
 	const { token, store, group } = ctx;
 	const buttons = choice
 		? ctx.replies.issue(
@@ -129,19 +140,28 @@ async function send(ctx: Context, slot: Slot, agenda: string, choice: Suggestion
 	});
 	await sender.push(
 		group,
-		[agenda, choice?.message].filter(Boolean).join("\n\n"),
+		[agenda, choice?.message, choice?.budget && !agenda.includes(budget) ? budget : ""]
+			.filter(Boolean)
+			.join("\n\n"),
 		`briefing:${group}:${slot.key}`,
 		buttons,
 	);
 	if (choice) store.markSuggestion(Date.now());
 }
-export function monthlyAssetNote(env: Bindings, slot: Slot, p: Preferences, tick: number) {
+export function monthlyAssetNote(
+	env: Bindings,
+	slot: Slot,
+	p: Preferences,
+	tick: number,
+	report = "",
+) {
+	const summary = report ? `\n\n${report}` : "";
 	if (!p.assetReminder || slot.kind !== "morning" || !slot.day.endsWith("-01") || quiet(p, tick))
-		return "";
-	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return "";
+		return summary;
+	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return summary;
 	const resource = env.MCP_RESOURCE;
-	if (!resource || !/^https:\/\/[a-z0-9.-]+\/mcp$/.test(resource)) return "";
-	return `\n\n今月の資産を確認しませんか？\n${new URL(resource).origin}/app/?view=assets`;
+	if (!resource || !/^https:\/\/[a-z0-9.-]+\/mcp$/.test(resource)) return summary;
+	return `${summary || "\n\n今月の資産を確認しませんか？"}\n${new URL(resource).origin}/app/?view=assets`;
 }
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;
@@ -154,26 +174,40 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const calendar = await readCalendar(source, day);
 	const result = await select(ctx, p, slot, calendar?.events ?? []);
 	const choice = result?.choice;
+	const reportDay =
+		slot.kind === "morning" && !quiet(p, tick) && /-(01|15)$/.test(slot.day) ? slot.day : undefined;
+	const finance = assetBriefing(db, group);
 	const snapshot = async () => {
-		if (slot.kind === "extra") return "";
+		const notes = await finance
+			.notes(reportDay, !!choice?.budget)
+			.catch(() => ({ report: "", budget: "" }));
+		if (slot.kind === "extra") return { text: "", budget: notes.budget };
 		const [notifications, tasks] = await Promise.all([
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
 		]);
-		return (
-			renderAgenda(
-				{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
-				slot.kind === "evening",
-			) + monthlyAssetNote(env, slot, p, tick)
+		const agenda = renderAgenda(
+			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
+			slot.kind === "evening",
 		);
+		const suffix = monthlyAssetNote(env, slot, p, tick, notes.report);
+		return { text: agenda + suffix, budget: notes.budget };
 	};
-	const text = await snapshot();
+	const { text, budget } = await snapshot();
 	return {
 		decision: result?.decision ?? ("none" as const),
-		candidate: () => (choice && relevant(ctx, choice) ? choice.key : undefined),
-		current: async () =>
-			(await snapshot()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean),
-		send: (_key: string, selected: boolean) => send(ctx, slot, text, selected ? choice : undefined),
+		candidate: () =>
+			choice && (!choice.budget || budget) && relevant(ctx, choice) ? choice.key : undefined,
+		current: async () => {
+			const fresh = await snapshot();
+			return (
+				fresh.text === text &&
+				fresh.budget === budget &&
+				(await Promise.all(guards.map((fn) => fn()))).every(Boolean)
+			);
+		},
+		send: (_key: string, selected: boolean) =>
+			send(ctx, slot, text, selected ? choice : undefined, budget),
 	};
 }
 export async function runBriefings(

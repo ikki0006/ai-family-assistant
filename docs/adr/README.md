@@ -11,13 +11,13 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
-| [0055](0055-family-assets.md) | assets | 家族の口座はWebと既存MCPで共有する。名義と登録者は更新権限を決めない。 |
+| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEは集計の照会と任意の通知のみ。モデルには金額を渡さない。 |
 | [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
 | [0051](0051-personal-calendar.md) | calendar accounts web | 家族LINEには共有範囲だけを渡す。本人の登録は0052、カレンダーの操作権限は0053で更新。 |
 | [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。予定名を含む照会回答を会話履歴に複製しない。 |
-| [0031](0031-private-balance-mcp.md) | balance balances mcp | 残高はLINE・記憶・LINE用モデルへ渡さない。家族への共有は0055参照。 |
+| [0031](0031-private-balance-mcp.md) | balance balances mcp | 個人残高は記憶・LINE用モデルへ渡さない。家族LINEへの共有は0055参照。 |
 | [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。資産の統合は0055参照。LINEの本人性をMCPから推定しない。 |
 | [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
 | [0037](0037-thread-retention.md) | thread threads conversation memory session | 原文30日、話題要約180日。回答中の履歴ツール使用後は参照のみ。話題の削除はLINEの確認と版照合を必須とする。 |

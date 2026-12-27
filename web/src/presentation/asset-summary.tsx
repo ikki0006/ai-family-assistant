@@ -83,8 +83,13 @@ function Groups({ data }: { data: Summary }) {
 }
 export function Dashboard({
 	data,
+	children,
 	history,
-}: { data: Portfolio; history: (a: Portfolio["accounts"][number]) => React.ReactNode }) {
+}: {
+	children: React.ReactNode;
+	data: Portfolio;
+	history: (a: Portfolio["accounts"][number]) => React.ReactNode;
+}) {
 	const s = data.summary;
 	const latest = s.trend[0];
 	return (
@@ -128,6 +133,7 @@ export function Dashboard({
 				今月確認した口座 {latest?.confirmed} / {s.count}
 				　未確認分は前回額を使い、未記録分は合計から除きます。
 			</p>
+			{children}
 			{latest?.net != null && (
 				<>
 					<Trend rows={s.trend} />

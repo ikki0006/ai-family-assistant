@@ -24,7 +24,14 @@ export type Summary = {
 	liquid: Bucket;
 	holder: Bucket;
 };
+export type AssetSettings = {
+	version: number;
+	goal: { month: string; yen: number } | null;
+	report: boolean;
+};
 export type Portfolio = {
+	settings: AssetSettings;
+	progress: { percent: string; remaining: string } | null;
 	viewer: string;
 	summary: Summary;
 	accounts: Account[];
@@ -40,6 +47,7 @@ export type Entry = Target & {
 	details: Details;
 };
 export type Change =
+	| ({ type: "settings" } & AssetSettings)
 	| Entry
 	| { type: "create"; name: string; id: string; profile: Profile }
 	| ({ type: "profile"; profile: Profile } & Target);

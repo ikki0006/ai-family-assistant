@@ -14,6 +14,35 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		async settings() {
+			const row = await db
+				.prepare(
+					"SELECT version,target_yen yen,target_month month,report FROM family_asset_settings WHERE group_id=?",
+				)
+				.bind(group)
+				.first<{ version: number; yen: number | null; month: string | null; report: number }>();
+			return {
+				version: row?.version ?? 0,
+				report: row?.report === 1,
+				goal: row?.yen && row.month ? { yen: row.yen, month: row.month } : null,
+			};
+		},
+		async saveSettings({ version, goal, report }) {
+			const values = [goal?.yen ?? null, goal?.month ?? null, Number(report), group];
+			const stmt =
+				version === 0
+					? db
+							.prepare(
+								"INSERT INTO family_asset_settings(target_yen,target_month,report,group_id,version) VALUES (?,?,?,?,1) ON CONFLICT(group_id) DO NOTHING",
+							)
+							.bind(...values)
+					: db
+							.prepare(
+								"UPDATE family_asset_settings SET target_yen=?,target_month=?,report=?,version=version+1 WHERE group_id=? AND version=?",
+							)
+							.bind(...values, version);
+			return (await stmt.run()).meta.changes === 1;
+		},
 		async accounts(now) {
 			const rows = await db
 				.prepare(`WITH visible AS (

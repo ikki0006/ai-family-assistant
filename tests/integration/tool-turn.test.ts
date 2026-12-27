@@ -1696,17 +1696,24 @@ it("prefers the document made by the current topic for an inferred follow-up", a
 
 it("checks the family calendar without inference and isolates calendar reads from follow-up commands", async () => {
 	await withAgent(async (instance, run, send, answers) => {
+		run.mockResolvedValueOnce(response("check_family_calendar"));
 		await send("家族カレンダー");
-		expect(run).not.toHaveBeenCalled();
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("check_family_calendar");
 		expect(answers[0]).toContain("接続設定");
 		const bindings = Reflect.get(instance, "env") as Bindings;
 		bindings.GOOGLE_SERVICE_ACCOUNT_JSON = "{}";
 		bindings.GOOGLE_FAMILY_CALENDAR_ID = "fixture";
+		run.mockResolvedValueOnce(response("check_family_calendar"));
+		await send(`${assistantConfig.aliases[0]}、Googleカレンダーの予定見れる？`, false);
+		expect(answers[1]).toContain("取得できません");
+		expect(run).toHaveBeenCalledTimes(2);
+		run.mockClear();
 		run
 			.mockResolvedValueOnce(response("read_family_calendar", { start: "2027-01-01", days: 1 }))
 			.mockResolvedValueOnce(modelText("カレンダーを取得できません。"));
 		await send("1月1日の予定は？");
-		expect(answers[1]).toContain("取得できません");
+		expect(answers[2]).toContain("取得できません");
 		expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("unavailable");
 		expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
 	});

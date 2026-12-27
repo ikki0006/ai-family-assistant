@@ -1,4 +1,4 @@
-import { calendarTool, calendarWeek, isCalendarCommand } from "../application/agent/calendar";
+import { calendarAccessTool, calendarTool } from "../application/agent/calendar";
 import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
 import { savedDocumentTool } from "../application/agent/saved-document";
@@ -137,13 +137,6 @@ export class ConversationPlanner {
 		clarification?: string,
 	) {
 		const latest = snapshot.messages.at(-1);
-		if (latest && !job.passive && isCalendarCommand(latest.text)) {
-			this.usedCalendar = true;
-			return preparedTurn(
-				{ answer: await calendarWeek(this.calendar(job.groupId), Date.now()) },
-				latest.speaker,
-			);
-		}
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
 		const reply = await this.prepareReply(job, snapshot, mode, requireApproval);
@@ -304,6 +297,13 @@ export class ConversationPlanner {
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
 		const calendar = this.calendar(job.groupId);
+		const onCalendarRead = () => {
+			if (this.store.meta().revision !== snapshot.revision) throw Error("Stale request");
+			this.usedCalendar = true;
+		};
+		const now = Date.now();
+		if (job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim())
+			tools.push(calendarAccessTool(calendar, now, onCalendarRead));
 		if (calendar && this.env.DB)
 			tools.push(
 				calendarTool(
@@ -311,11 +311,8 @@ export class ConversationPlanner {
 					createReminderRepository(this.env.DB),
 					job.groupId,
 					latest.text,
-					Date.now(),
-					() => {
-						if (this.store.meta().revision !== snapshot.revision) throw Error("Stale request");
-						this.usedCalendar = true;
-					},
+					now,
+					onCalendarRead,
 				),
 			);
 		const thread = this.topic;

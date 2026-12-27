@@ -1,6 +1,7 @@
 export interface ReadTool {
 	// Read in isolation, then allow a single text response with no further tools.
-	answerOnly?: true;
+	// "direct" returns trusted application text without sending it to the model.
+	answerOnly?: true | "direct";
 	name: string;
 	description: string;
 	parametersJsonSchema?: Record<string, unknown>;

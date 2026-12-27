@@ -10,8 +10,6 @@ export interface McpBindings {
 	MCP_ACCESS_TEAM?: string;
 	MCP_ACCESS_AUD?: string;
 	MCP_ACCESS_EMAIL?: string;
-
-	MCP_MODE?: string;
 	MCP_ALLOW_WRITE?: string;
 	MCP_LINE_USER_ID?: string;
 }
@@ -28,9 +26,6 @@ interface Dependencies extends McpBindings {
 	};
 }
 
-export function familyMode(mode?: string) {
-	return mode === "family" || mode === "schedules";
-}
 export function createMcp(env: Dependencies): McpDependencies | undefined {
 	const {
 		DB: db,
@@ -48,8 +43,7 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 	const write = env.MCP_ALLOW_WRITE === "true";
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
 	const conversations = env.CONVERSATIONS;
-	if (!familyMode(env.MCP_MODE) || !group || !/^C[0-9a-f]{32}$/.test(group) || !conversations)
-		return undefined;
+	if (!group || !/^C[0-9a-f]{32}$/.test(group) || !conversations) return undefined;
 	const linked = /^U[0-9a-f]{32}$/.test(env.MCP_LINE_USER_ID ?? "");
 	return {
 		resource,
@@ -65,8 +59,6 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return agent.research(command);
 				},
 			);
-			// Existing schedule-only installations must opt into sharing financial tools.
-			if (env.MCP_MODE !== "family") return server;
 			return registerBalanceTools(server, createBalanceRepository(db, group), owner, write);
 		},
 	};

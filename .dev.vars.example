@@ -15,7 +15,6 @@ TAVILY_API_KEY=""
 GH_IMPROVEMENT_TOKEN=""
 
 # Optional family MCP for schedules, research and shared assets.
-MCP_MODE="family"
 MCP_RESOURCE=""
 MCP_ACCESS_TEAM=""
 MCP_ACCESS_AUD=""

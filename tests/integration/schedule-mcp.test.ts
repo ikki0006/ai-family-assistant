@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import reminders from "../../migrations/0003_reminders.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
@@ -19,6 +20,7 @@ import { createMcp } from "../../src/bootstrap/mcp";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 import { createRouter } from "../../src/presentation/router/create-router";
+import { scheduleServer } from "../../src/presentation/router/schedule-mcp";
 
 const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
@@ -44,12 +46,11 @@ beforeEach(async () => {
 		.bind(group, other, JSON.stringify(["架空B"]))
 		.run();
 });
-async function connect(write = true, linked = true, research = false, mode = "family") {
+async function connect(write = true, linked = true, research = false) {
 	const bindings = {
 		DB: db,
 		CONVERSATIONS: ns,
 		LINE_ALLOWED_GROUP_ID: group,
-		MCP_MODE: mode,
 		...(research
 			? {
 					TAVILY_API_KEY: "fake",
@@ -92,7 +93,17 @@ async function call(c: Client, name: string, args: Record<string, unknown> = {})
 	return (result.content as { text: string }[])[0]?.text ?? "";
 }
 it("keeps existing schedules installations operational without adding financial tools", async () => {
-	const c = await connect(true, true, false, "schedules");
+	// Check the schedule module in isolation. The authenticated Worker composes both sets below.
+	const server = scheduleServer(
+		async (command) => command.type,
+		true,
+		true,
+		async (command) => command.type,
+	);
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	const c = new Client({ name: "test", version: "1" });
+	await server.connect(serverTransport);
+	await c.connect(clientTransport);
 	try {
 		const names = (await c.listTools()).tools.map((t) => t.name);
 		expect(names).toEqual(
@@ -100,7 +111,8 @@ it("keeps existing schedules installations operational without adding financial 
 		);
 		expect(names).not.toContain("list_accounts");
 		expect(names).not.toContain("record_balance");
-		expect(await call(c, "list_reminders")).toBeTruthy();
+		expect(await call(c, "list_reminders")).toBe("reminders");
+		expect(await call(c, "list_threads")).toBe("list_threads");
 	} finally {
 		await c.close();
 	}

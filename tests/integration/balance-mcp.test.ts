@@ -465,7 +465,6 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 	try {
 		const router = createApp({
 			DB: db,
-			MCP_MODE: "family",
 			LINE_ALLOWED_GROUP_ID: group,
 			CONVERSATIONS: { idFromName: vi.fn(), get: vi.fn() },
 			MCP_RESOURCE: resource,
@@ -553,7 +552,6 @@ it("combines read-only family assets and schedules, refusing the retired route a
 	const group = `C${"a".repeat(32)}`;
 	const env = {
 		DB: db,
-		MCP_MODE: "family",
 		MCP_RESOURCE: resource,
 		MCP_ACCESS_TEAM: "fictional",
 		MCP_ACCESS_AUD: config.audience,
@@ -563,9 +561,11 @@ it("combines read-only family assets and schedules, refusing the retired route a
 	};
 	expect(createMcp({ ...env, WEB_ACCESS_AUD: config.audience })).toBeUndefined();
 	expect(createMcp({ ...env, LINE_ALLOWED_GROUP_ID: "" })).toBeUndefined();
-	expect(createMcp({ ...env, MCP_MODE: "schedules" })).toBeDefined();
-	expect(createMcp({ ...env, MCP_MODE: "" })).toBeUndefined();
-	expect(createMcp({ ...env, MCP_MODE: "balances" })).toBeUndefined();
+	expect(createMcp(env)).toBeDefined();
+	expect(createMcp({ ...env, MCP_ACCESS_AUD: "" })).toBeUndefined();
+	expect(createMcp({ ...env, MCP_ACCESS_EMAIL: "" })).toBeUndefined();
+	expect(createMcp({ ...env, MCP_RESOURCE: "" })).toBeUndefined();
+	expect(createMcp({ ...env, MCP_ACCESS_TEAM: "" })).toBeUndefined();
 	const service = createMcp(env);
 	if (!service) throw Error();
 	const router = createRouter({

@@ -121,7 +121,8 @@ export class ThreadRepository {
 		this.sql.exec(
 			`INSERT INTO thread_actions(thread,source,action,owner,revisitAt)
  SELECT s.thread,m.id,?,?,? FROM thread_sources s JOIN family_messages m ON m.id=s.message_id JOIN threads t ON t.id=s.thread
- WHERE s.thread=? AND m.id=? AND m.role='user' AND m.id NOT LIKE 'postback:%' AND t.status IN ('active','waiting')`,
+ WHERE s.thread=? AND m.id=? AND m.role='user' AND m.id NOT LIKE 'postback:%' AND t.status IN ('active','waiting')
+ AND NOT EXISTS (SELECT 1 FROM thread_sources r JOIN family_messages later ON later.id=r.message_id WHERE r.thread=s.thread AND r.summarized=1 AND later.role='user' AND later.at>m.at AND later.id NOT LIKE 'postback:%')`,
 			next.action,
 			next.owner,
 			next.revisitAt,

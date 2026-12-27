@@ -23,8 +23,7 @@ export async function deliverBriefings(
 			if ((await settings.load()).version !== p.version) return;
 			if (draft && !(await draft.current())) return;
 			const now = clock();
-			if (!fresh(tick, now) || !log.available(slot, p, now)) return;
-			if (slot.kind !== "extra" && !slots(p, now).some((s) => s.key === slot.key)) return;
+			if (!stillDue(slot, p, tick, now) || !log.available(slot, p, now)) return;
 			if (!draft) return log.skip(slot, now);
 			// Once LINE may have received a push, never replace its content on queue redelivery.
 			if (!log.reserve(slot, now)) return;
@@ -32,4 +31,10 @@ export async function deliverBriefings(
 			log.sent(slot);
 		});
 	}
+}
+
+function stillDue(slot: Slot, p: Preferences, tick: number, now: number) {
+	return (
+		fresh(tick, now) && (slot.kind === "extra" || slots(p, now).some((s) => s.key === slot.key))
+	);
 }

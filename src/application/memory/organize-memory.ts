@@ -51,15 +51,18 @@ export async function organizeMemory(
 		value.retire.length > 8
 	)
 		throw new Error("Invalid memory proposal");
-	if (summaryOnly)
+	if (summaryOnly) {
+		const topic = batch.thread ? threadProposal(value) : undefined;
+		if (batch.previousAction && !users.length && topic?.status === "resolved")
+			topic.status = "waiting";
 		return {
 			summary: value.summary,
-			topic: batch.thread ? threadProposal(value) : undefined,
+			topic,
 			updates: [],
 			retire: [],
 			profiles: [],
 		};
-
+	}
 	const sources = (input: unknown): string[] => {
 		if (
 			!Array.isArray(input) ||

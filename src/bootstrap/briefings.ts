@@ -4,7 +4,7 @@ import { reactions } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 
 import { type Suggestion, candidates, chooseSuggestion } from "../application/proactive/suggest";
-import { type Preferences, type Slot, slots } from "../domain/proactive/schedule";
+import { type Preferences, type Slot, quiet, slots } from "../domain/proactive/schedule";
 import { formatJst } from "../domain/reminders/recurrence";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
@@ -135,6 +135,14 @@ async function send(ctx: Context, slot: Slot, agenda: string, choice: Suggestion
 	);
 	if (choice) store.markSuggestion(Date.now());
 }
+export function monthlyAssetNote(env: Bindings, slot: Slot, p: Preferences, tick: number) {
+	if (!p.assetReminder || slot.kind !== "morning" || !slot.day.endsWith("-01") || quiet(p, tick))
+		return "";
+	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return "";
+	const resource = env.MCP_RESOURCE;
+	if (!resource || !/^https:\/\/[a-z0-9.-]+\/mcp$/.test(resource)) return "";
+	return `\n\n今月の資産を確認しませんか？\n${new URL(resource).origin}/app/?view=assets`;
+}
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;
 	const day = agendaDay(slot);
@@ -152,9 +160,11 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
 		]);
-		return renderAgenda(
-			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
-			slot.kind === "evening",
+		return (
+			renderAgenda(
+				{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
+				slot.kind === "evening",
+			) + monthlyAssetNote(env, slot, p, tick)
 		);
 	};
 	const text = await snapshot();

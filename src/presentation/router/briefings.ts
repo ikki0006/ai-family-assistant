@@ -6,6 +6,7 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5][05]$/);
 const preferences = z
 	.strictObject({
 		version: z.int().nonnegative(),
+		assetReminder: z.boolean().default(false),
 		morning: z.boolean(),
 		morningAt: time,
 		evening: z.boolean(),

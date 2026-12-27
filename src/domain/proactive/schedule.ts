@@ -2,6 +2,7 @@ import { formatJst } from "../reminders/recurrence";
 
 export interface Preferences {
 	version: number;
+	assetReminder: boolean;
 	morning: boolean;
 	morningAt: string;
 	evening: boolean;
@@ -15,6 +16,7 @@ export interface Preferences {
 }
 export const defaults: Preferences = {
 	version: 0,
+	assetReminder: false,
 	morning: true,
 	morningAt: "08:00",
 	evening: false,

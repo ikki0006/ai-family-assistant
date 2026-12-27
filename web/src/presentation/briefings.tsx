@@ -22,7 +22,10 @@ function Form({
 		set({ ...p, ...next });
 		say("");
 	}
-	function check(key: "morning" | "evening" | "preparation" | "conversations", label: string) {
+	function check(
+		key: "assetReminder" | "morning" | "evening" | "preparation" | "conversations",
+		label: string,
+	) {
 		return (
 			<label className="flex min-h-11 items-center gap-3 font-medium">
 				<input
@@ -90,6 +93,7 @@ function Form({
 					<p className="text-sm text-muted-foreground">
 						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
 					</p>
+					{check("assetReminder", "毎月1日の朝の予定に資産更新の案内を追加")}
 				</div>
 				<fieldset className="grid gap-2 border-t pt-3">
 					<legend className="font-bold">くろひつじの積極性</legend>

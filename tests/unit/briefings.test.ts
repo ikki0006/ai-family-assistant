@@ -189,3 +189,24 @@ it("drops a stale proposal without suppressing its regular agenda", async () => 
 	expect(send).toHaveBeenCalledExactlyOnceWith("2030-03-01/morning", false);
 	expect(log.skip).toHaveBeenCalledOnce();
 });
+
+import { monthlyAssetNote } from "../../src/bootstrap/briefings";
+it("adds only a Web link to opted-in first morning briefings outside quiet hours", () => {
+	const env = {
+		WEB_ACCESS_AUD: "web",
+		WEB_ACCESS_TEAM: "team",
+		WEB_ACCESS_EMAILS: "example@example.test",
+		MCP_RESOURCE: "https://family.example.test/mcp",
+	};
+	const tick = Date.parse("2030-02-01T08:00:00+09:00");
+	const slot = { day: "2030-02-01", kind: "morning", key: "test" } as const;
+	const p = { ...defaults, assetReminder: true };
+	expect(monthlyAssetNote(env, slot, defaults, tick)).toBe("");
+	expect(monthlyAssetNote(env, slot, p, tick)).toBe(
+		"\n\n今月の資産を確認しませんか？\nhttps://family.example.test/app/?view=assets",
+	);
+	expect(monthlyAssetNote(env, { ...slot, day: "2030-02-02" }, p, tick)).toBe("");
+	expect(monthlyAssetNote(env, { ...slot, kind: "evening" }, p, tick)).toBe("");
+	expect(monthlyAssetNote(env, slot, { ...p, quietTo: "09:00" }, tick)).toBe("");
+	expect(monthlyAssetNote({}, slot, p, tick)).toBe("");
+});

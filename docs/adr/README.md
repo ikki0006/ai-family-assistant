@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
 | [0051](0051-personal-calendar.md) | calendar accounts web | 家族LINEには共有範囲だけを渡す。本人の登録は0052、カレンダーの操作権限は0053で更新。 |
@@ -111,6 +112,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0051](0051-personal-calendar.md) | 個人カレンダーと本人確認 | 一部0052・0053で更新 |
 | [0052](0052-family-profile-selection.md) | Webでの家族プロフィール選択 | 採用 |
 | [0053](0053-calendar-controls.md) | 個人予定の操作権限とLINE承認 | 採用 |
+| [0054](0054-family-briefings.md) | 家族への声かけと反応の境界 | 採用 |
 
 ## 新規ADRの基準
 

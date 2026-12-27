@@ -79,5 +79,7 @@ export type BriefingStats = {
 	later: number;
 	dismiss: number;
 	skipped: number;
+	declined: number;
+	failed: number;
 	uncertain: number;
 };

@@ -165,11 +165,13 @@ it("selects only a known option, passes no internal IDs, and stays silent on inv
 		.mockResolvedValueOnce('{"index":1,"hint":"delete"}')
 		.mockResolvedValueOnce('{"index":9,"hint":"route"}')
 		.mockRejectedValueOnce(Error("timeout"))
-		.mockResolvedValueOnce("invalid");
+		.mockResolvedValueOnce("invalid")
+		.mockResolvedValueOnce('{"index":null}');
 	const choose = () => chooseSuggestion(items, defaults, morning, { generate });
-	expect((await choose())?.message).toContain("出発時刻");
+	expect((await choose()).choice?.message).toContain("出発時刻");
 	expect(JSON.stringify(generate.mock.calls)).not.toMatch(/owner-id|user-key|internal-thread/);
-	for (let i = 0; i < 4; i++) expect(await choose()).toBeUndefined();
+	for (let i = 0; i < 4; i++) expect(await choose()).toEqual({ decision: "failed" });
+	expect(await choose()).toEqual({ decision: "declined" });
 });
 it("drops a stale proposal without suppressing its regular agenda", async () => {
 	const send = vi.fn();

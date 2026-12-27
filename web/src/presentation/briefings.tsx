@@ -218,7 +218,8 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 				))}
 			</dl>
 			<p className="text-muted-foreground">
-				追加の見送り {s.skipped}回　送信結果が不明 {s.uncertain}通
+				AIの見送り {s.declined}回　判定失敗 {s.failed}回<br />
+				追加の対象なし・失効 {s.skipped}回　送信結果不明 {s.uncertain}通
 			</p>
 		</section>
 	);

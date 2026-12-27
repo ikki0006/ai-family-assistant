@@ -32,6 +32,8 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 					later: 0,
 					dismiss: 0,
 					skipped: 5,
+					failed: 0,
+					declined: 2,
 					uncertain: 0,
 				},
 			},

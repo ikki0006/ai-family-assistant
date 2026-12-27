@@ -1,4 +1,4 @@
-import type { DeliveryLog } from "../../application/ports/briefings";
+import type { Decision, DeliveryLog } from "../../application/ports/briefings";
 import {
 	type BriefingStats,
 	type Preferences,
@@ -10,7 +10,7 @@ import {
 export class FamilyDeliveries implements DeliveryLog {
 	constructor(private readonly sql: SqlStorage) {
 		sql.exec(
-			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT,reaction TEXT,reacted INTEGER)",
+			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT,reaction TEXT,reacted INTEGER,decision TEXT)",
 		);
 	}
 	prune(now: number) {
@@ -69,24 +69,27 @@ export class FamilyDeliveries implements DeliveryLog {
  count(*) FILTER(WHERE reaction='helpful') AS helpful,
  count(*) FILTER(WHERE reaction='later') AS later,
  count(*) FILTER(WHERE reaction='dismiss') AS dismiss,
- count(*) FILTER(WHERE status='skipped') AS skipped,
+ count(*) FILTER(WHERE status='skipped' AND decision NOT IN ('declined','failed')) AS skipped,
+ count(*) FILTER(WHERE decision='declined') AS declined,
+ count(*) FILTER(WHERE decision='failed') AS failed,
  count(*) FILTER(WHERE status='reserved') AS uncertain
  FROM family_deliveries WHERE at>=?`,
 				now - 30 * 86400000,
 			)
 			.one();
 	}
-	reserve(slot: Slot, now: number, candidate?: string) {
+	reserve(slot: Slot, now: number, candidate?: string, decision?: Decision) {
 		if (candidate && !this.eligible(candidate, now)) return false;
 		return (
 			this.sql
 				.exec(
-					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved',?,NULL,NULL) RETURNING slot",
+					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved',?,NULL,NULL,?) RETURNING slot",
 					slot.key,
 					slot.day,
 					slot.kind,
 					now,
 					candidate ?? null,
+					decision ?? null,
 				)
 				.toArray().length === 1
 		);
@@ -94,13 +97,14 @@ export class FamilyDeliveries implements DeliveryLog {
 	sent(slot: Slot) {
 		this.sql.exec("UPDATE family_deliveries SET status='sent' WHERE slot=?", slot.key);
 	}
-	skip(slot: Slot, now: number) {
+	skip(slot: Slot, now: number, decision?: Decision) {
 		this.sql.exec(
-			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped',NULL,NULL,NULL)",
+			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped',NULL,NULL,NULL,?)",
 			slot.key,
 			slot.day,
 			slot.kind,
 			now,
+			decision ?? null,
 		);
 	}
 }

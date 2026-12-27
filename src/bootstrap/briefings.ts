@@ -144,8 +144,8 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			? sharedCalendar(env, group, "", (fn) => guards.push(fn))
 			: undefined;
 	const calendar = await readCalendar(source, day);
-	const choice = await select(ctx, p, slot, calendar?.events ?? []);
-	if (!choice && slot.kind === "extra") return;
+	const result = await select(ctx, p, slot, calendar?.events ?? []);
+	const choice = result?.choice;
 	const snapshot = async () => {
 		if (slot.kind === "extra") return "";
 		const [notifications, tasks] = await Promise.all([
@@ -159,6 +159,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	};
 	const text = await snapshot();
 	return {
+		decision: result?.decision ?? ("none" as const),
 		candidate: () => (choice && relevant(ctx, choice) ? choice.key : undefined),
 		current: async () =>
 			(await snapshot()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean),

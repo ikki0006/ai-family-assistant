@@ -207,3 +207,67 @@ it("snoozes a single candidate, respects limits and expires aggregate history", 
 		expect(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()).toHaveLength(0);
 	});
 });
+import reminders from "../../migrations/0003_reminders.sql?raw";
+import recurrence from "../../migrations/0006_calendar_reminders.sql?raw";
+import profiles from "../../migrations/0007_family_profiles.sql?raw";
+import tasks from "../../migrations/0009_family_tasks.sql?raw";
+import eventTime from "../../migrations/0011_reminder_event_time.sql?raw";
+import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
+import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+it("delivers a single 08:00 agenda with group-local reminders during a calendar outage", async () => {
+	for (const sql of [reminders, recurrence, profiles, tasks, eventTime])
+		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
+	const tick = Date.parse("2030-03-01T08:00:00+09:00");
+	const group = `C${"c".repeat(32)}`;
+	const repo = createReminderRepository(db);
+	await createFamilyTasks(db).save(group, "new", { tasks: [], version: 0 }, [
+		{
+			id: "task",
+			title: "架空の作業",
+			schedule: { kind: "once", at: tick + 7200000 },
+			nextAt: tick + 7200000,
+			members: [{ name: "A", speaker: "a" }],
+			occurrences: [],
+			notifiedDay: null,
+			status: "active",
+		},
+	]);
+	await repo.create(group, "current", "架空の荷物", { kind: "once", at: tick + 3600000 });
+	await repo.create("other", "another", "別の家族", { kind: "once", at: tick + 3600000 });
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
+		const original = globalThis.fetch;
+		const sent = vi.fn<typeof fetch>(async () =>
+			Response.json({ sentMessages: [{ id: "morning" }] }),
+		);
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: {
+				DB: db,
+				LINE_ALLOWED_GROUP_ID: group,
+				LINE_CHANNEL_ACCESS_TOKEN: "fixture",
+				GOOGLE_FAMILY_CALENDAR_ID: "unavailable",
+				GOOGLE_SERVICE_ACCOUNT_JSON: "{}",
+			},
+		});
+		globalThis.fetch = sent;
+		try {
+			await instance.runBriefings(tick);
+			clock.mockReturnValue(tick + 300000);
+			await instance.runBriefings(tick + 300000);
+			expect(sent).toHaveBeenCalledOnce();
+			const message = JSON.parse(String(sent.mock.calls[0]?.[1]?.body));
+			expect(message.to).toBe(group);
+			expect(message.messages[0].text).toContain("09:00　通知　架空の荷物");
+			expect(message.messages[0].text).toContain("10:00　タスク　架空の作業");
+			expect(message.messages[0].text).toContain("取得できません");
+			expect(message.messages[0].text).not.toContain("別の家族");
+			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+			expect(store.outgoing("morning", tick)).not.toContain("架空の荷物");
+			expect(await instance.briefingStats()).toMatchObject({ scheduled: 1, proposals: 0 });
+		} finally {
+			clock.mockRestore();
+			globalThis.fetch = original;
+		}
+	});
+});

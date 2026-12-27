@@ -47,9 +47,9 @@ function upcoming(event: CalendarEvent, now: number, p: Preferences, slot: Slot)
 	return at - now >= 15 * 60000 && at - now <= hours * 3600000;
 }
 const hints = {
-	route: "移動時間と出発時刻を確認しておきませんか？",
-	pack: "持ち物を今のうちに確認しておきませんか？",
-	prepare: "事前に必要な準備を一緒に整理しましょうか？",
+	route: "乗り換えや徒歩の時間も含めて、出発時刻を確認しておくと安心です。",
+	pack: "必要な持ち物を今のうちにまとめておくと安心です。",
+	prepare: "集合場所や事前に済ませたいことを確認しておくと安心です。",
 };
 function phrase(item: Candidate, hint: unknown) {
 	if (item.kind === "topic")
@@ -57,15 +57,17 @@ function phrase(item: Candidate, hint: unknown) {
 			? `この前の「${item.text}」、そろそろ続きを相談しませんか？`
 			: undefined;
 	if (hint !== "route" && hint !== "pack" && hint !== "prepare") return;
-	return `${item.start.slice(5).replace("-", "/")}の「${item.text}」に向けて、${hints[hint]}`;
+	return `${item.start.slice(5).replace("-", "/")}の「${item.text}」に向けて、${hints[hint]}\n相談するときは、予定名も添えてくださいね。`;
 }
 export async function chooseSuggestion(
 	items: Candidate[],
 	p: Preferences,
 	now: number,
-	generator?: TextGenerator,
-): Promise<Suggestion | undefined> {
-	if (!generator || !items.length) return;
+	generator: TextGenerator,
+): Promise<
+	| { choice: Suggestion; decision: "selected" }
+	| { choice?: undefined; decision: "failed" | "declined" }
+> {
 	try {
 		const content = JSON.stringify({
 			now: formatJst(now),
@@ -84,12 +86,15 @@ export async function chooseSuggestion(
 		const { index, hint } = JSON.parse(
 			raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""),
 		) as { index: unknown; hint: unknown };
-		if (typeof index !== "number" || !Number.isSafeInteger(index)) return;
+		if (index === null) return { decision: "declined" };
+		if (typeof index !== "number" || !Number.isSafeInteger(index)) return { decision: "failed" };
 		const item = items[index];
-		if (!item) return;
+		if (!item) return { decision: "failed" };
 		const message = phrase(item, hint);
-		return message ? { ...item, message } : undefined;
+		return message
+			? { choice: { ...item, message }, decision: "selected" }
+			: { decision: "failed" };
 	} catch {
-		return;
+		return { decision: "failed" };
 	}
 }

@@ -135,7 +135,7 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
 | `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
 | `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
-| `MCP_MODE` | `family`（家族の予定・話題・仕事・資産） |
+| `MCP_MODE` | `family`（家族の予定・話題・仕事・資産）。既存の `schedules` は資産を公開せずに継続 |
 | `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で口座登録・残高追記を含む変更操作を許可 |
 | `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
 

@@ -110,6 +110,7 @@ export class ResearchJobs {
 				sql.exec("DROP TRIGGER IF EXISTS research_run");
 				sql.exec("ALTER TABLE research_jobs ADD COLUMN workflow TEXT");
 			}
+			return undefined;
 		});
 		sql.exec("CREATE INDEX IF NOT EXISTS research_due ON research_jobs(status,available)");
 		sql.exec(

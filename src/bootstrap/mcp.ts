@@ -29,7 +29,7 @@ interface Dependencies extends McpBindings {
 }
 
 export function familyMode(mode?: string) {
-	return mode === "family";
+	return mode === "family" || mode === "schedules";
 }
 export function createMcp(env: Dependencies): McpDependencies | undefined {
 	const {
@@ -65,6 +65,8 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return agent.research(command);
 				},
 			);
+			// Existing schedule-only installations must opt into sharing financial tools.
+			if (env.MCP_MODE !== "family") return server;
 			return registerBalanceTools(server, createBalanceRepository(db, group), owner, write);
 		},
 	};

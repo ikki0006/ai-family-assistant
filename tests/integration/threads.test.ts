@@ -528,6 +528,28 @@ it("a late older request cannot revive a completed next step", async () => {
 	});
 });
 
+it("keeps conversations available when a prior thread mapping conflicts and retries after correction", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const open = () => new SessionConversationStore(sql, instance.sessions);
+		const store = open();
+		await add(store, "old", now - 1000, "架空の記録", "original");
+		sql.exec("UPDATE thread_members SET thread='other' WHERE message_id='old'");
+		sql.exec("DELETE FROM schema_steps WHERE name='thread-sources'");
+		const resumed = open();
+		expect(resumed.threads.sources("original")).toEqual(["old"]);
+		expect(sql.exec("SELECT name FROM schema_steps WHERE name='thread-sources'").toArray()).toEqual(
+			[],
+		);
+		await add(resumed, "fresh", now, "続き", "current");
+		expect(resumed.threads.sources("current")).toEqual(["fresh"]);
+		sql.exec("UPDATE thread_members SET thread='original' WHERE message_id='old'");
+		expect(open().threads.sources("original")).toEqual(["old"]);
+		expect(
+			sql.exec("SELECT name FROM schema_steps WHERE name='thread-sources'").toArray(),
+		).toHaveLength(1);
+	});
+});
 it("never recreates a removed source from a surviving reply anchor after migration", async () => {
 	await runInDurableObject(stub(), async (instance, state) => {
 		const sql = state.storage.sql;

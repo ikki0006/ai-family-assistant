@@ -44,12 +44,12 @@ beforeEach(async () => {
 		.bind(group, other, JSON.stringify(["架空B"]))
 		.run();
 });
-async function connect(write = true, linked = true, research = false) {
+async function connect(write = true, linked = true, research = false, mode = "family") {
 	const bindings = {
 		DB: db,
 		CONVERSATIONS: ns,
 		LINE_ALLOWED_GROUP_ID: group,
-		MCP_MODE: "family",
+		MCP_MODE: mode,
 		...(research
 			? {
 					TAVILY_API_KEY: "fake",
@@ -91,6 +91,20 @@ async function call(c: Client, name: string, args: Record<string, unknown> = {})
 	expect(result.isError).not.toBe(true);
 	return (result.content as { text: string }[])[0]?.text ?? "";
 }
+it("keeps existing schedules installations operational without adding financial tools", async () => {
+	const c = await connect(true, true, false, "schedules");
+	try {
+		const names = (await c.listTools()).tools.map((t) => t.name);
+		expect(names).toEqual(
+			expect.arrayContaining(["list_tasks", "create_reminder", "list_threads"]),
+		);
+		expect(names).not.toContain("list_accounts");
+		expect(names).not.toContain("record_balance");
+		expect(await call(c, "list_reminders")).toBeTruthy();
+	} finally {
+		await c.close();
+	}
+});
 it("only exposes the two schedule lists in read-only mode and excludes private tools", async () => {
 	const c = await connect(false);
 	try {

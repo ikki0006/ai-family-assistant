@@ -1,8 +1,16 @@
+import { diagnostics } from "../observability/diagnostics";
+
+// Only data conflicts defer a step. Unexpected SQL or schema errors must still surface.
+type Conflict = "report_migration_mismatch" | "thread_migration_mismatch";
 // Per-family SQLite. A step must be replayable until the completion marker is durable.
-export function installOnce(sql: SqlStorage, name: string, apply: () => void) {
+export function installOnce(sql: SqlStorage, name: string, apply: () => undefined | Conflict) {
 	sql.exec("CREATE TABLE IF NOT EXISTS schema_steps(name TEXT PRIMARY KEY)");
 	if (sql.exec("SELECT 1 FROM schema_steps WHERE name=?", name).toArray().length) return;
-	apply();
+	const conflict = apply();
+	if (conflict) {
+		diagnostics.failure(conflict);
+		return;
+	}
 	sql.exec("INSERT INTO schema_steps VALUES(?)", name);
 }
 
@@ -21,7 +29,7 @@ export function importThreads(sql: SqlStorage) {
 				)
 				.toArray().length
 		)
-			throw Error("Thread source mismatch");
+			return "thread_migration_mismatch";
 	});
 }
 
@@ -47,7 +55,7 @@ export function importReports(sql: SqlStorage) {
   OR r.parent_job IS NOT c.parent_job OR r.created_at IS NOT c.created_at OR r.goal IS NOT c.goal OR r.markdown IS NOT c.markdown
   UNION ALL SELECT 1 FROM (${periodic}) p LEFT JOIN research_results b ON b.job=p.job AND b.version=p.version
   WHERE b.body IS NOT p.body LIMIT 1`);
-		if (conflict.toArray().length) throw Error("Report migration mismatch");
+		if (conflict.toArray().length) return "report_migration_mismatch";
 		sql.exec("DROP TRIGGER IF EXISTS preserve_periodic_result");
 		sql.exec("DROP TRIGGER IF EXISTS publish_research_result");
 		// Rebuild the job index from published revisions when installing space links.

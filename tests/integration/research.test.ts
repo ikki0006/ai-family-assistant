@@ -230,7 +230,9 @@ it("migrates only the last known periodic result and pauses on mismatches", asyn
 		);
 		legacyReport(sql, 1);
 		sql.exec("INSERT INTO document_revisions VALUES('doc1',1,'j1',3,NULL,1,'資料','不一致')");
-		expect(() => retryImport(sql)).toThrow("Report migration mismatch");
+		const pending = retryImport(sql);
+		expect(pending.list("topic").map((job) => job.id)).toContain("recur");
+		expect(pending.reports.result("recur", 5)?.body).toBe("最終");
 		expect(
 			sql.exec("SELECT 1 FROM schema_steps WHERE name='published-editions'").toArray(),
 		).toHaveLength(0);

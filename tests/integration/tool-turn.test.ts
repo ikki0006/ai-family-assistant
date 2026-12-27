@@ -72,7 +72,7 @@ async function withAgent(
 	test: (
 		instance: FamilyConversationAgent,
 		run: ReturnType<typeof vi.fn>,
-		send: (text: string, mentioned?: boolean) => Promise<void>,
+		send: (text: string, mentioned?: boolean, quote?: string) => Promise<void>,
 		answers: string[],
 		buttons: string[][],
 		click: (data: string) => Promise<void>,
@@ -123,7 +123,7 @@ async function withAgent(
 			);
 			return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
 		};
-		async function send(text: string, mentioned = true, postback?: string) {
+		async function send(text: string, mentioned = true, postback?: string, quote?: string) {
 			const id = crypto.randomUUID();
 			await instance.receive({
 				groupId: group,
@@ -134,6 +134,7 @@ async function withAgent(
 				speaker,
 				mentioned,
 				...(postback ? { postback } : {}),
+				...(quote ? { quotedMessageId: quote } : {}),
 				text,
 				replyToken: "r",
 			});
@@ -146,7 +147,7 @@ async function withAgent(
 			await test(
 				instance,
 				run,
-				send,
+				(text, mentioned, quote) => send(text, mentioned, undefined, quote),
 				answers,
 				buttons,
 				(data) => send("", false, data),
@@ -1989,3 +1990,126 @@ it("does not equate an ambiguous storage failure with no action", async () => {
 		}
 	});
 });
+
+it("corrects a fabricated success without a second generation or write", async () => {
+	await withAgent(async (_, run, send, answers, buttons, _click, sql) => {
+		const repo = createReminderRepository(db);
+		const before = await repo.list(group);
+		run.mockResolvedValueOnce(modelText("通知を登録しました。"));
+		await send("明日9時に通知して");
+		expect(answers[0]).toContain("まだ通知の登録を確認できていません");
+		expect(buttons[0]).toEqual([]);
+		expect(run).toHaveBeenCalledOnce();
+		expect(sql.exec("SELECT effect FROM turn_reviews").one().effect).toBe("question");
+		run
+			.mockResolvedValueOnce(modelText('{"reply":true}'))
+			.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
+		await send("明日の9時でお願い", false);
+		expect(answers.at(-1)).toContain("登録しますか");
+		expect(buttons.at(-1)).toHaveLength(2);
+		expect(await repo.list(group)).toEqual(before);
+	});
+});
+
+it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", "dismissed"])(
+	"checks a missed reminder through the existing briefing slot (%s)",
+	async (stage) => {
+		await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+			const tick = Date.parse("2031-03-02T10:00:00+09:00");
+			const due = tick + 2 * 3600000;
+			const clock = vi.spyOn(Date, "now").mockReturnValue(tick - 3600000);
+			try {
+				const store = new SessionConversationStore(sql, instance.sessions);
+				const repo = createReminderRepository(db);
+				const before = await repo.list(group);
+				const settings = briefingSettings(db, group);
+				const current = await settings.load();
+				await settings.save({
+					...current,
+					quietFrom: "22:00",
+					quietTo: "08:00",
+					preparation: false,
+					conversations: true,
+				});
+				Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
+				run.mockResolvedValueOnce(modelText("出発の準備ですね。"));
+				await send("架空の展示会へ出発するので2031年3月2日12時に通知して");
+				const { source } = sql.exec<{ source: string }>("SELECT source FROM turn_reviews").one();
+				clock.mockReturnValue(tick);
+				const token = store.claimMemory(tick, true);
+				if (!token) throw Error("no memory batch");
+				run.mockResolvedValueOnce(
+					modelText(
+						JSON.stringify({
+							title: "準備",
+							status: "active",
+							summary: "通知を依頼",
+							updates: [],
+							retire: [],
+							reviews: [{ source, expected: stage === "uncertain" ? "uncertain" : "once" }],
+							nextAction: {
+								source,
+								action: "展示会の準備について相談",
+								owner: null,
+								revisitAt: tick,
+							},
+						}),
+					),
+				);
+				await instance.organize(token);
+				expect(store.threads.openActions(tick)).toEqual([]);
+				expect(store.reviews.stats().missed).toBe(stage === "uncertain" ? 0 : 1);
+				run.mockImplementationOnce(async () => {
+					if (stage === "registered")
+						await repo.create(group, "mcp:reminder:synthetic", "別経路", { at: due, kind: "once" });
+					if (stage === "withdrawn") await store.forget(source, tick);
+					if (stage === "quiet")
+						await settings.save({ ...(await settings.load()), conversations: false });
+					if (stage === "expired") clock.mockReturnValue(due);
+					return modelText('{"index":0,"hint":"discuss"}');
+				});
+				await instance.runBriefings(tick);
+				await instance.runBriefings(tick);
+				const recovered = stage === "recover" || stage === "dismissed";
+				expect(answers).toHaveLength(recovered ? 2 : 1);
+				expect(run).toHaveBeenCalledTimes(stage === "uncertain" ? 2 : 3);
+				if (recovered) {
+					expect(answers[1]).toContain("2031-03-02 12:00");
+					expect(answers[1]).not.toContain("展示会");
+					expect(JSON.stringify(run.mock.calls[2])).not.toContain("展示会");
+					expect(store.threads.needsApproval(store.threads.anchor(source) ?? "")).toBe(true);
+					if (stage === "dismissed") await click(button(buttons, 2));
+					clock.mockReturnValue(tick + 3600000);
+					await instance.runBriefings(tick + 3600000);
+					expect(run).toHaveBeenCalledTimes(3);
+				}
+				if (stage !== "registered") expect(await repo.list(group)).toEqual(before);
+				if (stage === "recover") {
+					const quote = sql
+						.exec<{ line_id: string }>(
+							"SELECT line_id FROM thread_members WHERE message_id LIKE 'push:%'",
+						)
+						.one().line_id;
+					run.mockResolvedValueOnce(
+						response("create_reminder", {
+							...entry,
+							kind: "once",
+							at: "2031-03-02T12:00:00+09:00",
+						}),
+					);
+					await send("お願いします", false, quote);
+					expect(answers.at(-1)).toContain("登録しますか");
+					expect(await repo.list(group)).toEqual(before);
+					await click(button(buttons));
+					expect(await repo.list(group)).toHaveLength(before.length + 1);
+				}
+			} finally {
+				clock.mockRestore();
+				await db
+					.prepare("DELETE FROM reminders WHERE group_id=? AND anchor_at=?")
+					.bind(group, due)
+					.run();
+			}
+		});
+	},
+);

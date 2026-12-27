@@ -1,6 +1,4 @@
-import type { ConversationMessage } from "../conversation/conversation";
-
-export type Expectation = { source: string; expected: "once" | "other" | "uncertain" };
+import type { ConversationMessage, ReminderExpectation } from "../conversation/conversation";
 
 export function mayRequestReminder(text: string) {
 	return /リマイン|通知|知らせて/.test(text);
@@ -13,8 +11,8 @@ export function reviewSources(users: ConversationMessage[]) {
 		.slice(-8)
 		.map((m) => m.id);
 }
-export function expectations(raw: unknown, sources: string[]): Expectation[] {
-	const labels = new Map<string, Expectation["expected"]>();
+export function expectations(raw: unknown, sources: string[]): ReminderExpectation[] {
+	const labels = new Map<string, ReminderExpectation["expected"]>();
 	if (Array.isArray(raw) && raw.length <= 8) {
 		for (const item of raw) {
 			if (!item || typeof item !== "object" || !sources.includes(item.source)) continue;

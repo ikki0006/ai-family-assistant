@@ -1,4 +1,4 @@
-import type { ConversationMessage } from "../conversation/conversation";
+import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
 import { routingQuestions } from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
@@ -19,7 +19,7 @@ export interface RoutingInput {
 	photos?: { id: string; at: number }[];
 }
 export type Route = {
-	mode: "respond" | "observe" | "suggest" | "read";
+	mode: ConversationMode;
 	thread?: string;
 	start?: boolean;
 	proposeJob?: boolean;

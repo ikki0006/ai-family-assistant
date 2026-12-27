@@ -1,3 +1,4 @@
+import { reminderRequest } from "../../domain/reminders/review";
 import { contextSize } from "../conversation/build-context";
 import type { MemoryBatch } from "../conversation/conversation";
 import type { FamilyProfile } from "../ports/family-profiles";
@@ -120,14 +121,30 @@ export async function organizeMemory(
 			throw new Error("Unknown memory");
 		return v.id;
 	});
+	const reviews = expectations(value.reviews, sourcesToReview);
 	return {
 		summary: value.summary,
 		topic: batch.thread
-			? { ...threadProposal(value), nextAction: proposedAction(value.nextAction, users) }
+			? { ...threadProposal(value), nextAction: topicAction(value.nextAction, users, reviews) }
 			: undefined,
 		updates,
 		retire,
 		profiles: parseProfileProposals(value.profiles, users),
-		reviews: expectations(value.reviews, sourcesToReview),
+		reviews,
 	};
+}
+
+// Never turn a missed or already handled request into a second, unguarded topic suggestion.
+function topicAction(
+	input: unknown,
+	users: MemoryBatch["messages"],
+	reviews: ReturnType<typeof expectations>,
+) {
+	const next = proposedAction(input, users);
+	const reserved =
+		next &&
+		next !== "keep" &&
+		(reviews.some((r) => r.source === next.source && r.expected === "once") ||
+			users.some((m) => m.id === next.source && reminderRequest(m.text)));
+	return reserved ? ("keep" as const) : next;
 }

@@ -188,6 +188,7 @@ function recordRoute(
 			route.unavailable ? "unavailable" : route.mode,
 			continuation ? "continuation" : passive ? "passive" : "direct",
 			mayRequestReminder(latest.text),
+			continuation ? pair.reply.id : undefined,
 		);
 	} catch {
 		log.failure("conversation_review_failed");

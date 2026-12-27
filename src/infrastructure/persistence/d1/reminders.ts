@@ -115,3 +115,13 @@ export function createReminderRepository(
 		},
 	};
 }
+
+// Include deleted and paused rows. The family may have registered and then withdrawn the reminder elsewhere.
+export async function reminderConflict(db: D1Database, group: string, event: string, at: number) {
+	return !!(await db
+		.prepare(
+			"SELECT 1 FROM reminders WHERE group_id=? AND (id=? OR anchor_at=? OR next_at=?) LIMIT 1",
+		)
+		.bind(group, event, at, at)
+		.first());
+}

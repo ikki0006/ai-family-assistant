@@ -754,7 +754,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.isPlainAnswer(generated, prepared),
 			);
 			const id = `answer:${job.eventId}`;
-			const proposal = routed.requireApproval && Boolean(questionId ?? proposalButtons);
+			const proposal = markProposal(
+				prepared.reconfirm,
+				routed.requireApproval,
+				Boolean(questionId ?? proposalButtons),
+			);
 			this.quickReplies.link(proposalButtons ?? buttons, id);
 			await this.store
 				.appendAssistant(
@@ -1544,4 +1548,8 @@ async function researchKey(input: import("../application/ports/research").Resear
 		...input,
 		key: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
 	};
+}
+
+function markProposal(reconfirm: boolean, requireApproval: boolean, question: boolean) {
+	return reconfirm || (requireApproval && question);
 }

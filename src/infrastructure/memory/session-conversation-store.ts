@@ -5,6 +5,7 @@ import type {
 	ConversationSnapshot,
 	MemoryBatch,
 	MemoryReference,
+	ReminderExpectation,
 } from "../../application/conversation/conversation";
 import type { ConversationStore } from "../../application/ports/conversation-store";
 import type { SpaceChange } from "../../application/ports/spaces";
@@ -191,7 +192,7 @@ export class SessionConversationStore implements ConversationStore {
 			status: OpenStatus;
 			nextAction?: import("../../domain/threads/thread").NextAction | null | "keep";
 		},
-		reviews?: import("../../application/memory/review-requests").Expectation[],
+		reviews?: ReminderExpectation[],
 	) {
 		if (batch.revision !== this.meta().revision || batch.epoch !== this.meta().epoch) return;
 		if (batch.thread) {
@@ -355,6 +356,10 @@ export class SessionConversationStore implements ConversationStore {
 	}
 	webTopics(query: import("../../application/ports/library").TopicQuery, now: number) {
 		return this.threads.webTopics.page(query, now, (row) => this.readMessage(row));
+	}
+	async missedReminders(now: number) {
+		const rows = this.reviews.open(now);
+		return Promise.all(rows.map(async (row) => ({ ...row, message: await this.readMessage(row) })));
 	}
 	async threadHistory(thread: string, before: number, limit?: number) {
 		// Read newest first. The model input includes at least 80 bytes of metadata per turn.

@@ -16,6 +16,7 @@ import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { Bindings } from "./create-app";
+import { reminderReviews } from "./reminder-reviews";
 import { sharedCalendar } from "./shared-calendar";
 
 export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, tick: number) {
@@ -45,6 +46,15 @@ function openTopics(store: SessionConversationStore, now: number) {
 		.openActions(now)
 		.filter((t) => store.threads.jobs.topicAvailable(t.thread, now));
 }
+async function topicOptions(ctx: Context, p: Preferences) {
+	if (!p.conversations) return [];
+	const { store, tick } = ctx;
+	const reviews = quiet(p, tick) ? [] : await reminderReviews(store, ctx.db, ctx.group, tick);
+	return [
+		...reviews,
+		...openTopics(store, tick).filter((t) => !reviews.some((r) => r.source === t.source)),
+	];
+}
 async function select(
 	ctx: Context,
 	p: Preferences,
@@ -54,7 +64,7 @@ async function select(
 	const { env, store, log, tick } = ctx;
 	if (!env.AI || !env.AI_GATEWAY_ID || tick - store.participation().last_suggestion < 1800000)
 		return;
-	const topics = p.conversations ? openTopics(store, tick) : [];
+	const topics = await topicOptions(ctx, p);
 	const deferred = new Set<string>();
 	const keys = new Map<string, string>();
 	await Promise.all(
@@ -89,11 +99,12 @@ async function select(
 				.catch(() => false)),
 	);
 }
-function relevant(ctx: Context, choice: Suggestion) {
+function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
 	if (now - ctx.store.participation().last_suggestion < 1800000) return false;
 	if (!ctx.log.eligible(choice.key, now)) return false;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
+	if (choice.topic.reminderAt) return reviewed && choice.topic.reminderAt > now;
 	return openTopics(ctx.store, now).some(
 		(t) =>
 			t.thread === choice.topic.thread &&
@@ -164,7 +175,7 @@ export function monthlyAssetNote(
 	return `${summary || "\n\n今月の資産を確認しませんか？"}\n${new URL(resource).origin}/app/?view=assets`;
 }
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
-	const { env, db, group, tick } = ctx;
+	const { env, db, group, tick, store } = ctx;
 	const day = agendaDay(slot);
 	const guards: (() => Promise<boolean>)[] = [];
 	const source =
@@ -194,12 +205,27 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 		return { text: agenda + suffix, budget: notes.budget };
 	};
 	const { text, budget } = await snapshot();
+	let reviewed = false;
 	return {
 		decision: result?.decision ?? ("none" as const),
 		candidate: () =>
-			choice && (!choice.budget || budget) && relevant(ctx, choice) ? choice.key : undefined,
+			choice && (!choice.budget || budget) && relevant(ctx, choice, reviewed)
+				? choice.key
+				: undefined,
 		current: async () => {
 			const fresh = await snapshot();
+			if (choice?.kind === "topic" && choice.topic.reminderAt) {
+				const now = Date.now();
+				reviewed =
+					!quiet(p, now) &&
+					(await reminderReviews(store, db, group, now)).some(
+						(t) =>
+							t.source === choice.topic.source &&
+							t.thread === choice.topic.thread &&
+							t.version === choice.topic.version &&
+							t.reminderAt === choice.topic.reminderAt,
+					);
+			}
 			return (
 				fresh.text === text &&
 				fresh.budget === budget &&

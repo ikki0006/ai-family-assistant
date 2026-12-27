@@ -34,3 +34,6 @@ export interface MemoryBatch {
 	revision: number;
 	epoch: number;
 }
+
+export type ConversationMode = "respond" | "observe" | "suggest" | "read";
+export type ReminderExpectation = { source: string; expected: "once" | "other" | "uncertain" };

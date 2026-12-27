@@ -4,8 +4,9 @@ import type { SourceConsultation } from "../improvements/consult-source";
 import { type ListAction, parseListAction } from "../lists/manage-lists";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
+import type { ScheduleCommand } from "../ports/schedule-command";
 
-import { type ScheduleCommand, manageSchedule } from "../schedules/manage-schedule";
+import { manageSchedule } from "../schedules/manage-schedule";
 import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval-policy";
 import { type Repositories, lineInventory } from "./line-tools";
 

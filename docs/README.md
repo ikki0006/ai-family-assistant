@@ -11,6 +11,7 @@
 | 初回構築、Secrets、LINE設定、Workers Builds、DB更新 | [配備・運用](deployment.md) |
 | 実行ログ、疎通や通知の障害調査 | [トラブルシュート](troubleshooting.md) |
 | 家族の通知・タスク・共有リスト・ごみ収集予定・Googleログイン | [家族用Web](web.md) |
+| LINEとMCPで仕事を依頼する、途中で質問する、資料を改訂する | [家族の仕事と資料](jobs.md) |
 | お願いの実行履歴とスペースの実装順・完了条件 | [実行計画](space-plan.md) |
 | モデル接続、費用・予算、Web検索 | [AI運用](ai.md) |
 | 名前・呼び名の本人確認と削除 | [家族プロフィール](profiles.md) |

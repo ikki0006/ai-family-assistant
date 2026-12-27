@@ -32,7 +32,6 @@ export type ReplyChoice =
 	| { kind: "delete_thread"; stamp?: number; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }
 	| { kind: "erase"; stamp?: number; text: string; approve: boolean; personal: boolean }
-	| { kind: "dismiss"; anchor: string }
 	| { kind: "task_complete"; taskId: string; occurrenceId: string; owner: string }
 	| { kind: "conversation"; text: string; question: string; anchor?: string }
 	| { kind: "collection_delete"; listId: string; version: number; approve: boolean }

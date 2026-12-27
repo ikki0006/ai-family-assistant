@@ -5,9 +5,10 @@ import type { FamilyLists, ListState } from "../ports/family-lists";
 import type { GarbageScheduleStore } from "../ports/garbage-schedule";
 import type { LongTermMemory } from "../ports/long-term-memory";
 import type { ReadTool } from "../ports/read-tools";
+import type { ScheduleCommand } from "../ports/schedule-command";
 
 import { reminderRows, taskRows } from "../schedules/inventory";
-import type { ScheduleCommand, ScheduleContext } from "../schedules/manage-schedule";
+import type { ScheduleContext } from "../schedules/manage-schedule";
 import { garbageTool, lineTools, scheduleTools } from "../tools/registry";
 
 export type Repositories = ScheduleContext & {

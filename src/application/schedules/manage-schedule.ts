@@ -8,7 +8,7 @@ import { executeTask } from "../tasks/manage-tasks";
 import { type ToolResult, rejected, success } from "../tools/result";
 
 import { reminderRows, taskRows } from "./inventory";
-export type { ScheduleCommand } from "../ports/schedule-command";
+
 export interface ScheduleContext {
 	channel?: "line" | "mcp";
 	onRegistration?: (event: string, result: "registered" | "rejected" | "unknown") => void;

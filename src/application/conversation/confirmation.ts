@@ -22,5 +22,3 @@ export function confirmOptions(label: string, choice: (approve: boolean) => Repl
 		choice: choice(approve),
 	}));
 }
-
-export const addressQuestion = "今のメッセージは私への依頼ですか？";

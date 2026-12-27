@@ -10,7 +10,7 @@ import {
 	contextSize,
 	recentContext,
 } from "../application/conversation/build-context";
-import { addressQuestion } from "../application/conversation/confirmation";
+
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { messageUrls } from "../application/conversation/message-url";
@@ -174,8 +174,7 @@ export class ConversationPlanner {
 		if (!latest) return;
 		const owner = latest.speaker;
 		const followup = job.followupId ? this.questions.get(job.followupId, Date.now()) : undefined;
-		const prompt = confirmationTurn(owner, followup, latest.text);
-		if (prompt) return prompt;
+
 		let stage: FailureCode = "conversation_context_failed";
 		try {
 			const deadline = Date.now() + 120_000;
@@ -529,12 +528,4 @@ function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 		listVersion: plan.listVersion ?? 0,
 		owner,
 	};
-}
-
-function confirmationTurn(owner: string, followup: { text: string } | undefined, text: string) {
-	if (
-		followup?.text === addressQuestion &&
-		/^(?:いいえ|違う|違います|キャンセル|やめて)[。！!]*$/.test(text.trim())
-	)
-		return preparedTurn({ answer: "了解です。操作はしません。" }, owner);
 }

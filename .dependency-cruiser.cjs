@@ -78,10 +78,24 @@ module.exports = {
 			to: { couldNotResolve: true, pathNot: "^cloudflare:workers$" },
 		},
 		{
-			name: "application-depends-on-core-only",
+			name: "application-depends-on-domain-and-core",
 			severity: "error",
 			from: { path: "^src/application/" },
 			to: { pathNot: "^src/(application|core|domain)/" },
+		},
+		{
+			name: "tool-contracts-do-not-run-use-cases",
+			severity: "error",
+			from: { path: "^src/(presentation/tools|application/tools)/" },
+			to: { path: "^src/application/(?!ports/|tools/)" },
+		},
+		{
+			name: "workflow-never-imports-line-or-mcp-executors",
+			severity: "error",
+			from: { path: "^src/application/jobs/" },
+			to: {
+				path: "^src/application/(agent|balances|improvements|lists|reminders|schedules|tasks)/",
+			},
 		},
 		{
 			name: "core-is-independent",

@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { FamilyTasks } from "../../src/application/ports/family-tasks";
 import { deliverTasks } from "../../src/application/tasks/deliver-tasks";
-import { manageTasks, parseTaskAction } from "../../src/application/tasks/manage-tasks";
+import { manageTasks } from "../../src/application/tasks/manage-tasks";
 import { nextOccurrence } from "../../src/domain/reminders/recurrence";
 import {
 	type FamilyTask,
@@ -9,6 +9,7 @@ import {
 	addOccurrence,
 	advanceTask,
 } from "../../src/domain/tasks/task";
+import { scheduleInputs } from "../../src/presentation/tools/schedule-input";
 const A = `U${"1".repeat(32)}`;
 const B = `U${"2".repeat(32)}`;
 const at = Date.parse("2026-10-27T18:00:00+09:00");
@@ -86,7 +87,15 @@ it("creates per-person periods, requires time and confirmed identities, and dedu
 	await create(repo);
 	expect((await repo.load("group")).tasks).toHaveLength(1);
 	expect((await repo.load("group")).tasks[0]?.occurrences).toHaveLength(2);
-	expect(() => parseTaskAction({ op: "create", assignees: ["made-up"] })).toThrow();
+	expect(() =>
+		scheduleInputs.create_task.parse({
+			title: "架空の当番",
+			kind: "once",
+			at: "2026-10-27T18:00:00+09:00",
+			names: ["自分"],
+			assignees: ["made-up"],
+		}),
+	).toThrow();
 });
 it("notifies daily only while pending, separately completes owners and creates new monthly periods", async () => {
 	const repo = repository();

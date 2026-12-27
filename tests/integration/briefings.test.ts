@@ -11,7 +11,13 @@ const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
 	CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent>;
 };
+import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
+import assetSchema from "../../migrations/0016_assets.sql?raw";
+import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(assetSettings.replaceAll("\n", " "));
+	for (const sql of [balanceSchema, assetSchema])
+		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(migration.replaceAll("\n", " "));
 });
 it("bounds settings writes to one group and rejects stale edits", async () => {
@@ -76,7 +82,41 @@ it("requires an authenticated same-origin family write and a valid five-minute s
 		settings: { morningAt: "08:05", version: 1 },
 	});
 });
+import { assetPanel } from "../../src/bootstrap/assets";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
+async function enableReport(group: string, now: number) {
+	const panel = assetPanel(db, group);
+	const id = crypto.randomUUID();
+	const label = { category: "預貯金", plan: "通常", liquid: "すぐ使える" } as const;
+	expect(
+		await panel.change("test", {
+			type: "create",
+			id,
+			name: "例示口座",
+			profile: { ...label, bank: "", holder: "", included: true },
+		}),
+	).toBe("ok");
+	expect(
+		await panel.change("test", {
+			type: "record",
+			id,
+			head: 0,
+			version: 1,
+			key: crypto.randomUUID(),
+			at: new Date(now).toISOString(),
+			yen: 456789,
+			details: { parts: [{ ...label, yen: 456789 }], fx: null },
+		}),
+	).toBe("ok");
+	expect(
+		await panel.change("test", {
+			type: "settings",
+			report: true,
+			version: 0,
+			goal: { month: "2031-12", yen: 500000 },
+		}),
+	).toBe("ok");
+}
 import { modelText } from "./gemini-fixtures";
 it("links a permitted proposal once and suppresses repeats across queue redelivery", async () => {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
@@ -164,9 +204,17 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 				skipped: 1,
 			});
 			expect(run).toHaveBeenCalledOnce();
+			await enableReport(group, tick);
+			run.mockResolvedValueOnce(modelText('{"index":0,"hint":"budget"}'));
 			clock.mockReturnValue(tick + 7200000);
 			await instance.runBriefings(tick + 7200000);
 			expect(run).toHaveBeenCalledTimes(2);
+			const budgetBody = String(sent.mock.calls.at(-1)?.[1]?.body);
+			expect(budgetBody).toContain("456,789円");
+			expect(JSON.stringify(run.mock.calls)).not.toMatch(/456,789|456789|例示口座/);
+			expect(
+				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_outgoing").toArray()),
+			).not.toContain("456,789");
 			items = JSON.parse(String(sent.mock.calls.at(-1)?.[1]?.body)).messages[0].quickReply.items;
 			await click(2);
 			await settings.save({ ...defaults, version: 2, level: "active", limit: 3 });
@@ -266,6 +314,17 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
 			expect(store.outgoing("morning", tick)).not.toContain("架空の荷物");
 			expect(await instance.briefingStats()).toMatchObject({ scheduled: 1, proposals: 0 });
+			expect(message.messages[0].text).not.toContain("純資産");
+			await enableReport(group, tick);
+			const mid = tick + 14 * 86400000;
+			clock.mockReturnValue(mid);
+			await instance.runBriefings(mid);
+			await instance.runBriefings(mid);
+			expect(sent).toHaveBeenCalledTimes(2);
+			const report = String(sent.mock.calls.at(-1)?.[1]?.body);
+			expect(report).toContain("456,789円");
+			expect(report).toContain("あと43,211円");
+			expect(store.outgoing("morning", mid)).not.toContain("456,789");
 		} finally {
 			clock.mockRestore();
 			globalThis.fetch = original;

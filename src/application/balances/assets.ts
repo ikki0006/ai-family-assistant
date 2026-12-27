@@ -1,30 +1,40 @@
-import { summarize } from "../../domain/assets/summary";
-import { validEntry, validLabel } from "../../domain/assets/value";
+import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
+import { type Entry, validEntry, validLabel } from "../../domain/assets/value";
 import type { AssetPanel, AssetStore } from "../ports/assets";
+
+export async function portfolio(store: AssetStore, at: number, settings: AssetSettings) {
+	const now = new Date(at).toISOString();
+	const accounts = await store.accounts(now);
+	const summary = summarize(accounts, now);
+	return {
+		settings,
+		progress: goalProgress(settings.goal, summary.trend[0]),
+		summary,
+		accounts: accounts.map((a) => ({ ...a, history: a.history.slice(0, 100) })),
+	};
+}
+function outcome(ok: boolean) {
+	return ok ? ("ok" as const) : ("conflict" as const);
+}
+async function record(store: AssetStore, change: Entry, now: number) {
+	const profile = await store.profile(change.id);
+	if (!profile || !validEntry(change, profile, now)) return "invalid" as const;
+	return outcome(await store.save(change, new Date(now).toISOString()));
+}
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
 		async load() {
-			const now = new Date(clock()).toISOString();
-			const accounts = await store.accounts(now);
-			const summary = summarize(accounts, now);
-			return {
-				summary,
-				accounts: accounts.map((a) => ({ ...a, history: a.history.slice(0, 100) })),
-			};
+			return portfolio(store, clock(), await store.settings());
 		},
 		async change(owner, change) {
-			if (change.type === "record") {
-				const profile = await store.profile(change.id);
-				const now = clock();
-				if (!profile || !validEntry(change, profile, now)) return "invalid";
-				return (await store.save(change, new Date(now).toISOString())) ? "ok" : "conflict";
-			}
+			if (change.type === "settings") return outcome(await store.saveSettings(change));
+			if (change.type === "record") return record(store, change, clock());
 			if (!validLabel(change.profile)) return "invalid";
-			const ok =
+			return outcome(
 				change.type === "create"
 					? await store.create(owner, change.id, change.name, change.profile)
-					: await store.configure(change, change.profile);
-			return ok ? "ok" : "conflict";
+					: await store.configure(change, change.profile),
+			);
 		},
 	};
 }

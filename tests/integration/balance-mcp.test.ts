@@ -39,7 +39,9 @@ const input = {
 	as_of: "2026-11-03T09:00:00+09:00",
 	idempotency_key: "fake-key-001",
 };
+import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await db.exec(assetsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await db.exec(claimsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));

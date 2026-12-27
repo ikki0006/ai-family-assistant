@@ -94,6 +94,9 @@ function Form({
 						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
 					</p>
 					{check("assetReminder", "毎月1日の朝の予定に資産更新の案内を追加")}
+					<p className="text-sm text-muted-foreground">
+						この案内では資産画面へのリンクを送ります。金額を含む配信は「資産」画面で設定できます。
+					</p>
 				</div>
 				<fieldset className="grid gap-2 border-t pt-3">
 					<legend className="font-bold">くろひつじの積極性</legend>

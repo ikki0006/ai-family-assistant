@@ -3,13 +3,13 @@ import { formatJst } from "../../domain/reminders/recurrence";
 import type { OpenAction } from "../../domain/threads/thread";
 import type { CalendarEvent } from "../ports/family-calendar";
 import type { TextGenerator } from "../ports/text-generator";
-import { briefingPrompt } from "../prompts/briefings";
+import { briefingPrompt, budgetHint } from "../prompts/briefings";
 
 type Candidate = { key: string; text: string } & (
 	| { kind: "topic"; topic: OpenAction }
 	| { kind: "calendar"; start: string }
 );
-export type Suggestion = Candidate & { message: string };
+export type Suggestion = Candidate & { message: string; budget?: boolean };
 export function candidates(
 	p: Preferences,
 	slot: Slot,
@@ -34,14 +34,15 @@ export function candidates(
 	}
 	return result;
 }
+const sensitive = /(?:円|ドル|[¥￥$]|https?:|www\.|パスワード|口座|暗証|秘密|クレジット)/iu;
 function eligible(topic: OpenAction, now: number, p: Preferences, slot: Slot, deferred: boolean) {
-	if (/(?:円|ドル|[¥￥$]|https?:|www\.|パスワード|口座|暗証|秘密|クレジット)/iu.test(topic.action))
-		return false;
+	if (sensitive.test(topic.action)) return false;
 	if (topic.revisitAt !== null) return topic.revisitAt <= now;
 	return (deferred || slot.kind !== "extra" || p.level === "active") && now - topic.at >= 3600000;
 }
 function upcoming(event: CalendarEvent, now: number, p: Preferences, slot: Slot) {
-	if (event.allDay || /(?:予定あり|非公開)$/.test(event.title)) return false;
+	if (sensitive.test(event.title) || event.allDay || /(?:予定あり|非公開)$/.test(event.title))
+		return false;
 	const at = Date.parse(`${event.start.replace(" ", "T")}:00+09:00`);
 	const hours = slot.kind !== "extra" ? 36 : p.level === "active" ? 6 : 2;
 	return at - now >= 15 * 60000 && at - now <= hours * 3600000;
@@ -51,7 +52,9 @@ const hints = {
 	pack: "必要な持ち物を今のうちにまとめておくと安心です。",
 	prepare: "集合場所や事前に済ませたいことを確認しておくと安心です。",
 };
-function phrase(item: Candidate, hint: unknown) {
+function phrase(item: Candidate, hint: unknown, budget: boolean) {
+	if (hint === "budget" && budget)
+		return `「${item.text}」に向けて、必要な費用と支払いの時期を家族で確認しませんか？`;
 	if (item.kind === "topic")
 		return hint === "discuss"
 			? `この前の「${item.text}」、そろそろ続きを相談しませんか？`
@@ -64,6 +67,7 @@ export async function chooseSuggestion(
 	p: Preferences,
 	now: number,
 	generator: TextGenerator,
+	budget = false,
 ): Promise<
 	| { choice: Suggestion; decision: "selected" }
 	| { choice?: undefined; decision: "failed" | "declined" }
@@ -80,7 +84,7 @@ export async function chooseSuggestion(
 			})),
 		});
 		const raw = await generator.generate({
-			system: briefingPrompt,
+			system: budget ? [briefingPrompt, budgetHint].join("\n") : briefingPrompt,
 			messages: [{ role: "user", content }],
 		});
 		const { index, hint } = JSON.parse(
@@ -90,9 +94,12 @@ export async function chooseSuggestion(
 		if (typeof index !== "number" || !Number.isSafeInteger(index)) return { decision: "failed" };
 		const item = items[index];
 		if (!item) return { decision: "failed" };
-		const message = phrase(item, hint);
+		const message = phrase(item, hint, budget);
 		return message
-			? { choice: { ...item, message }, decision: "selected" }
+			? {
+					choice: { ...item, message, ...(hint === "budget" ? { budget: true } : {}) },
+					decision: "selected",
+				}
 			: { decision: "failed" };
 	} catch {
 		return { decision: "failed" };

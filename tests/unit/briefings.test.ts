@@ -209,4 +209,25 @@ it("adds only a Web link to opted-in first morning briefings outside quiet hours
 	expect(monthlyAssetNote(env, { ...slot, kind: "evening" }, p, tick)).toBe("");
 	expect(monthlyAssetNote(env, slot, { ...p, quietTo: "09:00" }, tick)).toBe("");
 	expect(monthlyAssetNote({}, slot, p, tick)).toBe("");
+	expect(monthlyAssetNote(env, slot, p, tick, "先月の純資産")).toBe(
+		"\n\n先月の純資産\nhttps://family.example.test/app/?view=assets",
+	);
+});
+
+it("limits budget prompts to enabled, eligible topics and calendar events", async () => {
+	const items = candidates(
+		{ ...defaults, level: "active" },
+		extra,
+		morning,
+		[topic],
+		[{ ...event, title: "家族旅行" }],
+	);
+	const generate = vi.fn().mockResolvedValue('{"index":0,"hint":"budget"}');
+	expect((await chooseSuggestion(items, defaults, morning, { generate })).choice).toBeUndefined();
+	for (const item of items) {
+		const { choice } = await chooseSuggestion([item], defaults, morning, { generate }, true);
+		expect(choice?.budget).toBe(true);
+		expect(choice?.message).toContain(item.text);
+		expect(choice?.message).toContain("費用");
+	}
 });

@@ -18,7 +18,7 @@ export type ReminderAction = Partial<Recurrence> & {
 	eventAt?: string;
 };
 export function describeReminder(r: Reminder) {
-	return `${r.title}［${describeRecurrence(r)}・${r.status === "active" ? "有効" : r.status === "paused" ? "停止中" : "終了"}］\n次回通知: ${formatJst(r.next_at)}（日本時間）${eventDetails(r)}`;
+	return `${r.title}［${describeRecurrence(r)}・${r.status === "active" ? "有効" : r.status === "paused" ? "停止中" : "終了"}］\n${r.status === "done" ? "通知済み" : "次回通知"}: ${formatJst(r.next_at)}（日本時間）${eventDetails(r)}`;
 }
 function previousReminderError(previous: Reminder | null, action: ReminderAction, event: string) {
 	if (!previous || previous.status === "deleted")
@@ -70,6 +70,24 @@ function actionSchedule(
 	return { title: parsed.title, schedule };
 }
 
+function sameRequest(r: Reminder, title: string, s: ReminderSchedule) {
+	return (
+		r.status !== "deleted" &&
+		r.title === title &&
+		r.anchor_at === s.at &&
+		(r.event_at ?? null) === s.eventAt &&
+		r.kind === s.kind &&
+		(r.interval ?? 1) === s.interval &&
+		(r.day ?? null) === s.day &&
+		(r.month ?? null) === s.month
+	);
+}
+async function full(repo: ReminderRepository, group: string) {
+	return (
+		(await repo.list(group)).filter((r) => r.status === "active" || r.status === "paused").length >=
+		100
+	);
+}
 export async function createReminder(
 	repo: ReminderRepository,
 	group: string,
@@ -79,9 +97,16 @@ export async function createReminder(
 ) {
 	const result = actionSchedule(action, null, now);
 	if ("error" in result) return { registered: false, text: result.error };
-	if ((await repo.list(group)).length >= 100)
+	const existing = await repo.get(group, event);
+	if (!existing && (await full(repo, group)))
 		return { registered: false, text: "通知は100件までです。不要な通知を削除してください。" };
-	const reminder = await repo.create(group, event, result.title, result.schedule);
+	const reminder = existing ?? (await repo.create(group, event, result.title, result.schedule));
+	if (!sameRequest(reminder, result.title, result.schedule))
+		return {
+			registered: false,
+			code: "conflict" as const,
+			text: "同じ操作キーが別の通知に使用されています。最新の一覧を確認してください。",
+		};
 	return {
 		registered: true,
 		text: `登録しました。\n${describeReminder(reminder)}\n通知は5分間隔で確認するため、通常0〜5分ほど遅れます。`,
@@ -163,6 +188,8 @@ export async function manageReminders(
 	const previous = action.id ? await repo.get(group, action.id) : null;
 	const error = previousReminderError(previous, action, event);
 	if (error) return error;
+	if (previous?.status === "done" && action.action !== "delete")
+		return "終了済みの通知です。新しい通知を登録してください。";
 	if (action.action === "update") return saveSchedule(repo, group, event, action, previous, now);
 	if (!previous) return "対象の通知を指定してください。";
 	return changeStatus(repo, group, event, action, previous, now);

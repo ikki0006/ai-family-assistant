@@ -20,7 +20,7 @@ export function createReminderRepository(
 					.prepare(
 						recurringOnly
 							? "SELECT * FROM reminders WHERE group_id=? AND kind!='once' AND status IN ('active','paused') ORDER BY next_at LIMIT 100"
-							: "SELECT * FROM reminders WHERE group_id=? AND status!='deleted' ORDER BY next_at LIMIT 100",
+							: "SELECT * FROM reminders WHERE group_id=? AND status!='deleted' ORDER BY status='done',CASE WHEN status='done' THEN -next_at ELSE next_at END,id LIMIT 100",
 					)
 					.bind(group)
 					.all<Reminder>()

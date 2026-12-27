@@ -4,7 +4,7 @@
 
 | 知りたいこと | 参照先 |
 | --- | --- |
-| LINE本人確認、Google OAuth、個人予定の共有 | [マイカレンダー](personal-calendar.md) |
+| 家族プロフィール、Google OAuth、LINEでの予定操作 | [カレンダー設定](personal-calendar.md) |
 | レイヤー、保存先、処理の流れ | [アーキテクチャ](architecture.md) |
 | 初回構築、Secrets、LINE設定、Workers Builds、DB更新 | [配備・運用](deployment.md) |
 | 実行ログ、疎通や通知の障害調査 | [トラブルシュート](troubleshooting.md) |

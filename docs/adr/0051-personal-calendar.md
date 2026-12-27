@@ -4,7 +4,7 @@
 
 Accepted (2026-12-27)
 
-Webでの自分の選択と呼び名の初回確定は[0052](0052-family-profile-selection.md)で更新。
+Webでの自分の選択と呼び名の初回確定は[0052](0052-family-profile-selection.md)で更新。予定管理と編集権限は[0053](0053-calendar-controls.md)で更新。
 
 ## Context
 

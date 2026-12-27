@@ -58,7 +58,7 @@ export const loadPage: LoadPage = async (section, hash) => {
 };
 
 import type { Action, CalendarApi } from "../application/calendar";
-async function calendarPost(body: Action | { type: "events"; ref: string; start: string }) {
+async function calendarPost(body: Action) {
 	const response = await client.api.calendar.$post(
 		{},
 		{
@@ -81,11 +81,6 @@ export const calendarApi: CalendarApi = {
 		);
 		if (!response.ok) throw Error("Calendar unavailable");
 		return response.json();
-	},
-	async events(ref, start) {
-		const data = await calendarPost({ type: "events", ref, start });
-		if (!("events" in data)) throw Error("No events response");
-		return data;
 	},
 	async change(action) {
 		const data = await calendarPost(action);

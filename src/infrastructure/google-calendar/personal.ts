@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { CalendarChange, Source, WebEvent } from "../../application/ports/calendar-accounts";
+import type {
+	CalendarChange,
+	CalendarEntry,
+	Source,
+} from "../../application/ports/calendar-accounts";
 import { formatJst } from "../../domain/reminders/recurrence";
 import { api } from "./oauth";
 
@@ -21,8 +25,8 @@ const record = z.object({
 	start: moment,
 	end: moment,
 });
-function normalize(e: z.infer<typeof record>, personal: boolean): WebEvent {
-	const hidden = !personal && ["private", "confidential"].includes(e.visibility ?? "");
+function normalize(e: z.infer<typeof record>, editable: boolean): CalendarEntry {
+	const hidden = ["private", "confidential"].includes(e.visibility ?? "");
 	const title = hidden
 		? "非公開"
 		: e.summary?.replace(/\s+/gu, " ").trim().slice(0, 100) || "予定あり";
@@ -30,7 +34,8 @@ function normalize(e: z.infer<typeof record>, personal: boolean): WebEvent {
 		return { title, start: e.start.date, endExclusive: e.end.date, allDay: true };
 	if (!("dateTime" in e.start && "dateTime" in e.end)) throw Error("Invalid event");
 	const edit =
-		personal &&
+		editable &&
+		!hidden &&
 		!e.recurringEventId &&
 		!e.recurrence &&
 		!e.attendees?.length &&
@@ -81,12 +86,13 @@ export async function personalEvents(
 	token: string,
 	start: string,
 	end: string,
-	personal: boolean,
+	editable: boolean,
 ) {
 	const timeMin = `${start}T00:00:00+09:00`;
 	const timeMax = `${end}T00:00:00+09:00`;
-	if (!personal && source.sharing === "busy") return busy(source, token, timeMin, timeMax);
-	if (!personal && source.sharing !== "details") throw Error("Not shared");
+	if (!editable && source.sharing === "busy") return busy(source, token, timeMin, timeMax);
+	if (source.sharing !== "details" || (editable && (!source.writable || source.editors === "none")))
+		throw Error("Not shared");
 	const query = new URLSearchParams({
 		timeMin,
 		timeMax,
@@ -101,10 +107,22 @@ export async function personalEvents(
 	const { items, nextPageToken } = z
 		.object({ items: z.array(record).max(20), nextPageToken: z.string().optional() })
 		.parse(data);
-	return { events: items.map((e) => normalize(e, personal)), truncated: !!nextPageToken };
+	return { events: items.map((e) => normalize(e, editable)), truncated: !!nextPageToken };
 }
-export async function writeEvent(source: Source, token: string, change: CalendarChange) {
-	if (!source.writable || source.sharing === "off" || !!change.event !== !!change.etag)
+export async function writeEvent(
+	source: Source,
+	token: string,
+	change: CalendarChange,
+	recheck: () => Promise<void>,
+) {
+	if (
+		!source.writable ||
+		source.ref !== change.ref ||
+		source.sharing !== "details" ||
+		source.editors === "none" ||
+		(change.remove && !change.event) ||
+		!!change.event !== !!change.etag
+	)
 		throw Error("Read only");
 	const url = endpoint(source);
 	const headers = new Headers({ "Content-Type": "application/json" });
@@ -114,6 +132,7 @@ export async function writeEvent(source: Source, token: string, change: Calendar
 		end: { dateTime: `${change.end}:00+09:00` },
 	};
 	if (change.event && change.etag) {
+		if (!/^[a-zA-Z0-9_-]{1,1024}$/.test(change.event)) throw Error("Invalid event");
 		const path = `${url}/${change.event}`;
 		const current = record.parse(
 			await api(
@@ -123,8 +142,11 @@ export async function writeEvent(source: Source, token: string, change: Calendar
 		);
 		if (!normalize(current, true).event || current.etag !== change.etag) throw Error("Stale event");
 		headers.set("If-Match", current.etag);
-		await api(path, token, { method: "PATCH", headers, body: JSON.stringify(body) });
+		await recheck();
+		if (change.remove) await api(path, token, { method: "DELETE", headers });
+		else await api(path, token, { method: "PATCH", headers, body: JSON.stringify(body) });
 	} else {
+		await recheck();
 		await api(url, token, { method: "POST", headers, body: JSON.stringify(body) });
 	}
 }

@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import accounts from "../../migrations/0012_personal_calendars.sql?raw";
 import links from "../../migrations/0013_family_link_codes.sql?raw";
+import editors from "../../migrations/0014_calendar_editors.sql?raw";
 import { calendarSettings } from "../../src/bootstrap/calendar-settings";
 import { sharedCalendar } from "../../src/bootstrap/shared-calendar";
 import { createWeb } from "../../src/bootstrap/web";
@@ -25,7 +26,7 @@ const service = calendarSettings(config, db, group);
 const repo = calendarAccounts(db, group);
 const redirect = "https://unit.invalid/app/calendar/callback";
 beforeAll(async () => {
-	for (const sql of [profiles, accounts, links])
+	for (const sql of [profiles, accounts, links, editors])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
@@ -49,7 +50,7 @@ it("binds a one-time OAuth state to the verified browser and owner, enforces sha
 	const alice = await profile("alice", "架空");
 	const bob = await profile("bob", "架空");
 	await service.link("alice", alice.ref);
-	const google = await service.begin("alice", "google", redirect);
+	const google = await service.begin("alice", redirect);
 	const url = new URL(google.url);
 	const state = url.searchParams.get("state") ?? "";
 	const mock = vi.fn<typeof fetch>();
@@ -63,8 +64,9 @@ it("binds a one-time OAuth state to the verified browser and owner, enforces sha
 		await expect(service.link("bob", bob.ref)).rejects.toThrow();
 		const scope = url.searchParams.get("scope");
 		expect(scope?.split(" ")).not.toContain(
-			"https://www.googleapis.com/auth/calendar.events.owned",
+			"https://www.googleapis.com/auth/calendar.events.owned.readonly",
 		);
+		expect(scope?.split(" ")).toContain("https://www.googleapis.com/auth/calendar.events.owned");
 		mock
 			.mockResolvedValueOnce(
 				Response.json({ access_token: "example", refresh_token: "never-store-plaintext", scope }),
@@ -94,11 +96,11 @@ it("binds a one-time OAuth state to the verified browser and owner, enforces sha
 		expect(await db.prepare("SELECT token FROM google_connections").first("token")).not.toContain(
 			"never-store-plaintext",
 		);
-		await expect(service.events("alice", item.ref, "2027-01-01")).rejects.toThrow();
-		await service.share("alice", item.ref, "private", 1);
+		expect(item.editors).toBe("none");
+		await service.share("alice", item.ref, "off", 1, "none");
 		expect(await repo.shared()).toEqual([]);
-		await expect(service.share("alice", item.ref, "details", 1)).rejects.toThrow();
-		await service.share("alice", item.ref, "busy", 2);
+		await expect(service.share("alice", item.ref, "details", 1, "owner")).rejects.toThrow();
+		await service.share("alice", item.ref, "busy", 2, "none");
 		const guard = vi.fn();
 		const calendar = sharedCalendar(config, group, speaker, guard);
 		mock.mockResolvedValueOnce(Response.json({ access_token: "token" })).mockResolvedValueOnce(
@@ -120,7 +122,12 @@ it("binds a one-time OAuth state to the verified browser and owner, enforces sha
 			expect(new Request(input, init).redirect).toBe("manual");
 		}
 		expect(JSON.stringify(result)).not.toContain("Private label");
-		await service.share("alice", item.ref, "off", 3);
+		mock
+			.mockResolvedValueOnce(Response.json({ access_token: "check" }))
+			.mockResolvedValueOnce(Response.json({ kind: "calendar#calendarList" }));
+		await service.check("alice", account.ref);
+		expect(mock.mock.lastCall?.[0]).toContain("/calendarList?maxResults=1&fields=kind");
+		await service.share("alice", item.ref, "off", 3, "none");
 		expect(await guard.mock.calls[0]?.[0]()).toBe(false);
 		await db.prepare("DELETE FROM family_profiles WHERE group_id=?").bind(group).run();
 		expect(await repo.member("alice")).toBeNull();
@@ -163,7 +170,7 @@ it("rejects mismatched origins, other members, and forged calendar identifiers",
 	).toBe(403);
 	expect((await post({ type: "link", ref: refAlice, owner: "bob" })).status).toBe(400);
 	expect((await post({ type: "link", ref: refAlice })).status).toBe(200);
-	const response = await post({ type: "begin", provider: "google" });
+	const response = await post({ type: "begin" });
 	expect(response.status).toBe(200);
 	expect(response.headers.get("Set-Cookie")).toContain("HttpOnly");
 	expect(response.headers.get("Cache-Control")).toContain("no-store");
@@ -193,11 +200,19 @@ it("rejects mismatched origins, other members, and forged calendar identifiers",
 	);
 	const ref = (await service.settings("alice")).accounts[0]?.calendars[0]?.ref;
 	const bob = { "Cf-Access-Jwt-Assertion": "bob" };
-	expect((await post({ type: "share", ref, version: 1, sharing: "details" }, bob)).status).toBe(
-		409,
-	);
-	expect((await post({ type: "share", ref, version: 1, sharing: "private" })).status).toBe(200);
-	expect((await post({ type: "events", ref, start: "2027-01-01" }, bob)).status).toBe(409);
+	expect(
+		(await post({ type: "share", ref, version: 1, sharing: "details", editors: "family" }, bob))
+			.status,
+	).toBe(409);
+	expect(
+		(await post({ type: "share", ref, version: 1, sharing: "busy", editors: "family" })).status,
+	).toBe(400);
+	expect(
+		(await post({ type: "share", ref, version: 1, sharing: "details", editors: "owner" })).status,
+	).toBe(200);
+	expect((await post({ type: "events", ref, start: "2027-01-01" }, bob)).status).toBe(400);
+	expect((await post({ type: "events", ref, start: "2027-01-01" })).status).toBe(400);
+	expect((await post({ type: "check", ref: id }, bob)).status).toBe(409);
 	expect((await post({ type: "remove", ref: id }, bob)).status).toBe(409);
 	expect(
 		(
@@ -206,7 +221,12 @@ it("rejects mismatched origins, other members, and forged calendar identifiers",
 				bob,
 			)
 		).status,
+	).toBe(400);
+	await db.prepare("UPDATE google_connections SET writable=0 WHERE id=?").bind(id).run();
+	expect(
+		(await post({ type: "share", ref, version: 2, sharing: "details", editors: "family" })).status,
 	).toBe(409);
+	expect(await repo.editable(speaker)).toEqual([]);
 	expect((await post({ type: "unlink" })).status).toBe(200);
 	expect((await service.settings("alice")).accounts).toEqual([]);
 });
@@ -226,7 +246,7 @@ it("shows only the current family, explicitly confirms pending names and protect
 	const candidate = await profile("alice", "候補");
 	expect(candidate).toMatchObject({ names: [], pending: ["候補", "別名"], status: "available" });
 	await expect(service.link("bob", candidate.ref)).rejects.toThrow();
-	await expect(service.begin("alice", "google", redirect)).rejects.toThrow();
+	await expect(service.begin("alice", redirect)).rejects.toThrow();
 	await service.link("alice", candidate.ref);
 	expect(await profile("alice", "候補")).toMatchObject({
 		names: ["候補", "別名"],
@@ -381,7 +401,7 @@ it.each([
 			"Content-Type": "application/json",
 			"X-Calendar-Request": "1",
 		},
-		body: JSON.stringify({ type: "begin", provider: "google" }),
+		body: JSON.stringify({ type: "begin" }),
 	});
 	const cookie = begin.headers.get("set-cookie")?.split(";")[0] ?? "";
 	const params = new URL(((await begin.json()) as { url: string }).url).searchParams;
@@ -450,7 +470,7 @@ it.each([
 			headers: { ...auth, Cookie: scenario === "missing-cookie" ? "" : cookie },
 		});
 		expect(result.status).toBe(303);
-		expect(result.headers.get("Location")).toBe(`/app/?view=calendar#${expected}`);
+		expect(result.headers.get("Location")).toBe(`/app/?view=reminders&settings=family#${expected}`);
 		expect((await service.settings("alice")).accounts).toHaveLength(scenario === "ok" ? 1 : 0);
 		if (scenario === "token-redirect") expect(mock).toHaveBeenCalledTimes(1);
 		if (scenario === "list-redirect") expect(mock).toHaveBeenCalledTimes(3);

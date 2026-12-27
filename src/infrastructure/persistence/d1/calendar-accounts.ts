@@ -1,8 +1,8 @@
 import type {
 	CalendarItem,
 	Connection,
+	Editors,
 	Member,
-	Provider,
 	Sharing,
 	Source,
 } from "../../../application/ports/calendar-accounts";
@@ -21,7 +21,7 @@ export function calendarAccounts(db: D1Database, group: string) {
 				group,
 				owner,
 			).first<Member>(),
-		async start(owner: string, state: string, provider: Provider, proof: string, member: string) {
+		async start(owner: string, state: string, proof: string, member: string) {
 			await db.batch([
 				stmt("DELETE FROM calendar_grants WHERE expires<=?", Date.now()),
 				stmt(
@@ -29,7 +29,7 @@ export function calendarAccounts(db: D1Database, group: string) {
 					state,
 					group,
 					owner,
-					provider,
+					"edit",
 					proof,
 					member,
 					Date.now() + 600000,
@@ -38,13 +38,13 @@ export function calendarAccounts(db: D1Database, group: string) {
 		},
 		consume: (owner: string, state: string, proof: string) =>
 			stmt(
-				"DELETE FROM calendar_grants WHERE provider IN ('google','edit') AND state=? AND group_id=? AND owner=? AND proof=? AND expires>? RETURNING member,provider",
+				"DELETE FROM calendar_grants WHERE provider='edit' AND state=? AND group_id=? AND owner=? AND proof=? AND expires>? RETURNING member",
 				state,
 				group,
 				owner,
 				proof,
 				Date.now(),
-			).first<{ member: string; provider: Provider }>(),
+			).first<{ member: string }>(),
 		async save(row: Connection, items: { id: string; summary: string }[]) {
 			const { member, id, subject, email, token, writable } = row;
 			await db.batch([
@@ -75,7 +75,7 @@ export function calendarAccounts(db: D1Database, group: string) {
 				member,
 			).all<{ ref: string; email: string; writable: number }>();
 			const items = await stmt(
-				"SELECT c.ref,c.connection,c.label,c.sharing,c.version FROM user_calendars c JOIN google_connections g ON g.id=c.connection WHERE g.member=? ORDER BY c.label",
+				"SELECT c.ref,c.connection,c.label,c.sharing,c.editors,c.version FROM user_calendars c JOIN google_connections g ON g.id=c.connection WHERE g.member=? ORDER BY c.label",
 				member,
 			).all<CalendarItem & { connection: string }>();
 			return accounts.results.map((a) => ({
@@ -83,19 +83,33 @@ export function calendarAccounts(db: D1Database, group: string) {
 				writable: !!a.writable,
 				calendars: items.results
 					.filter((i) => i.connection === a.ref)
-					.map(({ ref, label, sharing, version }) => ({ ref, label, sharing, version })),
+					.map(({ ref, label, sharing, editors, version }) => ({
+						ref,
+						label,
+						sharing,
+						editors,
+						version,
+					})),
 			}));
 		},
-		async share(member: string, ref: string, sharing: Sharing, version: number) {
+		async share(member: string, ref: string, sharing: Sharing, version: number, editors: Editors) {
 			const r = await stmt(
-				"UPDATE user_calendars SET sharing=?,version=version+1 WHERE ref=? AND version=? AND connection IN (SELECT id FROM google_connections WHERE member=?)",
+				"UPDATE user_calendars SET sharing=?,editors=?,version=version+1 WHERE ref=? AND version=? AND connection IN (SELECT id FROM google_connections WHERE member=? AND (?='none' OR writable=1))",
 				sharing,
+				editors,
 				ref,
 				version,
 				member,
+				editors,
 			).run();
 			if (!r.meta.changes) throw Error("Stale selection");
 		},
+		connection: (member: string, ref: string) =>
+			stmt(
+				"SELECT id AS connection,token FROM google_connections WHERE member=? AND id=?",
+				member,
+				ref,
+			).first<Pick<Source, "connection" | "token">>(),
 		async remove(member: string, ref: string) {
 			const r = await stmt(
 				"DELETE FROM google_connections WHERE member=? AND id=?",
@@ -114,12 +128,15 @@ export function calendarAccounts(db: D1Database, group: string) {
 				).all<Source>()
 			).results;
 		},
-		personal: (member: string, ref: string) =>
-			stmt(
-				`${sourceQuery} AND g.member=? AND c.ref=? AND c.sharing!='off'`,
-				group,
-				member,
-				ref,
-			).first<Source>(),
+		async editable(actor: string) {
+			if (!actor || actor === "unknown") return [];
+			return (
+				await stmt(
+					`${sourceQuery} AND g.writable=1 AND c.sharing='details' AND (c.editors='family' OR (c.editors='owner' AND m.speaker=?))`,
+					group,
+					actor,
+				).all<Source>()
+			).results;
+		},
 	};
 }

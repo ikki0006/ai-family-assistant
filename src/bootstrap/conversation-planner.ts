@@ -18,6 +18,7 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
+import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
@@ -64,6 +65,7 @@ export class ConversationPlanner {
 	) {}
 	private usedHistory = false;
 	private usedCalendar = false;
+	private calendarProposal = false;
 	private calendarCurrent?: () => Promise<boolean>;
 	async sourcesCurrent() {
 		return (!this.calendarCurrent || (await this.calendarCurrent())) && this.documentIsCurrent();
@@ -79,6 +81,7 @@ export class ConversationPlanner {
 	}
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
+		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
 		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
 		if (this.documentStamp !== undefined)
 			return "保存済み資料の照会です。内容は必要に応じて資料から再確認してください。";
@@ -376,7 +379,18 @@ export class ConversationPlanner {
 					],
 				}
 			: input;
+		const calendar = passiveSuggestion
+			? undefined
+			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			calendar: calendar
+				? (intent) => {
+						this.calendarProposal = true;
+						return calendar.propose(latest.id, intent, (check) => {
+							this.calendarCurrent = check;
+						});
+					}
+				: undefined,
 			passiveSuggestion,
 			requireApproval,
 			historyTools: passiveSuggestion

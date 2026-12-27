@@ -1718,3 +1718,111 @@ it("checks the family calendar without inference and isolates calendar reads fro
 		expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
 	});
 });
+
+it("proposes LINE calendar changes and checks actor, permission, source and Google version before writing", async () => {
+	const { default: connections } = await import("../../migrations/0012_personal_calendars.sql?raw");
+	const { default: editors } = await import("../../migrations/0014_calendar_editors.sql?raw");
+	for (const sql of [connections, editors])
+		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+	const { calendarAccounts } = await import(
+		"../../src/infrastructure/persistence/d1/calendar-accounts"
+	);
+	const { QuickReplies } = await import("../../src/infrastructure/memory/quick-replies");
+	const { CompactEncrypt, base64url } = await import("jose");
+	const key = crypto.getRandomValues(new Uint8Array(32));
+	const id = crypto.randomUUID();
+	const token = await new CompactEncrypt(new TextEncoder().encode("refresh"))
+		.setProtectedHeader({ alg: "dir", enc: "A256GCM", kid: id })
+		.encrypt(key);
+	const repo = calendarAccounts(db, group);
+	await db
+		.prepare(
+			"INSERT INTO family_profiles(group_id,speaker,names_json,confirmed_at) VALUES(?,?,?,1)",
+		)
+		.bind(group, speaker, '["架空"]')
+		.run();
+	await db
+		.prepare("INSERT INTO family_members(id,group_id,speaker,owner) VALUES('member',?,?,'web')")
+		.bind(group, speaker)
+		.run();
+	await repo.save(
+		{ id, token, member: "member", subject: "test", email: "user@example.invalid", writable: 1 },
+		[{ id: "remote", summary: "休日" }],
+	);
+	const ref = (await repo.accounts("member"))[0]?.calendars[0]?.ref;
+	if (!ref) throw Error();
+	const other = "another";
+	expect(await repo.editable(speaker)).toEqual([]);
+	await repo.share("member", ref, "details", 1, "owner");
+	expect(await repo.editable(other)).toEqual([]);
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), {
+			GOOGLE_CALENDAR_CLIENT_ID: "id",
+			GOOGLE_CALENDAR_CLIENT_SECRET: "secret",
+			CALENDAR_TOKEN_KEY: base64url.encode(key),
+		});
+		const line = globalThis.fetch;
+		const writes: Request[] = [];
+		const event = {
+			id: "testevent",
+			etag: '"v1"',
+			summary: "映画",
+			eventType: "default",
+			start: { dateTime: "2027-01-02T10:00:00+09:00" },
+			end: { dateTime: "2027-01-02T11:00:00+09:00" },
+		};
+		globalThis.fetch = async (input, init) => {
+			if (String(input).includes("api.line.me")) return line(input, init);
+			const request = new Request(input, init);
+			if (request.url === "https://oauth2.googleapis.com/token")
+				return Response.json({ access_token: "test" });
+			expect(request.url).toContain("/calendars/remote/events");
+			if (request.method === "GET")
+				return Response.json(request.url.includes("/testevent?") ? event : { items: [event] });
+			writes.push(request);
+			return request.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({});
+		};
+		async function propose(op: string, fields: Record<string, string> = {}) {
+			run.mockResolvedValueOnce(
+				response("propose_calendar_change", {
+					op,
+					title: "映画",
+					start: "2027-01-02T10:00",
+					...fields,
+				}),
+			);
+			await send(`Googleカレンダーの映画の予定を操作して ${op}`);
+			expect(answers.at(-1)).toContain("休日");
+			const button = buttons.at(-1)?.[0];
+			if (!button) throw Error("Missing confirmation");
+			return button;
+		}
+		const create = await propose("create", { end: "2027-01-02T11:00" });
+		expect(new QuickReplies(sql).consume(create, other, Date.now())).toBeNull();
+		expect(writes).toHaveLength(0);
+		await click(create);
+		await click(create);
+		expect(writes.map((r) => r.method)).toEqual(["POST"]);
+		const update = await propose("update", { newStart: "2027-01-02T15:00" });
+		expect(answers.at(-1)).toContain("15:00〜16:00");
+		await click(update);
+		expect(writes[1]?.method).toBe("PATCH");
+		expect(writes[1]?.headers.get("If-Match")).toBe(event.etag);
+		const stale = await propose("delete");
+		await repo.share("member", ref, "details", 2, "family");
+		expect(await repo.editable(other)).toHaveLength(1);
+		await click(stale);
+		const removed = await propose("delete");
+		sql.exec(
+			"DELETE FROM family_messages WHERE id=(SELECT json_extract(payload,'$.change.source') FROM quick_replies WHERE id=?)",
+			removed.slice(3),
+		);
+		await click(removed);
+		expect(writes).toHaveLength(2);
+		const remove = await propose("delete");
+		await click(remove);
+		expect(writes[2]?.method).toBe("DELETE");
+		expect(writes[2]?.headers.get("If-Match")).toBe(event.etag);
+		expect(answers.at(-1)).toContain("削除しました");
+	});
+});

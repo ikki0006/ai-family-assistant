@@ -7,7 +7,6 @@ import {
 } from "../../application/ports/calendar-accounts";
 
 const ref = z.uuid();
-const local = z.iso.datetime({ local: true, precision: -1 }).refine((v) => v.length === 16);
 const action = z.discriminatedUnion("type", [
 	z.strictObject({ type: z.literal("link"), ref: z.string().regex(/^[a-f0-9]{64}$/) }),
 	z.strictObject({
@@ -19,31 +18,17 @@ const action = z.discriminatedUnion("type", [
 			.max(20)
 			.regex(/^[^\r\n]+$/),
 	}),
-	z.strictObject({ type: z.literal("begin"), provider: z.enum(["google", "edit"]) }),
+	z.strictObject({ type: z.literal("begin") }),
 	z.strictObject({
 		type: z.literal("share"),
 		ref,
-		sharing: z.enum(["off", "private", "busy", "details"]),
+		sharing: z.enum(["off", "busy", "details"]),
+		editors: z.enum(["none", "owner", "family"]),
 		version: z.int().positive(),
 	}),
+	z.strictObject({ type: z.literal("check"), ref }),
 	z.strictObject({ type: z.literal("remove"), ref }),
 	z.strictObject({ type: z.literal("unlink") }),
-	z.strictObject({ type: z.literal("events"), ref, start: z.iso.date() }),
-	z.strictObject({
-		type: z.literal("write"),
-		ref,
-		title: z.string().trim().min(1).max(100),
-		start: local,
-		end: local,
-		event: z
-			.string()
-			.regex(/^[a-zA-Z0-9_-]{1,1024}$/)
-			.optional(),
-		etag: z
-			.string()
-			.regex(/^"[^"\r\n]{1,120}"$/)
-			.optional(),
-	}),
 ]);
 const cookie = "__Host-calendar-proof";
 export type WebContext = { Variables: { owner: string } };
@@ -82,7 +67,7 @@ export function calendarRouter(service?: CalendarSettings) {
 						await service.issueCode(owner, a.name);
 						break;
 					case "begin": {
-						const { url, verifier } = await service.begin(owner, a.provider, redirect(c.req.url));
+						const { url, verifier } = await service.begin(owner, redirect(c.req.url));
 						setCookie(c, cookie, verifier, {
 							path: "/",
 							httpOnly: true,
@@ -92,21 +77,19 @@ export function calendarRouter(service?: CalendarSettings) {
 						});
 						return c.json({ url }, 200);
 					}
-					case "events":
-						return c.json(await service.events(owner, a.ref, a.start), 200);
 					case "share":
-						await service.share(owner, a.ref, a.sharing, a.version);
+						if (a.sharing !== "details" && a.editors !== "none")
+							return c.json({ error: "invalid" }, 400);
+						await service.share(owner, a.ref, a.sharing, a.version, a.editors);
+						break;
+					case "check":
+						await service.check(owner, a.ref);
 						break;
 					case "remove":
 						await service.remove(owner, a.ref);
 						break;
 					case "unlink":
 						await service.unlink(owner);
-						break;
-					case "write":
-						if (a.end <= a.start || !!a.event !== !!a.etag)
-							return c.json({ error: "invalid" }, 400);
-						await service.write(owner, a);
 						break;
 				}
 				return c.json({ ok: true }, 200);
@@ -118,7 +101,7 @@ export function calendarRouter(service?: CalendarSettings) {
 			const owner = c.get("owner");
 			const { code, state, error } = c.req.query();
 			const verifier = getCookie(c, cookie);
-			const back = "/app/?view=calendar";
+			const back = "/app/?view=reminders&settings=family";
 			if (!service || !owner) return c.redirect(`${back}#failed`, 303);
 			if (error === "access_denied") return c.redirect(`${back}#failed-denied`, 303);
 			if (error) return c.redirect(`${back}#failed`, 303);

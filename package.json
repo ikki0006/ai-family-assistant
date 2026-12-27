@@ -45,7 +45,7 @@
 		"agents": "0.26.0",
 		"class-variance-authority": "0.7.1",
 		"clsx": "2.1.1",
-		"hono": "4.13.14",
+		"hono": "4.13.28",
 		"jose": "6.2.15",
 		"lucide-react": "1.96.0",
 		"openai": "7.45.0",
@@ -70,7 +70,7 @@
 		"lefthook": "1.12.4",
 		"tailwindcss": "4.3.5",
 		"typescript": "5.9.3",
-		"vite": "8.3.5",
+		"vite": "8.3.8",
 		"vitest": "4.1.12",
 		"wrangler": "4.153.0"
 	}

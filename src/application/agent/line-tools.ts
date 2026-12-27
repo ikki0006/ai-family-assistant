@@ -4,9 +4,9 @@ import type { FamilyLists, ListState } from "../ports/family-lists";
 import type { GarbageScheduleStore } from "../ports/garbage-schedule";
 import type { LongTermMemory } from "../ports/long-term-memory";
 import type { ReadTool } from "../ports/read-tools";
-import { describeReminder } from "../reminders/manage-reminders";
+
+import { reminderRows, taskRows } from "../schedules/inventory";
 import type { ScheduleCommand, ScheduleContext } from "../schedules/manage-schedule";
-import { taskInventory } from "../tasks/manage-tasks";
 import { garbageTool, lineTools, scheduleTools } from "../tools/registry";
 
 export type Repositories = ScheduleContext & {
@@ -26,11 +26,11 @@ export function lineInventory(ctx: Repositories, question: string) {
 			name: "list_tasks",
 			description: scheduleTools.list_tasks.description,
 			async read() {
-				const { tasks: rows, version } = await ctx.tasks.load(group);
+				const { rows } = await taskRows(ctx.tasks, group, now);
 				return JSON.stringify(
-					rows.map((t) => {
-						tasks.set(t.id, { version, title: t.title });
-						return { id: t.id, version, details: taskInventory({ version, tasks: [t] }, now) };
+					rows.map(({ title, ...row }) => {
+						tasks.set(row.id, { title, version: row.version });
+						return row;
 					}),
 				);
 			},
@@ -39,11 +39,11 @@ export function lineInventory(ctx: Repositories, question: string) {
 			name: "list_reminders",
 			description: scheduleTools.list_reminders.description,
 			async read() {
-				const rows = await ctx.reminders.list(group);
+				const rows = await reminderRows(ctx.reminders, group);
 				return JSON.stringify(
-					rows.map((r) => {
-						reminders.set(r.id, { version: r.version, title: r.title });
-						return { id: r.id, version: r.version, details: describeReminder(r) };
+					rows.map(({ title, ...row }) => {
+						reminders.set(row.id, { title, version: row.version });
+						return row;
 					}),
 				);
 			},

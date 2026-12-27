@@ -3,9 +3,11 @@ import type { FamilyProfile, FamilyProfiles } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { ReminderRepository } from "../ports/reminder-repository";
 import type { ScheduleCommand } from "../ports/schedule-command";
-import { createReminder, describeReminder, manageReminders } from "../reminders/manage-reminders";
-import { manageTasks, taskInventory } from "../tasks/manage-tasks";
+import { createReminder, executeReminder, registrationResult } from "../reminders/manage-reminders";
+import { executeTask } from "../tasks/manage-tasks";
+import { type ToolResult, rejected, success } from "../tools/result";
 
+import { reminderRows, taskRows } from "./inventory";
 export type { ScheduleCommand } from "../ports/schedule-command";
 export interface ScheduleContext {
 	channel?: "line" | "mcp";
@@ -38,8 +40,11 @@ async function taskCommand(
 		const profiles = await ctx.profiles.list(group);
 		const assignees = resolveAssignees(command.names, actor, profiles);
 		if (!assignees)
-			return "担当者を特定できません。LINEの確定済みの呼び名か、本人連携済みなら「自分」を指定してください。";
-		return manageTasks(
+			return rejected(
+				"担当者を特定できません。LINEの確定済みの呼び名か、本人連携済みなら「自分」を指定してください。",
+				"unresolved",
+			);
+		return executeTask(
 			tasks,
 			group,
 			event,
@@ -55,8 +60,8 @@ async function taskCommand(
 		const occurrence = task?.occurrences.find(
 			(o) => o.speaker === actor && formatJst(o.dueAt) === command.due,
 		);
-		if (!occurrence) return "その期限にあなたの担当分はありません。";
-		return manageTasks(
+		if (!occurrence) return rejected("その期限にあなたの担当分はありません。", "unresolved");
+		return executeTask(
 			tasks,
 			group,
 			event,
@@ -67,7 +72,7 @@ async function taskCommand(
 			version,
 		);
 	}
-	return manageTasks(tasks, group, event, { op: command.op, id }, actor, [], now, version);
+	return executeTask(tasks, group, event, { op: command.op, id }, actor, [], now, version);
 }
 
 async function register(
@@ -86,27 +91,30 @@ async function register(
 		ctx.now,
 	);
 	report?.(event, result.registered ? "registered" : "rejected");
-	return result.text;
+	return registrationResult(result);
 }
 
-export async function manageSchedule(
+export async function manageSchedule(...args: Parameters<typeof executeSchedule>) {
+	return (await executeSchedule(...args)).text;
+}
+export async function executeSchedule(
 	ctx: ScheduleContext,
 	command: ScheduleCommand,
-): Promise<string> {
+): Promise<ToolResult> {
 	const { group, now, tasks, reminders } = ctx;
 	switch (command.type) {
 		case "tasks": {
-			const state = await tasks.load(group);
-			const lines = state.tasks.map(
-				(t) => `ID: ${t.id}\n${taskInventory({ version: state.version, tasks: [t] }, now)}`,
+			const { rows, version } = await taskRows(tasks, group, now);
+			const lines = rows.map((row) => `ID: ${row.id}\n${row.details}`);
+			return success(
+				`version: ${version}（日本時間）\n${lines.join("\n\n") || "登録されたタスクはありません。"}`,
 			);
-			return `version: ${state.version}（日本時間）\n${lines.join("\n\n") || "登録されたタスクはありません。"}`;
 		}
 		case "reminders": {
-			const rows = await reminders.list(group);
-			return (
-				rows.map((r) => `ID: ${r.id} version: ${r.version}\n${describeReminder(r)}`).join("\n\n") ||
-				"登録されたリマインドはありません。"
+			const rows = await reminderRows(reminders, group);
+			return success(
+				rows.map((r) => `ID: ${r.id} version: ${r.version}\n${r.details}`).join("\n\n") ||
+					"登録されたリマインドはありません。",
 			);
 		}
 		case "create_task":
@@ -125,14 +133,12 @@ export async function manageSchedule(
 							...command.entry,
 						}
 					: { action: command.op, id: command.id, version: command.version };
-			return (
-				(await manageReminders(
-					reminders,
-					group,
-					ctx.channel === "line" ? command.key : `mcp:reminder:${command.key}`,
-					action,
-					now,
-				)) ?? "操作を確認してください。"
+			return executeReminder(
+				reminders,
+				group,
+				ctx.channel === "line" ? command.key : `mcp:reminder:${command.key}`,
+				action,
+				now,
 			);
 		}
 	}

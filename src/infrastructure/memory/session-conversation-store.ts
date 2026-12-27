@@ -191,6 +191,7 @@ export class SessionConversationStore implements ConversationStore {
 			status: OpenStatus;
 			nextAction?: import("../../domain/threads/thread").NextAction | null | "keep";
 		},
+		reviews?: import("../../application/memory/review-requests").Expectation[],
 	) {
 		if (batch.revision !== this.meta().revision || batch.epoch !== this.meta().epoch) return;
 		if (batch.thread) {
@@ -210,6 +211,7 @@ export class SessionConversationStore implements ConversationStore {
 				batch.messages.at(-1)?.occurredAt ?? 0,
 				batch.revision,
 			);
+		if (!batch.summaryOnly && reviews) this.reviews.classify(reviews);
 		for (const m of batch.messages) {
 			if (batch.thread)
 				this.sql.exec(

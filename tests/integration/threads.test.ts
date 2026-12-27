@@ -564,3 +564,58 @@ it("never recreates a removed source from a surviving reply anchor after migrati
 		expect(reopened.threads.sources("topic")).toEqual([]);
 	});
 });
+
+it("joins one memory judgment to a completed turn without turning uncertainty or family chatter into a miss", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const ids = [
+			"silence",
+			"plain",
+			"pending",
+			"question",
+			"unknown",
+			"rejected",
+			"unrelated",
+			"registered",
+			"unavailable",
+		];
+		for (const [i, id] of ids.entries()) {
+			await add(store, id, now - 100 + i, "通知して", "thread");
+			const observe = id === "silence" || id === "unrelated";
+			store.reviews.start(
+				id,
+				observe ? "observe" : id === "unavailable" ? "unavailable" : "respond",
+				id === "unrelated" ? "passive" : observe ? "continuation" : "direct",
+				true,
+			);
+			if (observe || id === "pending") continue;
+			if (id === "registered" || id === "rejected") store.reviews.registration(id, id);
+			store.reviews.sending(id);
+			if (id !== "unknown") store.reviews.accepted(id, id === "question", true);
+		}
+		const token = store.claimMemory(now, true);
+		const batch = await store.memoryBatch(token ?? "", now);
+		if (!batch) throw Error("expected memory batch");
+		const generate = vi.fn().mockResolvedValue(
+			JSON.stringify({
+				title: "予定",
+				summary: "通知を相談",
+				status: "waiting",
+				updates: [],
+				retire: [],
+				reviews: ids.slice(-8).map((source) => ({ source, expected: "once" })),
+			}),
+		);
+		const result = await organizeMemory(batch, [], { generate }, now);
+		expect(generate).toHaveBeenCalledOnce();
+		await store.completeMemory(batch, result.summary, result.topic, result.reviews);
+		expect(store.reviews.stats()).toEqual({ requests: 8, missed: 1, uncertain: 1, pending: 1 });
+		store.reviews.classify([
+			{ source: "silence", expected: "once" },
+			{ source: "plain", expected: "other" },
+		]);
+		expect(store.reviews.stats()).toEqual({ requests: 9, missed: 2, uncertain: 1, pending: 0 });
+		await store.prune(now + 31 * day);
+		expect(store.reviews.stats()).toEqual({ requests: 0, missed: 0, uncertain: 0, pending: 0 });
+	});
+});

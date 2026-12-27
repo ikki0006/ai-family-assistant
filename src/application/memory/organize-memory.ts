@@ -3,9 +3,10 @@ import type { MemoryBatch } from "../conversation/conversation";
 import type { FamilyProfile } from "../ports/family-profiles";
 import type { MemoryFact, MemoryUpdate } from "../ports/long-term-memory";
 import type { TextGenerator } from "../ports/text-generator";
-import { ORGANIZE_MEMORY_PROMPT } from "../prompts/organize-memory";
+import { ORGANIZE_MEMORY_PROMPT, REVIEW_REQUESTS_PROMPT } from "../prompts/organize-memory";
 import { proposedAction, threadPrompt, threadProposal } from "../threads/organize-thread";
 import { parseProfileProposals } from "./profile-proposals";
+import { expectations, reviewSources } from "./review-requests";
 export async function organizeMemory(
 	batch: MemoryBatch,
 	existing: MemoryFact[],
@@ -15,14 +16,19 @@ export async function organizeMemory(
 ) {
 	const users = batch.messages.filter((m) => m.role === "user" && !m.id.startsWith("postback:"));
 	const summaryOnly = Boolean(batch.summaryOnly) || !users.length;
+	const sourcesToReview = summaryOnly ? [] : reviewSources(users);
 	const raw = await generator.generate({
-		system: ORGANIZE_MEMORY_PROMPT + (batch.thread ? threadPrompt : ""),
+		system:
+			ORGANIZE_MEMORY_PROMPT +
+			(batch.thread ? threadPrompt : "") +
+			(sourcesToReview.length ? REVIEW_REQUESTS_PROMPT : ""),
 		messages: [
 			{
 				role: "user",
 				content: JSON.stringify({
 					now: new Date(now).toISOString(),
 					previousSummary: batch.previousSummary,
+					...(sourcesToReview.length ? { reviewSources: sourcesToReview } : {}),
 					previousAction: batch.previousAction,
 					summaryOnly,
 					profiles: profiles.map(({ speaker, names, pending }) => ({ speaker, names, pending })),
@@ -35,6 +41,7 @@ export async function organizeMemory(
 	const value = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as {
 		title?: unknown;
 		nextAction?: unknown;
+		reviews?: unknown;
 		status?: unknown;
 		profiles?: unknown;
 		summary?: unknown;
@@ -121,5 +128,6 @@ export async function organizeMemory(
 		updates,
 		retire,
 		profiles: parseProfileProposals(value.profiles, users),
+		reviews: expectations(value.reviews, sourcesToReview),
 	};
 }

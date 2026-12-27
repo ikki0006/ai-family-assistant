@@ -995,7 +995,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await this.flushMemoryDeletions(group);
 			await repo.apply(group, result.updates, result.retire, Date.now());
 			for (const p of result.profiles) await profileRepo.propose(group, p);
-			await this.store.completeMemory(batch, result.summary, result.topic);
+			await this.store.completeMemory(batch, result.summary, result.topic, result.reviews);
 			this.store.releaseMemory(token);
 		});
 	}

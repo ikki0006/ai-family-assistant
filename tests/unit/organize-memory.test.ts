@@ -164,3 +164,31 @@ it("ignores ungrounded actions without losing the summary", async () => {
 		expect(result).toMatchObject({ summary: "会話", topic: { nextAction: null } });
 	}
 });
+
+it("reviews only new family requests and keeps valid summaries when the additional field is invalid", async () => {
+	const request = {
+		...batch,
+		messages: batch.messages.map((m) => ({ ...m, text: "明日通知して" })),
+	};
+	const once = { source: "u1", expected: "once" };
+	const evaluate = async (reviews: unknown, summaryOnly = false) => {
+		const generate = async () =>
+			JSON.stringify({ summary: "要約", updates: [], retire: [], reviews });
+		const result = await organizeMemory({ ...request, summaryOnly }, [], { generate }, now);
+		expect(result.summary).toBe("要約");
+		return result.reviews;
+	};
+	expect(await evaluate([once, { source: "a1", expected: "once" }])).toEqual([once]);
+	expect(await evaluate([once], true)).toBeUndefined();
+	for (const invalid of [
+		undefined,
+		{},
+		[null],
+		[once, once],
+		[{ ...once, source: "another" }],
+		[{ ...once, extra: 1 }],
+		[{ ...once, expected: "wrong" }],
+	]) {
+		expect(await evaluate(invalid)).toEqual([{ source: "u1", expected: "uncertain" }]);
+	}
+});

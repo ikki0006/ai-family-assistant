@@ -3,6 +3,7 @@ import { immediateContinuation, precedingExchange } from "../application/convers
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
+import { mayRequestReminder } from "../application/memory/review-requests";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
@@ -141,11 +142,7 @@ export async function routeThread(
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
-		try {
-			recordRoute(store, latest.id, route, job, snapshot);
-		} catch {
-			log.failure("conversation_review_failed");
-		}
+		recordRoute(store, route, job, snapshot, log);
 		if (route.mode === "observe") {
 			if (route.start || route.thread) threads.link(latest.id, thread);
 			return;
@@ -174,18 +171,25 @@ export async function routeThread(
 
 function recordRoute(
 	store: SessionConversationStore,
-	source: string,
 	route: DecisionRoute,
 	job: GenerationJob,
 	snapshot: ConversationSnapshot,
+	log: ConversationLog,
 ) {
-	const passive = job.passive || (job.followupId && !job.quotedMessageId);
-	const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
-	const continuation =
-		pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
-	store.reviews.start(
-		source,
-		route.unavailable ? "unavailable" : route.mode,
-		continuation ? "continuation" : passive ? "passive" : "direct",
-	);
+	try {
+		const latest = snapshot.messages.at(-1);
+		if (!latest) return;
+		const passive = job.passive || (job.followupId && !job.quotedMessageId);
+		const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
+		const continuation =
+			pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
+		store.reviews.start(
+			latest.id,
+			route.unavailable ? "unavailable" : route.mode,
+			continuation ? "continuation" : passive ? "passive" : "direct",
+			mayRequestReminder(latest.text),
+		);
+	} catch {
+		log.failure("conversation_review_failed");
+	}
 }

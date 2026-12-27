@@ -20,7 +20,9 @@ import { Collections, Lists, Recurring, Tasks } from "./sections";
 import { Topics } from "./topics";
 import { Button } from "./ui/button";
 
+type View = Section | "assets";
 const sections = {
+	assets: { title: "資産", label: "資産" },
 	reminders: { title: "リマインダー", label: "通知" },
 	recurring: { title: "定期通知", label: "定期通知" },
 	tasks: { title: "タスク", label: "タスク" },
@@ -32,11 +34,11 @@ const sections = {
 };
 const groups = [
 	{ label: "予定", icon: CalendarDays, views: ["reminders", "recurring", "tasks"] },
-	{ label: "暮らし", icon: House, views: ["lists", "collections"] },
+	{ label: "暮らし", icon: House, views: ["lists", "collections", "assets"] },
 	{ label: "くろひつじ", icon: MessagesSquare, views: ["spaces", "jobs", "topics"] },
-] as const satisfies readonly { label: string; icon: typeof House; views: readonly Section[] }[];
-const keys = groups.flatMap(({ views }) => views as readonly Section[]);
-export function parseSection(view: unknown): Section {
+] as const satisfies readonly { label: string; icon: typeof House; views: readonly View[] }[];
+const keys = groups.flatMap(({ views }) => views as readonly View[]);
+export function parseSection(view: unknown): View {
 	return keys.find((key) => key === view) ?? "reminders";
 }
 function Content({ data, hash }: { data: PageData; hash: string }) {
@@ -49,7 +51,7 @@ function Content({ data, hash }: { data: PageData; hash: string }) {
 	if ("lists" in data) return <Lists lists={data.lists} />;
 	return <Collections schedule={data.collections} />;
 }
-function Navigation({ section }: { section: Section }) {
+function Navigation({ section }: { section: View }) {
 	const active = groups.find(({ views }) => views.some((view) => view === section)) ?? groups[0];
 	return (
 		<div className="mx-auto max-w-4xl px-4 sm:px-8">
@@ -85,7 +87,7 @@ function Navigation({ section }: { section: Section }) {
 		</div>
 	);
 }
-export function Header({ section }: { section: Section }) {
+export function Header({ section }: { section: View }) {
 	const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
 	useEffect(() => {
 		document.documentElement.classList.toggle("dark", dark);

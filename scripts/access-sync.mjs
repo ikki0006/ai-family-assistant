@@ -15,9 +15,9 @@ function email(value) {
 
 function withProvider(app, common) {
 	if (!app) return;
-	if (app.google_idp_id && common && app.google_idp_id !== common.google_idp_id)
+	if (app.google_idp_id && app.google_idp_id !== common.google_idp_id)
 		throw new Error("共通設定と既存のGoogle IdPが一致しません。");
-	const id = common?.google_idp_id ?? app.google_idp_id;
+	const id = common.google_idp_id;
 	if (typeof id !== "string" || !/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))
 		throw new Error("Google IdPのUUIDを確認してください。");
 	return JSON.stringify({ ...app, google_idp_id: id });
@@ -25,11 +25,11 @@ function withProvider(app, common) {
 
 export function accessInputs(env) {
 	const common = settings(env.ACCESS_COMMON);
-	const mcp = settings(env.MCP_ACCESS || env.BALANCE_ACCESS);
+	const mcp = settings(env.MCP_ACCESS);
 	const web = settings(env.WEB_ACCESS);
 	if (common && (typeof common.team !== "string" || !/^[a-z0-9-]{1,63}$/.test(common.team)))
 		throw new Error("TF_ACCESS_COMMON のteamにはチーム名のみを指定してください。");
-	if (env.MCP_ACCESS && !common) throw new Error("TF_ACCESS_COMMON が必要です。");
+	if ((web || mcp) && !common) throw new Error("TF_ACCESS_COMMON が必要です。");
 	if (mcp && (!email(mcp.email) || typeof mcp.redirect_uri !== "string"))
 		throw new Error("MCPのemailとredirect_uriを確認してください。");
 	if (web && (!Array.isArray(web.emails) || !web.emails.length || !web.emails.every(email)))
@@ -66,10 +66,6 @@ function workerSecrets({ team, balance, web }, outputs) {
 
 export async function syncAccess(env, inputs, terraform, report, request = fetch) {
 	if (!inputs.balance && !inputs.web) return;
-	if (!inputs.team) {
-		report("旧設定のためWorker同期は無効です。TF_ACCESS_COMMON を登録してください。");
-		return;
-	}
 	const targets = [inputs.balance && "MCP", inputs.web && "Web"].filter(Boolean).join(", ");
 	report(`apply時にWorkerのAccess Secretを同期します（${targets}、差分なしでも実行）。`);
 	if (env.OPERATION !== "apply") return;

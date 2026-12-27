@@ -1,5 +1,6 @@
 export type FailureCode =
-	| "report_migration_failed"
+	| "report_migration_mismatch"
+	| "thread_migration_mismatch"
 	| "llm_rate_or_budget_limited"
 	| "garbage_reminder_failed"
 	| "conversation_snapshot_failed"

@@ -1,0 +1,30 @@
+import { summarize } from "../../domain/assets/summary";
+import { validEntry, validLabel } from "../../domain/assets/value";
+import type { AssetPanel, AssetStore } from "../ports/assets";
+export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
+	return {
+		async load() {
+			const now = new Date(clock()).toISOString();
+			const accounts = await store.accounts(now);
+			const summary = summarize(accounts, now);
+			return {
+				summary,
+				accounts: accounts.map((a) => ({ ...a, history: a.history.slice(0, 100) })),
+			};
+		},
+		async change(owner, change) {
+			if (change.type === "record") {
+				const profile = await store.profile(change.id);
+				const now = clock();
+				if (!profile || !validEntry(change, profile, now)) return "invalid";
+				return (await store.save(change, new Date(now).toISOString())) ? "ok" : "conflict";
+			}
+			if (!validLabel(change.profile)) return "invalid";
+			const ok =
+				change.type === "create"
+					? await store.create(owner, change.id, change.name, change.profile)
+					: await store.configure(change, change.profile);
+			return ok ? "ok" : "conflict";
+		},
+	};
+}

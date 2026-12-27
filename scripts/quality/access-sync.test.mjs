@@ -23,12 +23,12 @@ const outputs = {
 const inputs = accessInputs(env);
 const unexpected = () => assert.fail("unexpected call");
 
-test("shares the IdP while preserving Terraform variables and legacy MCP inputs", async () => {
+test("shares the IdP and ignores retired MCP inputs without changing Terraform resource names", async () => {
 	assert.deepEqual(JSON.parse(inputs.balance), { ...mcp, google_idp_id });
 	assert.deepEqual(JSON.parse(inputs.web), { ...web, google_idp_id });
 	const legacy = { BALANCE_ACCESS: inputs.balance, WEB_ACCESS: inputs.web };
-	await syncAccess(env, accessInputs(legacy), unexpected, () => {}, unexpected);
-	assert.deepEqual(accessInputs({ ...legacy, ACCESS_COMMON: env.ACCESS_COMMON }), inputs);
+	assert.throws(() => accessInputs(legacy), /TF_ACCESS_COMMON/);
+	assert.equal(accessInputs({ ...legacy, ACCESS_COMMON: env.ACCESS_COMMON }).balance, undefined);
 	assert.deepEqual(accessInputs({ ...env, BALANCE_ACCESS: "obsolete" }), inputs);
 	for (const bad of [
 		{ WEB_ACCESS: "null" },

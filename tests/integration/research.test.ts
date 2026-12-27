@@ -134,7 +134,7 @@ it("keeps drafts private, reuses a link on retry and erases descendants on sourc
 			revision: 2,
 			body: "改稿",
 		});
-		expect(jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(new ThreadRepository(sql).jobs.reports.revision(doc.key, 2)?.markdown).toBe("改稿");
 		sql.exec("DELETE FROM thread_sources WHERE message_id='a'");
 		expect(jobs.documents.latest(doc.key)).toBeUndefined();
 		expect(jobs.list().some((row) => row.last)).toBe(false);
@@ -168,6 +168,10 @@ it("retains distinct periodic results, with no draft on retries or duplicate com
 		expect(jobs.reports.result(first.id, first.version + 1)).toBeUndefined();
 	}));
 
+function retryImport(sql: SqlStorage) {
+	sql.exec("DELETE FROM schema_steps WHERE name='published-editions'");
+	return new ThreadRepository(sql).jobs;
+}
 function legacyReport(sql: SqlStorage, n: number) {
 	sql.exec(
 		"INSERT INTO research_jobs(id,thread,goal,query,due,remaining,status,available,last,checked,version,workflow) VALUES(?,'topic','資料','',0,0,'completed',0,?,1,3,?)",
@@ -184,16 +188,27 @@ it("migrates live reports in bounded batches and never restores a deleted source
 		const { jobs } = new ThreadRepository(sql);
 		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
 		for (let n = 1; n <= 27; n++) legacyReport(sql, n);
-		expect(jobs.documents.latest("doc27")?.markdown).toBe("本文27");
-		expect(jobs.reports.migrate()).toEqual({ checked: 25, mismatches: 0, done: false });
+		expect(jobs.documents.latest("doc27")).toBeUndefined();
+		// Simulate a database with one published batch and two outstanding records.
+		sql.exec(
+			"INSERT INTO document_revisions SELECT d.locator,d.revision,d.job,j.version,NULL,j.checked,j.goal,j.last FROM job_documents d JOIN research_jobs j ON j.id=d.job ORDER BY j.rowid LIMIT 25",
+		);
+		expect(sql.exec("SELECT count(*) AS n FROM document_revisions").one().n).toBe(25);
 		expect(jobs.reports.revision("doc25", 1)?.markdown).toBe("本文25");
 		expect(jobs.reports.revision("doc26", 1)).toBeUndefined();
 		sql.exec("DELETE FROM research_jobs WHERE id IN ('j1','j26')");
-		const resumed = new ThreadRepository(sql).jobs;
-		expect(resumed.reports.migrate()).toEqual({ checked: 1, mismatches: 0, done: true });
-		expect(resumed.reports.migrate()).toBeUndefined();
-		sql.exec("UPDATE report_migration SET cursor=0,done=0");
-		expect(resumed.reports.migrate()?.mismatches).toBe(0);
+		sql.exec("CREATE TABLE report_migration(id INTEGER PRIMARY KEY,cursor INTEGER,done INTEGER)");
+		sql.exec("INSERT INTO report_migration VALUES(1,25,0)");
+		const resumed = retryImport(sql);
+		expect(resumed.documents.latest("doc27")?.markdown).toBe("本文27");
+		expect(sql.exec("SELECT 1 FROM sqlite_master WHERE name='report_migration'").toArray()).toEqual(
+			[],
+		);
+		expect(
+			sql.exec("SELECT 1 FROM schema_steps WHERE name='published-editions'").toArray(),
+		).toHaveLength(1);
+		expect(new ThreadRepository(sql).jobs.reports.revision("doc27", 1)?.markdown).toBe("本文27");
+		expect(retryImport(sql).reports.revision("doc27", 1)?.markdown).toBe("本文27");
 		expect(resumed.reports.revision("doc1", 1)).toBeUndefined();
 		expect(resumed.reports.revision("doc26", 1)).toBeUndefined();
 		expect(resumed.reports.revision("doc27", 1)?.markdown).toBe("本文27");
@@ -215,8 +230,18 @@ it("migrates only the last known periodic result and pauses on mismatches", asyn
 		);
 		legacyReport(sql, 1);
 		sql.exec("INSERT INTO document_revisions VALUES('doc1',1,'j1',3,NULL,1,'資料','不一致')");
-		expect(jobs.reports.migrate()).toEqual({ checked: 2, mismatches: 1, done: false });
-		expect(sql.exec("SELECT cursor FROM report_migration").one().cursor).toBe(0);
+		const pending = retryImport(sql);
+		expect(pending.list("topic").map((job) => job.id)).toContain("recur");
+		expect(pending.reports.result("recur", 5)?.body).toBe("最終");
+		expect(
+			sql.exec("SELECT 1 FROM schema_steps WHERE name='published-editions'").toArray(),
+		).toHaveLength(0);
+		expect(sql.exec("SELECT last FROM research_jobs WHERE id='j1'").one().last).toBe("本文1");
+		expect(
+			sql.exec("SELECT markdown FROM document_revisions WHERE source_job='j1'").one().markdown,
+		).toBe("不一致");
+		sql.exec("UPDATE document_revisions SET markdown='本文1' WHERE source_job='j1'");
+		new ThreadRepository(sql);
 		expect(jobs.documents.get("j1")?.markdown).toBe("本文1");
 		expect(jobs.documents.latest("doc1")?.markdown).toBe("本文1");
 		expect(jobs.reports.revision("doc1", 1)?.markdown).toBe("本文1");
@@ -233,7 +258,7 @@ it("publishes exactly once after a delivery retry, and keeps only filed revision
 		const { jobs } = repo;
 		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
 		legacyReport(sql, 1);
-		jobs.reports.migrate();
+		retryImport(sql);
 		const { id } = jobs.register(
 			"draft",
 			"topic",
@@ -274,10 +299,30 @@ it("preserves the last legacy body if a periodic job runs before its migration b
 			due,
 		);
 		sql.exec("INSERT INTO research_runs VALUES('early',3,20,'reported')");
+		// Model the old schema and its dependent triggers during an interrupted rollout.
+		sql.exec("CREATE VIEW latest_periodic_results AS SELECT id AS job,last FROM research_jobs");
+		sql.exec(
+			"CREATE TRIGGER preserve_periodic_result BEFORE UPDATE OF last ON research_jobs BEGIN SELECT job FROM latest_periodic_results; END",
+		);
+		sql.exec("CREATE VIEW completed_reports AS SELECT job FROM job_documents");
+		sql.exec("CREATE VIEW verified_reports AS SELECT * FROM completed_reports");
+		sql.exec("CREATE VIEW web_editions AS SELECT * FROM completed_reports");
+		sql.exec("DROP TRIGGER publish_research_result");
+		sql.exec(
+			"CREATE TRIGGER publish_research_result AFTER INSERT ON research_runs BEGIN SELECT job FROM completed_reports; END",
+		);
+		retryImport(sql);
+		expect(
+			sql
+				.exec(
+					"SELECT name FROM sqlite_master WHERE name IN ('preserve_periodic_result','latest_periodic_results','completed_reports','verified_reports','web_editions')",
+				)
+				.toArray(),
+		).toEqual([]);
 		const job = jobs.claim("early", 4, due);
 		if (!job) throw Error();
 		jobs.finish(job, "新しい結果", due);
-		expect(jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(new ThreadRepository(sql).jobs.reports.result("early", 3)?.body).toBe("前回の結果");
 		expect(jobs.reports.result("early", 3)?.body).toBe("前回の結果");
 		expect(jobs.reports.result("early", job.version + 1)?.body).toBe("新しい結果");
 	});
@@ -368,7 +413,7 @@ it("deleting a topic also erases its filed documents but leaves other spaces int
 		expect(spaces.apply({ kind: "deleteSpace", key: dest.id }, spaces.stamp(), due)).toBe(true);
 		expect(repo.jobs.documents.latest(first.key)).toBeUndefined();
 		expect(repo.jobs.documents.latest(other.key)?.markdown).toBe("other");
-		expect(repo.jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(new ThreadRepository(sql).jobs.documents.latest(first.key)).toBeUndefined();
 		expect(spaces.document(first.key)).toBeUndefined();
 		repo.remove("topic");
 		expect(spaces.document(other.key)).toBeUndefined();
@@ -440,7 +485,7 @@ it("revises a filed document after the source expires and keeps deletion provena
 		expect(jobs.documents.prior(job)?.markdown).toBe("要旨に含まれる会場名");
 		expect(jobs.documents.stage(job)).toEqual({ key: first.key, version: 2 });
 		jobs.finish(job, "新版", due);
-		expect(jobs.reports.migrate()?.mismatches).toBe(0);
+		expect(new ThreadRepository(sql).jobs.reports.revision(first.key, 2)?.markdown).toBe("新版");
 		expect(
 			sql.exec("SELECT parent_job FROM document_revisions WHERE revision=2").one().parent_job,
 		).toBe(first.source);

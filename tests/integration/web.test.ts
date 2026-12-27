@@ -239,7 +239,7 @@ it("uses the configured family for the read-only research view", async () => {
 	const res = await app.request("/app/api/jobs?group=other", { headers: await headers() });
 	expect(res.status).toBe(200);
 	expect(res.headers.get("cache-control")).toContain("no-store");
-	expect(await res.json()).toEqual({ jobs: [] });
+	expect(await res.json()).toEqual({ jobs: [], more: false });
 	await runInDurableObject(conversations.get(conversations.idFromName(group)), async (_, state) => {
 		const sql = state.storage.sql;
 		sql.exec("INSERT INTO threads(id,created_at,last_message_at)VALUES('topic',1,1)");
@@ -248,10 +248,18 @@ it("uses the configured family for the read-only research view", async () => {
 		);
 	});
 	const populated = await app.request("/app/api/jobs?group=other", { headers: await headers() });
-	expect(await populated.json()).toEqual({
+	const firstPage = await populated.json();
+	const explicit = await app.request("/app/api/jobs", {
+		headers: { ...(await headers()), "X-Family-Page": "1" },
+	});
+	expect(await explicit.json()).toEqual(firstPage);
+	expect(firstPage).toEqual({
+		more: false,
 		jobs: [
 			{
 				goal: "架空の展示",
+				ref: expect.stringMatching(/^[a-f0-9]{32}$/),
+				topic: expect.stringMatching(/^[a-f0-9]{32}$/),
 				status: "running",
 				next: null,
 				remaining: 1,
@@ -275,7 +283,10 @@ it("returns only the requested latest document through Web Access", async () => 
 		history: [],
 		document: { key, version: 2, markdown: "**公開資料**" },
 	};
-	const app = createRouter({ getHealth, web: { ...web, verify, jobs: async () => [result] } });
+	const app = createRouter({
+		getHealth,
+		web: { ...web, verify, webJobs: async () => ({ jobs: [result] }) },
+	});
 	const path = "/app/api/report";
 	const h = await headers();
 	expect((await app.request(path, { headers: h })).status).toBe(400);

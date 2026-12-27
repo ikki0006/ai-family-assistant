@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import type { AssetPanel } from "../../application/ports/assets";
 import type { CalendarSettings } from "../../application/ports/calendar-accounts";
 import type {
 	JobPage,
@@ -14,6 +15,7 @@ import type {
 	familyLists,
 	familyTasks,
 } from "../../application/schedules/family-overview";
+import { assetRouter } from "./assets";
 import { briefingRouter } from "./briefings";
 import { type WebContext, calendarRouter } from "./calendar";
 
@@ -66,15 +68,12 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 }
 
 export interface WebDependencies {
+	assets?: AssetPanel;
 	briefings?: import("../../application/ports/briefings").BriefingPanel;
 	calendars?: CalendarSettings;
 	webJobs(query: LibraryQuery): Promise<JobPage>;
 	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;
 	webSpaces(query: LibraryQuery): Promise<SpacePage>;
-	jobs(
-		document?: string,
-		version?: number,
-	): Promise<import("../../domain/jobs/overview").ResearchOverview[]>;
 	verify(assertion: string): Promise<unknown>;
 	list(): ReturnType<typeof listFamilyReminders>;
 	recurring(): ReturnType<typeof listFamilyReminders>;
@@ -114,6 +113,7 @@ export function webRouter(web?: WebDependencies) {
 			}
 			await next();
 		})
+		.route("/", assetRouter(web?.assets))
 		.route("/", briefingRouter(web?.briefings))
 		.route("/", calendarRouter(web?.calendars))
 		.get("/api/reminders", async (c) => {
@@ -128,8 +128,6 @@ export function webRouter(web?: WebDependencies) {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			const query = libraryQuery(c.req.raw.headers);
 			if (!query || query.space) return c.json({ error: "invalid_request" }, 400);
-			if (!c.req.header("X-Family-Page") && !query.run && !query.document)
-				return c.json({ jobs: await web.jobs() }, 200);
 			const data = await web.webJobs(query);
 			if ((query.run || query.document) && !data.jobs.length)
 				return c.json({ error: "not_found" }, 404);
@@ -170,9 +168,7 @@ export function webRouter(web?: WebDependencies) {
 			const query = libraryQuery(c.req.raw.headers);
 			if (!query?.document || query.run || query.space)
 				return c.json({ error: "invalid_document" }, 400);
-			const [latest] = query.revision
-				? (await web.webJobs(query)).jobs
-				: await web.jobs(query.document, query.version);
+			const [latest] = (await web.webJobs(query)).jobs;
 			if (
 				latest?.document?.key !== query.document ||
 				(query.version && latest.document.version !== query.version)

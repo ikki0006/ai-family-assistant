@@ -1,5 +1,6 @@
 export type Preferences = {
 	version: number;
+	assetReminder: boolean;
 	morning: boolean;
 	morningAt: string;
 	evening: boolean;

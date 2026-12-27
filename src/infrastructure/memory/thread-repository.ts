@@ -33,14 +33,6 @@ export class ThreadRepository {
 		installSavedJobs(sql);
 		installSpaceLinks(sql);
 	}
-	protected migrate() {
-		this.sql.exec(
-			"INSERT OR IGNORE INTO threads(id,created_at,last_message_at) SELECT thread,min(at),max(at) FROM thread_members JOIN family_messages ON message_id=id GROUP BY thread",
-		);
-		this.sql.exec(
-			"INSERT OR IGNORE INTO thread_sources(message_id,thread) SELECT message_id,thread FROM thread_members",
-		);
-	}
 	protected attach(id: string, thread: string) {
 		this.sql.exec(
 			`INSERT INTO threads(id,created_at,last_message_at) SELECT ?,at,at FROM family_messages WHERE id=? ON CONFLICT(id) DO UPDATE SET last_message_at=max(last_message_at,excluded.last_message_at), created_at=min(created_at,excluded.created_at), status='active',version=version+1`,

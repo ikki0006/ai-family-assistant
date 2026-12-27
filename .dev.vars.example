@@ -14,7 +14,7 @@ TAVILY_API_KEY=""
 # Optional approved improvements. Repository-scoped Actions: write only.
 GH_IMPROVEMENT_TOKEN=""
 
-# Optional MCP. Choose family or balances, never both.
+# Optional family MCP for schedules, research and shared assets.
 MCP_MODE="family"
 MCP_RESOURCE=""
 MCP_ACCESS_TEAM=""

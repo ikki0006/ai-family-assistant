@@ -12,6 +12,7 @@ import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
+import { assetPanel } from "./assets";
 import { calendarSettings } from "./calendar-settings";
 
 export interface WebBindings extends CalendarBindings {
@@ -27,7 +28,6 @@ export function createWeb(
 			idFromName(group: string): DurableObjectId;
 			get(id: DurableObjectId): {
 				briefingStats?(): Promise<import("../domain/proactive/schedule").BriefingStats>;
-				researchOverview?: WebDependencies["jobs"];
 				webJobs?: WebDependencies["webJobs"];
 				webTopics?: WebDependencies["webTopics"];
 				webSpaces?: WebDependencies["webSpaces"];
@@ -58,6 +58,7 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
+		assets: assetPanel(DB, group),
 		briefings: {
 			...briefingSettings(DB, group),
 			stats: async () => {
@@ -88,12 +89,6 @@ export function createWeb(
 			const agent = ns?.get(ns.idFromName(group));
 			if (!agent?.webSpaces) throw Error("Spaces unavailable");
 			return agent.webSpaces(query);
-		},
-		jobs: async (document, version) => {
-			const ns = env.CONVERSATIONS;
-			const agent = ns?.get(ns.idFromName(group));
-			if (!agent?.researchOverview) throw new Error("Research unavailable");
-			return agent.researchOverview(document, version);
 		},
 		list: () => listFamilyReminders(repo, group),
 		recurring: () => listFamilyReminders(repo, group, true),

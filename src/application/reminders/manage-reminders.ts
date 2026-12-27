@@ -1,4 +1,4 @@
-import { eventDetails, splitEventTitle } from "../../domain/reminders/event-time";
+import { eventDetails, normalizeReminderTitle } from "../../domain/reminders/event-time";
 import {
 	describeRecurrence,
 	formatJst,
@@ -30,8 +30,8 @@ function previousReminderError(previous: Reminder | null, action: ReminderAction
 }
 
 type ReminderSchedule = Schedule & { eventAt: number | null };
-function resolveEvent(action: ReminderAction, previous: Reminder | null, at: number) {
-	if (action.eventAt !== undefined) return parseJst(action.eventAt);
+function resolveEvent(eventAt: string | undefined, previous: Reminder | null, at: number) {
+	if (eventAt !== undefined) return parseJst(eventAt);
 	if (previous?.event_at == null) return null;
 	return previous.kind === "once"
 		? previous.event_at
@@ -44,7 +44,7 @@ function actionSchedule(
 ): { title: string; schedule: ReminderSchedule } | { error: string } {
 	if (!action.title?.trim() || action.title.length > 200 || !action.kind || !action.at)
 		return { error: "通知の内容と日時を確認させてください。" };
-	const parsed = splitEventTitle(action.title.trim(), now);
+	const parsed = normalizeReminderTitle(action.title, now, action.eventAt);
 	let schedule: ReminderSchedule;
 	try {
 		const inherited = previous?.kind === action.kind ? previous : null;
@@ -52,7 +52,7 @@ function actionSchedule(
 		schedule = {
 			kind: action.kind,
 			at,
-			eventAt: resolveEvent({ ...parsed, ...action }, previous, at),
+			eventAt: resolveEvent(parsed.eventAt, previous, at),
 			interval: action.interval ?? inherited?.interval ?? 1,
 			day: action.day ?? inherited?.day ?? null,
 			month: action.month ?? inherited?.month ?? null,

@@ -39,7 +39,7 @@ export class JobDocuments {
  AND (? IS NULL OR s.title=? COLLATE NOCASE)
  AND (? IS NULL OR EXISTS(SELECT 1 FROM revision_sources x JOIN document_revisions y
  ON y.source_job=x.job WHERE x.thread=? AND y.locator=r.locator))
- AND NOT EXISTS(SELECT 1 FROM verified_reports v WHERE v.locator=r.locator AND verified IS NULL))
+)
  SELECT key,version,parent,space,name,title FROM heads WHERE (? IS NOT NULL AND key=?) OR (? IS NULL AND
  (? OR instr(lower(name),?) OR instr(lower(title),?) OR instr(lower(summary),?) OR substr(key,1,8)=?))
  ORDER BY created_at DESC,key LIMIT ?`,
@@ -82,7 +82,7 @@ export class JobDocuments {
 		return this.sql
 			.exec<{ key: string }>(
 				`SELECT d.locator AS key FROM thread_members t JOIN research_jobs j ON t.message_id='research:'||j.id||':'||j.due
- JOIN job_documents d ON d.job=j.id WHERE t.line_id=? AND j.status='completed'
+ JOIN document_revisions d ON d.source_job=j.id WHERE t.line_id=?
  UNION SELECT w.locator FROM thread_members t JOIN watch_publications p ON p.delivery=t.message_id JOIN document_watches w ON w.job=p.job WHERE t.line_id=?`,
 				lineId,
 				lineId,
@@ -96,50 +96,25 @@ export class JobDocuments {
 	get(job: string) {
 		return this.sql
 			.exec<DocumentRef & { markdown: string }>(
-				`SELECT c.locator AS key,c.revision AS version,COALESCE(c.verified,c.markdown) AS markdown
- FROM verified_reports c WHERE c.source_job=?`,
+				"SELECT locator AS key,revision AS version,markdown FROM document_revisions WHERE source_job=?",
 				job,
 			)
 			.toArray()[0];
 	}
 	latest(key: string) {
-		const saved = this.sql
+		return this.sql
 			.exec<{
 				job: string;
 				thread: string | null;
 				goal: string;
 				revision: number;
 				markdown: string;
-				space: string;
+				space: string | null;
 			}>(
 				`SELECT r.source_job AS job,j.thread,r.goal,r.revision,r.markdown,d.space
  FROM document_revisions r JOIN documents d ON d.locator=r.locator
  LEFT JOIN research_jobs j ON j.id=r.source_job
- WHERE r.locator=? AND d.space IS NOT NULL ORDER BY r.revision DESC LIMIT 1`,
-				key,
-			)
-			.toArray()[0];
-		if (saved) {
-			if (
-				this.sql
-					.exec("SELECT 1 FROM verified_reports WHERE locator=? AND verified IS NULL LIMIT 1", key)
-					.toArray().length
-			)
-				return;
-			return saved;
-		}
-		return this.sql
-			.exec<{
-				job: string;
-				thread: string;
-				goal: string;
-				revision: number;
-				markdown: string;
-				space?: string;
-			}>(
-				`SELECT c.source_job AS job,c.thread,c.goal,c.revision,COALESCE(c.verified,c.markdown) AS markdown
- FROM verified_reports c
- WHERE c.locator=? ORDER BY c.revision DESC LIMIT 1`,
+ WHERE r.locator=? ORDER BY r.revision DESC LIMIT 1`,
 				key,
 			)
 			.toArray()[0];

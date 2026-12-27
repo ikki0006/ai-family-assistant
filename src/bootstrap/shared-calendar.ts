@@ -1,6 +1,5 @@
 import { combinedCalendar } from "../application/calendars/combine";
 import type { FamilyCalendar } from "../application/ports/family-calendar";
-import { googleCalendar } from "../infrastructure/google-calendar/client";
 import { accessToken, providers } from "../infrastructure/google-calendar/oauth";
 import { personalEvents } from "../infrastructure/google-calendar/personal";
 import { calendarAccounts } from "../infrastructure/persistence/d1/calendar-accounts";
@@ -13,9 +12,8 @@ export function sharedCalendar(
 	guard: (fn: () => Promise<boolean>) => void,
 ): FamilyCalendar | undefined {
 	if (!group || env.LINE_ALLOWED_GROUP_ID?.trim() !== group) return;
-	const { GOOGLE_SERVICE_ACCOUNT_JSON: json, GOOGLE_FAMILY_CALENDAR_ID: id, DB: db } = env;
-	const legacy = json?.trim() && id?.trim() ? googleCalendar(json, id.trim()) : undefined;
-	if (!db || !providers(env).google) return legacy;
+	const db = env.DB;
+	if (!db || !providers(env).google) return;
 	const repo = calendarAccounts(db, group);
 	return {
 		async list(start, end) {
@@ -36,7 +34,7 @@ export function sharedCalendar(
 					},
 				},
 			}));
-			if (legacy) sources.push({ label: "家族共有", calendar: legacy });
+
 			const page = await combinedCalendar(sources).list(start, end);
 			if (!(await current())) throw Error("Calendar permissions changed");
 			return { ...page, truncated: page.truncated || rows.length > 10 };

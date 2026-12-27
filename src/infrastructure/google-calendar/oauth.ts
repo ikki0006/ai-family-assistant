@@ -8,8 +8,6 @@ import {
 } from "../../application/ports/calendar-accounts";
 
 export interface CalendarBindings {
-	GOOGLE_FAMILY_CALENDAR_ID?: string;
-	GOOGLE_SERVICE_ACCOUNT_JSON?: string;
 	GOOGLE_CALENDAR_CLIENT_ID?: string;
 	GOOGLE_CALENDAR_CLIENT_SECRET?: string;
 	CALENDAR_TOKEN_KEY?: string;
@@ -209,11 +207,7 @@ export async function googleAccount(env: CalendarBindings, result: unknown, memb
 			})
 			.parse(data);
 	});
-	// A legacy family calendar is managed independently with its own credentials.
-	const sharedId = env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()
-		? env.GOOGLE_FAMILY_CALENDAR_ID?.trim()
-		: undefined;
-	return { row, items: items.filter((c) => c.id !== sharedId) };
+	return { row, items };
 }
 type StoredToken = Pick<Source, "connection" | "token">;
 export async function checkConnection(env: CalendarBindings, source: StoredToken) {

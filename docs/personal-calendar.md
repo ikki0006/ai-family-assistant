@@ -72,4 +72,4 @@ Googleから設定画面に戻ったときに、失敗した段階と確認事�
 
 WebでGoogleアカウントを解除すると該当の更新トークンと設定をDBから削除します。LINE連携の解除や、元のLINEプロフィール削除でも関連する全設定を削除します。Google上の予定と以前のLINE配信は残ります。Google側の許可は必要に応じて[接続管理](https://myaccount.google.com/connections)でも解除します。
 
-従来のサービスアカウント設定がある間はそのカレンダーを家族向けに独立して参照し、同じIDは新規の個人選択から除外します。停止するには Worker の `GOOGLE_FAMILY_CALENDAR_ID` と `GOOGLE_SERVICE_ACCOUNT_JSON` を取り除き、必要に応じてGoogle側の共有と鍵も解除します。以降は個人設定で共有したカレンダーだけを使います。
+Google OAuthで連携したカレンダーだけを使います。以前の家族用カレンダーを使う場合は、所有者がWebで連携し、共有範囲を選んでください。動作確認後、旧設定の `GOOGLE_FAMILY_CALENDAR_ID` と `GOOGLE_SERVICE_ACCOUNT_JSON` はWorkerから削除できます。他の利用元がないことを確認してからGoogle側の共有と鍵も解除します。

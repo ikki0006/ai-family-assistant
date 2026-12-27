@@ -1,5 +1,6 @@
 // Only references. Removing a Sessions message (including unsend and reset)
 // also removes its memberships and reply anchors.
+import { importThreads } from "./schema-steps";
 import { ThreadRepository } from "./thread-repository";
 export class ThreadIndex extends ThreadRepository {
 	constructor(sql: SqlStorage) {
@@ -9,7 +10,7 @@ export class ThreadIndex extends ThreadRepository {
 			"CREATE TABLE IF NOT EXISTS thread_members(message_id TEXT PRIMARY KEY REFERENCES family_messages(id) ON DELETE CASCADE, thread TEXT NOT NULL, line_id TEXT UNIQUE, question_id TEXT UNIQUE)",
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS thread_by_topic ON thread_members(thread)");
-		this.migrate();
+		importThreads(sql);
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS proposal_questions(message_id TEXT PRIMARY KEY REFERENCES thread_members(message_id) ON DELETE CASCADE)",
 		);

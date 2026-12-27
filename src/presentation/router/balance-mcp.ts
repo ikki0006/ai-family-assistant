@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { manageBalances } from "../../application/balances/manage-balances";
 import { BalanceError, type BalanceRepository } from "../../application/ports/balances";
@@ -29,8 +29,13 @@ function toolOptions(description: string, write = false) {
 		_meta: { securitySchemes: [{ type: "oauth2" }] },
 	};
 }
-export function balanceServer(repository: BalanceRepository, owner: string, allowWrite: boolean) {
-	const server = new McpServer({ name: "private-balance-snapshots", version: "1.0.0" });
+export function registerBalanceTools(
+	server: McpServer,
+	repository: BalanceRepository,
+	owner: string,
+	allowWrite: boolean,
+) {
+	const scope = "家族共有の";
 	const service = manageBalances(repository, owner);
 	const account = z.string().uuid();
 	const date = z.iso
@@ -43,7 +48,7 @@ export function balanceServer(repository: BalanceRepository, owner: string, allo
 			"create_account",
 			{
 				...toolOptions(
-					"本人の口座表示名を登録する。実口座番号・銀行ログイン情報は入力しない。",
+					`${scope}口座表示名を登録する。実口座番号・銀行ログイン情報は入力しない。`,
 					true,
 				),
 				inputSchema: z.object({ display_name: z.string().trim().min(1).max(80) }).strict(),
@@ -52,7 +57,7 @@ export function balanceServer(repository: BalanceRepository, owner: string, allo
 		);
 	server.registerTool(
 		"list_accounts",
-		{ ...toolOptions("本人の登録口座を一覧取得する。"), inputSchema: z.object({}).strict() },
+		{ ...toolOptions(`${scope}登録口座を一覧取得する。`), inputSchema: z.object({}).strict() },
 		() => result(() => service.listAccounts()),
 	);
 	if (allowWrite)
@@ -60,7 +65,7 @@ export function balanceServer(repository: BalanceRepository, owner: string, allo
 			"record_balance",
 			{
 				...toolOptions(
-					"本人提供のJPY残高を追記する。銀行確認済みとは扱わない。同一操作の再送には同じ冪等キー、訂正には新しいキーを使う。",
+					`${scope}口座に申告されたJPY残高を追記。負債は負の額。銀行確認済みとは扱わない。同一操作の再送には同じ冪等キー、訂正には新しいキーを使う。`,
 					true,
 				),
 				inputSchema: z
@@ -95,7 +100,7 @@ export function balanceServer(repository: BalanceRepository, owner: string, allo
 		"get_balance_summary",
 		{
 			...toolOptions(
-				"各口座でas_ofが最新の記録を1件ずつ合計する。同時刻は保存順序sequenceの大きい訂正を優先。未記録はnull。合計は精度保持のため整数円の10進文字列。現在の実残高ではない。",
+				`${scope}集計対象口座でas_ofが最新の記録を合計。同時刻は保存順序sequenceの大きい訂正を優先。未記録と符号不一致（invalid=true）は除外。complete=falseなら注記を伝える。合計は整数円の10進文字列、有効な記録がなければnull。現在の実残高ではない。`,
 			),
 			inputSchema: z.object({}).strict(),
 		},

@@ -14,7 +14,7 @@ import { spaceOverview } from "./space-activity";
 
 const size = 10;
 const editions = `SELECT d.locator, d.revision AS version, d.goal, d.created_at AS checked, d.markdown,
- w.ref,coalesce(link.ref,h.ref) AS runRef, j.id AS job FROM web_editions d JOIN web_refs w ON w.source=d.source_job
+ w.ref,coalesce(link.ref,h.ref) AS runRef, j.id AS job FROM document_revisions d JOIN web_refs w ON w.source=d.source_job
  LEFT JOIN watch_publications p ON p.source=d.source_job LEFT JOIN research_jobs j ON j.id=COALESCE(p.job,d.source_job) LEFT JOIN web_refs link ON link.source=j.id
  LEFT JOIN saved_runs e ON e.publication=d.source_job LEFT JOIN saved_jobs h ON h.id=coalesce(e.job,d.source_job)`;
 type Row = Edition & {
@@ -86,19 +86,14 @@ export class WebLibrary {
  AND NOT EXISTS(SELECT 1 FROM document_revisions WHERE source_job=web_refs.source)
  AND NOT EXISTS(SELECT 1 FROM spaces WHERE id=source); END`);
 		}
-		sql.exec(`CREATE VIEW IF NOT EXISTS web_editions AS
- SELECT locator,revision,source_job,goal,created_at,markdown FROM completed_reports
- UNION ALL SELECT r.locator,r.revision,r.source_job,r.goal,r.created_at,r.markdown FROM document_revisions r
- JOIN documents d ON d.locator=r.locator WHERE d.space IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM completed_reports c WHERE c.locator=r.locator AND c.revision=r.revision)`);
 	}
 	private allDocuments(offset: number): SpacePage {
 		const rows = this.sql
 			.exec<SpacePage["documents"][number]>(
-				`WITH heads AS (SELECT locator,max(revision) AS version FROM web_editions GROUP BY locator)
+				`WITH heads AS (SELECT locator,max(revision) AS version FROM document_revisions GROUP BY locator)
  SELECT h.locator AS key,h.version,e.created_at AS checked,s.title AS space,
- (SELECT goal FROM web_editions WHERE locator=h.locator ORDER BY revision LIMIT 1) AS title
- FROM heads h JOIN web_editions e ON e.locator=h.locator AND e.revision=h.version
+ (SELECT goal FROM document_revisions WHERE locator=h.locator ORDER BY revision LIMIT 1) AS title
+ FROM heads h JOIN document_revisions e ON e.locator=h.locator AND e.revision=h.version
  LEFT JOIN documents d ON d.locator=h.locator LEFT JOIN spaces s ON s.id=d.space
  ORDER BY checked DESC,key LIMIT ? OFFSET ?`,
 				size + 1,
@@ -223,7 +218,7 @@ export class WebLibrary {
 		const versions = this.sql
 			.exec<Edition>(
 				`SELECT d.revision AS version,d.goal,d.created_at AS checked,w.ref
- FROM web_editions d JOIN web_refs w ON w.source=d.source_job WHERE d.locator=? ORDER BY d.revision DESC LIMIT ? OFFSET ?`,
+ FROM document_revisions d JOIN web_refs w ON w.source=d.source_job WHERE d.locator=? ORDER BY d.revision DESC LIMIT ? OFFSET ?`,
 				key,
 				size + 1,
 				(q.page - 1) * size,
@@ -232,7 +227,7 @@ export class WebLibrary {
 		const space = this.space(key, row.job);
 		const previous = this.sql
 			.exec<{ markdown: string }>(
-				"SELECT markdown FROM web_editions WHERE locator=? AND revision=?",
+				"SELECT markdown FROM document_revisions WHERE locator=? AND revision=?",
 				key,
 				row.version - 1,
 			)

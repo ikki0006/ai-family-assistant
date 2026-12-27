@@ -4,7 +4,7 @@
 
 Accepted (2026-12-27)
 
-個人の連携とWebからの予定操作は[ADR-0051](0051-personal-calendar.md)で拡張。
+接続方式は[ADR-0051](0051-personal-calendar.md)以降のGoogle OAuthに統一。以下のサービスアカウント方式は廃止し、LINEでの参照・履歴の制限を維持する。
 
 ## Context
 
@@ -20,4 +20,4 @@ D1 への同期は行わず、Google 障害時も登録通知は照会できる�
 
 ## Enforcement
 
-`pnpm verify` で署名・範囲・非公開予定・操作の分離を検査する。共有先とアクセス権は[設定手順](../reminders.md)に沿って確認する。
+`pnpm verify` で認証・範囲・非公開予定・操作の分離を検査する。共有先とアクセス権は[設定手順](../reminders.md)に沿って確認する。

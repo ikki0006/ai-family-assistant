@@ -95,7 +95,7 @@ LINEで「明日の朝9時から3日間、週末の展示情報を毎日調べ�
 
 ## Remote MCP（dots）
 
-既存Workerの `/mcp` で `MCP_MODE=family` を指定すると、LINEと同じ家族グループの予定を扱う。口座ツールは公開しない。本人用のGoogle認証を使うが、**変更と通知は家族全員に共有される**。予定のタイトルと担当者名は接続したMCPクライアントにも返る。
+既存Workerの `/mcp` で `MCP_MODE=family` を指定すると、家族の予定、話題、仕事、[資産](docs/family-assets.md)を一つの接続で扱える。**家族が共有した口座の名前、残高、履歴も、ツールを呼び出したMCPクライアントに返る。** 既存の接続でツールを再取得する。資産専用のAccessアプリやTerraformの追加設定は不要。
 
 | ツール | 操作 |
 | --- | --- |
@@ -135,11 +135,11 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
 | `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
 | `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
-| `MCP_MODE` | `family`（旧 `schedules` も同じ。家族の予定・話題・仕事）または `balances`（個人残高のみ） |
-| `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で選択中のモードの変更操作を許可 |
+| `MCP_MODE` | `family`（家族の予定・話題・仕事・資産）。既存の `schedules` は資産を公開せずに継続 |
+| `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で口座登録・残高追記を含む変更操作を許可 |
 | `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
 
-先頭5項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。書き込み設定は本人の全接続に共通。予定モードには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
+先頭5項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。書き込み設定は本人の全接続に共通。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
 
 ### ローカル検証
 
@@ -176,22 +176,22 @@ Workerの配備とdotの接続確認は別々に行う。
 
 [OpenAI公式の登録手順](https://developers.openai.com/api/docs/guides/custom-mcp-server)、[dotsの接続アプリと権限](https://learn.chatgpt.com/docs/enterprise/dots-admin-guide)を参照（2026-11-03確認）。
 
-### 個人残高Remote MCP（別モード、今回の予定確認では不要）
+### 家族の資産
 
-`MCP_MODE=balances` のみ。`0010_private_balances.sql` を含む未適用分はマージ前にレビューする。手動配備の場合は[手動更新](docs/deployment.md#手動更新)に従う。所有者はAccessのissuerとsubで判定。本人申告の記録を既存D1内で論理分離し、LINEや会話記憶には渡さない。
+既存D1の未適用分（0010、0016を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。MCPを使う場合は `MCP_MODE=family` を設定する。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
 
 | ツール | 引数・結果 |
 | --- | --- |
 | `create_account` | `display_name` → 内部UUID。実口座番号・ログイン情報は入力しない。応答不明時はlist_accountsで確認してから再登録 |
-| `list_accounts` | 引数なし → 本人の口座一覧 |
+| `list_accounts` | 引数なし → 家族の口座一覧 |
 | `record_balance` | `account_id`, `balance_yen`, `as_of`, `idempotency_key` → 保存記録 |
 | `list_balance_history` | `account_id`, `from`, `to`, `limit`（既定50、最大100）。期間両端を含み、基準日時の降順 |
-| `get_balance_summary` | 引数なし → 口座ごとの最新記録、合計。未記録口座はnullで合計から除外 |
+| `get_balance_summary` | 引数なし → 集計対象口座ごとの最新記録、純資産の合計。未記録と符号不一致（invalid=true）は除外。complete=false の場合は注記も確認 |
 
 「接続確認用口座を登録」→「その口座の2026年11月3日9時（日本時間）の残高は123,456円。保存して」→「最新記録と合計」→「11月1日から4日までの履歴」で確認する。年・時刻・タイムゾーンが不明ならdotに確認させる。`as_of`例は`2026-11-03T09:00:00+09:00`。
 
-- `balance_yen`は±9,007,199,254,740,991以内の整数円。JPYのみ。合計`total_yen`は精度保持のため**整数の10進文字列**で返す。
+- `balance_yen`は±9,007,199,254,740,991以内の整数円。JPYのみ。合計`total_yen`は精度保持のため**整数の10進文字列**で返す。集計可能な記録がなければnull。
 - `recorded_at`はサーバー保存日時。日時はUTCの`Z`形式に正規化する。最新は`as_of`が最大の記録。同じ基準日時の訂正は新しい冪等キーで追記し、DB連番`sequence`が大きい記録を優先する。
-- 冪等キーは英数字・`_`・`-`の8〜128文字。同じ操作の通信再送には同じキーを使う。同じ所有者・キー・内容なら元の記録を返し、内容が違えば`idempotency_conflict`。基準日時の表記が違っても同じ瞬間なら同内容として扱う。
+- 冪等キーは英数字・`_`・`-`の8〜128文字。同じ操作の通信再送には同じキーを使う。同じ登録者の口座への同一利用者・キー・内容の再送は元の記録を返し、内容が違えば`idempotency_conflict`。基準日時の表記が違っても同じ瞬間なら同内容として扱う。
 - `source=user_reported`, `bank_verified=false`。合計は異なる基準日時の記録を含み得るため、「現在の実残高」や「銀行確認済み」と表現しない。
-- `account_not_found`は不存在と他所有者を区別しない。書き込みツールが見えない場合はWorkerの書き込み設定を確認し、ツール一覧を再取得する。詳細エラーや本文・残高をWorkerログに記録しない。
+- `account_not_found`は不存在と別グループを区別しない。書き込みツールが見えない場合はWorkerの書き込み設定を確認し、ツール一覧を再取得する。詳細エラーや本文・残高をWorkerログに記録しない。

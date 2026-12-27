@@ -490,6 +490,8 @@ it("keeps a next step anchored to a user through a bot push and drops it on unse
 		);
 		await store.completeMemory(bot, botOnly.summary, botOnly.topic);
 		expect(store.threads.openActions(now)).toHaveLength(1);
+		store.threads.organize(thread, "過去", "旅行", "resolved", now - 2000, null);
+		expect(store.threads.openActions(now)).toHaveLength(1);
 		await add(store, "later", now + 1, "予約した", thread);
 		expect(store.threads.openActions(now + 1)).toHaveLength(0);
 		await store.forget("later", now + 2);
@@ -502,9 +504,11 @@ it("a late older request cannot revive a completed next step", async () => {
 	await runInDurableObject(stub(), async (instance, state) => {
 		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
 		await add(store, "finished", now - 1, "予約したよ", "t");
-		const first = await store.memoryBatch(store.claimMemory(now, true) ?? "", now);
+		const firstToken = store.claimMemory(now, true) ?? "";
+		const first = await store.memoryBatch(firstToken, now);
 		if (!first) throw Error();
 		await store.completeMemory(first, "完了", { title: "旅行", status: "resolved" });
+		store.releaseMemory(firstToken);
 		await add(store, "old", now - 10000, "予約しよう", "t");
 		const late = await store.memoryBatch(store.claimMemory(now, true) ?? "", now);
 		if (!late) throw Error();

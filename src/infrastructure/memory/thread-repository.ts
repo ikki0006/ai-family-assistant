@@ -138,6 +138,18 @@ export class ThreadRepository {
 		through: number,
 		next?: NextAction | null | "keep",
 	) {
+		// A delayed batch cannot supersede a later family decision already summarized.
+		if (
+			this.sql
+				.exec(
+					`SELECT 1 FROM thread_sources s JOIN family_messages m ON m.id=s.message_id
+ WHERE s.thread=? AND s.summarized=1 AND m.role='user' AND m.at>? AND m.id NOT LIKE 'postback:%' LIMIT 1`,
+					id,
+					through,
+				)
+				.toArray().length
+		)
+			return;
 		this.sql.exec(
 			"UPDATE threads SET summary=?,title=?,status=CASE WHEN status='archived' THEN status WHEN last_message_at>? THEN 'active' ELSE ? END,summarized_through=max(summarized_through,?),version=version+1 WHERE id=?",
 			summary,

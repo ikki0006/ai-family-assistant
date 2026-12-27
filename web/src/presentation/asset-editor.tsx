@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { defaultPart } from "../application/assets";
 import {
 	type Account,
 	type AssetApi,
@@ -268,7 +269,11 @@ export function BalanceEditor({
 							<legend>内訳</legend>
 							<Classification
 								value={row.label}
-								data={data}
+								data={
+									defaultPart(account.profile) === unknown
+										? data
+										: { ...data, plans: [account.profile.plan] }
+								}
 								change={(label) => change({ label })}
 								assetOnly
 							/>
@@ -298,7 +303,10 @@ export function BalanceEditor({
 						variant="outline"
 						onClick={() => {
 							stage(null);
-							edit([...rows, { id: crypto.randomUUID(), label: unknown, raw: "" }]);
+							edit([
+								...rows,
+								{ id: crypto.randomUUID(), label: defaultPart(account.profile), raw: "" },
+							]);
 						}}
 					>
 						＋ 内訳を追加
@@ -358,7 +366,7 @@ export function Updates({
 	}
 	return (
 		<div className="space-y-4">
-			<AccountEditor api={api} data={data} refresh={refresh} />
+			<AccountEditor key={data.accounts.length} api={api} data={data} refresh={refresh} />
 			{data.accounts
 				.filter((a) => a.mine)
 				.map((a) => (

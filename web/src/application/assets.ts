@@ -13,6 +13,7 @@ export type Account = Target & {
 };
 type Bucket = { name: string; yen: string }[];
 export type Summary = {
+	invalid: string[];
 	count: number;
 	total: string;
 	liability: string;
@@ -25,6 +26,7 @@ export type Summary = {
 	holder: Bucket;
 };
 export type Portfolio = {
+	viewer: string;
 	summary: Summary;
 	accounts: Account[];
 	categories: string[];
@@ -78,6 +80,11 @@ export function exchange(usd: string, rate: string) {
 		BigInt(s.split(".")[0] + (s.split(".")[1] ?? "").padEnd(n, "0"));
 	return Number((scaled(usd, 2) * scaled(rate, 6) + 50000000n) / 100000000n);
 }
+export function defaultPart(profile: Profile): Label {
+	return ["企業型DC", "iDeCo", "米国401(k)"].includes(profile.plan)
+		? { ...unknown, plan: profile.plan, liquid: "引き出し制限あり" }
+		: unknown;
+}
 export function allocation(profile: Profile, rows: (Label & { raw: string })[], total: number) {
 	const sign = isDebt(profile) ? -1 : 1;
 	if (!rows.length) {
@@ -87,6 +94,6 @@ export function allocation(profile: Profile, rows: (Label & { raw: string })[], 
 	const parts = rows.map(({ raw, ...label }) => ({ ...label, yen: amount(raw) }));
 	const difference = total - parts.reduce((a, r) => a + r.yen, 0);
 	if (difference < 0) throw Error("内訳が総額を超えています。");
-	if (difference > 0) parts.push({ ...unknown, yen: difference });
+	if (difference > 0) parts.push({ ...defaultPart(profile), yen: difference });
 	return parts;
 }

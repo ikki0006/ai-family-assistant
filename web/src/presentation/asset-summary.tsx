@@ -90,6 +90,16 @@ export function Dashboard({
 	return (
 		<div className="grid gap-4">
 			<section className="rounded-3xl bg-highlight p-5">
+				{s.invalid.length > 0 && (
+					<p role="alert">
+						要訂正　資産・負債の符号が異なるため集計から除外しました（
+						{data.accounts
+							.filter((a) => s.invalid.includes(a.id))
+							.map((a) => a.name)
+							.join("、")}
+						）
+					</p>
+				)}
 				<h2 className="font-semibold">
 					家族の純資産 {latest?.net && !latest.complete && "（暫定）"}
 				</h2>

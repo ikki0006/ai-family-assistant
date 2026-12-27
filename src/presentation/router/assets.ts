@@ -48,6 +48,10 @@ export function assetRouter(panel?: AssetPanel) {
 			return c.json(
 				{
 					...(await panel.load(owner)),
+					viewer: Array.from(
+						new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(owner))),
+						(b) => b.toString(16).padStart(2, "0"),
+					).join(""),
 					categories: [...categories],
 					plans: [...plans],
 					liquidity: [...liquidity],

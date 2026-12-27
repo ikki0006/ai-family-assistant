@@ -1,4 +1,4 @@
-import { type Account, type Part, type Snapshot, debt } from "./value";
+import { type Account, type Part, type Snapshot, debt, pension } from "./value";
 type Bucket = Map<string, bigint>;
 function add(bucket: Bucket, label: string, yen: number) {
 	bucket.set(label, (bucket.get(label) ?? 0n) + BigInt(yen));
@@ -9,7 +9,13 @@ function breakdown(bucket: Bucket) {
 function jst(value: string) {
 	return new Date(Date.parse(value) + 9 * 3600000);
 }
-function parts(record: Snapshot): Part[] {
+function parts(record: Snapshot, a: Account): Part[] {
+	if (a.profile && pension(a.profile)) {
+		const plan = a.profile.plan;
+		return (record.details?.parts ?? [{ category: "未分類" as const, yen: record.yen }]).map(
+			(p) => ({ ...p, plan, liquid: "引き出し制限あり" }),
+		);
+	}
 	return (
 		record.details?.parts ?? [
 			{ category: "未分類", plan: "未確認", liquid: "未確認", yen: record.yen },
@@ -33,7 +39,7 @@ function current(accounts: Account[]) {
 		}
 		if (debt(a.profile)) continue;
 		total += BigInt(item.yen);
-		for (const part of parts(item)) {
+		for (const part of parts(item, a)) {
 			add(category, part.category, part.yen);
 			add(plan, part.plan, part.yen);
 			add(liquid, part.liquid, part.yen);
@@ -84,5 +90,8 @@ export function summarize(rows: Account[], at: string) {
 		latest?.complete && prior?.complete
 			? String(BigInt(latest.net ?? 0) - BigInt(prior.net ?? 0))
 			: null;
-	return { ...current(accounts), count: accounts.length, trend, delta };
+	const invalid = accounts
+		.filter((a) => a.history[0] && mismatch(a, a.history[0]))
+		.map((a) => a.id);
+	return { invalid, ...current(accounts), count: accounts.length, trend, delta };
 }

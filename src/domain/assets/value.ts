@@ -67,6 +67,14 @@ export function converted(fx: Quote) {
 	const product = fixed(fx.usd, 2) * fixed(fx.rate, 6);
 	return (product + 50000000n) / 100000000n;
 }
+export function pension(label: Label) {
+	return ["企業型DC", "iDeCo", "米国401(k)"].includes(label.plan);
+}
+function invalidPart(p: Part, profile: Profile) {
+	if (!validLabel(p) || debt(p) !== debt(profile)) return true;
+	if (pension(profile) && p.plan !== profile.plan) return true;
+	return debt(profile) ? p.yen > 0 : p.yen < 0;
+}
 export function validEntry(
 	{ details: { parts, fx }, yen, at }: Entry,
 	profile: Profile,
@@ -75,9 +83,6 @@ export function validEntry(
 	const negative = debt(profile);
 	if (Date.parse(at) > now || (!negative && yen < 0) || (negative && yen > 0)) return false;
 	if (fx && (Date.parse(fx.at) > now || converted(fx) !== BigInt(Math.abs(yen)))) return false;
-	if (
-		parts.some((p) => !validLabel(p) || debt(p) !== negative || (negative ? p.yen > 0 : p.yen < 0))
-	)
-		return false;
+	if (parts.some((p) => invalidPart(p, profile))) return false;
 	return parts.reduce((sum, p) => sum + BigInt(p.yen), 0n) === BigInt(yen);
 }

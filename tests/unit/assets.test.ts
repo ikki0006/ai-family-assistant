@@ -48,3 +48,20 @@ it("uses JST, distinguishes zero, stale and missing, and withholds incomparable 
 		complete: false,
 	});
 });
+import { validEntry } from "../../src/domain/assets/value";
+it("protects pension deposits and surfaces mistaken liability signs", () => {
+	const a = account(bank);
+	if (!a.profile) throw Error();
+	a.profile.plan = "米国401(k)";
+	a.profile.liquid = "引き出し制限あり";
+	expect(
+		validEntry(
+			{ ...a, key: "k", at: now, yen: 180, details: { parts: [bank], fx: null } },
+			a.profile,
+			Date.parse(now),
+		),
+	).toBe(false);
+	expect(summarize([a], now).ready).toBe("0");
+	a.profile.category = "借入";
+	expect(summarize([a], now).invalid).toEqual([a.id]);
+});

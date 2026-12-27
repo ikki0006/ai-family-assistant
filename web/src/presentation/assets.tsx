@@ -114,10 +114,7 @@ export function Assets({ api }: { api: AssetApi }) {
 								</p>
 								{!data.accounts.length && <p>口座はまだありません。</p>}
 								<Updates
-									key={data.accounts
-										.filter((a) => a.mine)
-										.map((a) => a.id)
-										.join()}
+									key={data.viewer}
 									data={data}
 									api={api}
 									refresh={() => reload((n) => n + 1)}

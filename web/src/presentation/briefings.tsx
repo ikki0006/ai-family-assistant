@@ -1,7 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { BellRing } from "lucide-react";
 import { useState } from "react";
-import type { BriefingApi, BriefingStats, Preferences } from "../application/briefings";
+import type {
+	BriefingApi,
+	BriefingStats,
+	Preferences,
+	ReminderReviewStats,
+} from "../application/briefings";
 import { Button } from "./ui/button";
 const levels = [
 	["quiet", "控えめ", "朝・夜のまとめだけで提案します。"],
@@ -192,6 +197,7 @@ export function Briefings({ api }: { api: BriefingApi }) {
 								}}
 							/>
 							{query.data.stats && <Results stats={query.data.stats} />}
+							<ReminderReview review={query.data.stats?.review} />
 						</>
 					) : query.isError ? (
 						"設定を取得できませんでした。"
@@ -212,22 +218,95 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 				朝・夜のまとめ {s.scheduled}通　追加の提案 {s.extra}通
 			</p>
 			<p>反応ボタン付きの提案 {s.proposals}件</p>
-			<dl className="grid grid-cols-3 gap-2 text-center">
-				{[
+			<Counts
+				items={[
 					["役立った", s.helpful],
 					["あとで", s.later],
 					["今回は不要", s.dismiss],
-				].map(([label, n]) => (
-					<div className="rounded-xl bg-secondary py-2" key={label}>
-						<dt>{label}</dt>
-						<dd className="text-lg font-bold">{n}</dd>
-					</div>
-				))}
-			</dl>
+				]}
+			/>
 			<p className="text-muted-foreground">
 				AIの見送り {s.declined}回　判定失敗 {s.failed}回<br />
 				追加の対象なし・失効 {s.skipped}回　送信結果不明 {s.uncertain}通
 			</p>
 		</section>
+	);
+}
+
+function ReminderReview({ review: r }: { review: ReminderReviewStats | null | undefined }) {
+	return (
+		<section
+			aria-label="単発リマインダーの振り返り"
+			className="mt-4 space-y-3 border-t pt-4 text-sm"
+		>
+			<h2 className="font-bold">単発リマインダーの振り返り（過去30日）</h2>
+			{!r ? (
+				<p>振り返りを取得できませんでした。</p>
+			) : (
+				<>
+					<p>
+						依頼と判定 {r.requests}件　<strong>対応漏れの疑い {r.missed}件</strong>
+					</p>
+					{r.missed > 0 && (
+						<dl className="divide-y rounded-xl bg-secondary px-3">
+							{(
+								[
+									["返信なし", r.silent],
+									["説明のみ", r.plain],
+								] as const
+							).map(([label, count]) => (
+								<div className="flex items-center justify-between gap-2 py-2" key={label}>
+									<dt>{label}</dt>
+									<dd className="flex items-center gap-2 font-bold tabular-nums">
+										{count >= 2 && (
+											<span className="rounded-full bg-background px-2 py-1 text-xs text-primary">
+												繰り返し
+											</span>
+										)}
+										{count}件
+									</dd>
+								</div>
+							))}
+						</dl>
+					)}
+					<p className="text-muted-foreground">
+						判定待ち {r.pending}件　判定・結果不明 {r.uncertain}件
+					</p>
+					{r.confirmations === 0 ? (
+						<p>再確認の送信記録はありません。</p>
+					) : (
+						<>
+							<h3 className="font-bold">再確認の結果</h3>
+							<Counts
+								items={[
+									["確認送信", `${r.confirmations}通`],
+									["引用返信", `${r.quoted}件`],
+									["登録完了", `${r.registered}件`],
+								]}
+							/>
+							<p>
+								役立った {r.helpful}件　あとで {r.later}件　今回は不要 {r.dismiss}件
+							</p>
+							<p className="text-muted-foreground">
+								登録完了は、確認メッセージに引用返信して登録できた件数です。ボタンの反応は含みません。
+							</p>
+						</>
+					)}
+				</>
+			)}
+		</section>
+	);
+}
+
+function Counts({ items }: { items: [string, string | number][] }) {
+	return (
+		<dl className="grid grid-cols-3 gap-2 text-center">
+			{items.map(([label, n]) => (
+				<div className="rounded-xl bg-secondary py-2" key={label}>
+					<dt>{label}</dt>
+					<dd className="text-lg font-bold">{n}</dd>
+				</div>
+			))}
+		</dl>
 	);
 }

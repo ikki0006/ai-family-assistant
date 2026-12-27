@@ -21,7 +21,7 @@ export class ThreadIndex extends ThreadRepository {
 	}
 	private markProposal(id: string) {
 		this.sql.exec(
-			"INSERT OR IGNORE INTO proposal_questions SELECT message_id FROM thread_members WHERE message_id=?",
+			"INSERT OR IGNORE INTO proposal_questions(message_id) SELECT message_id FROM thread_members WHERE message_id=?",
 			id,
 		);
 	}

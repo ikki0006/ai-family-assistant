@@ -46,7 +46,7 @@ beforeEach(async () => {
 		.bind(group, other, JSON.stringify(["架空B"]))
 		.run();
 });
-async function connect(write = true, linked = true, research = false) {
+async function connect({ linked = true, research = false } = {}) {
 	const bindings = {
 		DB: db,
 		CONVERSATIONS: ns,
@@ -64,7 +64,6 @@ async function connect(write = true, linked = true, research = false) {
 		MCP_ACCESS_TEAM: "example",
 		MCP_ACCESS_AUD: "fake",
 		MCP_ACCESS_EMAIL: "fake@example.test",
-		MCP_ALLOW_WRITE: String(write),
 		MCP_LINE_USER_ID: linked ? actor : "",
 	};
 	const stub = ns.get(ns.idFromName(group));
@@ -97,7 +96,6 @@ it("keeps existing schedules installations operational without adding financial 
 	const server = scheduleServer(
 		async (command) => command.type,
 		true,
-		true,
 		async (command) => command.type,
 	);
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -118,9 +116,11 @@ it("keeps existing schedules installations operational without adding financial 
 	}
 });
 it("only exposes the two schedule lists in read-only mode and excludes private tools", async () => {
-	const c = await connect(false);
+	const c = await connect();
 	try {
-		expect((await c.listTools()).tools.map((t) => t.name)).toEqual([
+		const tools = (await c.listTools()).tools;
+		// Clients use annotations to distinguish reads from changes on the same connection.
+		expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual([
 			"list_tasks",
 			"list_reminders",
 			"list_threads",
@@ -130,9 +130,14 @@ it("only exposes the two schedule lists in read-only mode and excludes private t
 			"list_balance_history",
 			"get_balance_summary",
 		]);
+		expect(tools.find((t) => t.name === "create_reminder")?.annotations?.readOnlyHint).toBe(false);
 		expect(
-			(await c.callTool({ name: "create_reminder", arguments: { ...entry, key: "readonly" } }))
-				.isError,
+			(
+				await c.callTool({
+					name: "create_reminder",
+					arguments: { ...entry, key: "foreign_group", group: "other" },
+				})
+			).isError,
 		).toBe(true);
 		expect((await c.callTool({ name: "list_tasks", arguments: { group: "other" } })).isError).toBe(
 			true,
@@ -225,7 +230,7 @@ it("shares assigned tasks and completes only the linked user's specified occurre
 	}
 });
 it("requires a linked LINE identity for self and completion, and rejects ambiguous names", async () => {
-	const c = await connect(true, false);
+	const c = await connect({ linked: false });
 	try {
 		expect((await c.listTools()).tools.map((t) => t.name)).not.toContain("complete_task");
 		await db
@@ -243,19 +248,31 @@ it("requires a linked LINE identity for self and completion, and rejects ambiguo
 });
 
 it("requires opt-in and write permission for research and shares only thread summaries and job projections", async () => {
-	const reader = await connect(false, true, true);
+	const reader = await connect();
 	try {
-		const names = (await reader.listTools()).tools.map((t) => t.name);
+		const tools = (await reader.listTools()).tools;
+		const names = tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name);
 		expect(names).toContain("list_threads");
 		expect(names).toContain("get_thread");
 		expect(names).toContain("list_agent_jobs");
 		expect(names).not.toContain("create_agent_job");
 		expect(names).not.toContain("plan_job");
 		expect(names).not.toContain("cancel_agent_job");
+		expect(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name)).toEqual(
+			expect.arrayContaining(["create_agent_job", "plan_job", "cancel_agent_job"]),
+		);
+		expect(
+			(
+				await reader.callTool({
+					name: "create_agent_job",
+					arguments: { goal: "架空の催し", query: "催し", days: 1, at, key: "no_search_config" },
+				})
+			).isError,
+		).toBe(true);
 	} finally {
 		await reader.close();
 	}
-	const c = await connect(true, true, true);
+	const c = await connect({ research: true });
 	try {
 		const request = {
 			goal: "架空の公園の開園情報",
@@ -323,7 +340,7 @@ it("requires opt-in and write permission for research and shares only thread sum
 });
 
 it("records an unclassified liability in the combined MCP and shows the same net amount on Web", async () => {
-	const c = await connect(true, false);
+	const c = await connect({ linked: false });
 	try {
 		const {
 			data: { id },

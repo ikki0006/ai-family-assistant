@@ -17,7 +17,7 @@ Accepted (2026-11-03)
 - application/balancesが検証と集計、専用portとD1 repositoryが永続化、presentation/routerがMCP、bootstrapが配線を担当する。
 - 既存D1内の`private_balance_*`テーブルに論理分離する。LINEの会話・記憶整理・通知・検索・LLMへ配線しない。D1管理者からの物理的分離ではない。
 - GoogleログインとCloudflare Access Managed OAuthを採用する。Terraformで既存Workerの /mcp のみを対象にし、Google IdPと本人メール、動的登録のコールバックを限定する。OAuth Discoveryとクライアントのアクセストークン処理はAccessに任せる。
-- WorkerはCf-Access-Jwt-Assertionのみを使い、チームの公開鍵でRS256署名、issuer、AccessアプリAUD、exp、iatの存在、本人メールとsubを検証する。Authorizationやメールヘッダー単独は信用しない。Access JWTに独自スコープを要求せず、書き込みはWorkerで明示的に有効化した場合のみ提供する。
+- WorkerはCf-Access-Jwt-Assertionのみを使い、チームの公開鍵でRS256署名、issuer、AccessアプリAUD、exp、iatの存在、本人メールとsubを検証する。Authorizationやメールヘッダー単独は信用しない。Access JWTに独自スコープを要求しない。現在の登録・追記の条件は[ADR-0055](0055-family-assets.md)を参照。
 - 所有者は検証済みissuer＋sub。全SQLでowner_idを拘束する。LINE ID・ツール引数は認証に使わない。
 - 残高は整数円のスナップショットを追記する。基準日時と保存日時をUTCのISO 8601で分離し、最新はas_of DESC、同時刻はsequence DESCで確定する。sequenceはDB保存順序であり、クライアントが指定できない。
 - owner_id＋冪等キーをUNIQUE制約で保護し、INSERTと既存結果取得をD1 batchで実行する。同一内容は元の保存結果、異なる内容はエラー。キーは口座をまたいで所有者内で一意。

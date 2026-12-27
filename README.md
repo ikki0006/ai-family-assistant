@@ -112,7 +112,7 @@ LINEで「明日の朝9時から3日間、週末の展示情報を毎日調べ�
 追加設定は不要。dotsでツールを再取得する。接続先に家族の全話題のタイトル・要約、調査の目的・結果・実行状況が渡る。発言原文、LINE ID、個人口座は含めない。
 
 - `list_threads` と `get_thread` で話題を探し、`list_agent_jobs` で予約調査を確認する。
-- `MCP_ALLOW_WRITE=true` の場合は `create_agent_job` と `cancel_agent_job` も有効。既に予定の書き込みを許可している場合も同じ。MCPで登録するとLINE上での追加確認なしで指定日時に検索語がTavilyに送られ、結果が家族LINEに届く。クライアント側で操作内容を確認する。
+- `create_agent_job` と `plan_job` で登録し、`cancel_agent_job` で停止する。MCPで登録するとLINE上での追加確認なしで指定日時に検索語がTavilyに送られ、結果が家族LINEに届く。クライアント側で操作内容を確認する。
 - 登録時は `goal`、`query`、比較用の任意の `extraQuery`、日本時間の `at`（秒は00、末尾は+09:00）、`days`（1〜30）、一意な `key` を指定する。`thread` 省略で新規話題。停止時は最新一覧の `id` と `version` を使う。MCPの接続解除後も登録済み調査は継続する。話題を削除すると調査も消える。再送による復活を防ぐため、操作キーのハッシュだけを削除後30日間保持する。
 
 ### 設定と認証
@@ -135,10 +135,9 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
 | `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
 | `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
-| `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で口座登録・残高追記を含む変更操作を許可 |
 | `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
 
-先頭4項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。書き込み設定は本人の全接続に共通。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
+先頭4項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。**認証済みのMCP接続は予定の変更・削除、調査の登録・停止、口座登録・残高追記も行える。** 操作前の確認は接続先のクライアントで設定する。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
 
 ### ローカル検証
 
@@ -167,7 +166,7 @@ curl -i http://localhost:8787/mcp
 Workerの配備とdotの接続確認は別々に行う。
 
 1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。通知の登録・変更には `0011_reminder_event_time.sql` が必要。mainの自動配備では資産用の0010・0016も未適用なら実行する。
-2. 上記のAccessとWorkerを設定し、登録・保存には MCP_ALLOW_WRITE=true を指定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm run deploy`で配備する（このリポジトリはpushが配備の契機になる）。
+2. 上記のAccessとWorkerを設定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm run deploy`で配備する（このリポジトリはpushが配備の契機になる）。
 3. 公開URLに対して `curl -i -H "Accept: application/json" "$MCP_RESOURCE"` を実行する。401とAccess発行の `WWW-Authenticate` の両方を確認する。ヘッダーの示すDiscovery先が取得でき、同じホストの `/health` は認証なしで200になることを確認する。401だけならAccessを経由していない可能性がある。
 4. ChatGPTの **Plugins → ＋ → Add custom MCP server** で名前とServer URL（`/mcp`）を入力し、認証は **OAuth** を選ぶ。動的クライアント登録（DCR）を使い、本人のGoogleアカウントでログインして同意する。No authenticationは選ばない。
 5. そのプラグインを自分のdotで利用可能にし、読み取り・書き込みの権限と承認設定を確認する。画面や利用可否はアカウント・ワークスペース権限に依存する。プラグインがdotに出ない場合はアカウント側の利用条件を確認し、認証を外して回避しない。
@@ -193,4 +192,4 @@ Workerの配備とdotの接続確認は別々に行う。
 - `recorded_at`はサーバー保存日時。日時はUTCの`Z`形式に正規化する。最新は`as_of`が最大の記録。同じ基準日時の訂正は新しい冪等キーで追記し、DB連番`sequence`が大きい記録を優先する。
 - 冪等キーは英数字・`_`・`-`の8〜128文字。同じ操作の通信再送には同じキーを使う。同じ登録者の口座への同一利用者・キー・内容の再送は元の記録を返し、内容が違えば`idempotency_conflict`。基準日時の表記が違っても同じ瞬間なら同内容として扱う。
 - `source=user_reported`, `bank_verified=false`。合計は異なる基準日時の記録を含み得るため、「現在の実残高」や「銀行確認済み」と表現しない。
-- `account_not_found`は不存在と別グループを区別しない。書き込みツールが見えない場合はWorkerの書き込み設定を確認し、ツール一覧を再取得する。詳細エラーや本文・残高をWorkerログに記録しない。
+- `account_not_found`は不存在と別グループを区別しない。書き込みツールが見えない場合は接続先の権限を確認し、ツール一覧を再取得する。詳細エラーや本文・残高をWorkerログに記録しない。

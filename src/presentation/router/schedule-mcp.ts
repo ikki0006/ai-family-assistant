@@ -19,7 +19,6 @@ function options(name: ScheduleTool) {
 }
 export function scheduleServer(
 	run: (command: ScheduleCommand) => Promise<string>,
-	write: boolean,
 	linked: boolean,
 	research?: import("../../application/ports/research").ResearchHandler,
 ) {
@@ -43,14 +42,13 @@ export function scheduleServer(
 			() => call(command),
 		);
 	}
-	if (write)
-		for (const name of Object.keys(scheduleInputs) as WriteName[]) {
-			if (name === "complete_task" && !linked) continue;
-			const inputSchema = z.strictObject({ ...scheduleInputs[name].shape, key });
-			server.registerTool(name, { ...options(name), inputSchema }, ({ key, ...args }) =>
-				call(scheduleCommand(name, args, key)),
-			);
-		}
-	if (research) registerResearch(server, research, write);
+	for (const name of Object.keys(scheduleInputs) as WriteName[]) {
+		if (name === "complete_task" && !linked) continue;
+		const inputSchema = z.strictObject({ ...scheduleInputs[name].shape, key });
+		server.registerTool(name, { ...options(name), inputSchema }, ({ key, ...args }) =>
+			call(scheduleCommand(name, args, key)),
+		);
+	}
+	if (research) registerResearch(server, research);
 	return server;
 }

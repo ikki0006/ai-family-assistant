@@ -10,7 +10,6 @@ export interface McpBindings {
 	MCP_ACCESS_TEAM?: string;
 	MCP_ACCESS_AUD?: string;
 	MCP_ACCESS_EMAIL?: string;
-	MCP_ALLOW_WRITE?: string;
 	MCP_LINE_USER_ID?: string;
 }
 interface Dependencies extends McpBindings {
@@ -40,7 +39,6 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 		return undefined;
 	const issuer = `https://${team}.cloudflareaccess.com`;
 	const authenticate = createMcpAuthenticator({ audience, issuer, email });
-	const write = env.MCP_ALLOW_WRITE === "true";
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
 	const conversations = env.CONVERSATIONS;
 	if (!group || !/^C[0-9a-f]{32}$/.test(group) || !conversations) return undefined;
@@ -51,7 +49,6 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 		server: ({ owner }) => {
 			const server = scheduleServer(
 				(command) => conversations.get(conversations.idFromName(group)).schedule(command),
-				write,
 				linked,
 				async (command) => {
 					const agent = conversations.get(conversations.idFromName(group));
@@ -59,7 +56,7 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return agent.research(command);
 				},
 			);
-			return registerBalanceTools(server, createBalanceRepository(db, group), owner, write);
+			return registerBalanceTools(server, createBalanceRepository(db, group), owner);
 		},
 	};
 }

@@ -2058,7 +2058,7 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 				);
 				await instance.organize(token);
 				expect(store.threads.openActions(tick)).toEqual([]);
-				expect(store.reviews.stats().missed).toBe(stage === "uncertain" ? 0 : 1);
+				expect(store.reviews.stats(tick)?.missed).toBe(stage === "uncertain" ? 0 : 1);
 				run.mockImplementationOnce(async () => {
 					if (stage === "registered")
 						await repo.create(group, "mcp:reminder:synthetic", "別経路", { at: due, kind: "once" });
@@ -2084,6 +2084,12 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 					expect(run).toHaveBeenCalledTimes(3);
 				}
 				if (stage !== "registered") expect(await repo.list(group)).toEqual(before);
+				expect((await instance.briefingStats()).review).toMatchObject({
+					confirmations: recovered ? 1 : 0,
+					dismiss: stage === "dismissed" ? 1 : 0,
+					quoted: 0,
+					registered: 0,
+				});
 				if (stage === "recover") {
 					const quote = sql
 						.exec<{ line_id: string }>(
@@ -2100,7 +2106,22 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 					await send("お願いします", false, quote);
 					expect(answers.at(-1)).toContain("登録しますか");
 					expect(await repo.list(group)).toEqual(before);
+					expect((await instance.briefingStats()).review).toMatchObject({
+						quoted: 1,
+						registered: 0,
+					});
 					await click(button(buttons));
+					expect((await instance.briefingStats()).review).toMatchObject({
+						quoted: 1,
+						registered: 1,
+					});
+					await store.forget(source, tick + 3600000);
+					expect((await instance.briefingStats()).review).toMatchObject({
+						requests: 0,
+						confirmations: 0,
+						quoted: 0,
+						registered: 0,
+					});
 					expect(await repo.list(group)).toHaveLength(before.length + 1);
 				}
 			} finally {

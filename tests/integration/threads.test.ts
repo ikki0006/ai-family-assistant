@@ -8,6 +8,7 @@ import { threadCommand } from "../../src/application/threads/manage-threads";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { routeThread } from "../../src/bootstrap/route-thread";
 import { createGeminiToolAgent } from "../../src/infrastructure/ai/gemini-text-generator";
+import { FamilyDeliveries } from "../../src/infrastructure/memory/delivery-log";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { decision, modelText } from "./gemini-fixtures";
@@ -609,13 +610,98 @@ it("joins one memory judgment to a completed turn without turning uncertainty or
 		const result = await organizeMemory(batch, [], { generate }, now);
 		expect(generate).toHaveBeenCalledOnce();
 		await store.completeMemory(batch, result.summary, result.topic, result.reviews);
-		expect(store.reviews.stats()).toEqual({ requests: 8, missed: 1, uncertain: 1, pending: 1 });
+		expect(store.reviews.stats(now)).toMatchObject({
+			requests: 8,
+			missed: 1,
+			silent: 0,
+			plain: 1,
+			uncertain: 1,
+			pending: 1,
+		});
 		store.reviews.classify([
 			{ source: "silence", expected: "once" },
 			{ source: "plain", expected: "other" },
 		]);
-		expect(store.reviews.stats()).toEqual({ requests: 9, missed: 2, uncertain: 1, pending: 0 });
+		expect(store.reviews.stats(now)).toMatchObject({
+			requests: 9,
+			missed: 2,
+			silent: 1,
+			plain: 1,
+			uncertain: 1,
+			pending: 0,
+		});
+		expect(store.reviews.stats(now + 30 * day)).toMatchObject({ requests: 0, missed: 0 });
 		await store.prune(now + 31 * day);
-		expect(store.reviews.stats()).toEqual({ requests: 0, missed: 0, uncertain: 0, pending: 0 });
+		expect(store.reviews.stats(now)).toMatchObject({
+			requests: 0,
+			missed: 0,
+			uncertain: 0,
+			pending: 0,
+		});
+	});
+});
+
+it("attributes only sent confirmations and their quoted replies, including after a snooze", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const log = new FamilyDeliveries(sql);
+		const start = now - 5 * 3700000;
+		await add(store, "request", start, "通知して", "topic");
+		store.reviews.start("request", "observe", "direct", true);
+		store.reviews.classify([{ source: "request", expected: "once" }]);
+		for (const [i, key] of ["first", "second", "ordinary", "reserved"].entries()) {
+			const at = start + (i + 1) * 3700000;
+			const slot = { kind: "extra" as const, day: "2031-01-01", key };
+			expect(log.reserve(slot, at, i < 2 ? "fingerprint" : key)).toBe(true);
+			await store.appendAssistant(key, "提案", at, key, "topic", undefined, true);
+			if (key !== "ordinary") store.reviews.confirmation("request", key, key);
+			if (key === "reserved") continue;
+			log.sent(slot);
+			expect(log.react(key, i === 0 ? "later" : "helpful", at)).toBe(true);
+		}
+		const end = start + 5 * 3700000;
+		for (const [id, quote] of [
+			["yes", "first"],
+			["thanks", "first"],
+			["unrelated", "ordinary"],
+			["unconfirmed", "reserved"],
+			["other-thread", "second"],
+			["nearby", undefined],
+		] as const) {
+			await add(store, id, end, "お願い", id === "other-thread" ? "different" : "topic");
+			store.reviews.start(id, "respond", "direct", false, undefined, quote);
+			if (id !== "thanks") store.reviews.registration(id, "registered");
+		}
+		const reopened = new SessionConversationStore(sql, instance.sessions);
+		expect(reopened.reviews.stats(end)).toEqual({
+			requests: 1,
+			missed: 1,
+			silent: 1,
+			plain: 0,
+			pending: 0,
+			uncertain: 0,
+			confirmations: 2,
+			later: 1,
+			helpful: 1,
+			dismiss: 0,
+			quoted: 2,
+			registered: 1,
+		});
+		store.reviews.registration("thanks", "unknown");
+		store.reviews.sending("thanks");
+		expect(store.reviews.stats(end)).toMatchObject({ uncertain: 1, registered: 1 });
+		await store.forget("yes", end);
+		expect(store.reviews.stats(end)).toMatchObject({ confirmations: 2, quoted: 1, registered: 0 });
+		await store.forget("second", end);
+		expect(store.reviews.stats(end)).toMatchObject({ confirmations: 1, later: 1, helpful: 0 });
+		await store.forget("first", end);
+		expect(store.reviews.stats(end)).toMatchObject({ confirmations: 0, uncertain: 0, quoted: 0 });
+		await store.reset("reset", end + 1, end + 1);
+		expect(store.reviews.stats(end + 1)).toMatchObject({
+			requests: 0,
+			confirmations: 0,
+			quoted: 0,
+		});
 	});
 });

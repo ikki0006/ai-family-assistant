@@ -189,6 +189,7 @@ function recordRoute(
 			continuation ? "continuation" : passive ? "passive" : "direct",
 			mayRequestReminder(latest.text),
 			continuation ? pair.reply.id : undefined,
+			job.quotedMessageId,
 		);
 	} catch {
 		log.failure("conversation_review_failed");

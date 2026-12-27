@@ -12,7 +12,22 @@ export type Preferences = {
 	quietFrom: string;
 	quietTo: string;
 };
+export type ReminderReviewStats = {
+	requests: number;
+	missed: number;
+	silent: number;
+	plain: number;
+	pending: number;
+	uncertain: number;
+	confirmations: number;
+	helpful: number;
+	later: number;
+	dismiss: number;
+	quoted: number;
+	registered: number;
+};
 export type BriefingStats = {
+	review: ReminderReviewStats | null;
 	scheduled: number;
 	extra: number;
 	proposals: number;

@@ -919,7 +919,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return this.locked(async () => this.store.threads.jobs.library.spaces(query));
 	}
 	async briefingStats() {
-		return this.deliveries.stats(Date.now());
+		const now = Date.now();
+		return { ...this.deliveries.stats(now), review: this.store.reviews.stats(now) };
 	}
 	async scheduleBriefings(tick: number) {
 		await scheduleBriefings(this.env, this.deliveries, tick);

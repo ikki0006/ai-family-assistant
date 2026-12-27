@@ -61,7 +61,7 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	stats(now: number) {
 		return this.sql
-			.exec<BriefingStats>(
+			.exec<Omit<BriefingStats, "review">>(
 				`SELECT
  count(*) FILTER(WHERE status='sent' AND kind!='extra') AS scheduled,
  count(*) FILTER(WHERE status='sent' AND kind='extra') AS extra,

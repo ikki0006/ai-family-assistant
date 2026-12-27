@@ -73,7 +73,22 @@ export const reactions = [
 	{ label: "あとで", value: "later", reply: "1時間後から、まだ必要そうなら改めて声をかけます。" },
 	{ label: "今回は不要", value: "dismiss", reply: "この件の声かけはここまでにします。" },
 ] as const;
+export type ReminderReviewStats = {
+	requests: number;
+	missed: number;
+	silent: number;
+	plain: number;
+	pending: number;
+	uncertain: number;
+	confirmations: number;
+	helpful: number;
+	later: number;
+	dismiss: number;
+	quoted: number;
+	registered: number;
+};
 export type BriefingStats = {
+	review: ReminderReviewStats | null;
 	scheduled: number;
 	extra: number;
 	proposals: number;

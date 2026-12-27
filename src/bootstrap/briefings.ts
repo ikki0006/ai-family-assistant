@@ -148,6 +148,8 @@ async function send(
 			undefined,
 			!!choice,
 		);
+		if (choice?.kind === "topic" && choice.topic.reminderAt)
+			store.reviews.confirmation(choice.topic.source, `push:${id}`, slot.key);
 	});
 	await sender.push(
 		group,

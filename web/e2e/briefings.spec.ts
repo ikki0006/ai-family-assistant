@@ -35,6 +35,20 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 					failed: 0,
 					declined: 2,
 					uncertain: 0,
+					review: {
+						requests: 8,
+						missed: 3,
+						silent: 1,
+						plain: 2,
+						pending: 2,
+						uncertain: 1,
+						confirmations: 2,
+						helpful: 1,
+						later: 0,
+						dismiss: 0,
+						quoted: 2,
+						registered: 1,
+					},
 				},
 			},
 		});
@@ -49,6 +63,13 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByText("声かけ設定を保存").click();
 	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
 	await expect(panel.getByText("反応ボタン付きの提案 3件")).toBeVisible();
+	const review = panel.getByRole("region", { name: "単発リマインダーの振り返り" });
+	await expect(review).toContainText("対応漏れの疑い 3件");
+	await expect(review.getByText("繰り返し")).toHaveCount(1);
+	await expect(review.getByText("説明のみ").locator("..")).toContainText("繰り返し");
+	await expect(review.getByText("登録完了", { exact: true }).locator("..")).toContainText("1件");
+	await review.scrollIntoViewIfNeeded();
+	await page.screenshot({ path: `test-results/review-${info.project.name}.png` });
 	expect(settings).toMatchObject({ level: "active", limit: 3, morningAt: "08:15" });
 	expect(await panel.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
 	await panel.evaluate((d) => {

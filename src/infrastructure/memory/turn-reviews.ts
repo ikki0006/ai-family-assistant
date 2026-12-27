@@ -2,8 +2,10 @@ import type {
 	ConversationMode,
 	ReminderExpectation,
 } from "../../application/conversation/conversation";
-import { archiveAfter } from "../../domain/threads/thread";
+import type { ReminderReviewStats } from "../../domain/proactive/schedule";
+import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
 import { diagnostics } from "../observability/diagnostics";
+import { installOnce } from "./schema-steps";
 
 // Silence and a plain reply are reviewable. A pending operation or uncertain delivery never is.
 const missed = `expected='once' AND effect='none' AND address IN ('direct','continuation') AND
@@ -17,6 +19,28 @@ source TEXT PRIMARY KEY REFERENCES family_messages(id) ON DELETE CASCADE,
 proof TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
 route TEXT NOT NULL, address TEXT NOT NULL, effect TEXT NOT NULL,
 delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')`);
+		try {
+			installOnce(sql, "reminder-review-links", () => {
+				// Each confirmation has its own slot, even after "later".
+				for (const [table, column] of [
+					["turn_reviews", "followup"],
+					["proposal_questions", "review_source"],
+					["proposal_questions", "review_slot"],
+				] as const) {
+					if (
+						sql.exec("SELECT 1 FROM pragma_table_info(?) WHERE name=?", table, column).toArray()
+							.length
+					)
+						continue;
+					const ref =
+						column === "review_slot" ? "" : " REFERENCES family_messages(id) ON DELETE SET NULL";
+					sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT${ref}`);
+				}
+				return undefined;
+			});
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+		}
 	}
 	private write(statement: string, ...params: (string | null)[]) {
 		try {
@@ -31,6 +55,7 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		address: "direct" | "continuation" | "passive",
 		review: boolean,
 		proof?: string,
+		quote?: string,
 	) {
 		this.write(
 			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof)
@@ -41,6 +66,23 @@ SELECT id,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT L
 			review ? "pending" : "other",
 			proof ?? null,
 			source,
+		);
+		if (quote)
+			this.write(
+				`UPDATE turn_reviews SET followup=(
+ SELECT message_id FROM thread_members JOIN proposal_questions USING(message_id)
+ WHERE line_id=? AND review_source IS NOT NULL)
+ WHERE source=? AND followup IS NULL`,
+				quote,
+				source,
+			);
+	}
+	confirmation(source: string, message: string, slot: string) {
+		this.write(
+			"UPDATE proposal_questions SET review_source=?,review_slot=? WHERE message_id=? AND review_slot IS NULL",
+			source,
+			slot,
+			message,
 		);
 	}
 	classify(items: ReminderExpectation[]) {
@@ -79,15 +121,54 @@ SELECT id,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT L
 			)
 			.toArray();
 	}
-	stats() {
-		return this.sql
-			.exec<{ requests: number; missed: number; uncertain: number; pending: number }>(`SELECT
- count(*) FILTER (WHERE expected='once') requests,
+	stats(now: number): ReminderReviewStats | null {
+		try {
+			const since = now - rawLifetime;
+			// A snooze may lead to another slot. Several replies to one slot must
+			// not multiply sends or button reactions. Registration belongs to the
+			// directly quoting turn, never to another event in the same thread.
+			return this.sql
+				.exec<ReminderReviewStats>(
+					`WITH recent AS (
+ SELECT r.*,m.at FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ WHERE m.at BETWEEN ? AND ?
+), replies AS (
+ SELECT source,effect,followup,thread,at FROM recent JOIN thread_members ON message_id=source
+ WHERE followup IS NOT NULL
+), linked AS (
+ SELECT d.slot,d.reaction,r.source AS reply,r.effect
+ FROM proposal_questions q JOIN family_deliveries d ON d.slot=q.review_slot
+ JOIN recent original ON original.source=q.review_source
+ JOIN thread_members t ON t.message_id=q.message_id
+ LEFT JOIN replies r ON r.followup=q.message_id AND r.thread=t.thread AND r.at>=d.at
+ WHERE d.status='sent' AND d.at BETWEEN original.at AND ?
+), turns AS (
+ SELECT count(*) FILTER (WHERE expected='once') requests,
  count(*) FILTER (WHERE expected='pending') pending,
  count(*) FILTER (WHERE ${missed}) missed,
+ count(*) FILTER (WHERE ${missed} AND route='observe') silent,
+ count(*) FILTER (WHERE ${missed} AND route='respond') plain,
  count(*) FILTER (WHERE expected='uncertain' OR effect='unknown' OR delivery='unknown') uncertain
- FROM turn_reviews`)
-			.one();
+ FROM recent WHERE expected!='other' OR source IN (SELECT reply FROM linked)
+), confirmations AS (
+ SELECT count(DISTINCT slot) confirmations,
+ count(DISTINCT slot) FILTER (WHERE reaction='helpful') helpful,
+ count(DISTINCT slot) FILTER (WHERE reaction='later') later,
+ count(DISTINCT slot) FILTER (WHERE reaction='dismiss') dismiss,
+ count(reply) quoted,
+ count(reply) FILTER (WHERE effect='registered') registered
+ FROM linked
+)
+SELECT * FROM turns CROSS JOIN confirmations`,
+					since,
+					now,
+					now,
+				)
+				.one();
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return null;
+		}
 	}
 	// Direct and approved registrations use the same original LINE event key.
 	registration(event: string, result: "registered" | "rejected" | "unknown") {

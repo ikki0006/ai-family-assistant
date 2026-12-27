@@ -1,0 +1,42 @@
+name: 秘書の実モデル評価
+on:
+  workflow_dispatch:
+    inputs:
+      symptom:
+        description: "Webの振り返りで見つけた症状（silent は返信なし、plain は説明のみ）"
+        type: choice
+        options: [silent, plain]
+        required: true
+      candidate:
+        description: "比較する同一リポジトリのコミットSHA（40桁）。空欄ならmainのみ"
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: assistant-live-evaluation
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - run: pnpm install --frozen-lockfile
+      - name: 合成ケースで比較
+        env:
+          SYMPTOM: ${{ inputs.symptom }}
+          CANDIDATE: ${{ inputs.candidate }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
+          CF_EVAL_ANALYTICS_TOKEN: ${{ secrets.CF_EVAL_ANALYTICS_TOKEN }}
+        run: node scripts/improvement-agent/live-eval.mjs --symptom "$SYMPTOM" --candidate "$CANDIDATE"

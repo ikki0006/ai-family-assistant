@@ -1,7 +1,9 @@
 export const EDIT_MODEL = "gpt-6.3-astra";
 export const REVIEW_MODEL = "gemini-helium";
 
+export const DECISION_MODEL = "gemini-decision-2";
 export function rates(model) {
+	if (model === DECISION_MODEL) return { per_token_in: 1e-7, per_token_out: 0 };
 	const [input, output, read, write] =
 		model === EDIT_MODEL ? [8, 40, 0.4, 10] : [1.5, 7.5, 0.075, 1.5];
 	return {
@@ -43,20 +45,29 @@ export function usageRow(model, phase, result, prices) {
 }
 
 export async function gateway(config, phase, body, timeout, fetcher) {
-	const { accountId, gatewayId, token, specification } = config;
+	const { specification } = config;
+	if (typeof specification !== "string" || !specification.trim() || specification.length > 2000)
+		throw new Error("Invalid improvement input");
+	const model = phase === "generate" || phase === "repair" ? EDIT_MODEL : REVIEW_MODEL;
+	const result = await requestModel(config, model, body, timeout, fetcher);
+	config.recordUsage?.(usageRow(model, phase, result, rates(model)));
+	return result;
+}
+
+export async function requestModel(config, model, body, timeout, fetcher) {
+	const { accountId, gatewayId, token } = config;
 	if (
 		!/^[a-f0-9]{32}$/.test(accountId ?? "") ||
 		gatewayId !== "ai-family-assistant" ||
 		!token?.trim()
 	)
 		throw new Error("Invalid improvement Gateway configuration");
-	if (typeof specification !== "string" || !specification.trim() || specification.length > 2000)
-		throw new Error("Invalid improvement input");
-	const edit = phase === "generate" || phase === "repair";
-	const model = edit ? EDIT_MODEL : REVIEW_MODEL;
-	const endpoint = edit
-		? "openai/responses"
-		: `google-ai-studio/v1beta/models/${model}:generateContent`;
+	const endpoint = new Map([
+		[EDIT_MODEL, "openai/responses"],
+		[REVIEW_MODEL, `google-ai-studio/v1beta/models/${REVIEW_MODEL}:generateContent`],
+		[DECISION_MODEL, "google-ai-studio/v1beta/decisions"],
+	]).get(model);
+	if (!endpoint) throw Error("Unknown model");
 	const prices = rates(model);
 	let response;
 	try {
@@ -78,13 +89,11 @@ export async function gateway(config, phase, body, timeout, fetcher) {
 			},
 		);
 	} catch {
-		throw new Error(`Improvement ${phase} transport failed or timed out`);
+		throw new Error("Gateway transport failed or timed out");
 	}
-	if (!response.ok)
-		throw new Error(`Improvement ${phase} Gateway request failed (${response.status})`);
+	if (!response.ok) throw new Error(`Gateway request failed (${response.status})`);
 	const result = await response.json().catch(() => {
 		throw new Error("Improvement response is not JSON");
 	});
-	config.recordUsage?.(usageRow(model, phase, result, prices));
 	return result;
 }

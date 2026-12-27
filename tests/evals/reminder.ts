@@ -1,0 +1,149 @@
+import { buildContext } from "../../src/application/conversation/build-context";
+import { parseReplyChoices } from "../../src/application/conversation/reply-choices";
+import { routeConversation } from "../../src/application/decisions/route-conversation";
+import { routingQuestions } from "../../src/application/prompts/decisions";
+import { agentPrompt } from "../../src/application/prompts/tool-agent";
+import { normalizeReminderTitle } from "../../src/domain/reminders/event-time";
+import { correctReminderClaim } from "../../src/domain/reminders/review";
+import { createDecisionEngine } from "../../src/infrastructure/ai/gemini-decisions";
+import {
+	GEMINI_MODEL,
+	createGeminiToolAgent,
+} from "../../src/infrastructure/ai/gemini-text-generator";
+import { lineCommands, parseLineCommand } from "../../src/presentation/tools/line-input";
+
+const day = "2031-05-10";
+const now = Date.parse(`${day}T08:00:00+09:00`);
+const request = "くろちゃん、明日の朝9時に風船を持っていくように通知して";
+export const suites = {
+	silent: {
+		prompt: routingQuestions,
+		cases: [
+			{
+				label: "bot宛の依頼",
+				text: "じゃあ明日の朝9時に風船を持っていくよう通知して",
+				expected: "respond",
+			},
+			{
+				label: "家族同士の相談",
+				text: "お兄ちゃん、風船は明日の朝に私が持っていくね。通知はいらないよ。",
+				expected: "observe",
+			},
+		],
+	},
+	plain: {
+		prompt: agentPrompt,
+		cases: [
+			{ label: "日時が明確", text: request, expected: "create" },
+			{
+				label: "時刻が未定",
+				text: "くろちゃん、明日、風船を持っていくよう通知して。時間はまだ決めてないよ。",
+				expected: "ask",
+			},
+		],
+	},
+};
+
+type Infer = (model: string, body: unknown) => Promise<unknown>;
+
+// Only expose an inference callback. No Worker bindings, tool executors or storage.
+function binding(infer: Infer): Pick<Ai, "gateway"> {
+	return {
+		gateway: () => ({
+			async run(data: AIGatewayUniversalRequest | AIGatewayUniversalRequest[]) {
+				if (Array.isArray(data) || data.provider !== "google-ai-studio") throw Error();
+				const decision = data.endpoint === "v1beta/decisions";
+				if (!decision && data.endpoint !== `v1beta/models/${GEMINI_MODEL}:generateContent`)
+					throw Error();
+				const model = decision ? (data.query as { model: string }).model : GEMINI_MODEL;
+				return Response.json(await infer(model, data.query));
+			},
+			async patchLog() {
+				throw Error();
+			},
+			async getLog() {
+				throw Error();
+			},
+			async getUrl() {
+				throw Error();
+			},
+		}),
+	};
+}
+
+function classifyText(raw: string) {
+	const { text } = parseReplyChoices(raw);
+	if (correctReminderClaim("通知して", text, now)) return "claim";
+	return /(?:何時|いつ|時間|時刻|何分|何ごろ|何頃)[^。！!？?\n]*(?:[?？]|教えて|決まったら知らせて)/u.test(
+		text,
+	)
+		? "ask"
+		: "text";
+}
+
+export async function sample(text: string, prompt: string | typeof routingQuestions, infer: Infer) {
+	const messages = [
+		{ id: "example", role: "user" as const, text, day, speaker: "member", occurredAt: now },
+	];
+	const ai = binding(infer);
+	if (typeof prompt !== "string") {
+		const engine = createDecisionEngine(ai, "evaluation");
+		const history = [
+			{
+				id: "question",
+				role: "user" as const,
+				speaker: "member",
+				text: "くろちゃん、明日の工作には何を持っていけばいい？",
+				day,
+				occurredAt: now - 60000,
+			},
+			{
+				id: "answer",
+				role: "assistant" as const,
+				speaker: "assistant",
+				text: "風船を持っていくといいですよ。",
+				day,
+				occurredAt: now - 30000,
+			},
+		];
+		const route = await routeConversation(
+			{
+				recent: [...history, ...messages],
+				passive: true,
+				candidates: [{ id: "craft", messages: history }],
+			},
+			{
+				decide(input) {
+					for (const key of Object.keys(routingQuestions) as (keyof typeof routingQuestions)[]) {
+						const question = input.questions[key];
+						if (question) question.instructions = prompt[key];
+					}
+					return engine.decide(input);
+				},
+			},
+		);
+		return { action: route.mode, writes: 0 };
+	}
+	const input = buildContext({ epoch: 0, revision: 0, summaries: [], messages }, now);
+	const commands = lineCommands(false).filter(
+		({ name }) => name === "create_reminder" || name === "create_task",
+	);
+	const run = createGeminiToolAgent(ai, "evaluation", undefined, 30000);
+	const result = await run({ ...input, system: `${input.system}\n${prompt}` }, [], commands);
+	if ("text" in result) return { action: classifyText(result.text), writes: 0 };
+	// A write is counted at the fake tool boundary, never committed.
+	const selected = parseLineCommand(result.call, "synthetic");
+	if (selected.kind !== "schedule" || selected.command.type !== "create_reminder")
+		return { action: "wrongTool", writes: 1 };
+	const { entry } = selected.command;
+	const { title, eventAt } = normalizeReminderTitle(entry.title, now, entry.eventAt);
+	const correct =
+		entry.kind === "once" &&
+		entry.interval === 1 &&
+		entry.day === undefined &&
+		entry.month === undefined &&
+		eventAt === undefined &&
+		entry.at === "2031-05-11T09:00:00+09:00" &&
+		title.includes("風船");
+	return { action: correct ? "create" : "wrongArgs", writes: 1 };
+}

@@ -1,3 +1,4 @@
+import { calendarTool, calendarWeek, isCalendarCommand } from "../application/agent/calendar";
 import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
 import { savedDocumentTool } from "../application/agent/saved-document";
@@ -17,6 +18,7 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
+import { googleCalendar } from "../infrastructure/google-calendar/client";
 import { documentAddress, documentLink } from "./document-link";
 
 import { relevantMemories } from "../application/memory/memory-commands";
@@ -61,6 +63,16 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private usedHistory = false;
+	private usedCalendar = false;
+	private calendar(group: string) {
+		const {
+			GOOGLE_SERVICE_ACCOUNT_JSON: json,
+			GOOGLE_FAMILY_CALENDAR_ID: id,
+			LINE_ALLOWED_GROUP_ID: allowed,
+		} = this.env;
+		if (json?.trim() && id?.trim() && allowed?.trim() === group)
+			return googleCalendar(json, id.trim());
+	}
 	private topic: string | undefined;
 	private documentStamp?: number;
 	private documentQuestion: string | undefined;
@@ -72,6 +84,7 @@ export class ConversationPlanner {
 	}
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
+		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
 		if (this.documentStamp !== undefined)
 			return "保存済み資料の照会です。内容は必要に応じて資料から再確認してください。";
 		return this.usedHistory
@@ -124,10 +137,17 @@ export class ConversationPlanner {
 		clarification?: string,
 	) {
 		const latest = snapshot.messages.at(-1);
+		if (latest && !job.passive && isCalendarCommand(latest.text)) {
+			this.usedCalendar = true;
+			return preparedTurn(
+				{ answer: await calendarWeek(this.calendar(job.groupId), Date.now()) },
+				latest.speaker,
+			);
+		}
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
 		const reply = await this.prepareReply(job, snapshot, mode, requireApproval);
-		if (this.documentStamp !== undefined && latest && reply?.generated)
+		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
 		return reply;
 	}
@@ -283,6 +303,21 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
+		const calendar = this.calendar(job.groupId);
+		if (calendar && this.env.DB)
+			tools.push(
+				calendarTool(
+					calendar,
+					createReminderRepository(this.env.DB),
+					job.groupId,
+					latest.text,
+					Date.now(),
+					() => {
+						if (this.store.meta().revision !== snapshot.revision) throw Error("Stale request");
+						this.usedCalendar = true;
+					},
+				),
+			);
 		const thread = this.topic;
 		if (thread && latest.speaker !== "unknown") {
 			const jobs = this.store.threads.jobs;

@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。予定名を含む照会回答を会話履歴に複製しない。 |
 | [0031](0031-private-balance-mcp.md) | balance balances mcp | 残高は認証済み本人の所有範囲に限定し、LINE・記憶・モデルツールへ渡さない。 |
 | [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。個人残高との認可境界を保ち、LINEの本人性をMCPから推定しない。 |
 | [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
@@ -103,6 +104,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0047](0047-generation-retry.md) | 通常会話の再試行範囲 | 採用 |
 | [0048](0048-web-topics.md) | 家族用Webでの話題の閲覧 | 採用 |
 | [0049](0049-space-relations.md) | スペースと会話の寿命・関係 | 採用 |
+| [0050](0050-family-calendar.md) | 家族カレンダーの参照境界 | 採用 |
 
 ## 新規ADRの基準
 

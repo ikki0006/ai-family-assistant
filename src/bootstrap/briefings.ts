@@ -53,9 +53,23 @@ async function select(
 	const { env, store, log, tick } = ctx;
 	if (!env.AI || !env.AI_GATEWAY_ID || tick - store.participation().last_suggestion < 1800000)
 		return;
-	const options = candidates(p, slot, tick, p.conversations ? openTopics(store, tick) : [], events);
+	const topics = p.conversations ? openTopics(store, tick) : [];
+	const deferred = new Set<string>();
+	const keys = new Map<string, string>();
+	await Promise.all(
+		topics.map(async (topic) => {
+			const key = `topic:${topic.source}`;
+			const digest = await fingerprint(key);
+			keys.set(key, digest);
+			if (log.disposition(digest, tick) === "later") deferred.add(topic.source);
+		}),
+	);
+	const options = candidates(p, slot, tick, topics, events, deferred);
 	const hashed = await Promise.all(
-		options.map(async (item) => ({ ...item, key: await fingerprint(item.key) })),
+		options.map(async (item) => ({
+			...item,
+			key: keys.get(item.key) ?? (await fingerprint(item.key)),
+		})),
 	);
 	const remaining = hashed.filter((i) => log.eligible(i.key, tick));
 	const eligible = [

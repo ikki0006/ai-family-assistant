@@ -32,15 +32,19 @@ export class FamilyDeliveries implements DeliveryLog {
 		return row.used < limit && (row.last === null || now - row.last >= 30 * 60000);
 	}
 	eligible(key: string, now: number) {
+		return this.disposition(key, now) !== "blocked";
+	}
+	disposition(key: string, now: number) {
 		const row = this.sql
 			.exec<{ reaction: Reaction | null; reacted: number | null }>(
 				"SELECT reaction,reacted FROM family_deliveries WHERE candidate=? ORDER BY at DESC LIMIT 1",
 				key,
 			)
 			.toArray()[0];
-		return (
-			!row || (row.reaction === "later" && row.reacted !== null && now - row.reacted >= 3600000)
-		);
+		if (!row) return "new";
+		return row.reaction === "later" && row.reacted !== null && now - row.reacted >= 3600000
+			? "later"
+			: "blocked";
 	}
 	react(slot: string, reaction: Reaction, now: number) {
 		return (

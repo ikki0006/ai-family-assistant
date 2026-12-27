@@ -16,10 +16,11 @@ export function candidates(
 	now: number,
 	topics: OpenAction[],
 	events: CalendarEvent[],
+	deferred: ReadonlySet<string> = new Set(),
 ): Candidate[] {
 	const result: Candidate[] = [];
 	for (const topic of p.conversations ? topics : []) {
-		if (!eligible(topic, now, p, slot)) continue;
+		if (!eligible(topic, now, p, slot, deferred.has(topic.source))) continue;
 		result.push({ kind: "topic", text: topic.action, topic, key: `topic:${topic.source}` });
 	}
 	for (const event of p.preparation ? events : []) {
@@ -33,11 +34,11 @@ export function candidates(
 	}
 	return result;
 }
-function eligible(topic: OpenAction, now: number, p: Preferences, slot: Slot) {
+function eligible(topic: OpenAction, now: number, p: Preferences, slot: Slot, deferred: boolean) {
 	if (/(?:円|ドル|[¥￥$]|https?:|www\.|パスワード|口座|暗証|秘密|クレジット)/iu.test(topic.action))
 		return false;
 	if (topic.revisitAt !== null) return topic.revisitAt <= now;
-	return (slot.kind !== "extra" || p.level === "active") && now - topic.at >= 3600000;
+	return (deferred || slot.kind !== "extra" || p.level === "active") && now - topic.at >= 3600000;
 }
 function upcoming(event: CalendarEvent, now: number, p: Preferences, slot: Slot) {
 	if (event.allDay || /(?:予定あり|非公開)$/.test(event.title)) return false;

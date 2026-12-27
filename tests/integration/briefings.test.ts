@@ -82,6 +82,8 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const group = `C${"d".repeat(32)}`;
 		const tick = Date.parse("2030-03-01T10:00:00+09:00");
+		const settings = briefingSettings(db, group);
+		await settings.save({ ...defaults, level: "active", limit: 3 });
 		const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
 		const original = globalThis.fetch;
 		const run = vi.fn(async () => modelText('{"index":0,"hint":"discuss"}'));
@@ -122,7 +124,7 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			await store.completeMemory(batch, "予約", {
 				title: "旅行",
 				status: "active",
-				nextAction: { action: "宿を予約する", owner: null, source: "source", revisitAt: tick },
+				nextAction: { action: "宿を予約する", owner: null, source: "source", revisitAt: null },
 			});
 			await instance.scheduleBriefings(tick);
 			expect(queue).toHaveBeenCalledWith({ type: "briefing", groupId: group, tick });
@@ -135,7 +137,7 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			expect(run).toHaveBeenCalledOnce();
 			expect(sent).toHaveBeenCalledOnce();
 			expect(store.outgoing("line", tick)).toContain("宿を予約する");
-			const items = JSON.parse(String(sent.mock.calls[0]?.[1]?.body)).messages[0].quickReply.items;
+			let items = JSON.parse(String(sent.mock.calls[0]?.[1]?.body)).messages[0].quickReply.items;
 			const click = async (index: number) => {
 				const eventId = crypto.randomUUID();
 				await instance.receive({
@@ -151,6 +153,7 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 					text: "",
 				});
 			};
+			await settings.save({ ...defaults, version: 1, limit: 3 });
 			await click(1);
 			await click(0);
 			expect(await instance.briefingStats()).toMatchObject({
@@ -161,6 +164,16 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 				skipped: 1,
 			});
 			expect(run).toHaveBeenCalledOnce();
+			clock.mockReturnValue(tick + 7200000);
+			await instance.runBriefings(tick + 7200000);
+			expect(run).toHaveBeenCalledTimes(2);
+			items = JSON.parse(String(sent.mock.calls.at(-1)?.[1]?.body)).messages[0].quickReply.items;
+			await click(2);
+			await settings.save({ ...defaults, version: 2, level: "active", limit: 3 });
+			clock.mockReturnValue(tick + 10800000);
+			await instance.runBriefings(tick + 10800000);
+			expect(run).toHaveBeenCalledTimes(2);
+			expect(await instance.briefingStats()).toMatchObject({ proposals: 2, dismiss: 1, extra: 2 });
 			expect(await instance.researchOverview()).toEqual([]);
 			expect(
 				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()),

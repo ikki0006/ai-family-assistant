@@ -454,6 +454,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await this.flushMemoryDeletions(group);
 		return "話題を削除しました。";
 	}
+	private unavailable(choice: ReplyChoice) {
+		return choice.kind === "improvement" && !this.env.DB;
+	}
 	private async resolvePostback(
 		incoming: IncomingText,
 		group: string,
@@ -462,7 +465,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const choice = await this.locked(async () =>
 			this.quickReplies.consume(message.postback ?? "", message.speaker, Date.now()),
 		);
-		if (!choice || (choice.kind === "improvement" && !this.env.DB)) {
+		if (!choice || this.unavailable(choice)) {
 			message = { ...message, text: "期限切れまたは無効なボタンの選択" };
 			await this.immediateSender(message).reply(
 				message.replyToken,

@@ -34,6 +34,8 @@ export type ResearchJob = {
 
 export function validPlan(plan: ResearchPlan, now: number) {
 	if (plan.steps) {
+		const decisions = plan.steps.filter((s) => s.kind === "decide");
+		if (decisions.length > 1 || plan.steps[0]?.kind === "decide") return false;
 		let previous = now;
 		for (const step of plan.steps) {
 			if (step.kind !== "wait") continue;

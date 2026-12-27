@@ -1,4 +1,13 @@
+export const conditionalReads = ["tasks", "reminders", "lists"] as const;
+export type ConditionalRead = (typeof conditionalReads)[number];
+export type DecisionStep = { kind: "decide"; purpose: string; options: ConditionalRead[] };
+const labels: Record<ConditionalRead, string> = {
+	tasks: "家族のタスク",
+	reminders: "家族の通知予定",
+	lists: "共有リスト",
+};
 export type Step =
+	| DecisionStep
 	| { kind: "ask"; question: string; choices: string[] }
 	| { kind: "search"; query: string }
 	| { kind: "wait"; at: string }
@@ -24,12 +33,12 @@ export function stepLabel(step: Step, update?: DocumentRef) {
 			return `外部検索：${step.query}`;
 		case "wait":
 			return `${step.at.slice(0, 16).replace("T", " ")}（日本時間）まで待つ`;
+		case "decide":
+			return `${step.purpose}（必要なら${step.options.map((name) => labels[name]).join("・")}のうち1つを確認）`;
 		case "tasks":
-			return "家族のタスクを確認";
 		case "reminders":
-			return "家族の通知予定を確認";
 		case "lists":
-			return "共有リストを確認";
+			return `${labels[step.kind]}を確認`;
 		case "related":
 			return update ? "元の資料を確認" : "同じ話題の調査結果と比較";
 	}

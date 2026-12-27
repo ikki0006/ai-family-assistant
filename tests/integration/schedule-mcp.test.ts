@@ -342,7 +342,11 @@ it("requires opt-in and write permission for research and shares only thread sum
 		expect(JSON.parse(await call(c, "list_agent_jobs"))[0].status).toBe("cancelled");
 		const workflow = {
 			goal: "架空の資料",
-			steps: [{ kind: "lists" }, { kind: "ask", question: "曜日は？", choices: ["土曜", "日曜"] }],
+			steps: [
+				{ kind: "lists" },
+				{ kind: "ask", question: "曜日は？", choices: ["土曜", "日曜"] },
+				{ kind: "decide", purpose: "必要なら予定を確認", options: ["tasks", "reminders"] },
+			],
 			thread: created.thread,
 			key: "document_001",
 			space: "架空の保存先",

@@ -24,12 +24,18 @@ function continuationIntent(text: string, answer: string) {
 	};
 }
 
-export function immediateContinuation(messages: ConversationMessage[]) {
+export function precedingExchange(messages: ConversationMessage[]) {
 	const [user, reply, latest] = messages.slice(-3);
 	if (user?.role !== "user" || reply?.role !== "assistant" || latest?.role !== "user") return;
 	if (!user.speaker || user.speaker === "unknown" || user.speaker !== latest.speaker) return;
 	const elapsed = latest.occurredAt - reply.occurredAt;
 	if (elapsed < 0 || elapsed > 5 * 60_000) return;
+	return { user, reply, latest };
+}
+export function immediateContinuation(messages: ConversationMessage[]) {
+	const pair = precedingExchange(messages);
+	if (!pair) return;
+	const { user, reply, latest } = pair;
 	const intent = continuationIntent(latest.text, reply.text);
 	if (intent) return { userId: user.id, replyId: reply.id, ...intent };
 }

@@ -65,6 +65,18 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private usedHistory = false;
+	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
+		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
+	}
+	private referenceOnly() {
+		return (
+			this.usedHistory ||
+			this.usedCalendar ||
+			this.calendarProposal ||
+			this.documentStamp !== undefined ||
+			!!this.assetCommit
+		);
+	}
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -400,6 +412,7 @@ export class ConversationPlanner {
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {
 						this.calendarProposal = true;

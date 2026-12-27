@@ -901,7 +901,7 @@ it("links the approved document and revises it only in the original thread after
 });
 
 it("clarifies a departure range before a relative reminder even when Decisions would observe", async () => {
-	await withAgent(async (_, run, send, answers, buttons, click) => {
+	await withAgent(async (_, run, send, answers, buttons, click, sql) => {
 		const repo = createReminderRepository(db);
 		const before = await repo.list(group);
 		run.mockResolvedValueOnce(
@@ -928,7 +928,13 @@ it("clarifies a departure range before a relative reminder even when Decisions w
 		expect(await repo.list(group)).toEqual(before);
 		const ok = buttons.at(-1)?.[0];
 		if (!ok) throw Error("missing confirmation");
+		expect(
+			sql.exec("SELECT effect FROM turn_reviews ORDER BY rowid DESC LIMIT 1").one().effect,
+		).toBe("question");
 		await click(ok);
+		expect(
+			sql.exec("SELECT effect FROM turn_reviews ORDER BY rowid DESC LIMIT 1").one().effect,
+		).toBe("registered");
 		expect(await repo.list(group)).toHaveLength(before.length + 1);
 	}, 0);
 });
@@ -1527,33 +1533,39 @@ it("limits RPC recovery to one attempt and drops a job that expires in between",
 		}
 	});
 });
-it.each(["transport", "record"])(
-	"never repeats the operation or LINE send after a %s failure",
-	async (stage) => {
-		await withAgent(async (instance, run, _send, answers) => {
-			const { consume, rpc, created } = await queuedConversation(instance);
-			run.mockResolvedValueOnce(response("create_reminder", entry));
-			const line = globalThis.fetch;
-			const send = vi.fn(line);
-			globalThis.fetch = send;
-			const record = vi.spyOn(SessionConversationStore.prototype, "appendAssistant");
-			if (stage === "transport") send.mockRejectedValueOnce(Error("unknown LINE outcome"));
-			else record.mockRejectedValueOnce(Error("recording failed"));
-			try {
-				expect((await consume()).retry).toHaveBeenCalledOnce();
-				expect(rpc).toHaveBeenCalledOnce();
-				expect((await consume()).ack).toHaveBeenCalledOnce();
-				expect(run).toHaveBeenCalledOnce();
-				expect(send).toHaveBeenCalledOnce();
-				expect(answers).toHaveLength(stage === "transport" ? 0 : 1);
-				expect(await created()).toHaveLength(1);
-			} finally {
-				globalThis.fetch = line;
-				record.mockRestore();
-			}
-		});
-	},
-);
+it.each([
+	["transport", "weekly"],
+	["record", "weekly"],
+	["transport", "once"],
+	["record", "once"],
+])("never repeats the operation or LINE send after a %s failure", async (stage, kind) => {
+	await withAgent(async (instance, run, _send, answers, _buttons, _click, sql) => {
+		const { consume, rpc, created } = await queuedConversation(instance);
+		run.mockResolvedValueOnce(response("create_reminder", { ...entry, kind }));
+		const line = globalThis.fetch;
+		const send = vi.fn(line);
+		globalThis.fetch = send;
+		const record = vi.spyOn(SessionConversationStore.prototype, "appendAssistant");
+		if (stage === "transport") send.mockRejectedValueOnce(Error("unknown LINE outcome"));
+		else record.mockRejectedValueOnce(Error("recording failed"));
+		try {
+			expect((await consume()).retry).toHaveBeenCalledOnce();
+			expect(rpc).toHaveBeenCalledOnce();
+			expect((await consume()).ack).toHaveBeenCalledOnce();
+			expect(run).toHaveBeenCalledOnce();
+			expect(send).toHaveBeenCalledOnce();
+			expect(answers).toHaveLength(stage === "transport" ? 0 : 1);
+			expect(sql.exec("SELECT effect,delivery FROM turn_reviews").one()).toEqual({
+				effect: kind === "once" ? "registered" : stage === "transport" ? "pending" : "other",
+				delivery: stage === "transport" ? "unknown" : "accepted",
+			});
+			expect(await created()).toHaveLength(1);
+		} finally {
+			globalThis.fetch = line;
+			record.mockRestore();
+		}
+	});
+});
 
 it("allows only one winner when the first RPC survives a lost response and races its retry", async () => {
 	await withAgent(async (instance, run, _send, answers) => {
@@ -1897,5 +1909,83 @@ it("resolves family amounts after a single direct tool call and keeps them out o
 		await send("今の貯金はどれくらいかな", false);
 		expect(JSON.stringify(run.mock.calls)).not.toContain("read_family_assets");
 		expect(JSON.stringify(answers)).not.toContain("8,765,432");
+	});
+});
+
+it("tracks observation separately from a rejected registration and erases the source on unsend", async () => {
+	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+		await send("架空の雑談", false);
+		expect(run).not.toHaveBeenCalled();
+		const row = sql
+			.exec<{ source: string; route: string; effect: string; delivery: string }>(
+				"SELECT * FROM turn_reviews",
+			)
+			.one();
+		expect(row).toMatchObject({
+			route: "observe",
+			effect: "none",
+			delivery: "none",
+			address: "passive",
+		});
+		expect(JSON.stringify(row)).not.toContain("雑談");
+		await instance.receive({
+			chatType: "group",
+			groupId: group,
+			messageId: row.source,
+			unsend: true,
+			mentioned: false,
+			text: "",
+			replyToken: "",
+		});
+		expect(sql.exec("SELECT * FROM turn_reviews").toArray()).toEqual([]);
+		run.mockResolvedValueOnce(
+			response("create_reminder", { ...entry, kind: "once", at: "2001-01-01T10:00:00+09:00" }),
+		);
+		await send("通知して");
+		expect(answers).toHaveLength(1);
+		expect(sql.exec("SELECT effect,delivery FROM turn_reviews").one()).toEqual({
+			effect: "rejected",
+			delivery: "accepted",
+		});
+		await spaceMessage(instance, "履歴リセット");
+		await click(button(buttons));
+		expect(sql.exec("SELECT * FROM turn_reviews").toArray()).toEqual([]);
+	}, 0);
+});
+
+it("distinguishes a verified passive continuation from group chat without forcing a reply", async () => {
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(modelText("9時に出発しましょう。"));
+			await send("出発は何時がいい？");
+			await send("2031年3月2日8時に通知して", false);
+			expect(answers).toHaveLength(1);
+			expect(sql.exec("SELECT address FROM turn_reviews WHERE route='observe'").one().address).toBe(
+				"continuation",
+			);
+		},
+		0,
+		["t0"],
+	);
+});
+
+it("does not equate an ambiguous storage failure with no action", async () => {
+	await withAgent(async (_, run, send, answers, _buttons, _click, sql) => {
+		run.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
+		await db
+			.prepare(
+				"CREATE TRIGGER test_failure BEFORE INSERT ON reminders BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+			)
+			.run();
+		try {
+			await send("通知して");
+			expect(answers[0]).toContain("操作結果を確認できませんでした");
+			expect(sql.exec("SELECT effect,delivery FROM turn_reviews").one()).toEqual({
+				effect: "unknown",
+				delivery: "accepted",
+			});
+		} finally {
+			await db.prepare("DROP TRIGGER test_failure").run();
+		}
 	});
 });

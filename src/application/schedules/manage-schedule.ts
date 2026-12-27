@@ -3,12 +3,13 @@ import type { FamilyProfile, FamilyProfiles } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { ReminderRepository } from "../ports/reminder-repository";
 import type { ScheduleCommand } from "../ports/schedule-command";
-import { describeReminder, manageReminders } from "../reminders/manage-reminders";
+import { createReminder, describeReminder, manageReminders } from "../reminders/manage-reminders";
 import { manageTasks, taskInventory } from "../tasks/manage-tasks";
 
 export type { ScheduleCommand } from "../ports/schedule-command";
 export interface ScheduleContext {
 	channel?: "line" | "mcp";
+	onRegistration?: (event: string, result: "registered" | "rejected" | "unknown") => void;
 	group: string;
 	actor: string;
 	tasks: FamilyTasks;
@@ -69,6 +70,25 @@ async function taskCommand(
 	return manageTasks(tasks, group, event, { op: command.op, id }, actor, [], now, version);
 }
 
+async function register(
+	ctx: ScheduleContext,
+	command: Extract<ScheduleCommand, { type: "create_reminder" }>,
+) {
+	const event = ctx.channel === "line" ? command.key : `mcp:reminder:${command.key}`;
+	const report =
+		ctx.channel === "line" && command.entry.kind === "once" ? ctx.onRegistration : undefined;
+	report?.(event, "unknown");
+	const result = await createReminder(
+		ctx.reminders,
+		ctx.group,
+		event,
+		{ action: "create", ...command.entry },
+		ctx.now,
+	);
+	report?.(event, result.registered ? "registered" : "rejected");
+	return result.text;
+}
+
 export async function manageSchedule(
 	ctx: ScheduleContext,
 	command: ScheduleCommand,
@@ -93,18 +113,18 @@ export async function manageSchedule(
 		case "complete_task":
 		case "change_task":
 			return taskCommand(ctx, command);
+		case "create_reminder":
+			return register(ctx, command);
 		default: {
 			const action =
-				command.type === "create_reminder"
-					? { action: "create" as const, ...command.entry }
-					: command.type === "update_reminder"
-						? {
-								action: "update" as const,
-								id: command.id,
-								version: command.version,
-								...command.entry,
-							}
-						: { action: command.op, id: command.id, version: command.version };
+				command.type === "update_reminder"
+					? {
+							action: "update" as const,
+							id: command.id,
+							version: command.version,
+							...command.entry,
+						}
+					: { action: command.op, id: command.id, version: command.version };
 			return (
 				(await manageReminders(
 					reminders,

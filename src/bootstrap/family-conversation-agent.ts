@@ -412,7 +412,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		return change.type === "schedule"
 			? await manageSchedule(
-					{ ...scheduleRepositories(db), group, actor, now, channel: "line" },
+					{
+						...scheduleRepositories(db),
+						group,
+						actor,
+						now,
+						channel: "line",
+						onRegistration: (event, result) => this.store.reviews.registration(event, result),
+					},
 					change.command,
 				)
 			: (
@@ -730,6 +737,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.storedAnswer(text),
 				`answer:${job.eventId}`,
 			);
+			this.store.reviews.sending(reference.messageId);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
 			this.recordSuggestion(routed, proposalButtons);
 			const questionId = this.trackQuestion(
@@ -739,6 +747,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				proposalButtons,
 				operation,
 				choices,
+			);
+			this.store.reviews.accepted(
+				reference.messageId,
+				Boolean(questionId ?? proposalButtons),
+				planner.isPlainAnswer(generated, prepared),
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = routed.requireApproval && Boolean(questionId ?? proposalButtons);

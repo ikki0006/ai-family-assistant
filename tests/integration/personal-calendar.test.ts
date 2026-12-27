@@ -114,6 +114,11 @@ it("binds a one-time OAuth state to the verified browser and owner, enforces sha
 			start: "2027-01-01 09:00",
 		});
 		expect(mock.mock.lastCall?.[0]).toMatch(/freeBusy$/);
+		// Exercise workerd's Request parser even though the Google responses are mocked.
+		expect(mock).toHaveBeenCalledTimes(5);
+		for (const [input, init] of mock.mock.calls) {
+			expect(new Request(input, init).redirect).toBe("manual");
+		}
 		expect(JSON.stringify(result)).not.toContain("Private label");
 		await service.share("alice", item.ref, "off", 3);
 		expect(await guard.mock.calls[0]?.[0]()).toBe(false);
@@ -344,6 +349,8 @@ it.each([
 	["client", "failed-client"],
 	["grant", "failed-grant"],
 	["network", "failed-token"],
+	["token-redirect", "failed-token"],
+	["list-redirect", "failed-calendar-list"],
 	["partial", "failed-scope"],
 	["no-refresh", "failed-refresh"],
 	["unverified", "failed-identity"],
@@ -387,6 +394,8 @@ it.each([
 	} else callback.searchParams.set("code", "sensitive-code");
 
 	const mock = vi.fn<typeof fetch>();
+	if (scenario === "token-redirect")
+		mock.mockResolvedValueOnce(Response.redirect("https://other.invalid/", 307));
 	if (scenario === "network") mock.mockRejectedValueOnce(Error("sensitive-error"));
 	if (scenario === "client" || scenario === "grant")
 		mock.mockResolvedValueOnce(
@@ -427,6 +436,8 @@ it.each([
 				{ status: 403 },
 			),
 		);
+	if (scenario === "list-redirect")
+		mock.mockResolvedValueOnce(Response.redirect("https://other.invalid/", 302));
 	if (scenario === "unavailable")
 		mock.mockResolvedValueOnce(new Response("private", { status: 503 }));
 	const item = { id: "calendar", summary: "private", accessRole: "owner" };
@@ -441,6 +452,8 @@ it.each([
 		expect(result.status).toBe(303);
 		expect(result.headers.get("Location")).toBe(`/app/?view=calendar#${expected}`);
 		expect((await service.settings("alice")).accounts).toHaveLength(scenario === "ok" ? 1 : 0);
+		if (scenario === "token-redirect") expect(mock).toHaveBeenCalledTimes(1);
+		if (scenario === "list-redirect") expect(mock).toHaveBeenCalledTimes(3);
 		if (["cancel", "unknown", "missing-cookie", "expired"].includes(scenario))
 			expect(mock).not.toHaveBeenCalled();
 	} finally {

@@ -44,6 +44,8 @@ it("uses a signed read-only assertion and only the configured calendar across JS
 	const result = await week(googleCalendar(json, "example#family", request));
 	expect(request).toHaveBeenCalledTimes(2);
 	const [auth, events] = request.mock.calls;
+	expect(auth?.[1]?.redirect).toBe("manual");
+	expect(events?.[1]?.redirect).toBe("manual");
 	expect(auth?.[0]).toBe("https://oauth2.googleapis.com/token");
 	const jwt = new URLSearchParams(String(auth?.[1]?.body)).get("assertion") ?? "";
 	const { payload } = await jwtVerify(jwt, publicKey, {

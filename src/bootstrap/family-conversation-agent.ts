@@ -19,36 +19,23 @@ import {
 import { handleImprovement } from "../application/improvements/handle-improvement";
 import { type ResearchChoice, resolveResearchChoice } from "../application/jobs/approve-research";
 import { manageResearch } from "../application/jobs/manage-research";
-import { invalidResearch, proposeResearch } from "../application/jobs/propose-research";
 import { resolveSpaceChoice, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
-import {
-	memoryCommand,
-	memoryInventory,
-	relevantMemories,
-	scheduleInventory,
-} from "../application/memory/memory-commands";
-import { organizeMemory } from "../application/memory/organize-memory";
-import { rememberText } from "../application/memory/remember-text";
+import { memoryCommand } from "../application/memory/memory-commands";
 import { analyzePhoto } from "../application/photos/analyze-photo";
 import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
-import type { Improvement } from "../application/ports/improvement-repository";
-import type { LongTermMemory } from "../application/ports/long-term-memory";
-import type { MemoryJob } from "../application/ports/long-term-memory";
 import type { ReplyChoice } from "../application/ports/quick-reply";
 import type { QuickReply } from "../application/ports/quick-reply";
 import type { ReadTool } from "../application/ports/read-tools";
 import type { ReminderJob } from "../application/ports/reminder-repository";
 import type { ReplySender } from "../application/ports/reply-sender";
-import { manageProfile, parseProfileCommand } from "../application/profiles/manage-profile";
+import { parseProfileCommand } from "../application/profiles/manage-profile";
 import { isAssistantCall } from "../application/prompts/identity";
-import { deliverReminder } from "../application/reminders/deliver-reminder";
 import {
 	type ScheduleCommand,
 	executeSchedule,
 	manageSchedule,
 } from "../application/schedules/manage-schedule";
-import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
@@ -56,13 +43,15 @@ import { reactions } from "../domain/proactive/schedule";
 import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { calendarChanges } from "./calendar-changes";
+import { ConversationMemory } from "./conversation-memory";
+import { FamilyNotifications } from "./family-notifications";
+import { LineOperations } from "./line-operations";
 import { receiveLinkCode } from "./profile-links";
 
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
 import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
 import { createLineImageReader } from "../infrastructure/line/image-content";
-import { createLinePushSender } from "../infrastructure/line/push-sender";
 import { createLineReplySender } from "../infrastructure/line/reply-sender";
 import { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import { PhotoReferences } from "../infrastructure/memory/photo-references";
@@ -70,31 +59,17 @@ import { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import { conversationLog, diagnostics } from "../infrastructure/observability/diagnostics";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
-import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
-import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
-import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
 import { ConversationPlanner } from "./conversation-planner";
 import type { Bindings } from "./create-app";
-import { documentLink } from "./document-link";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
 import { pendingChoices } from "./workflow";
-
-interface OperationContext {
-	latestText: string;
-	thread: string;
-	job: GenerationJob;
-	owner: string;
-	listVersion: number;
-}
-type OperationOutcome = { text: string; choices: string[]; buttons: QuickReply[] | undefined };
 
 export class FamilyConversationAgent extends DurableObject<Bindings> {
 	readonly sessions = new Sessions();
@@ -104,7 +79,22 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private readonly deliveries = new FamilyDeliveries(this.ctx.storage.sql);
 	private readonly questions = new PendingQuestions(this.ctx.storage.sql);
 	private readonly photos = new PhotoReferences(this.ctx.storage.sql);
-	private organizing = false;
+	private readonly memory = new ConversationMemory(
+		() => this.env,
+		this.store,
+		this.quickReplies,
+		this.questions,
+		this.photos,
+		(fn) => this.locked(fn),
+		(timeout) => this.generator(timeout),
+	);
+	private readonly operations = new LineOperations(() => this.env, this.store, this.quickReplies);
+	private readonly notifications = new FamilyNotifications(
+		() => this.env,
+		this.store,
+		this.quickReplies,
+		(fn) => this.locked(fn),
+	);
 	private serial: Promise<unknown> = Promise.resolve();
 	private locked<T>(fn: () => Promise<T>): Promise<T> {
 		const next = this.serial.then(fn, fn);
@@ -115,24 +105,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (!this.env.AI || !this.env.AI_GATEWAY_ID) throw new Error("Missing AI configuration");
 		return createGeminiTextGenerator(this.env.AI, this.env.AI_GATEWAY_ID, log, timeoutMs, tools);
 	}
-	private improvementButtons(request: Improvement): QuickReply[] {
-		return this.quickReplies
-			.issue(
-				[true, false].map((approve) => ({
-					label: approve ? "承認してPR作成" : "キャンセル",
-					choice: {
-						kind: "improvement" as const,
-						id: request.id,
-						version: request.version,
-						approve,
-					},
-				})),
-				null,
-				Date.now(),
-				24 * 3600000,
-			)
-			.map((button) => ({ ...button, presentation: "improvement" as const }));
-	}
 	async receive(inbound: IncomingText): Promise<void> {
 		let message = inbound;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -141,7 +113,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (code) {
 			await this.locked(async () => {
 				if (!this.env.DB) return;
-				await this.flushMemoryDeletions(group);
+				await this.memory.flushMemoryDeletions(group);
 				const redacted = { ...message, text: "プロフィールの連携" };
 				const request = await this.recordImmediateRequest(redacted);
 				if (!request) return;
@@ -170,7 +142,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const now = Date.now();
 			const incoming = this.prepareIncoming(message, now);
 			await this.ctx.storage.setAlarm(Date.now() + 3600000);
-			await this.flushMemoryDeletions(group);
+			await this.memory.flushMemoryDeletions(group);
 			const sender = this.immediateSender(incoming);
 			const respond = createRespondToMention(
 				sender,
@@ -195,10 +167,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			}
 			if (await this.handleThreadCommand(message, now, sender)) return;
 			if (await this.askBeforeErase(incoming, now, sender)) return;
-			if (await this.handleProfileCommand(incoming, group, now, sender)) return;
-			if (await this.handleMemoryCommand(incoming, group, now, sender)) return;
+			if (await this.memory.handleProfileCommand(incoming, group, now, sender)) return;
+			if (await this.memory.handleMemoryCommand(incoming, group, now, sender)) return;
 			await receiveConversation(this.store, group, respond, sender)(incoming);
-			await this.flushMemoryDeletions(group);
+			await this.memory.flushMemoryDeletions(group);
 		});
 	}
 	private async receivePhoto(message: IncomingText, group: string) {
@@ -365,8 +337,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		};
 		if (!eraseRequest(incoming.text)) return;
 		const now = Date.now();
-		if (!(await this.handleProfileCommand(incoming, group, now, sender)))
-			await this.handleMemoryCommand(incoming, group, now, sender);
+		if (!(await this.memory.handleProfileCommand(incoming, group, now, sender)))
+			await this.memory.handleMemoryCommand(incoming, group, now, sender);
 	}
 	private async confirmPostback(
 		message: IncomingText,
@@ -456,7 +428,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return "資料が変更されました。もう一度確認してください。";
 		if (!(await this.store.deleteThread(choice.id, choice.version, Date.now())))
 			return "話題が更新または削除されました。一覧から選び直してください。";
-		await this.flushMemoryDeletions(group);
+		await this.memory.flushMemoryDeletions(group);
 		return "話題を削除しました。";
 	}
 	private unavailable(choice: ReplyChoice) {
@@ -602,7 +574,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 						{
 							repository: createImprovementRepository(this.env.DB),
 							onProposal: (request) => {
-								buttons = this.improvementButtons(request);
+								buttons = this.operations.improvementButtons(request);
 							},
 							dispatcher: createImprovementDispatcher(this.env.GH_IMPROVEMENT_TOKEN),
 						},
@@ -630,7 +602,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const reference = job.memory;
 		const log = conversationLog();
 		const snapshot = await this.locked(async () => {
-			await this.flushMemoryDeletions(job.groupId);
+			await this.memory.flushMemoryDeletions(job.groupId);
 			const current = await this.store.snapshot(reference, Date.now()).catch(() => {
 				log.failure("conversation_snapshot_failed");
 				throw new Error("Conversation snapshot unavailable");
@@ -704,26 +676,28 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (job.followupId) this.closeQuestion(job.followupId);
 			let proposalButtons: QuickReply[] | undefined;
 
-			const outcome = await this.applyOperation(
-				operation,
-				{
-					job,
-					owner,
-					listVersion,
-					thread: routed.thread,
-					latestText: routed.snapshot.messages.at(-1)?.text ?? "",
-				},
-				choices,
-				commit,
-			).catch(() => {
-				log.failure("conversation_commit_failed");
-				return {
-					text: `操作結果を確認できませんでした。一覧を確認してから再度お試しください。（確認コード ${log.reference}）`,
-					choices: [],
-					buttons: undefined,
-					failed: true,
-				};
-			});
+			const outcome = await this.operations
+				.applyOperation(
+					operation,
+					{
+						job,
+						owner,
+						listVersion,
+						thread: routed.thread,
+						latestText: routed.snapshot.messages.at(-1)?.text ?? "",
+					},
+					choices,
+					commit,
+				)
+				.catch(() => {
+					log.failure("conversation_commit_failed");
+					return {
+						text: `操作結果を確認できませんでした。一覧を確認してから再度お試しください。（確認コード ${log.reference}）`,
+						choices: [],
+						buttons: undefined,
+						failed: true,
+					};
+				});
 
 			if (outcome) {
 				answer = outcome.text;
@@ -860,25 +834,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.photos.finish(job.eventId);
 		});
 	}
-	private async flushMemoryDeletions(group: string) {
-		const pending = this.store.pendingMemoryDeletions();
-		if (!pending.length) return;
-		this.quickReplies.clear();
-		this.questions.clear();
-		this.photos.clear();
-		if (!this.env.DB) return;
-		const repo = createLongTermMemory(this.env.DB);
-		if (pending.includes("profiles:*")) await createFamilyProfiles(this.env.DB).clear(group);
-		if (pending.includes("*")) await repo.clear(group);
-		else {
-			await repo.removeSources(
-				group,
-				pending.map((id) => id.replace(/^topic:/, "")),
-			);
-			await createFamilyProfiles(this.env.DB).removeSources(group, pending);
-		}
-		for (const id of pending) this.store.finishMemoryDeletion(id);
-	}
 	async runResearch(id: string, version: number) {
 		await runResearch(
 			{
@@ -949,66 +904,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			);
 	}
 	async scheduleMemory(now: number) {
-		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
-		if (!group || !this.env.DB || !this.env.JOBS_QUEUE) return;
-		await this.locked(async () => {
-			await this.store.prune(now);
-			await this.flushMemoryDeletions(group);
-			await createLongTermMemory(this.env.DB as D1Database).list(group, now);
-			const token = this.store.claimMemory(now);
-			if (!token) return;
-			try {
-				await this.env.JOBS_QUEUE?.send({
-					type: "memory",
-					groupId: group,
-					token,
-				} satisfies MemoryJob);
-			} catch (error) {
-				this.store.releaseMemory(token);
-				throw error;
-			}
-		});
+		return this.memory.scheduleMemory(now);
 	}
 	async organize(token: string) {
-		if (this.organizing) return;
-		this.organizing = true;
-		try {
-			await this.organizeOnce(token);
-		} finally {
-			this.organizing = false;
-		}
+		return this.memory.organize(token);
 	}
-	private async organizeOnce(token: string) {
-		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
-		if (!group || !this.env.DB) return;
-		const repo = createLongTermMemory(this.env.DB);
-		const batch = await this.locked(async () => {
-			await this.flushMemoryDeletions(group);
-			return this.store.memoryBatch(token, Date.now());
-		});
-		if (!batch) return;
-		// Do not hold the conversation lock while waiting for the LLM.
-		const existing = await repo.list(group, Date.now());
-		const profileRepo = createFamilyProfiles(this.env.DB);
-		const profiles = await profileRepo.list(group);
-		const result = await organizeMemory(
-			batch,
-			relevantMemories(existing, batch.messages.map((m) => m.text).join("\n")),
-			this.generator(60_000),
-			Date.now(),
-			profiles,
-		);
-		await this.locked(async () => {
-			await this.store.prune(Date.now());
-			if (!this.store.memoryLeaseValid(token, Date.now())) return;
-			await this.flushMemoryDeletions(group);
-			await repo.apply(group, result.updates, result.retire, Date.now());
-			for (const p of result.profiles) await profileRepo.propose(group, p);
-			await this.store.completeMemory(batch, result.summary, result.topic, result.reviews);
-			this.store.releaseMemory(token);
-		});
-	}
-
 	async recordSent(id: string, text: string) {
 		await this.locked(async () => {
 			await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
@@ -1033,77 +933,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 	}
 	async deliver(job: ReminderJob) {
-		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
-		if (!group || job.groupId !== group) return;
-		if (!this.env.DB || !this.env.LINE_CHANNEL_ACCESS_TOKEN)
-			throw new Error("Missing reminder configuration");
-		const repo = createReminderRepository(this.env.DB);
-		const sender = createLinePushSender(
-			this.env.LINE_CHANNEL_ACCESS_TOKEN,
-			fetch,
-			diagnostics,
-			async (id, text) => {
-				await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
-			},
-		);
-		await this.locked(() => deliverReminder(repo, sender, job, group, Date.now()));
+		return this.notifications.deliver(job);
 	}
 	async deliverTasks() {
-		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
-		if (!group || !this.env.DB || !this.env.LINE_CHANNEL_ACCESS_TOKEN)
-			throw new Error("Missing task configuration");
-		const db = this.env.DB;
-		if (!(await familyTasksReady(db))) return;
-		await this.locked(async () => {
-			const now = Date.now();
-			await deliverTasks(
-				createFamilyTasks(db),
-				createLinePushSender(
-					this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
-					fetch,
-					diagnostics,
-					async (id, text, buttons) => {
-						this.quickReplies.link(buttons, `push:${id}`);
-						await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
-					},
-				),
-				group,
-				now,
-				(task) => {
-					const firstPerOwner = task.members
-						.map((m) => ({
-							member: m,
-							occurrence: task.occurrences.find(
-								(o) => o.speaker === m.speaker && o.doneAt === null && o.dueAt <= now,
-							),
-						}))
-						.filter((x) => x.occurrence);
-					// Each owner gets a separate batch; completing one must not consume another person's button.
-					return firstPerOwner.flatMap(({ member, occurrence }) =>
-						occurrence
-							? this.quickReplies.issue(
-									[
-										{
-											label: `${member.name.slice(0, 12)}さん完了`,
-											choice: {
-												kind: "task_complete",
-												taskId: task.id,
-												occurrenceId: occurrence.id,
-												owner: member.speaker,
-											},
-										},
-									],
-									member.speaker,
-									now,
-									23 * 3600000,
-								)
-							: [],
-					);
-				},
-			);
-		});
+		return this.notifications.deliverTasks();
 	}
-
 	private immediateHistory(request: string, answer: string) {
 		// Avoid copying another topic or a deletable inventory into a new summary.
 		if (
@@ -1223,110 +1057,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now());
 	}
 
-	private proposeResearch(
-		request: import("../application/ports/quick-reply").ResearchAction,
-		context: OperationContext,
-	): OperationOutcome {
-		const { thread, latestText, owner, job } = context;
-		const now = Date.now();
-		const menu =
-			owner === "unknown"
-				? invalidResearch
-				: proposeResearch(request, this.store.threads.jobs, {
-						thread,
-						latestText,
-						now,
-						quote: job.quotedMessageId,
-						link: documentLink(latestText, this.env.MCP_RESOURCE),
-						searchAvailable: !!this.env.TAVILY_API_KEY?.trim(),
-					});
-		return {
-			text: menu.text,
-			choices: [],
-			buttons: menu.options ? this.quickReplies.issue(menu.options, owner, now) : undefined,
-		};
-	}
-	private async applyOperation(
-		operation: ConversationOperation | undefined,
-		context: OperationContext,
-		choices: string[],
-		commit?: () => Promise<string>,
-	): Promise<OperationOutcome | null> {
-		if (commit) return { text: await commit(), choices: [], buttons: undefined };
-		if (!operation) return null;
-		const db = this.env.DB;
-		if (!db) return null;
-		if (operation.action === "research") return this.proposeResearch(operation.request, context);
-		if (operation.action === "confirm_change") {
-			const buttons = this.quickReplies.issue(
-				confirmOptions("実行する", (approve) => ({
-					kind: "change",
-					change: operation.change,
-					approve,
-				})),
-				context.owner,
-				Date.now(),
-			);
-			return { text: operation.question, choices: [], buttons };
-		}
-		if (operation.action === "collection")
-			return this.applyCollection(db, operation.collection, context, choices);
-		if (operation.action === "improve")
-			return this.proposeImprovement(db, operation, context.job, choices);
-		return { text: operation.question, choices: operation.choices, buttons: undefined };
-	}
-
-	private async applyCollection(
-		db: D1Database,
-		collection: Extract<ConversationOperation, { action: "collection" }>["collection"],
-		context: OperationContext,
-		choices: string[],
-	): Promise<OperationOutcome> {
-		const { job, owner, listVersion } = context;
-		const result = await manageLists(
-			createFamilyLists(db),
-			job.groupId,
-			job.eventId,
-			collection,
-			listVersion,
-		);
-		const confirmation = result.confirm;
-		const buttons = confirmation
-			? this.quickReplies.issue(
-					[true, false].map((approve) => ({
-						label: approve ? "リストを削除" : "キャンセル",
-						choice: { kind: "collection_delete" as const, ...confirmation, approve },
-					})),
-					owner,
-					Date.now(),
-				)
-			: undefined;
-		return { text: result.text, choices, buttons };
-	}
-
-	private async proposeImprovement(
-		db: D1Database,
-		operation: Extract<ConversationOperation, { action: "improve" }>,
-		job: GenerationJob,
-		choices: string[],
-	): Promise<OperationOutcome> {
-		let buttons: QuickReply[] | undefined;
-		if (!this.env.GH_IMPROVEMENT_TOKEN)
-			return { text: "自動改善の設定がまだ完了していません。", choices, buttons };
-		const text =
-			(await handleImprovement(
-				{ text: `改善: ${operation.specification}`, groupId: job.groupId, eventId: job.eventId },
-				{
-					repository: createImprovementRepository(db),
-					dispatcher: createImprovementDispatcher(this.env.GH_IMPROVEMENT_TOKEN),
-					onProposal: (request) => {
-						buttons = this.improvementButtons(request);
-					},
-				},
-			)) ?? "";
-		return { text, choices, buttons };
-	}
-
 	private suggestionBlocked(route: {
 		mode: string;
 		photo: string | undefined;
@@ -1405,123 +1135,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			...(followup && !bareLink ? { followupId: followup.id } : {}),
 			...(passive ? { passive: true } : {}),
 		};
-	}
-
-	private async forgetFact(
-		repo: LongTermMemory,
-		group: string,
-		id: string,
-		now: number,
-	): Promise<string> {
-		const fact = (await repo.list(group, now)).find((f) => f.id === id);
-		if (!fact) return "その記憶は見つかりません。記憶一覧でIDを確認してください。";
-		await this.forgetSources(group, fact.sourceIds, now);
-		return "記憶と根拠の発言、派生する要約・回答を削除しました。同じ発言を根拠にした他の記憶も削除されます。";
-	}
-
-	private async handleMemoryCommand(
-		incoming: IncomingText,
-		group: string,
-		now: number,
-		sender: ReplySender,
-	): Promise<boolean> {
-		if (
-			!incoming.mentioned ||
-			incoming.unsend ||
-			!this.env.DB ||
-			!incoming.eventId ||
-			!incoming.messageId ||
-			incoming.occurredAt === undefined
-		)
-			return false;
-		const command = memoryCommand(incoming.text);
-		if (!command) return false;
-		const repo = createLongTermMemory(this.env.DB);
-		let response: string | null;
-		switch (command.type) {
-			case "list":
-				response = memoryInventory(await repo.list(group, now), command.page);
-				break;
-			case "schedules":
-				response = scheduleInventory(
-					await createReminderRepository(this.env.DB).list(group),
-					await createGarbageScheduleStore(this.env.DB).load(),
-					command.page,
-					now,
-				);
-				break;
-			case "clear":
-				await this.store.reset(incoming.eventId, incoming.occurredAt, now);
-				await this.flushMemoryDeletions(group);
-				response =
-					"会話履歴・要約・長期記憶・スペース・資料を削除しました。登録した通知・共有リスト・家族プロフィールは残っています。";
-				break;
-			case "forget":
-				response = await this.forgetFact(repo, group, command.id, now);
-				break;
-			case "remember":
-				response = await rememberText(
-					this.store,
-					{
-						...incoming,
-						eventId: incoming.eventId,
-						messageId: incoming.messageId,
-						occurredAt: incoming.occurredAt,
-					},
-					command.text,
-					group,
-					now,
-					repo,
-				);
-				break;
-		}
-		if (response !== null) await sender.reply(incoming.replyToken, response);
-		return true;
-	}
-
-	private async forgetSources(group: string, ids: string[], now: number) {
-		for (const id of ids) await this.store.forget(id, now, true);
-		await this.flushMemoryDeletions(group);
-	}
-
-	private async handleProfileCommand(
-		incoming: IncomingText,
-		group: string,
-		now: number,
-		sender: ReplySender,
-	): Promise<boolean> {
-		if (
-			!incoming.mentioned ||
-			incoming.unsend ||
-			!this.env.DB ||
-			!incoming.eventId ||
-			incoming.occurredAt === undefined
-		)
-			return false;
-		const command = parseProfileCommand(incoming.text);
-		if (!command) return false;
-		const eventId = incoming.eventId;
-		const occurredAt = incoming.occurredAt;
-		const response = await manageProfile(
-			command,
-			{
-				group,
-				speaker: incoming.speaker,
-				messageId: incoming.messageId,
-				occurredAt,
-			},
-			createFamilyProfiles(this.env.DB),
-			{
-				clear: async () => {
-					this.store.requestProfileClear();
-					await this.store.reset(eventId, occurredAt, now);
-					await this.flushMemoryDeletions(group);
-				},
-				forget: (ids) => this.forgetSources(group, ids, now),
-			},
-		);
-		await sender.reply(incoming.replyToken, response);
-		return true;
 	}
 
 	async alarm() {

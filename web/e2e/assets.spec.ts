@@ -23,7 +23,6 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 	const account = {
 		id: "a",
 		name: "年金",
-		mine: true,
 		profile,
 		version: 1,
 		head: 1,

@@ -6,10 +6,10 @@ export type AssetChange =
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
 	accounts(owner: string, now: string): Promise<Account[]>;
-	profile(owner: string, id: string): Promise<Profile | null>;
+	profile(id: string): Promise<Profile | null>;
 	create(owner: string, id: string, name: string, profile: Profile): Promise<boolean>;
 	configure(owner: string, target: Target, profile: Profile): Promise<boolean>;
-	save(owner: string, entry: Entry, now: string): Promise<boolean>;
+	save(entry: Entry, now: string): Promise<boolean>;
 }
 export interface AssetPanel {
 	load(owner: string): Promise<{ accounts: Account[]; summary: ReturnType<typeof summarize> }>;

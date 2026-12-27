@@ -5,7 +5,7 @@
 Accepted (2026-11-03)
 
 予定モードとの切り替えは[ADR-0032](0032-schedule-mcp.md)で追加。
-本人Webと集計の共有は[ADR-0055](0055-family-assets.md)で追加。
+本人専用のモードと共有範囲は[ADR-0055](0055-family-assets.md)で変更。
 
 ## Context
 

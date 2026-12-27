@@ -18,15 +18,9 @@ export interface BalanceInput {
 }
 export interface BalanceRepository {
 	create(owner: string, name: string): Promise<BalanceAccount>;
-	accounts(owner: string): Promise<BalanceAccount[]>;
+	accounts(): Promise<BalanceAccount[]>;
 	record(owner: string, input: BalanceInput): Promise<BalanceRecord>;
-	history(
-		owner: string,
-		account: string,
-		from: string,
-		to: string,
-		limit: number,
-	): Promise<BalanceRecord[]>;
-	latest(owner: string): Promise<{ account: BalanceAccount; record: BalanceRecord | null }[]>;
+	history(account: string, from: string, to: string, limit: number): Promise<BalanceRecord[]>;
+	latest(): Promise<{ account: BalanceAccount; record: BalanceRecord | null }[]>;
 }
 export class BalanceError extends Error {}

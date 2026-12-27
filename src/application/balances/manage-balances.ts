@@ -22,7 +22,7 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 			if (!display || display.length > 80) throw new BalanceError("invalid_display_name");
 			return repo.create(owner, display);
 		},
-		listAccounts: () => repo.accounts(owner),
+		listAccounts: () => repo.accounts(),
 		recordBalance(input: BalanceInput) {
 			if (!Number.isSafeInteger(input.balance_yen)) throw new BalanceError("invalid_amount");
 			if (!/^[A-Za-z0-9_-]{8,128}$/.test(input.idempotency_key))
@@ -34,10 +34,10 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 			const end = balanceDate(to);
 			if (start > end || !Number.isInteger(limit) || limit < 1 || limit > 100)
 				throw new BalanceError("invalid_history_range");
-			return repo.history(owner, account, start, end, limit);
+			return repo.history(account, start, end, limit);
 		},
 		async summary() {
-			const accounts = await repo.latest(owner);
+			const accounts = await repo.latest();
 			const total = accounts.reduce(
 				(sum, entry) => sum + BigInt(entry.record?.balance_yen ?? 0),
 				0n,
@@ -49,7 +49,7 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 				total_encoding: "decimal_integer_string",
 				source: "user_reported",
 				bank_verified: false,
-				note: "本人が提供した各口座の最新スナップショットの合計です。基準日時は口座ごとに異なり、現在の実残高ではありません。未記録口座は合計に含みません。",
+				note: "集計対象口座の最新申告額の合計です。基準日時は口座ごとに異なり、現在の実残高ではありません。未記録口座は合計に含みません。",
 			};
 		},
 	};

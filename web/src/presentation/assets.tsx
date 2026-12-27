@@ -120,7 +120,7 @@ export function Assets({ api }: { api: AssetApi }) {
 							)}
 							<div hidden={!edit}>
 								<p className="mb-3 text-sm">
-									自分の口座を更新します。登録した口座は家族全員が閲覧できます。
+									家族で登録した口座は、誰でも残高や内訳を更新できます。
 								</p>
 								{!data.accounts.length && <p>口座はまだありません。</p>}
 								<Updates

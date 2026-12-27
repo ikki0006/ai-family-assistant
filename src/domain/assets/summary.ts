@@ -1,4 +1,4 @@
-import { type Account, type Part, type Snapshot, debt, pension } from "./value";
+import { type Account, type Part, type Snapshot, debt, matchesBalance, pension } from "./value";
 type Bucket = Map<string, bigint>;
 function add(bucket: Bucket, label: string, yen: number) {
 	bucket.set(label, (bucket.get(label) ?? 0n) + BigInt(yen));
@@ -58,7 +58,7 @@ function current(accounts: Account[]) {
 	};
 }
 function mismatch(account: Account, item: Snapshot) {
-	return !!account.profile && item.yen !== 0 && debt(account.profile) !== item.yen < 0;
+	return !account.profile || !matchesBalance(account.profile, item.yen);
 }
 function month(accounts: Account[], key: string) {
 	let net = 0n;

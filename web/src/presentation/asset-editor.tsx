@@ -118,7 +118,7 @@ export function AccountEditor({
 	return (
 		<details className="rounded-xl bg-muted p-4 text-sm">
 			<summary className="cursor-pointer font-bold">
-				{account ? (account.profile ? "口座設定" : "分類して家族に登録") : "＋ 口座・資産を追加"}
+				{account ? (account.profile ? "口座設定" : "以前の記録を引き継ぐ") : "＋ 口座・資産を追加"}
 			</summary>
 			<div className="mt-3 grid gap-3">
 				{!account && (
@@ -155,10 +155,12 @@ export function AccountEditor({
 					/>{" "}
 					集計に含める（ほかの口座に含まれる場合は外す）
 				</label>
-				<p>登録すると過去の履歴も家族Webで共有されます。口座番号は入力しないでください。</p>
+				<p>
+					保存すると、家族がWeb・MCPで過去の履歴を閲覧し、残高を更新できます。口座番号は入力しないでください。
+				</p>
 				{error && <p role="alert">{error}</p>}
 				<Button disabled={!name.trim() || busy} onClick={save}>
-					保存する
+					{account && !account.profile ? "履歴を含めて家族に共有する" : "保存する"}
 				</Button>
 			</div>
 		</details>
@@ -178,6 +180,12 @@ export function BalanceEditor({
 	const [error, fail] = useState("");
 	const last = account.history[0];
 	const debt = isDebt(account.profile);
+	if (account.profile.category === "未分類" && last && last.yen < 0)
+		return (
+			<p className="mt-3 text-sm">
+				負債として集計しています。残高を更新するには「口座設定」で種類を選んでください。
+			</p>
+		);
 	function values(date: string, same: boolean) {
 		if (same && last) return { value: Math.abs(last.yen), fx: null };
 		if (usd) {
@@ -375,34 +383,32 @@ export function Updates({
 	return (
 		<div className="space-y-4">
 			<AccountEditor key={data.accounts.length} api={api} data={data} refresh={refresh} />
-			{data.accounts
-				.filter((a) => a.mine)
-				.map((a) => (
-					<div key={a.id} className="rounded-2xl border bg-card p-5">
-						<p className="text-sm text-muted-foreground">
-							{[
-								a.profile?.bank,
-								a.profile?.holder,
-								a.profile?.category,
-								a.profile?.included === false ? "集計対象外" : "",
-							]
-								.filter(Boolean)
-								.join(" ・ ")}
-						</p>
-						{history(a)}
-						<div className="mt-3">
-							<AccountEditor key={a.version} api={api} data={data} account={a} refresh={refresh} />
-						</div>
-						{a.profile && (
-							<BalanceEditor
-								key={`${a.version}-${a.head}`}
-								account={{ ...a, profile: a.profile }}
-								data={data}
-								stage={(v) => stage(a.id, v)}
-							/>
-						)}
+			{data.accounts.map((a) => (
+				<div key={a.id} className="rounded-2xl border bg-card p-5">
+					<p className="text-sm text-muted-foreground">
+						{[
+							a.profile?.bank,
+							a.profile?.holder,
+							a.profile?.category,
+							a.profile?.included === false ? "集計対象外" : "",
+						]
+							.filter(Boolean)
+							.join(" ・ ")}
+					</p>
+					{history(a)}
+					<div className="mt-3">
+						<AccountEditor key={a.version} api={api} data={data} account={a} refresh={refresh} />
 					</div>
-				))}
+					{a.profile && (
+						<BalanceEditor
+							key={`${a.version}-${a.head}`}
+							account={{ ...a, profile: a.profile }}
+							data={data}
+							stage={(v) => stage(a.id, v)}
+						/>
+					)}
+				</div>
+			))}
 			{notice && <output>{notice}</output>}
 			{Object.keys(pending).length > 0 && (
 				<section className="space-y-3 rounded-2xl bg-secondary p-5">

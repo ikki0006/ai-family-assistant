@@ -1,5 +1,6 @@
 import type { AssetStore } from "../../../application/ports/assets";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
+
 const head =
 	"COALESCE((SELECT max(sequence) FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id),0)";
 type Row = { seq: number; yen: number; at: string; details: string | null };
@@ -16,18 +17,17 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async accounts(owner, now) {
 			const rows = await db
 				.prepare(`WITH visible AS (
- SELECT * FROM private_balance_accounts WHERE (owner_id=? AND family_group IS NULL) OR family_group=?
+ SELECT * FROM private_balance_accounts WHERE family_group=? OR (family_group IS NULL AND owner_id=?)
  ), ranked AS (
  SELECT account_id,sequence seq,balance_yen yen,as_of at,details,
  row_number() OVER (PARTITION BY account_id ORDER BY as_of DESC,sequence DESC) pos
   ,row_number() OVER (PARTITION BY account_id,strftime('%Y-%m',as_of,'+9 hours') ORDER BY as_of DESC,sequence DESC) month_pos FROM private_balance_records WHERE as_of<=? AND account_id IN (SELECT id FROM visible))
- SELECT (a.owner_id=?) mine,a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
+ SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
  FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1)
  ORDER BY a.display_name,a.id,r.pos`)
-				.bind(owner, group, now, owner)
+				.bind(group, owner, now)
 				.all<
 					Row & {
-						mine: number;
 						id: string;
 						name: string;
 						profile: string | null;
@@ -39,7 +39,6 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 			for (const r of rows.results) {
 				const account: Account = result.get(r.id) ?? {
 					id: r.id,
-					mine: !!r.mine,
 					name: r.name,
 					profile: r.profile ? JSON.parse(r.profile) : null,
 					version: r.version,
@@ -51,10 +50,10 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 			}
 			return [...result.values()];
 		},
-		async profile(owner, id) {
+		async profile(id) {
 			const value = await db
-				.prepare("SELECT profile FROM private_balance_accounts WHERE owner_id=? AND id=?")
-				.bind(owner, id)
+				.prepare("SELECT profile FROM private_balance_accounts WHERE family_group=? AND id=?")
+				.bind(group, id)
 				.first<string>("profile");
 			return value ? (JSON.parse(value) as Profile) : null;
 		},
@@ -77,38 +76,27 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async configure(owner, target, profile) {
 			const result = await db
 				.prepare(
-					`UPDATE private_balance_accounts AS a SET profile=?,family_group=?,version=version+1 WHERE owner_id=? AND id=? AND (family_group IS NULL OR family_group=?) AND version=? AND ${head}=?`,
+					`UPDATE private_balance_accounts AS a SET profile=?,family_group=?,version=version+1 WHERE (family_group=? OR (family_group IS NULL AND owner_id=?)) AND id=? AND version=? AND ${head}=?`,
 				)
-				.bind(JSON.stringify(profile), group, owner, target.id, group, target.version, target.head)
+				.bind(JSON.stringify(profile), group, group, owner, target.id, target.version, target.head)
 				.run();
 			return result.meta.changes === 1;
 		},
-		async save(owner, entry, now) {
+		async save(entry, now) {
 			const details = JSON.stringify(entry.details);
 			const key = `web-${entry.key}`;
 			const [, match] = await db.batch([
 				db
 					.prepare(`INSERT INTO private_balance_records(owner_id,account_id,balance_yen,as_of,recorded_at,idempotency_key,details)
  SELECT a.owner_id,a.id,?,?,?,?,? FROM private_balance_accounts a
- WHERE a.owner_id=? AND a.id=? AND a.family_group=? AND a.version=? AND ${head}=?
+ WHERE a.id=? AND a.family_group=? AND a.version=? AND ${head}=?
  ON CONFLICT(owner_id,idempotency_key) DO NOTHING`)
-					.bind(
-						entry.yen,
-						entry.at,
-						now,
-						key,
-						details,
-						owner,
-						entry.id,
-						group,
-						entry.version,
-						entry.head,
-					),
+					.bind(entry.yen, entry.at, now, key, details, entry.id, group, entry.version, entry.head),
 				db
 					.prepare(
-						"SELECT 1 FROM private_balance_records WHERE owner_id=? AND idempotency_key=? AND account_id=? AND balance_yen=? AND as_of=? AND details=?",
+						"SELECT 1 FROM private_balance_records r JOIN private_balance_accounts a ON a.id=r.account_id AND a.owner_id=r.owner_id WHERE a.family_group=? AND r.idempotency_key=? AND r.account_id=? AND r.balance_yen=? AND r.as_of=? AND r.details=?",
 					)
-					.bind(owner, key, entry.id, entry.yen, entry.at, details),
+					.bind(group, key, entry.id, entry.yen, entry.at, details),
 			]);
 			return match?.results.length === 1;
 		},

@@ -105,32 +105,3 @@ test("refuses invalid output and redacts failures while keeping Web-only updates
 	);
 	assert.deepEqual(keys.sort(), ["WEB_ACCESS_AUD", "WEB_ACCESS_EMAILS", "WEB_ACCESS_TEAM"]);
 });
-test("uses a separate optional asset MCP application and never shares an audience", async () => {
-	const config = accessInputs({ ...env, ASSET_MCP_ACCESS: JSON.stringify(mcp) });
-	const resource = "https://example.test/asset-mcp";
-	const tf = (aud) => () =>
-		JSON.stringify({
-			...outputs,
-			asset_access_aud: { value: aud },
-			asset_mcp_resource: { value: resource },
-		});
-	let sent;
-	await syncAccess(
-		env,
-		config,
-		tf("asset"),
-		() => {},
-		async (_, options) => {
-			sent = JSON.parse(options.body).secrets;
-			return Response.json({ success: true });
-		},
-	);
-	assert.equal(sent.ASSET_MCP_ACCESS_AUD.text, "asset");
-	assert.equal(sent.ASSET_MCP_RESOURCE.text, resource);
-	assert.equal(sent.ASSET_MCP_ACCESS_EMAIL.text, mcp.email);
-	assert.equal(sent.ASSET_MCP_ALLOW_WRITE, undefined);
-	await assert.rejects(
-		syncAccess(env, config, tf("private-mcp"), () => {}, unexpected),
-		/AUD/,
-	);
-});

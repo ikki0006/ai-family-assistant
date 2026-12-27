@@ -7,10 +7,13 @@ import reminders from "../../migrations/0003_reminders.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import tasks from "../../migrations/0009_family_tasks.sql?raw";
+import accounts from "../../migrations/0010_private_balances.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
+import assets from "../../migrations/0016_assets.sql?raw";
 import { getHealth } from "../../src/application/health/get-health";
 import { manageReminders } from "../../src/application/reminders/manage-reminders";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
+import { assetPanel } from "../../src/bootstrap/assets";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { createMcp } from "../../src/bootstrap/mcp";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
@@ -30,7 +33,7 @@ const entry = { title: "架空の当番", kind: "weekly" as const, at };
 const repo = createReminderRepository(db);
 const taskRepo = createFamilyTasks(db);
 beforeAll(async () => {
-	for (const sql of [reminders, calendar, eventTimeMigration, profiles, tasks])
+	for (const sql of [reminders, calendar, eventTimeMigration, profiles, tasks, accounts, assets])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
@@ -97,6 +100,9 @@ it("only exposes the two schedule lists in read-only mode and excludes private t
 			"list_threads",
 			"get_thread",
 			"list_agent_jobs",
+			"list_accounts",
+			"list_balance_history",
+			"get_balance_summary",
 		]);
 		expect(
 			(await c.callTool({ name: "create_reminder", arguments: { ...entry, key: "readonly" } }))
@@ -285,6 +291,27 @@ it("requires opt-in and write permission for research and shares only thread sum
 				})
 			).isError,
 		).toBe(true);
+	} finally {
+		await c.close();
+	}
+});
+
+it("records an unclassified liability in the combined MCP and shows the same net amount on Web", async () => {
+	const c = await connect(true, false);
+	try {
+		const {
+			data: { id },
+		} = JSON.parse(await call(c, "create_account", { display_name: "架空負債" }));
+		await call(c, "record_balance", {
+			account_id: id,
+			balance_yen: -240,
+			as_of: "2020-01-01T00:00:00Z",
+			idempotency_key: "example-liability",
+		});
+		expect(JSON.parse(await call(c, "get_balance_summary")).data.total_yen).toBe("-240");
+		const view = await assetPanel(db, group).load("other");
+		expect(view.summary.liability).toBe("240");
+		expect(view.summary.trend[0]?.net).toBe("-240");
 	} finally {
 		await c.close();
 	}

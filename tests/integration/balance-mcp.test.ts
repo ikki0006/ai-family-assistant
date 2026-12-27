@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import claimsMigration from "../../migrations/0001_generation_claims.sql?raw";
@@ -14,7 +15,7 @@ import { processGenerationBatch } from "../../src/bootstrap/process-generation-b
 import { createWeb } from "../../src/bootstrap/web";
 import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
-import { balanceServer } from "../../src/presentation/router/balance-mcp";
+import { registerBalanceTools } from "../../src/presentation/router/balance-mcp";
 import { createRouter } from "../../src/presentation/router/create-router";
 
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -29,7 +30,8 @@ const config = {
 };
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let jwks: ReturnType<typeof createLocalJWKSet>;
-const repo = createBalanceRepository(db, () => Date.parse("2026-11-03T12:00:00Z"));
+const group = `C${"a".repeat(32)}`;
+const repo = createBalanceRepository(db, group, () => Date.parse("2026-11-03T12:00:00Z"));
 const owner = JSON.stringify([issuer, config.subject]);
 const service = manageBalances(repo, owner);
 const input = {
@@ -75,7 +77,13 @@ function app(allowWrite = true) {
 		getHealth,
 		mcp: {
 			resource,
-			server: ({ owner }) => balanceServer(repo, owner, allowWrite),
+			server: ({ owner }) =>
+				registerBalanceTools(
+					new McpServer({ name: "test", version: "1" }),
+					repo,
+					owner,
+					allowWrite,
+				),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -206,10 +214,13 @@ it("disables write tools in read-only mode and rejects owner_id as an argument",
 		await client.close();
 	}
 });
-it("protects every repository operation with owner identity", async () => {
+it("protects every repository operation across family groups", async () => {
 	const account = await service.createAccount("本人");
 	await service.recordBalance({ ...input, account_id: account.id });
-	const other = manageBalances(repo, "other-owner");
+	const other = manageBalances(
+		createBalanceRepository(db, "another", () => Date.parse("2026-11-03T12:00:00Z")),
+		"other-owner",
+	);
 	expect(await other.listAccounts()).toEqual([]);
 	expect((await other.summary()).accounts).toEqual([]);
 	await expect(other.recordBalance({ ...input, account_id: account.id })).rejects.toThrow(
@@ -337,7 +348,8 @@ it("does not send financial operations to LINE, AI or diagnostics", async () => 
 		line: { verifySignature: async () => true, respond: reply },
 		mcp: {
 			resource,
-			server: ({ owner }) => balanceServer(repo, owner, true),
+			server: ({ owner }) =>
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, true),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -442,7 +454,7 @@ it("keeps recorded balances out of the existing LINE generation input", async ()
 	expect(send).toHaveBeenCalledOnce();
 });
 
-it("wires /mcp independently of LINE configuration and obtains only the configured public JWKS", async () => {
+it("wires family /mcp without LINE credentials and obtains only the configured public JWKS", async () => {
 	const publicKeys = {
 		keys: [{ ...(await exportJWK(keys.publicKey)), kid: "fake-key", alg: "RS256" }],
 	};
@@ -453,7 +465,9 @@ it("wires /mcp independently of LINE configuration and obtains only the configur
 	try {
 		const router = createApp({
 			DB: db,
-			MCP_MODE: "balances",
+			MCP_MODE: "family",
+			LINE_ALLOWED_GROUP_ID: group,
+			CONVERSATIONS: { idFromName: vi.fn(), get: vi.fn() },
 			MCP_RESOURCE: resource,
 			MCP_ACCESS_TEAM: "fictional",
 			MCP_ACCESS_AUD: config.audience,
@@ -469,9 +483,11 @@ it("wires /mcp independently of LINE configuration and obtains only the configur
 			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
 		});
 		expect(response.status).toBe(200);
-		expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(
-			3,
-		);
+		expect(
+			((await response.json()) as { result: { tools: { name: string }[] } }).result.tools.map(
+				(t) => t.name,
+			),
+		).toEqual(expect.arrayContaining(["list_accounts", "list_tasks", "get_balance_summary"]));
 		expect(network).toHaveBeenCalledOnce();
 	} finally {
 		network.mockRestore();
@@ -502,7 +518,7 @@ it("rejects extra bank credentials and oversized request bodies", async () => {
 	expect(response.status).toBe(413);
 });
 
-it("reads only the verified Web subject's MCP records using a separate audience", async () => {
+it("shares MCP records with verified family Web subjects using a separate audience", async () => {
 	const account = await service.createAccount("テスト口座");
 	await service.recordBalance({ ...input, as_of: "2020-01-01T00:00:00Z", account_id: account.id });
 	const web = createWeb({
@@ -522,7 +538,9 @@ it("reads only the verified Web subject's MCP records using a separate audience"
 			headers: { "Cf-Access-Jwt-Assertion": await token({ audience, subject }) },
 		});
 	expect((await read(config.audience)).status).toBe(403);
-	expect(await (await read("web", "second")).json()).toMatchObject({ accounts: [] });
+	expect(await (await read("web", "second")).json()).toMatchObject({
+		accounts: [{ id: account.id }],
+	});
 	const response = await read("web");
 	expect(response.headers.get("cache-control")).toContain("no-store");
 	expect(await response.json()).toMatchObject({
@@ -530,44 +548,53 @@ it("reads only the verified Web subject's MCP records using a separate audience"
 	});
 });
 
-import { createAssetMcp } from "../../src/bootstrap/mcp";
-it("exposes a separate read-only asset MCP, rejecting family tokens and reused audiences", async () => {
-	const url = "https://balances.example.test/asset-mcp";
+import { createMcp } from "../../src/bootstrap/mcp";
+it("combines read-only family assets and schedules, refusing the retired route and Web tokens", async () => {
+	const group = `C${"a".repeat(32)}`;
 	const env = {
 		DB: db,
-		ASSET_MCP_RESOURCE: url,
-		ASSET_MCP_ACCESS_AUD: "asset",
-		ASSET_MCP_ACCESS_TEAM: "fictional",
-		ASSET_MCP_ACCESS_EMAIL: config.email,
+		MCP_MODE: "family",
+		MCP_RESOURCE: resource,
+		MCP_ACCESS_TEAM: "fictional",
 		MCP_ACCESS_AUD: config.audience,
-		MCP_ALLOW_WRITE: "true",
+		MCP_ACCESS_EMAIL: config.email,
+		LINE_ALLOWED_GROUP_ID: group,
+		CONVERSATIONS: { idFromName: vi.fn(), get: () => ({ schedule: vi.fn() }) },
 	};
-	expect(createAssetMcp({ ...env, WEB_ACCESS_AUD: "asset" })).toBeUndefined();
-	expect(createAssetMcp({ ...env, MCP_ACCESS_AUD: "asset" })).toBeUndefined();
-	const service = createAssetMcp(env);
+	expect(createMcp({ ...env, WEB_ACCESS_AUD: config.audience })).toBeUndefined();
+	expect(createMcp({ ...env, LINE_ALLOWED_GROUP_ID: "" })).toBeUndefined();
+	expect(createMcp({ ...env, MCP_MODE: "balances" })).toBeUndefined();
+	const service = createMcp(env);
 	if (!service) throw Error();
 	const router = createRouter({
 		getHealth,
-		assetMcp: {
-			...service,
-			authenticate: createMcpAuthenticator({ ...config, audience: "asset" }, jwks),
-		},
+		mcp: { ...service, authenticate: createMcpAuthenticator(config, jwks) },
 	});
-	const headers = { "Cf-Access-Jwt-Assertion": await token() };
-	expect((await router.request(url, { headers })).status).toBe(401);
+	const headers = { "Cf-Access-Jwt-Assertion": await token({ audience: "web" }) };
+	expect((await router.request(resource, { headers })).status).toBe(401);
+	expect((await router.request(resource.replace("/mcp", "/asset-mcp"), { headers })).status).toBe(
+		404,
+	);
 	const client = new Client({ name: "test", version: "1" });
 	await client.connect(
-		new StreamableHTTPClientTransport(new URL(url), {
-			requestInit: { headers: { "Cf-Access-Jwt-Assertion": await token({ audience: "asset" }) } },
+		new StreamableHTTPClientTransport(new URL(resource), {
+			requestInit: { headers: { "Cf-Access-Jwt-Assertion": await token() } },
 			fetch: async (url, init) => router.fetch(new Request(url, init)),
 		}),
 	);
 	try {
-		expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
-			"list_accounts",
-			"list_balance_history",
-			"get_balance_summary",
-		]);
+		const tools = (await client.listTools()).tools.map((t) => t.name);
+		expect(tools).toEqual(
+			expect.arrayContaining([
+				"list_accounts",
+				"list_balance_history",
+				"get_balance_summary",
+				"list_tasks",
+				"list_reminders",
+			]),
+		);
+		expect(tools).not.toContain("record_balance");
+		expect(tools).not.toContain("create_account");
 	} finally {
 		await client.close();
 	}

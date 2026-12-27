@@ -6,7 +6,6 @@ export type Details = { parts: Part[]; fx: Quote | null };
 export type Snapshot = { seq: number; yen: number; at: string; details: Details | null };
 export type Target = { id: string; version: number; head: number };
 export type Account = Target & {
-	mine: boolean;
 	name: string;
 	profile: Profile | null;
 	history: Snapshot[];

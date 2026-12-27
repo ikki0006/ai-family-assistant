@@ -73,8 +73,3 @@ test("refuses other refs, invalid operations, empty state or missing Access inpu
 		assert.ok(f.calls.every(([op]) => op !== "plan" && op !== "apply"));
 	}
 });
-test("keeps the asset MCP application if its secret is missing", () => {
-	const f = fixture([...state, "cloudflare_zero_trust_access_application.asset_mcp[0]"]);
-	assert.throws(() => f.run(), /TF_ASSET_MCP_ACCESS/);
-	assert.ok(f.calls.every(([op]) => op !== "plan"));
-});

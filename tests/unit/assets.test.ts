@@ -9,7 +9,6 @@ function account(...parts: Part[]): Account {
 		version: 1,
 		head: 1,
 		name: "架空",
-		mine: true,
 		profile: { ...bank, bank: "", holder: "", included: true, ...parts[0] },
 		history: [
 			{

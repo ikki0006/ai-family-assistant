@@ -37,7 +37,6 @@ export function createWeb(
 		DB?: D1Database;
 		LINE_ALLOWED_GROUP_ID?: string;
 		MCP_ACCESS_AUD?: string;
-		ASSET_MCP_ACCESS_AUD?: string;
 	},
 ): WebDependencies | undefined {
 	const { DB, ASSETS, WEB_ACCESS_TEAM: team, WEB_ACCESS_AUD: audience } = env;
@@ -48,8 +47,7 @@ export function createWeb(
 		!team ||
 		!/^[a-z0-9-]{1,63}$/.test(team) ||
 		!audience?.trim() ||
-		audience === env.MCP_ACCESS_AUD ||
-		audience === env.ASSET_MCP_ACCESS_AUD
+		audience === env.MCP_ACCESS_AUD
 	)
 		return;
 	if (!emails?.length || emails.some((s) => !/^\S+@\S+\.\S+$/.test(s))) return;

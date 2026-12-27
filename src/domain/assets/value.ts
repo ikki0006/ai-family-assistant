@@ -39,7 +39,6 @@ export type Quote = { usd: string; rate: string; at: string };
 export type Details = { parts: Part[]; fx: Quote | null };
 export type Snapshot = { seq: number; yen: number; at: string; details: Details | null };
 export type Account = {
-	mine: boolean;
 	id: string;
 	name: string;
 	profile: Profile | null;
@@ -52,6 +51,9 @@ export type Entry = Target & { key: string; at: string; yen: number; details: De
 
 export function debt(label: Label) {
 	return label.category === "借入" || label.category === "カード未払";
+}
+export function matchesBalance(profile: Profile, yen: number) {
+	return profile.category === "未分類" || yen === 0 || debt(profile) === yen < 0;
 }
 export function validLabel(label: Label) {
 	if (debt(label)) return label.liquid === "対象外" && label.plan === "通常";

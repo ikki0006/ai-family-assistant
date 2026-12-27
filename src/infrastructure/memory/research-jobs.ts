@@ -51,11 +51,16 @@ export class ResearchJobs {
 		);
 	}
 	canSuggest(thread: string, now: number) {
+		return (
+			!this.sql.exec("SELECT 1 FROM job_suggestions WHERE at>? LIMIT 1", now - 86400000).toArray()
+				.length && this.topicAvailable(thread, now)
+		);
+	}
+	topicAvailable(thread: string, now: number) {
 		return !this.sql
 			.exec(
-				`SELECT 1 FROM job_suggestions WHERE at>? OR (thread=? AND until_at>?)
+				`SELECT 1 FROM job_suggestions WHERE thread=? AND until_at>?
  UNION ALL SELECT 1 FROM research_jobs WHERE thread=? AND status IN ('scheduled','planned','running','working','waiting') LIMIT 1`,
-				now - 86400000,
 				thread,
 				now,
 				thread,

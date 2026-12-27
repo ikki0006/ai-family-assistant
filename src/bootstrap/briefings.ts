@@ -37,7 +37,9 @@ async function fingerprint(key: string) {
 	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 function openTopics(store: SessionConversationStore, now: number) {
-	return store.threads.openActions(now).filter((t) => store.threads.jobs.canSuggest(t.thread, now));
+	return store.threads
+		.openActions(now)
+		.filter((t) => store.threads.jobs.topicAvailable(t.thread, now));
 }
 async function select(
 	ctx: Context,
@@ -52,7 +54,11 @@ async function select(
 	const hashed = await Promise.all(
 		options.map(async (item) => ({ ...item, key: await fingerprint(item.key) })),
 	);
-	const eligible = hashed.filter((i) => log.eligible(i.key));
+	const remaining = hashed.filter((i) => log.eligible(i.key));
+	const eligible = [
+		...remaining.filter((i) => i.kind === "topic").slice(0, 8),
+		...remaining.filter((i) => i.kind === "calendar").slice(0, 8),
+	];
 	if (!eligible.length) return;
 	return chooseSuggestion(
 		eligible,
@@ -123,12 +129,10 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	};
 	const text = await snapshot();
 	return {
-		...(choice ? { candidate: choice.key } : {}),
+		candidate: () => (choice && relevant(ctx, choice) ? choice.key : undefined),
 		current: async () =>
-			(await snapshot()) === text &&
-			(await Promise.all(guards.map((fn) => fn()))).every(Boolean) &&
-			(!choice || relevant(ctx, choice)),
-		send: () => send(ctx, slot, text, choice),
+			(await snapshot()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean),
+		send: (_key: string, selected: boolean) => send(ctx, slot, text, selected ? choice : undefined),
 	};
 }
 export async function runBriefings(

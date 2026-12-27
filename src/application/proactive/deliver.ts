@@ -3,8 +3,8 @@ import type { BriefingSettings, DeliveryLog } from "../ports/briefings";
 
 export interface Delivery {
 	current: () => Promise<boolean>;
-	candidate?: string;
-	send: (key: string) => Promise<void>;
+	candidate?: () => string | undefined;
+	send: (key: string, selected: boolean) => Promise<void>;
 }
 export type Lock = <T>(fn: () => Promise<T>) => Promise<T>;
 export async function deliverBriefings(
@@ -24,11 +24,7 @@ export async function deliverBriefings(
 			if (!(await valid(settings, p, draft))) return;
 			const now = clock();
 			if (!stillDue(slot, p, tick, now) || !log.available(slot, p, now)) return;
-			if (!draft) return log.skip(slot, now);
-			// Once LINE may have received a push, never replace its content on queue redelivery.
-			if (!log.reserve(slot, now, draft.candidate)) return;
-			await draft.send(slot.key);
-			log.sent(slot);
+			await commit(slot, log, draft, now);
 		});
 	}
 }
@@ -42,4 +38,13 @@ function stillDue(slot: Slot, p: Preferences, tick: number, now: number) {
 async function valid(settings: BriefingSettings, p: Preferences, draft: Delivery | undefined) {
 	if (draft && !(await draft.current())) return false;
 	return (await settings.load()).version === p.version;
+}
+
+async function commit(slot: Slot, log: DeliveryLog, draft: Delivery | undefined, now: number) {
+	const key = draft?.candidate?.();
+	if (!draft || (slot.kind === "extra" && !key)) return log.skip(slot, now);
+	// After reserving, even an ambiguous LINE failure must not replace the payload on retry.
+	if (!log.reserve(slot, now, key)) return;
+	await draft.send(slot.key, !!key);
+	log.sent(slot);
 }

@@ -18,23 +18,19 @@ export function candidates(
 	events: CalendarEvent[],
 ): Candidate[] {
 	const result: Candidate[] = [];
-	if (p.conversations)
-		for (const topic of topics) {
-			if (!eligible(topic, now, p, slot)) continue;
-			result.push({ kind: "topic", text: topic.action, topic, key: `topic:${topic.source}` });
-			if (result.length >= 8) break;
-		}
-	if (p.preparation)
-		for (const event of events) {
-			if (!upcoming(event, now, p, slot)) continue;
-			result.push({
-				kind: "calendar",
-				start: event.start,
-				text: event.title,
-				key: `calendar:${event.start}:${event.title}`,
-			});
-			if (result.length >= 16) break;
-		}
+	for (const topic of p.conversations ? topics : []) {
+		if (!eligible(topic, now, p, slot)) continue;
+		result.push({ kind: "topic", text: topic.action, topic, key: `topic:${topic.source}` });
+	}
+	for (const event of p.preparation ? events : []) {
+		if (!upcoming(event, now, p, slot)) continue;
+		result.push({
+			kind: "calendar",
+			start: event.start,
+			text: event.title,
+			key: `calendar:${event.start}:${event.title}`,
+		});
+	}
 	return result;
 }
 function eligible(topic: OpenAction, now: number, p: Preferences, slot: Slot) {

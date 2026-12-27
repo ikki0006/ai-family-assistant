@@ -31,7 +31,7 @@ it("rejects stale configuration, invalidated sources and late deliveries before 
 	await run(true, morning + 600000);
 	expect(log.reserve).not.toHaveBeenCalled();
 	await run();
-	expect(send).toHaveBeenCalledWith("2030-03-01/morning");
+	expect(send).toHaveBeenCalledWith("2030-03-01/morning", false);
 	expect(log.sent).toHaveBeenCalledOnce();
 });
 it("never extends the deadline by retrying a later tick", async () => {
@@ -170,4 +170,20 @@ it("selects only a known option, passes no internal IDs, and stays silent on inv
 	expect((await choose())?.message).toContain("出発時刻");
 	expect(JSON.stringify(generate.mock.calls)).not.toMatch(/owner-id|user-key|internal-thread/);
 	for (let i = 0; i < 4; i++) expect(await choose()).toBeUndefined();
+});
+it("drops a stale proposal without suppressing its regular agenda", async () => {
+	const send = vi.fn();
+	const log = { available: () => true, reserve: vi.fn(() => true), sent: vi.fn(), skip: vi.fn() };
+	for (const tick of [morning, morning + 3600000]) {
+		await deliverBriefings(
+			tick,
+			{ load: async () => defaults, save: vi.fn() },
+			log,
+			(fn) => fn(),
+			async () => ({ current: async () => true, candidate: () => undefined, send }),
+			() => tick,
+		);
+	}
+	expect(send).toHaveBeenCalledExactlyOnceWith("2030-03-01/morning", false);
+	expect(log.skip).toHaveBeenCalledOnce();
 });

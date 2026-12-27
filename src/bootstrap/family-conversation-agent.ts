@@ -636,7 +636,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		if (routed && this.suggestionBlocked(routed)) return;
 		if (!routed || (await this.suggestionLimited(routed.mode, job.groupId))) return;
-		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
+		if (routed.photo)
+			return routed.mode === "suggest"
+				? undefined
+				: this.answerPhotoQuestion(job, snapshot, routed.photo);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
 			this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
@@ -720,13 +723,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
 			this.recordSuggestion(routed, proposalButtons);
-			if (routed.mode === "suggest") {
-				const now = Date.now();
-				const slot = inlineSlot(now);
-				this.deliveries.reserve(slot, now);
-				this.deliveries.sent(slot);
-				this.store.markSuggestion(now);
-			}
 			const questionId = this.trackQuestion(
 				owner,
 				planner.storedAnswer(text),
@@ -1317,7 +1313,18 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private suggestionBlocked(route: { proposeJob: boolean; thread: string }) {
 		return route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now());
 	}
-	private recordSuggestion(route: { proposeJob: boolean; thread: string }, buttons?: QuickReply[]) {
+	private recordSuggestion(
+		route: { mode: string; proposeJob: boolean; thread: string },
+		buttons?: QuickReply[],
+	) {
+		if (route.mode === "suggest") {
+			const now = Date.now();
+			const slot = inlineSlot(now);
+			this.deliveries.reserve(slot, now);
+			this.deliveries.sent(slot);
+			this.store.markSuggestion(now);
+		}
+
 		if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, Date.now());
 	}
 	private async suggestionLimited(mode: string, group: string) {

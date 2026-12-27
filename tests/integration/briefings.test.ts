@@ -24,7 +24,7 @@ it("bounds settings writes to one group and rejects stale edits", async () => {
 	expect(await briefingSettings(db, "other").load()).toEqual(defaults);
 });
 it("reserves once across retries after unknown LINE delivery, even across restarts", async () => {
-	await runInDurableObject(ns.get(ns.newUniqueId()), async (_, state) => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
 		const now = Date.parse("2030-01-01T08:00:00+09:00");
 		const send = vi.fn().mockRejectedValueOnce(Error("timeout"));
 		const run = () =>
@@ -79,7 +79,7 @@ it("requires an authenticated same-origin family write and a valid five-minute s
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { modelText } from "./gemini-fixtures";
 it("links a permitted proposal once and suppresses repeats across queue redelivery", async () => {
-	await runInDurableObject(ns.get(ns.newUniqueId()), async (instance, state) => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const group = `C${"d".repeat(32)}`;
 		const tick = Date.parse("2030-03-01T10:00:00+09:00");
 		const clock = vi.spyOn(Date, "now").mockReturnValue(tick);

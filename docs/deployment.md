@@ -165,9 +165,12 @@ WorkerのConnect to Gitから対象リポジトリを接続する。GitHub App�
 | Build command | `pnpm install --frozen-lockfile && pnpm verify:app` |
 | Deploy command | `pnpm run deploy` |
 | 非本番ブランチの自動ビルド | 無効 |
-| Build variable `NODE_VERSION` | `22.22.3` |
-| Build variable `PNPM_VERSION` | `10.11.0` |
+| Build variable `NODE_VERSION` | 未設定（[.node-version](../.node-version) を使用） |
+| Build variable `PNPM_VERSION` | 未設定（[package.json](../package.json) の `packageManager` を使用） |
 | Build variable `SKIP_DEPENDENCY_INSTALL` | `1` |
+
+[Workers Buildsのバージョン指定](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)とGitHub Actionsで同じファイルを参照する。
+旧環境で `NODE_VERSION` と `PNPM_VERSION` を固定している場合は、更新のマージ前にBuild変数から両方を削除する。次のビルドログで選ばれたバージョンを確認する。
 
 Build用の認証トークンと実行時Secretは別管理。`.env.cloudflare`はアップロードしない。
 Terraform applyは自動実行しない。D1の更新は下記のDeploy commandで行う。push後はBuild履歴と`/health`を確認する。現在Git連携設定をTerraformで管理する実装はない。

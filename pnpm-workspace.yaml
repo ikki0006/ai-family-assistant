@@ -1,3 +1,22 @@
-onlyBuiltDependencies:
-  - esbuild
-  - workerd
+saveExact: true
+engineStrict: true
+autoInstallPeers: false
+permissions:
+  rules:
+    '@biomejs/biome':
+      build: false
+    '@tanstack/react-router':
+      skills: false
+    core-js-pure:
+      build: false
+    esbuild:
+      build: true
+    lefthook:
+      build: false
+    workerd:
+      build: true
+overrides:
+  # miniflare が ws 8.21.0 の固定を解除したら削除する。
+  'miniflare>ws@8.21.0': 8.23.4
+  # dependency-cruiser が semver 7.8.5 の固定を解除したら削除する。
+  'dependency-cruiser>semver@7.8.5': 7.8.6

@@ -3,10 +3,12 @@ import { base64url } from "jose";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import accounts from "../../migrations/0012_personal_calendars.sql?raw";
+import links from "../../migrations/0013_family_link_codes.sql?raw";
 import { calendarSettings } from "../../src/bootstrap/calendar-settings";
 import { sharedCalendar } from "../../src/bootstrap/shared-calendar";
 import { createWeb } from "../../src/bootstrap/web";
 import { calendarAccounts } from "../../src/infrastructure/persistence/d1/calendar-accounts";
+import { profileLinks } from "../../src/infrastructure/persistence/d1/profile-links";
 import { webRouter } from "../../src/presentation/router/web";
 const db = (env as unknown as { DB: D1Database }).DB;
 const group = `C${"b".repeat(32)}`;
@@ -14,8 +16,7 @@ const speaker = `U${"a".repeat(32)}`;
 const config = {
 	DB: db,
 	LINE_ALLOWED_GROUP_ID: group,
-	LINE_LOGIN_CHANNEL_ID: "line",
-	LINE_LOGIN_CHANNEL_SECRET: "example",
+
 	GOOGLE_CALENDAR_CLIENT_ID: "google",
 	GOOGLE_CALENDAR_CLIENT_SECRET: "fixture",
 	CALENDAR_TOKEN_KEY: base64url.encode(crypto.getRandomValues(new Uint8Array(32))),
@@ -24,10 +25,11 @@ const service = calendarSettings(config, db, group);
 const repo = calendarAccounts(db, group);
 const redirect = "https://unit.invalid/app/calendar/callback";
 beforeAll(async () => {
-	for (const sql of [profiles, accounts])
+	for (const sql of [profiles, accounts, links])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
+	await db.exec("DELETE FROM family_link_codes");
 	await db.prepare("DELETE FROM family_profiles WHERE group_id=?").bind(group).run();
 	await db
 		.prepare(
@@ -36,25 +38,29 @@ beforeEach(async () => {
 		.bind(group, speaker, '["架空"]')
 		.run();
 });
+async function profile(owner: string, name: string) {
+	const p = (await service.settings(owner)).profiles.find(
+		(p) => (p.names[0] ?? p.pending[0]) === name,
+	);
+	if (!p) throw Error("Missing profile");
+	return p;
+}
 it("binds a one-time OAuth state to the verified browser and owner, enforces sharing and removes grants", async () => {
-	const line = await service.begin("alice", "line", redirect);
-	const state = new URL(line.url).searchParams.get("state") ?? "";
+	const alice = await profile("alice", "架空");
+	const bob = await profile("bob", "架空");
+	await service.link("alice", alice.ref);
+	const google = await service.begin("alice", "google", redirect);
+	const url = new URL(google.url);
+	const state = url.searchParams.get("state") ?? "";
 	const mock = vi.fn<typeof fetch>();
 	const original = globalThis.fetch;
 	globalThis.fetch = mock;
 	try {
-		await expect(service.finish("bob", state, line.verifier, redirect, "code")).rejects.toThrow();
+		await expect(service.finish("bob", state, google.verifier, redirect, "code")).rejects.toThrow();
 		await expect(service.finish("alice", state, "wrong", redirect, "code")).rejects.toThrow();
 		expect(mock).not.toHaveBeenCalled();
-		mock
-			.mockResolvedValueOnce(Response.json({ id_token: "id" }))
-			.mockResolvedValueOnce(Response.json({ sub: speaker, nonce: state }));
-		await service.finish("alice", state, line.verifier, redirect, "code");
-		await expect(service.finish("alice", state, line.verifier, redirect, "code")).rejects.toThrow();
 		expect((await service.settings("alice")).name).toBe("架空");
-		await expect(repo.link("bob", speaker)).rejects.toThrow();
-		const google = await service.begin("alice", "google", redirect);
-		const url = new URL(google.url);
+		await expect(service.link("bob", bob.ref)).rejects.toThrow();
 		const scope = url.searchParams.get("scope");
 		expect(scope?.split(" ")).not.toContain(
 			"https://www.googleapis.com/auth/calendar.events.owned",
@@ -76,6 +82,9 @@ it("binds a one-time OAuth state to the verified browser and owner, enforces sha
 			redirect,
 			"code",
 		);
+		await expect(
+			service.finish("alice", state, google.verifier, redirect, "code"),
+		).rejects.toThrow();
 		const account = (await service.settings("alice")).accounts[0];
 		const item = account?.calendars[0];
 		if (!item || !account) throw Error("Missing calendar");
@@ -142,12 +151,19 @@ it("rejects mismatched origins, other members, and forged calendar identifiers",
 		(await post({ type: "begin", provider: "line" }, { Origin: "https://other.invalid" })).status,
 	).toBe(403);
 	expect((await post({ type: "begin", provider: "line", owner: "bob" })).status).toBe(400);
-	const response = await post({ type: "begin", provider: "line" });
+	expect((await post({ type: "begin", provider: "line" })).status).toBe(400);
+	const refAlice = (await profile("alice", "架空")).ref;
+	expect(
+		(await post({ type: "link", ref: refAlice }, { Origin: "https://other.invalid" })).status,
+	).toBe(403);
+	expect((await post({ type: "link", ref: refAlice, owner: "bob" })).status).toBe(400);
+	expect((await post({ type: "link", ref: refAlice })).status).toBe(200);
+	const response = await post({ type: "begin", provider: "google" });
 	expect(response.status).toBe(200);
 	expect(response.headers.get("Set-Cookie")).toContain("HttpOnly");
 	expect(response.headers.get("Cache-Control")).toContain("no-store");
 	expect(await response.text()).not.toContain("verifier");
-	await repo.link("alice", speaker);
+
 	const other = `U${"c".repeat(32)}`;
 	await db
 		.prepare(
@@ -155,7 +171,7 @@ it("rejects mismatched origins, other members, and forged calendar identifiers",
 		)
 		.bind(group, other, '["別人"]')
 		.run();
-	await repo.link("bob", other);
+	await service.link("bob", (await profile("bob", "別人")).ref);
 	const me = await repo.member("alice");
 	if (!me) throw Error();
 	const id = crypto.randomUUID();
@@ -188,4 +204,134 @@ it("rejects mismatched origins, other members, and forged calendar identifiers",
 	).toBe(409);
 	expect((await post({ type: "unlink" })).status).toBe(200);
 	expect((await service.settings("alice")).accounts).toEqual([]);
+});
+
+it("shows only the current family, explicitly confirms pending names and protects linked members", async () => {
+	const other = `U${"d".repeat(32)}`;
+	await db
+		.prepare(
+			"INSERT INTO family_profiles(group_id,speaker,pending_json,source_ids_json) VALUES(?,?,?,?),('other',?,'[\"別の家族\"]','[]')",
+		)
+		.bind(group, other, '["候補","別名"]', '["original-message"]', speaker)
+		.run();
+	const settings = await service.settings("alice");
+	expect(settings.profiles).toHaveLength(2);
+	for (const value of [speaker, other, "original-message", "別の家族", "alice"])
+		expect(JSON.stringify(settings)).not.toContain(value);
+	const candidate = await profile("alice", "候補");
+	expect(candidate).toMatchObject({ names: [], pending: ["候補", "別名"], status: "available" });
+	await expect(service.link("bob", candidate.ref)).rejects.toThrow();
+	await expect(service.begin("alice", "google", redirect)).rejects.toThrow();
+	await service.link("alice", candidate.ref);
+	expect(await profile("alice", "候補")).toMatchObject({
+		names: ["候補", "別名"],
+		pending: [],
+		status: "self",
+	});
+	const used = await profile("bob", "候補");
+	expect(used.status).toBe("linked");
+	await expect(service.link("bob", used.ref)).rejects.toThrow();
+	await expect(service.link("alice", (await profile("alice", "架空")).ref)).rejects.toThrow();
+	expect((await service.settings("alice")).name).toBe("候補");
+});
+
+it("rejects stale selections and preserves a confirmed name when a new suggestion exists", async () => {
+	const original = await profile("alice", "架空");
+	await db
+		.prepare(
+			"UPDATE family_profiles SET pending_json='[\"新案\"]',version=version+1 WHERE group_id=?",
+		)
+		.bind(group)
+		.run();
+	await expect(service.link("alice", original.ref)).rejects.toThrow();
+	await service.link("alice", (await profile("alice", "架空")).ref);
+	expect(await profile("alice", "架空")).toMatchObject({ names: ["架空"], pending: ["新案"] });
+});
+
+it("binds matching codes to one speaker, owner and group and requires a Web confirmation for duplicate names", async () => {
+	const other = `U${"d".repeat(32)}`;
+	const store = profileLinks(db, group);
+	await service.issueCode("alice", "架空");
+	const first = (await service.settings("alice")).linkCode;
+	if (!first) throw Error();
+	expect(first.code).toMatch(/^\d{6}$/);
+	expect((await service.settings("bob")).linkCode).toBeNull();
+	await service.issueCode("alice", "架空");
+	const code = (await store.code("alice"))?.code ?? "";
+	expect(await store.claim(first.code, other, "m1", Date.now())).toBe(false);
+	expect(await profileLinks(db, "other").claim(code, other, "m2", Date.now())).toBe(false);
+	expect(await store.claim(code, other, "m3", Date.now())).toBe(true);
+	expect(await store.claim(code, speaker, "m4", Date.now())).toBe(false);
+	const settings = await service.settings("alice");
+	expect(settings.linkCode).toBeNull();
+	expect(settings.name).toBeNull();
+	const matched = settings.profiles.find((p) => p.matched);
+	const otherRef = settings.profiles.find((p) => !p.matched)?.ref ?? "";
+	expect(matched).toMatchObject({ pending: ["架空"], ambiguous: true });
+	await expect(service.link("alice", otherRef)).rejects.toThrow();
+	await service.link("alice", matched?.ref ?? "");
+	expect((await repo.member("alice"))?.name).toBe("架空");
+	expect(await store.code("alice")).toBeNull();
+	await expect(service.issueCode("alice", "test")).rejects.toThrow();
+});
+
+it("does not accept expired codes", async () => {
+	const store = profileLinks(db, group);
+	await service.issueCode("alice", "テスト");
+	const code = (await store.code("alice"))?.code ?? "";
+	await db.exec("UPDATE family_link_codes SET expires=0");
+	expect(await store.claim(code, speaker, "m", Date.now())).toBe(false);
+	expect((await service.settings("alice")).linkCode).toBeNull();
+});
+
+it("handles a pasted code only in the allowed LINE group without sending it to the model or storing its digits in chat", async () => {
+	const { runInDurableObject } = await import("cloudflare:test");
+	const ns = (
+		env as unknown as {
+			CONVERSATIONS: DurableObjectNamespace<
+				import("../../src/bootstrap/family-conversation-agent").FamilyConversationAgent
+			>;
+		}
+	).CONVERSATIONS;
+	await service.issueCode("alice", "新人");
+	const code = (await service.settings("alice")).linkCode?.code;
+	const other = `U${"c".repeat(32)}`;
+	const inbound = {
+		chatType: "group" as const,
+		groupId: group,
+		speaker: other,
+		mentioned: false,
+		text: `連携 ${code}`,
+		replyToken: "reply",
+		eventId: "test-event",
+		messageId: "test-msg",
+		occurredAt: Date.now(),
+	};
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		Object.defineProperty(instance, "env", {
+			value: { ...config, LINE_CHANNEL_ACCESS_TOKEN: "test" },
+			configurable: true,
+		});
+		const mock = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(Response.json({ sentMessages: [{ id: "answer" }] }));
+		const original = globalThis.fetch;
+		globalThis.fetch = mock;
+		try {
+			await instance.receive({ ...inbound, groupId: "outside" });
+			expect(mock).not.toHaveBeenCalled();
+			await instance.receive(inbound);
+			expect(mock).toHaveBeenCalledTimes(1);
+			expect(mock.mock.calls[0]?.[0]).toBe("https://api.line.me/v2/bot/message/reply");
+			expect(mock.mock.calls[0]?.[1]?.body).toContain("受け付けました");
+			expect(mock.mock.calls[0]?.[1]?.body).not.toContain(inbound.text);
+			const history = await instance.webTopics({ page: 1 });
+			expect(JSON.stringify(history)).not.toContain(inbound.text);
+			expect(state.storage.sql.exec("SELECT count(*) AS n FROM family_messages").one().n).toBe(2);
+			expect(await profile("alice", "新人")).toMatchObject({ matched: true, status: "available" });
+			expect(await repo.member("alice")).toBeNull();
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
 });

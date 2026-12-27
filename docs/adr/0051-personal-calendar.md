@@ -4,6 +4,8 @@
 
 Accepted (2026-12-27)
 
+Webでの自分の選択と呼び名の初回確定は[0052](0052-family-profile-selection.md)で更新。
+
 ## Context
 
 [0040](0040-web-reminders.md)の閲覧用Webは家族共通、[0050](0050-family-calendar.md)は単一の共有カレンダーを扱う。グループの全員が見られる連携コードや名前だけでは本人を確認できない。

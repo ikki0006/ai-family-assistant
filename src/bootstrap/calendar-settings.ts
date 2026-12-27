@@ -10,7 +10,6 @@ import {
 	accessToken,
 	exchange,
 	googleAccount,
-	lineSpeaker,
 	loginUrl,
 	proof,
 	providers,
@@ -18,8 +17,11 @@ import {
 import { personalEvents, writeEvent } from "../infrastructure/google-calendar/personal";
 import { calendarAccounts } from "../infrastructure/persistence/d1/calendar-accounts";
 
+import { familySelection } from "./profile-links";
+
 export function calendarSettings(env: CalendarBindings, db: D1Database, group: string) {
 	const repo = calendarAccounts(db, group);
+	const selection = familySelection(db, group);
 	async function requireMember(owner: string) {
 		const member = await repo.member(owner);
 		if (!member) throw Error("Not linked");
@@ -31,34 +33,32 @@ export function calendarSettings(env: CalendarBindings, db: D1Database, group: s
 		return row;
 	}
 	return {
+		link: selection.link,
+		issueCode: selection.issueCode,
 		async settings(owner: string): Promise<AccountSettings> {
 			const member = await repo.member(owner);
 			return {
 				name: member?.name ?? null,
+				...(await selection.settings(owner)),
 				providers: providers(env),
 				accounts: member ? await repo.accounts(member.id) : [],
 			};
 		},
 		async begin(owner: string, provider: Provider, redirect: string) {
-			const member = await repo.member(owner);
-			if (provider === "line" ? member : !member) throw Error("Wrong link stage");
+			const member = await requireMember(owner);
 			const state = crypto.randomUUID();
 			const verifier = base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
 			const challenge = await proof(verifier);
 			const url = loginUrl(env, provider, redirect, state, challenge);
-			await repo.start(owner, state, provider, challenge, member?.id ?? null);
+			await repo.start(owner, state, provider, challenge, member);
 			return { url, verifier };
 		},
 		async finish(owner: string, state: string, verifier: string, redirect: string, code: string) {
 			const pending = await repo.consume(owner, state, await proof(verifier));
 			if (!pending) throw Error("Invalid state");
 			const { provider, member } = pending;
-			const result = await exchange(env, provider, code, verifier, redirect);
-			if (provider === "line") {
-				const speaker = await lineSpeaker(env, result, state);
-				return repo.link(owner, speaker);
-			}
-			if (!member || member !== (await requireMember(owner))) throw Error("Member changed");
+			if (member !== (await requireMember(owner))) throw Error("Member changed");
+			const result = await exchange(env, code, verifier, redirect);
 			const { row, items } = await googleAccount(env, result, member, provider === "edit");
 			await repo.save(row, items);
 		},

@@ -49,6 +49,7 @@ import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
+import { receiveLinkCode } from "./profile-links";
 
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
@@ -133,6 +134,19 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		let message = inbound;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
 		if (!group || message.groupId !== group || message.chatType !== "group") return;
+		const code = /^連携\s+([0-9]{6})$/.exec(message.text.trim())?.[1];
+		if (code) {
+			await this.locked(async () => {
+				if (!this.env.DB) return;
+				await this.flushMemoryDeletions(group);
+				const redacted = { ...message, text: "プロフィールの連携" };
+				const request = await this.recordImmediateRequest(redacted);
+				if (!request) return;
+				const reply = await receiveLinkCode(this.env.DB, group, message, code);
+				await this.immediateSender(redacted, request).reply(message.replyToken, reply);
+			});
+			return;
+		}
 		if (message.unsend && message.messageId)
 			await this.locked(async () => this.photos.forget(message.messageId ?? ""));
 		if (message.image) {
@@ -1070,7 +1084,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (parseProfileCommand(request)?.type === "list") return "プロフィール一覧を表示しました。";
 		return answer;
 	}
-	private immediateSender(message: IncomingText): ReplySender {
+	private immediateSender(
+		message: IncomingText,
+		recorded?: { thread: string; revision: number; at: number },
+	): ReplySender {
 		let lineId: string | undefined;
 		const sender = createLineReplySender(
 			this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
@@ -1082,7 +1099,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		return {
 			reply: async (token, text, buttons) => {
-				const request = await this.recordImmediateRequest(message);
+				const request = recorded ?? (await this.recordImmediateRequest(message));
 				await sender.reply(token, text, buttons);
 				if (!request || this.store.meta().revision !== request.revision) return;
 				const id = `answer:${message.eventId}`;

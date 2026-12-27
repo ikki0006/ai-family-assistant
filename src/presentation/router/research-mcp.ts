@@ -11,7 +11,7 @@ function options(description: string, write = false) {
 		_meta: { securitySchemes: [{ type: "oauth2" }] },
 	};
 }
-export function registerResearch(server: McpServer, run: ResearchHandler, write: boolean) {
+export function registerResearch(server: McpServer, run: ResearchHandler) {
 	async function call(cmd: ResearchCommand) {
 		try {
 			return { content: [{ type: "text" as const, text: await run(cmd) }] };
@@ -57,7 +57,6 @@ export function registerResearch(server: McpServer, run: ResearchHandler, write:
 		},
 		(args) => call({ type: "list_agent_jobs", ...args }),
 	);
-	if (!write) return;
 	server.registerTool(
 		"plan_job",
 		{

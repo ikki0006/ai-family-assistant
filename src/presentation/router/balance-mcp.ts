@@ -33,7 +33,6 @@ export function registerBalanceTools(
 	server: McpServer,
 	repository: BalanceRepository,
 	owner: string,
-	allowWrite: boolean,
 ) {
 	const scope = "家族共有の";
 	const service = manageBalances(repository, owner);
@@ -43,42 +42,40 @@ export function registerBalanceTools(
 		.describe(
 			"タイムゾーン必須のISO 8601日時。日付のみなら年・時刻・タイムゾーンを本人に確認する。",
 		);
-	if (allowWrite)
-		server.registerTool(
-			"create_account",
-			{
-				...toolOptions(
-					`${scope}口座表示名を登録する。実口座番号・銀行ログイン情報は入力しない。`,
-					true,
-				),
-				inputSchema: z.object({ display_name: z.string().trim().min(1).max(80) }).strict(),
-			},
-			(args) => result(() => service.createAccount(args.display_name)),
-		);
+	server.registerTool(
+		"create_account",
+		{
+			...toolOptions(
+				`${scope}口座表示名を登録する。実口座番号・銀行ログイン情報は入力しない。`,
+				true,
+			),
+			inputSchema: z.object({ display_name: z.string().trim().min(1).max(80) }).strict(),
+		},
+		(args) => result(() => service.createAccount(args.display_name)),
+	);
 	server.registerTool(
 		"list_accounts",
 		{ ...toolOptions(`${scope}登録口座を一覧取得する。`), inputSchema: z.object({}).strict() },
 		() => result(() => service.listAccounts()),
 	);
-	if (allowWrite)
-		server.registerTool(
-			"record_balance",
-			{
-				...toolOptions(
-					`${scope}口座に申告されたJPY残高を追記。負債は負の額。銀行確認済みとは扱わない。同一操作の再送には同じ冪等キー、訂正には新しいキーを使う。`,
-					true,
-				),
-				inputSchema: z
-					.object({
-						account_id: account,
-						balance_yen: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
-						as_of: date,
-						idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-					})
-					.strict(),
-			},
-			(args) => result(() => service.recordBalance(args)),
-		);
+	server.registerTool(
+		"record_balance",
+		{
+			...toolOptions(
+				`${scope}口座に申告されたJPY残高を追記。負債は負の額。銀行確認済みとは扱わない。同一操作の再送には同じ冪等キー、訂正には新しいキーを使う。`,
+				true,
+			),
+			inputSchema: z
+				.object({
+					account_id: account,
+					balance_yen: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+					as_of: date,
+					idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+				})
+				.strict(),
+		},
+		(args) => result(() => service.recordBalance(args)),
+	);
 	server.registerTool(
 		"list_balance_history",
 		{

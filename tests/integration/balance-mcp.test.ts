@@ -72,24 +72,19 @@ async function token(
 		.setExpirationTime(options.expired ? 1 : "5m")
 		.sign(key);
 }
-function app(allowWrite = true) {
+function app() {
 	return createRouter({
 		getHealth,
 		mcp: {
 			resource,
 			server: ({ owner }) =>
-				registerBalanceTools(
-					new McpServer({ name: "test", version: "1" }),
-					repo,
-					owner,
-					allowWrite,
-				),
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
 }
-async function connect(allowWrite = true) {
-	const router = app(allowWrite);
+async function connect() {
+	const router = app();
 	const client = new Client({ name: "local-balance-test", version: "1.0" });
 	const transport = new StreamableHTTPClientTransport(new URL(resource), {
 		requestInit: { headers: { "Cf-Access-Jwt-Assertion": await token() } },
@@ -200,11 +195,20 @@ it("rejects hostile origins and URL credentials, and stays closed without config
 	expect((await createApp().request(resource)).status).toBe(503);
 });
 it("disables write tools in read-only mode and rejects owner_id as an argument", async () => {
-	const client = await connect(false);
+	const client = await connect();
 	try {
+		const tools = (await client.listTools()).tools;
+		expect(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name)).toEqual([
+			"create_account",
+			"record_balance",
+		]);
 		expect(
-			(await client.callTool({ name: "create_account", arguments: { display_name: "架空" } }))
-				.isError,
+			(
+				await client.callTool({
+					name: "create_account",
+					arguments: { display_name: "架空", owner_id: "other" },
+				})
+			).isError,
 		).toBe(true);
 		expect(
 			(await client.callTool({ name: "list_accounts", arguments: { owner_id: "other" } })).isError,
@@ -349,7 +353,7 @@ it("does not send financial operations to LINE, AI or diagnostics", async () => 
 		mcp: {
 			resource,
 			server: ({ owner }) =>
-				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, true),
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -585,7 +589,8 @@ it("combines read-only family assets and schedules, refusing the retired route a
 		}),
 	);
 	try {
-		const tools = (await client.listTools()).tools.map((t) => t.name);
+		const registered = (await client.listTools()).tools;
+		const tools = registered.map((t) => t.name);
 		expect(tools).toEqual(
 			expect.arrayContaining([
 				"list_accounts",
@@ -595,8 +600,19 @@ it("combines read-only family assets and schedules, refusing the retired route a
 				"list_reminders",
 			]),
 		);
-		expect(tools).not.toContain("record_balance");
-		expect(tools).not.toContain("create_account");
+		const reads = registered.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name);
+		expect(reads).not.toContain("record_balance");
+		expect(reads).not.toContain("create_account");
+		expect(tools).toEqual(
+			expect.arrayContaining([
+				"record_balance",
+				"create_account",
+				"create_reminder",
+				"create_task",
+				"plan_job",
+			]),
+		);
+		expect(tools).not.toContain("complete_task");
 	} finally {
 		await client.close();
 	}

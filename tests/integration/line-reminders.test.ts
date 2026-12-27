@@ -858,3 +858,23 @@ it("preserves the event when moving a notice and rejects a start before the noti
 	await manageReminders(repo, group, "remove", { action: "delete", id: "plan", version: 2 }, now);
 	expect((await repo.get(group, "plan"))?.event_at).toBeNull();
 });
+it("keeps finished history out of the limit and rejects conflicting retries", async () => {
+	await db
+		.prepare(
+			"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100) INSERT INTO reminders(id,group_id,title,kind,anchor_at,next_at,status,version,last_event) SELECT 'past'||i,?,'架空','once',i,i,'done',1,'event' FROM n",
+		)
+		.bind(group)
+		.run();
+	const request = {
+		action: "create" as const,
+		title: "展示",
+		at: "2026-10-05T09:00:00+09:00",
+		kind: "once" as const,
+	};
+	const add = (title: string) =>
+		manageReminders(repo, group, "fictional", { ...request, title }, now);
+	expect(await add("展示")).toContain("登録しました");
+	expect(await add("別の予定")).toContain("同じ操作キー");
+	expect((await repo.list(group))[0]?.title).toBe("展示");
+	expect(await repo.active(group)).toHaveLength(1);
+});

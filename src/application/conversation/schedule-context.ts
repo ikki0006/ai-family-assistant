@@ -51,7 +51,12 @@ export function scheduleContext(
 		}
 	for (const r of [...reminders]
 		.filter((r) => r.status !== "deleted")
-		.sort((a, b) => score(b.title) - score(a.title) || a.next_at - b.next_at)) {
+		.sort(
+			(a, b) =>
+				Number(a.status === "done") - Number(b.status === "done") ||
+				score(b.title) - score(a.title) ||
+				(a.status === "done" ? b.next_at - a.next_at : a.next_at - b.next_at),
+		)) {
 		result.reminders.push({
 			...eventContext(r),
 			title: r.title,

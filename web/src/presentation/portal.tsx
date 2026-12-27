@@ -9,6 +9,7 @@ import {
 	RefreshCw,
 	Settings,
 	Sun,
+	Wallet,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type LoadPage, MissingItem, SignInRequired } from "../application/list";
@@ -34,7 +35,8 @@ const sections = {
 };
 const groups = [
 	{ label: "予定", icon: CalendarDays, views: ["reminders", "recurring", "tasks"] },
-	{ label: "暮らし", icon: House, views: ["lists", "collections", "assets"] },
+	{ label: "暮らし", icon: House, views: ["lists", "collections"] },
+	{ label: "資産", icon: Wallet, views: ["assets"] },
 	{ label: "くろひつじ", icon: MessagesSquare, views: ["spaces", "jobs", "topics"] },
 ] as const satisfies readonly { label: string; icon: typeof House; views: readonly View[] }[];
 const keys = groups.flatMap(({ views }) => views as readonly View[]);
@@ -55,7 +57,10 @@ function Navigation({ section }: { section: View }) {
 	const active = groups.find(({ views }) => views.some((view) => view === section)) ?? groups[0];
 	return (
 		<div className="mx-auto max-w-4xl px-4 sm:px-8">
-			<nav aria-label="家族のメニュー" className="grid grid-cols-3 gap-1 rounded-2xl bg-muted p-1">
+			<nav
+				aria-label="家族のメニュー"
+				className="grid grid-cols-4 gap-1 rounded-2xl bg-muted p-1 last:mb-3"
+			>
 				{groups.map(({ label, icon: Icon, views }) => (
 					<Link
 						key={label}
@@ -63,27 +68,29 @@ function Navigation({ section }: { section: View }) {
 						search={{ view: views[0] }}
 						activeOptions={{ includeHash: true }}
 						aria-current={active.views === views ? "true" : undefined}
-						className={`flex min-h-11 items-center justify-center gap-1 rounded-xl text-sm font-semibold sm:gap-2 ${active.views === views ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+						className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-semibold min-[360px]:text-sm sm:min-h-11 sm:flex-row sm:gap-2 ${active.views === views ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
 					>
-						<Icon className="hidden min-[360px]:block" size={17} aria-hidden />
+						<Icon size={17} aria-hidden />
 						{label}
 					</Link>
 				))}
 			</nav>
-			<nav aria-label={active.label} className="mt-1 flex justify-center gap-2 sm:gap-6">
-				{active.views.map((view) => (
-					<Link
-						key={view}
-						to="/"
-						search={{ view }}
-						activeOptions={{ includeHash: true }}
-						aria-current={view === section ? "page" : undefined}
-						className={`flex min-h-11 items-center justify-center border-b-2 px-4 text-sm font-semibold ${view === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-					>
-						{sections[view].label}
-					</Link>
-				))}
-			</nav>
+			{active.views.length > 1 && (
+				<nav aria-label={active.label} className="mt-1 flex justify-center gap-2 sm:gap-6">
+					{active.views.map((view) => (
+						<Link
+							key={view}
+							to="/"
+							search={{ view }}
+							activeOptions={{ includeHash: true }}
+							aria-current={view === section ? "page" : undefined}
+							className={`flex min-h-11 items-center justify-center border-b-2 px-4 text-sm font-semibold ${view === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+						>
+							{sections[view].label}
+						</Link>
+					))}
+				</nav>
+			)}
 		</div>
 	);
 }

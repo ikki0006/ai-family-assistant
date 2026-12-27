@@ -51,7 +51,15 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 			},
 		});
 	});
-	await page.goto("/app/?view=assets");
+	await page.route("**/api/reminders", (route) => route.fulfill({ json: { reminders: [] } }));
+	await page.goto("/app/");
+	const menu = page.getByRole("navigation", { name: "家族のメニュー" });
+	await expect(menu.getByRole("link")).toHaveText(["予定", "暮らし", "資産", "くろひつじ"]);
+	const assets = menu.getByRole("link", { name: "資産" });
+	await assets.click();
+	await expect(page).toHaveURL(/\/app\/\?view=assets$/);
+	await expect(assets).toHaveAttribute("aria-current", /page|true/);
+	await expect(page.getByRole("navigation")).toHaveCount(1);
 	await expect(page.getByText("家族の純資産")).toBeVisible();
 	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
 	await page.getByText("残高を更新", { exact: true }).click();

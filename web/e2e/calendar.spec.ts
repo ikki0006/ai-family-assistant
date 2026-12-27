@@ -149,3 +149,32 @@ test("new members request a code and can distinguish matching names before linki
 	await expect(page.getByRole("button", { name: "自分として登録" })).toHaveCount(1);
 	await expect(page.getByText("連携 456789")).toHaveCount(0);
 });
+
+test("Google callback explains the next step without echoing OAuth values", async ({ page }) => {
+	await page.route("**/app/api/calendar", (r) =>
+		r.fulfill({
+			json: {
+				providers: { google: true },
+				profiles: [],
+				name: "テスト",
+				accounts: [],
+				linkCode: null,
+			},
+		}),
+	);
+	for (const [hash, hint] of [
+		["failed-scope", "カレンダーの権限が足りません"],
+		["failed-api-disabled", "Google Calendar APIが無効です"],
+		["failed-key", "CALENDAR_TOKEN_KEY"],
+		["failed-private-value", "Googleとの連携に失敗しました"],
+	] as const) {
+		await page.goto(`/app/?view=calendar#${hash}`);
+		await expect(page.getByRole("status")).toContainText(hint);
+		await expect(page.locator("body")).not.toContainText("private-value");
+		await expect(page.getByRole("button", { name: "Googleと連携", exact: true })).toBeEnabled();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+			true,
+		);
+		await page.goto("about:blank");
+	}
+});

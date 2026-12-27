@@ -80,3 +80,24 @@ export interface CalendarSettings {
 	): Promise<{ events: WebEvent[]; truncated: boolean }>;
 	write(owner: string, change: CalendarChange): Promise<void>;
 }
+
+// Only fixed categories may cross the OAuth redirect boundary.
+export type CalendarLinkFailure =
+	| "session"
+	| "denied"
+	| "client"
+	| "grant"
+	| "token"
+	| "refresh"
+	| "scope"
+	| "identity"
+	| "key"
+	| "api-disabled"
+	| "calendar-list"
+	| "save";
+
+export class CalendarLinkError extends Error {
+	constructor(readonly reason: CalendarLinkFailure) {
+		super(reason);
+	}
+}

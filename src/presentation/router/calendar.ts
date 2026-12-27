@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import type { CalendarSettings } from "../../application/ports/calendar-accounts";
+import {
+	CalendarLinkError,
+	type CalendarSettings,
+} from "../../application/ports/calendar-accounts";
 
 const ref = z.uuid();
 const local = z.iso.datetime({ local: true, precision: -1 }).refine((v) => v.length === 16);
@@ -113,17 +116,20 @@ export function calendarRouter(service?: CalendarSettings) {
 		})
 		.get("/calendar/callback", async (c) => {
 			const owner = c.get("owner");
-			const { code, state } = c.req.query();
+			const { code, state, error } = c.req.query();
 			const verifier = getCookie(c, cookie);
 			const back = "/app/?view=calendar";
-			if (!service || !owner || !code || !state || !verifier)
-				return c.redirect(`${back}#failed`, 303);
+			if (!service || !owner) return c.redirect(`${back}#failed`, 303);
+			if (error === "access_denied") return c.redirect(`${back}#failed-denied`, 303);
+			if (error) return c.redirect(`${back}#failed`, 303);
+			if (!code || !state || !verifier) return c.redirect(`${back}#failed-session`, 303);
 			try {
 				await service.finish(owner, state, verifier, redirect(c.req.url), code);
 				deleteCookie(c, cookie, { path: "/", secure: true });
 				return c.redirect(`${back}#linked`, 303);
-			} catch {
-				return c.redirect(`${back}#failed`, 303);
+			} catch (failure) {
+				const suffix = failure instanceof CalendarLinkError ? `-${failure.reason}` : "";
+				return c.redirect(`${back}#failed${suffix}`, 303);
 			}
 		});
 }

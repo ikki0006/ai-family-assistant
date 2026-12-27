@@ -78,7 +78,6 @@ import { reserveSearch } from "../infrastructure/search/search-quota";
 import { ConversationPlanner } from "./conversation-planner";
 import type { Bindings } from "./create-app";
 import { documentLink } from "./document-link";
-import { familyMode } from "./mcp";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
@@ -876,8 +875,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async research(input: import("../application/ports/research").ResearchCommand) {
 		const env = this.env;
 		const command = await researchKey(input);
-		if (!env.LINE_ALLOWED_GROUP_ID?.trim() || !familyMode(env.MCP_MODE))
-			throw new Error("Unavailable");
+		if (!env.LINE_ALLOWED_GROUP_ID?.trim()) throw new Error("Unavailable");
 		if (
 			(command.type === "create_agent_job" || command.type === "cancel_agent_job") &&
 			env.MCP_ALLOW_WRITE !== "true"
@@ -1002,7 +1000,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async schedule(command: ScheduleCommand): Promise<string> {
 		const { DB: db, MCP_LINE_USER_ID: actor = "" } = this.env;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
-		if (!db || !group || !familyMode(this.env.MCP_MODE)) throw new Error("Schedules unavailable");
+		if (!db || !group) throw new Error("Schedules unavailable");
 		if ("key" in command && this.env.MCP_ALLOW_WRITE !== "true") throw new Error("Read only");
 		return this.locked(() =>
 			manageSchedule(

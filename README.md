@@ -95,7 +95,7 @@ LINEで「明日の朝9時から3日間、週末の展示情報を毎日調べ�
 
 ## Remote MCP（dots）
 
-既存Workerの `/mcp` で `MCP_MODE=family` を指定すると、家族の予定、話題、仕事、[資産](docs/family-assets.md)を一つの接続で扱える。**家族が共有した口座の名前、残高、履歴も、ツールを呼び出したMCPクライアントに返る。** 既存の接続でツールを再取得する。資産専用のAccessアプリやTerraformの追加設定は不要。
+既存Workerの `/mcp` で、家族の予定、話題、仕事、[資産](docs/family-assets.md)を一つの接続で扱える。**家族が共有した口座の名前、残高、履歴も、ツールを呼び出したMCPクライアントに返る。** 既存の接続でツールを再取得する。資産専用のAccessアプリやTerraformの追加設定は不要。
 
 | ツール | 操作 |
 | --- | --- |
@@ -109,7 +109,7 @@ LINEで「明日の朝9時から3日間、週末の展示情報を毎日調べ�
 
 ### 仕事と話題の共有
 
-家族モードでは追加設定は不要。dotsでツールを再取得する。接続先に家族の全話題のタイトル・要約、調査の目的・結果・実行状況が渡る。発言原文、LINE ID、個人口座は含めない。
+追加設定は不要。dotsでツールを再取得する。接続先に家族の全話題のタイトル・要約、調査の目的・結果・実行状況が渡る。発言原文、LINE ID、個人口座は含めない。
 
 - `list_threads` と `get_thread` で話題を探し、`list_agent_jobs` で予約調査を確認する。
 - `MCP_ALLOW_WRITE=true` の場合は `create_agent_job` と `cancel_agent_job` も有効。既に予定の書き込みを許可している場合も同じ。MCPで登録するとLINE上での追加確認なしで指定日時に検索語がTavilyに送られ、結果が家族LINEに届く。クライアント側で操作内容を確認する。
@@ -135,11 +135,10 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
 | `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
 | `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
-| `MCP_MODE` | `family`（家族の予定・話題・仕事・資産）。既存の `schedules` は資産を公開せずに継続 |
 | `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で口座登録・残高追記を含む変更操作を許可 |
 | `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
 
-先頭5項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。書き込み設定は本人の全接続に共通。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
+先頭4項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。書き込み設定は本人の全接続に共通。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
 
 ### ローカル検証
 
@@ -167,18 +166,18 @@ curl -i http://localhost:8787/mcp
 
 Workerの配備とdotの接続確認は別々に行う。
 
-1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。通知の登録・変更には `0011_reminder_event_time.sql` が必要。mainの自動配備では口座用テーブルを作る0010も未適用なら実行する。予定モードから口座機能は利用できない。
+1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。通知の登録・変更には `0011_reminder_event_time.sql` が必要。mainの自動配備では資産用の0010・0016も未適用なら実行する。
 2. 上記のAccessとWorkerを設定し、登録・保存には MCP_ALLOW_WRITE=true を指定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm run deploy`で配備する（このリポジトリはpushが配備の契機になる）。
 3. 公開URLに対して `curl -i -H "Accept: application/json" "$MCP_RESOURCE"` を実行する。401とAccess発行の `WWW-Authenticate` の両方を確認する。ヘッダーの示すDiscovery先が取得でき、同じホストの `/health` は認証なしで200になることを確認する。401だけならAccessを経由していない可能性がある。
 4. ChatGPTの **Plugins → ＋ → Add custom MCP server** で名前とServer URL（`/mcp`）を入力し、認証は **OAuth** を選ぶ。動的クライアント登録（DCR）を使い、本人のGoogleアカウントでログインして同意する。No authenticationは選ばない。
 5. そのプラグインを自分のdotで利用可能にし、読み取り・書き込みの権限と承認設定を確認する。画面や利用可否はアカウント・ワークスペース権限に依存する。プラグインがdotに出ない場合はアカウント側の利用条件を確認し、認証を外して回避しない。
-6. 予定モードでは「家族のタスクとリマインダーを一覧にして」でLINEと照合する。書き込み確認は十分先の架空の予定を登録し、LINEで一覧確認後、通知前に削除する。本人完了のテストは実際の担当者と連携IDの一致を確認してから行う。
+6. 「家族のタスクとリマインダーを一覧にして」でLINEと照合する。書き込み確認は十分先の架空の予定を登録し、LINEで一覧確認後、通知前に削除する。本人完了のテストは実際の担当者と連携IDの一致を確認してから行う。
 
 [OpenAI公式の登録手順](https://developers.openai.com/api/docs/guides/custom-mcp-server)、[dotsの接続アプリと権限](https://learn.chatgpt.com/docs/enterprise/dots-admin-guide)を参照（2026-11-03確認）。
 
 ### 家族の資産
 
-既存D1の未適用分（0010、0016を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。MCPを使う場合は `MCP_MODE=family` を設定する。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
+既存D1の未適用分（0010、0016を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
 
 | ツール | 引数・結果 |
 | --- | --- |

@@ -15,6 +15,7 @@
 
 - In local Codex sessions, review the actual diff before delivery without waiting for a separate request. Include staged changes and relevant new files. Preserve unrelated edits. Compare behavior to the request, callers and tests. Fix concrete findings, rerun affected checks and review the resulting changes.
 - For LLM changes, inspect explicit and inferred requests, Decisions routing, thread isolation, recipient confidence thresholds, family handoff within the same group, independent LINE confirmation for deletion or overwrite, unsend before commit, target versions, user-message provenance and LINE/MCP identity boundaries. Keep personal balances and execution approval out of model tools. Check malformed outputs, timeouts and Gateway budgets.
+- For LLM or agent behavior changes, capture a local baseline before editing when practical, then compare using `pnpm eval:agent` as documented in docs/improvements.md. Report per-case regressions, fix the implementation and rerun. Never copy real messages, model outputs or credentials into evaluation cases.
 - Use synthetic regression cases with observable outcomes. Distinguish mocked checks from actual model evaluations. Report findings fixed, remaining issues and checks run. Local review uses the current session without triggering Actions or extra API calls. Actions uses the bounded loop in docs/improvements.md.
 
 ## Retiring behavior

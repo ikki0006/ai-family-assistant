@@ -5,8 +5,27 @@ export type Quote = { usd: string; rate: string; at: string };
 export type Details = { parts: Part[]; fx: Quote | null };
 export type Snapshot = { seq: number; yen: number; at: string; details: Details | null };
 export type Target = { id: string; version: number; head: number };
-export type Account = Target & { name: string; profile: Profile | null; history: Snapshot[] };
+export type Account = Target & {
+	mine: boolean;
+	name: string;
+	profile: Profile | null;
+	history: Snapshot[];
+};
+type Bucket = { name: string; yen: string }[];
+export type Summary = {
+	count: number;
+	total: string;
+	liability: string;
+	ready: string | null;
+	delta: string | null;
+	trend: { month: string; net: string | null; complete: boolean; confirmed: number }[];
+	category: Bucket;
+	plan: Bucket;
+	liquid: Bucket;
+	holder: Bucket;
+};
 export type Portfolio = {
+	summary: Summary;
 	accounts: Account[];
 	categories: string[];
 	plans: string[];

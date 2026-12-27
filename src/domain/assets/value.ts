@@ -39,6 +39,7 @@ export type Quote = { usd: string; rate: string; at: string };
 export type Details = { parts: Part[]; fx: Quote | null };
 export type Snapshot = { seq: number; yen: number; at: string; details: Details | null };
 export type Account = {
+	mine: boolean;
 	id: string;
 	name: string;
 	profile: Profile | null;

@@ -74,3 +74,28 @@ it("stores Web allocations once, checks origin, stale edits, owner and immutable
 		).status,
 	).toBe(200);
 });
+it("shares registered accounts and their history within one family, retaining owner-only writes", async () => {
+	const repo = createBalanceRepository(db);
+	const a = await repo.create("familyA", "例");
+	await repo.record("familyA", {
+		account_id: a.id,
+		balance_yen: 300,
+		as_of: "2020-01-01T00:00:00.000Z",
+		idempotency_key: "legacy-01",
+	});
+	const other = assetPanel(db, "second");
+	const read = () => panel.load("familyB");
+	expect((await read()).accounts.some((x) => x.id === a.id)).toBe(false);
+	const account = (await panel.load("familyA")).accounts.find((x) => x.id === a.id);
+	if (!account) throw Error("missing");
+	const register = { type: "profile", version: 0, id: a.id, head: account.head, profile } as const;
+	expect(await panel.change("familyA", register)).toBe("ok");
+	const shared = await read();
+	expect(shared.accounts.find((x) => x.id === a.id)).toMatchObject({
+		mine: false,
+		history: [{ yen: 300 }],
+	});
+	expect(shared.summary.total).toBe("300");
+	expect(await panel.change("familyB", { ...register, version: 1 })).toBe("conflict");
+	expect((await other.load("familyB")).accounts).toEqual([]);
+});

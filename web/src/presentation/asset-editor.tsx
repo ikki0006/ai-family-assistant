@@ -359,32 +359,34 @@ export function Updates({
 	return (
 		<div className="space-y-4">
 			<AccountEditor api={api} data={data} refresh={refresh} />
-			{data.accounts.map((a) => (
-				<div key={a.id} className="rounded-2xl border bg-card p-5">
-					<p className="text-sm text-muted-foreground">
-						{[
-							a.profile?.bank,
-							a.profile?.holder,
-							a.profile?.category,
-							a.profile?.included === false ? "集計対象外" : "",
-						]
-							.filter(Boolean)
-							.join(" ・ ")}
-					</p>
-					{history(a)}
-					<div className="mt-3">
-						<AccountEditor key={a.version} api={api} data={data} account={a} refresh={refresh} />
+			{data.accounts
+				.filter((a) => a.mine)
+				.map((a) => (
+					<div key={a.id} className="rounded-2xl border bg-card p-5">
+						<p className="text-sm text-muted-foreground">
+							{[
+								a.profile?.bank,
+								a.profile?.holder,
+								a.profile?.category,
+								a.profile?.included === false ? "集計対象外" : "",
+							]
+								.filter(Boolean)
+								.join(" ・ ")}
+						</p>
+						{history(a)}
+						<div className="mt-3">
+							<AccountEditor key={a.version} api={api} data={data} account={a} refresh={refresh} />
+						</div>
+						{a.profile && (
+							<BalanceEditor
+								key={`${a.version}-${a.head}`}
+								account={{ ...a, profile: a.profile }}
+								data={data}
+								stage={(v) => stage(a.id, v)}
+							/>
+						)}
 					</div>
-					{a.profile && (
-						<BalanceEditor
-							key={`${a.version}-${a.head}`}
-							account={{ ...a, profile: a.profile }}
-							data={data}
-							stage={(v) => stage(a.id, v)}
-						/>
-					)}
-				</div>
-			))}
+				))}
 			{notice && <output>{notice}</output>}
 			{Object.keys(pending).length > 0 && (
 				<section className="space-y-3 rounded-2xl bg-secondary p-5">

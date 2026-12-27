@@ -18,18 +18,26 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 				.prepare(`WITH ranked AS (
  SELECT account_id,sequence seq,balance_yen yen,as_of at,details,
  row_number() OVER (PARTITION BY account_id ORDER BY as_of DESC,sequence DESC) pos
- FROM private_balance_records WHERE owner_id=? AND as_of<=?)
- SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
- FROM private_balance_accounts a LEFT JOIN ranked r ON a.id=r.account_id AND r.pos<=100
- WHERE a.owner_id=? AND (a.family_group IS NULL OR a.family_group=?) ORDER BY a.display_name,a.id,r.pos`)
-				.bind(owner, now, owner, group)
+  ,row_number() OVER (PARTITION BY account_id,strftime('%Y-%m',as_of,'+9 hours') ORDER BY as_of DESC,sequence DESC) month_pos FROM private_balance_records WHERE as_of<=?)
+ SELECT (a.owner_id=?) mine,a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
+ FROM private_balance_accounts a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1)
+ WHERE (a.owner_id=? AND a.family_group IS NULL) OR a.family_group=? ORDER BY a.display_name,a.id,r.pos`)
+				.bind(now, owner, owner, group)
 				.all<
-					Row & { id: string; name: string; profile: string | null; version: number; head: number }
+					Row & {
+						mine: number;
+						id: string;
+						name: string;
+						profile: string | null;
+						version: number;
+						head: number;
+					}
 				>();
 			const result = new Map<string, Account>();
 			for (const r of rows.results) {
 				const account: Account = result.get(r.id) ?? {
 					id: r.id,
+					mine: !!r.mine,
 					name: r.name,
 					profile: r.profile ? JSON.parse(r.profile) : null,
 					version: r.version,

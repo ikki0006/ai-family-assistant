@@ -1,3 +1,4 @@
+import type { summarize } from "../../domain/assets/summary";
 import type { Account, Entry, Profile, Target } from "../../domain/assets/value";
 export type AssetChange =
 	| { type: "create"; name: string; profile: Profile; id: string }
@@ -11,6 +12,6 @@ export interface AssetStore {
 	save(owner: string, entry: Entry, now: string): Promise<boolean>;
 }
 export interface AssetPanel {
-	load(owner: string): Promise<{ accounts: Account[] }>;
+	load(owner: string): Promise<{ accounts: Account[]; summary: ReturnType<typeof summarize> }>;
 	change(owner: string, change: AssetChange): Promise<"ok" | "invalid" | "conflict">;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AssetApi, Portfolio } from "../application/assets";
 import { Updates } from "./asset-editor";
+import { Dashboard } from "./asset-summary";
 import { Header } from "./portal";
 import { Button } from "./ui/button";
 const date = new Intl.DateTimeFormat("ja-JP", {
@@ -16,6 +17,12 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 			<p className="mt-2 text-2xl font-bold tabular-nums">
 				{latest ? `${latest.yen.toLocaleString("ja-JP")}円` : "未記録"}
 			</p>
+			{latest && (
+				<p className="text-sm text-muted-foreground">{date.format(new Date(latest.at))} 時点</p>
+			)}
+			{latest?.details?.parts
+				.map((p) => `${p.category}・${p.plan} ${p.yen.toLocaleString("ja-JP")}円`)
+				.join(" / ")}
 			{latest && (
 				<details className="mt-2 text-sm">
 					<summary className="cursor-pointer text-primary">履歴（直近100件まで）</summary>
@@ -33,6 +40,7 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 export function Assets({ api }: { api: AssetApi }) {
 	const [data, set] = useState<Portfolio | null>();
 	const [loading, load] = useState(true);
+	const [edit, editing] = useState(false);
 	const [revision, reload] = useState(0);
 	useEffect(() => {
 		document.title = "資産 | くろひつじ";
@@ -81,15 +89,41 @@ export function Assets({ api }: { api: AssetApi }) {
 						<p role="alert">資産を取得できませんでした。ログイン状態を確認してください。</p>
 					) : !data ? null : (
 						<>
-							<p>自分の口座・本人申告額（日本時間）</p>
-							{!data.accounts.length && <p>口座はまだありません。</p>}
-							<Updates
-								key={data.accounts.map((a) => a.id).join()}
-								data={data}
-								api={api}
-								refresh={() => reload((n) => n + 1)}
-								history={(account) => <History account={account} />}
-							/>
+							<div className="mb-4 flex gap-2">
+								<Button
+									aria-pressed={!edit}
+									variant={edit ? "outline" : "default"}
+									onClick={() => editing(false)}
+								>
+									家族の資産
+								</Button>
+								<Button
+									aria-pressed={edit}
+									variant={edit ? "default" : "outline"}
+									onClick={() => editing(true)}
+								>
+									登録・まとめて更新
+								</Button>
+							</div>
+							{!edit && (
+								<Dashboard data={data} history={(account) => <History account={account} />} />
+							)}
+							<div hidden={!edit}>
+								<p className="mb-3 text-sm">
+									自分の口座を更新します。登録した口座は家族全員が閲覧できます。
+								</p>
+								{!data.accounts.length && <p>口座はまだありません。</p>}
+								<Updates
+									key={data.accounts
+										.filter((a) => a.mine)
+										.map((a) => a.id)
+										.join()}
+									data={data}
+									api={api}
+									refresh={() => reload((n) => n + 1)}
+									history={(account) => <History account={account} />}
+								/>
+							</div>
 						</>
 					)}
 				</div>

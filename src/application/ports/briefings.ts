@@ -5,7 +5,7 @@ export interface BriefingSettings {
 }
 export interface DeliveryLog {
 	available(slot: Slot, p: Preferences, now: number): boolean;
-	reserve(slot: Slot, now: number): boolean;
+	reserve(slot: Slot, now: number, candidate?: string): boolean;
 	sent(slot: Slot): void;
 	skip(slot: Slot, now: number): void;
 }

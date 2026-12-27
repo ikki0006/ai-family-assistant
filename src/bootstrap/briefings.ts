@@ -1,7 +1,10 @@
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 
-import { slots } from "../domain/proactive/schedule";
+import { type Suggestion, candidates, chooseSuggestion } from "../application/proactive/suggest";
+import { type Preferences, type Slot, slots } from "../domain/proactive/schedule";
+import { formatJst } from "../domain/reminders/recurrence";
+import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import type { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
@@ -17,8 +20,116 @@ export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, ti
 	if (!groupId || !env.DB || !env.JOBS_QUEUE || !env.LINE_CHANNEL_ACCESS_TOKEN) return;
 	log.prune(tick);
 	const p = await briefingSettings(env.DB, groupId).load();
-	if (slots(p, tick).some((s) => s.kind !== "extra" && log.available(s, p, tick)))
+	if (slots(p, tick).some((s) => log.available(s, p, tick)))
 		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
+}
+type Context = {
+	env: Bindings;
+	db: D1Database;
+	group: string;
+	token: string;
+	store: SessionConversationStore;
+	log: FamilyDeliveries;
+	tick: number;
+};
+async function fingerprint(key: string) {
+	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function openTopics(store: SessionConversationStore, now: number) {
+	return store.threads.openActions(now).filter((t) => store.threads.jobs.canSuggest(t.thread, now));
+}
+async function select(
+	ctx: Context,
+	p: Preferences,
+	slot: Slot,
+	events: import("../application/ports/family-calendar").CalendarEvent[],
+) {
+	const { env, store, log, tick } = ctx;
+	if (!env.AI || !env.AI_GATEWAY_ID || tick - store.participation().last_suggestion < 1800000)
+		return;
+	const options = candidates(p, slot, tick, p.conversations ? openTopics(store, tick) : [], events);
+	const hashed = await Promise.all(
+		options.map(async (item) => ({ ...item, key: await fingerprint(item.key) })),
+	);
+	const eligible = hashed.filter((i) => log.eligible(i.key));
+	if (!eligible.length) return;
+	return chooseSuggestion(
+		eligible,
+		p,
+		tick,
+		createGeminiTextGenerator(env.AI, env.AI_GATEWAY_ID, diagnostics, 10000),
+	);
+}
+function relevant(ctx: Context, choice: Suggestion) {
+	const now = Date.now();
+	if (now - ctx.store.participation().last_suggestion < 1800000) return false;
+	if (!ctx.log.eligible(choice.key)) return false;
+	if (choice.kind === "calendar") return choice.start > formatJst(now);
+	return openTopics(ctx.store, now).some(
+		(t) =>
+			t.thread === choice.topic.thread &&
+			t.version === choice.topic.version &&
+			t.source === choice.topic.source,
+	);
+}
+async function send(ctx: Context, slot: Slot, agenda: string, choice: Suggestion | undefined) {
+	const { token, store, group } = ctx;
+	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
+		const history =
+			choice?.kind === "topic"
+				? choice.message
+				: agenda
+					? `${agendaDay(slot)}の家族の予定・通知・タスクを案内しました。`
+					: "共有予定の準備を提案しました。";
+		await store.appendAssistant(
+			`push:${id}`,
+			history,
+			Date.now(),
+			id,
+			choice?.kind === "topic" ? choice.topic.thread : undefined,
+			undefined,
+			!!choice,
+		);
+	});
+	await sender.push(
+		group,
+		[agenda, choice?.message].filter(Boolean).join("\n\n"),
+		`briefing:${group}:${slot.key}`,
+	);
+	if (choice) store.markSuggestion(Date.now());
+}
+async function prepare(ctx: Context, slot: Slot, p: Preferences) {
+	const { env, db, group, tick } = ctx;
+	const day = agendaDay(slot);
+	const guards: (() => Promise<boolean>)[] = [];
+	const source =
+		slot.kind !== "extra" || p.preparation
+			? sharedCalendar(env, group, "", (fn) => guards.push(fn))
+			: undefined;
+	const calendar = await readCalendar(source, day);
+	const choice = await select(ctx, p, slot, calendar?.events ?? []);
+	if (!choice && slot.kind === "extra") return;
+	const snapshot = async () => {
+		if (slot.kind === "extra") return "";
+		const [notifications, tasks] = await Promise.all([
+			createReminderRepository(db).active(group),
+			createFamilyTasks(db).load(group),
+		]);
+		return renderAgenda(
+			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
+			slot.kind === "evening",
+		);
+	};
+	const text = await snapshot();
+	return {
+		...(choice ? { candidate: choice.key } : {}),
+		current: async () =>
+			(await snapshot()) === text &&
+			(await Promise.all(guards.map((fn) => fn()))).every(Boolean) &&
+			(!choice || relevant(ctx, choice)),
+		send: () => send(ctx, slot, text, choice),
+	};
 }
 export async function runBriefings(
 	env: Bindings,
@@ -30,37 +141,16 @@ export async function runBriefings(
 	const { DB: db, LINE_CHANNEL_ACCESS_TOKEN: token } = env;
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
 	if (!group || !db || !token) return;
-	await deliverBriefings(tick, briefingSettings(db, group), log, locked, async (slot) => {
-		if (slot.kind === "extra") return;
-		const day = agendaDay(slot);
-		const guards: (() => Promise<boolean>)[] = [];
-		const source = sharedCalendar(env, group, "", (fn) => guards.push(fn));
-		const calendar = await readCalendar(source, day);
-		const snapshot = async () => {
-			const [notifications, tasks] = await Promise.all([
-				createReminderRepository(db).active(group),
-				createFamilyTasks(db).load(group),
-			]);
-			return renderAgenda(
-				{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
-				slot.kind === "evening",
-			);
-		};
-		const text = await snapshot();
-		return {
-			current: async () =>
-				(await snapshot()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean),
-			send: async (key) => {
-				const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
-					await store.appendAssistant(
-						`push:${id}`,
-						`${day}の家族の予定・通知・タスクを案内しました。`,
-						Date.now(),
-						id,
-					);
-				});
-				await sender.push(group, text, `briefing:${group}:${key}`);
-			},
-		};
-	});
+	await deliverBriefings(tick, briefingSettings(db, group), log, locked, (slot, p) =>
+		prepare({ env, db, group, token, store, log, tick }, slot, p),
+	);
+}
+export async function allowParticipation(env: Bindings, log: FamilyDeliveries, group: string) {
+	if (!env.DB) return false;
+	const p = await briefingSettings(env.DB, group).load();
+	const now = Date.now();
+	return p.conversations && log.available(inlineSlot(now), p, now);
+}
+export function inlineSlot(now: number): Slot {
+	return { key: `chat/${crypto.randomUUID()}`, kind: "extra", day: formatJst(now).slice(0, 10) };
 }

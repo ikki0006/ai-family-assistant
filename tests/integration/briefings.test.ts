@@ -76,3 +76,65 @@ it("requires an authenticated same-origin family write and a valid five-minute s
 		settings: { morningAt: "08:05", version: 1 },
 	});
 });
+import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
+import { modelText } from "./gemini-fixtures";
+it("links a permitted proposal once and suppresses repeats across queue redelivery", async () => {
+	await runInDurableObject(ns.get(ns.newUniqueId()), async (instance, state) => {
+		const group = `C${"d".repeat(32)}`;
+		const tick = Date.parse("2030-03-01T10:00:00+09:00");
+		const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
+		const original = globalThis.fetch;
+		const run = vi.fn(async () => modelText('{"index":0,"hint":"discuss"}'));
+		const queue = vi.fn();
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: {
+				DB: db,
+				LINE_ALLOWED_GROUP_ID: group,
+				AI: { gateway: () => ({ run }) },
+				AI_GATEWAY_ID: "test",
+				LINE_CHANNEL_ACCESS_TOKEN: "test",
+				JOBS_QUEUE: { send: queue },
+			},
+		});
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const sent = vi.fn(async () => Response.json({ sentMessages: [{ id: "line" }] }));
+		globalThis.fetch = sent;
+		try {
+			await store.append(
+				{
+					id: "source",
+					day: "2030-03-01",
+					occurredAt: tick - 7200000,
+					role: "user",
+					text: "予約しよう",
+					speaker: "a",
+				},
+				"id",
+				tick,
+			);
+			store.threads.link("source", "topic");
+			const batch = await store.memoryBatch(store.claimMemory(tick, true) ?? "", tick);
+			if (!batch) throw Error();
+			await store.completeMemory(batch, "予約", {
+				title: "旅行",
+				status: "active",
+				nextAction: { action: "宿を予約する", owner: null, source: "source", revisitAt: tick },
+			});
+			await instance.scheduleBriefings(tick);
+			expect(queue).toHaveBeenCalledWith({ type: "briefing", groupId: group, tick });
+			await instance.runBriefings(tick);
+			await instance.runBriefings(tick);
+			expect(store.threads.anchor("line")).toBe("topic");
+			expect(store.threads.needsApproval("topic")).toBe(true);
+			clock.mockReturnValue(tick + 3600000);
+			await instance.runBriefings(tick + 3600000);
+			expect(run).toHaveBeenCalledOnce();
+			expect(sent).toHaveBeenCalledOnce();
+			expect(store.outgoing("line", tick)).toContain("宿を予約する");
+		} finally {
+			globalThis.fetch = original;
+			clock.mockRestore();
+		}
+	});
+});

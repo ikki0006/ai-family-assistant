@@ -125,3 +125,49 @@ it("does not count a late evening task as overdue and previews the next day", ()
 	expect(text).toContain("23:00　タスク　植木");
 	expect(text).not.toContain("未完了");
 });
+import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
+const topic = {
+	source: "user-key",
+	thread: "internal-thread",
+	at: morning - 86400000,
+	version: 1,
+	owner: "owner-id",
+	action: "宿を予約する",
+	revisitAt: null,
+};
+const event = {
+	title: "架空の会",
+	start: "2030-03-01 12:00",
+	endExclusive: "2030-03-01 13:00",
+	allDay: false,
+};
+const extra = { day: "2030-03-01", kind: "extra" as const, key: "slot" };
+it("gates preparation, urgency, masked entries and untimed topics by initiative", () => {
+	const active = { ...defaults, level: "active" as const };
+	const events = [event, { ...event, title: "A・予定あり" }, { ...event, title: "非公開" }];
+	expect(candidates(defaults, extra, morning, [topic], events)).toEqual([]);
+	expect(candidates(active, extra, morning, [topic], events)).toHaveLength(2);
+	expect(
+		candidates({ ...active, preparation: false }, extra, morning, [topic], events),
+	).toMatchObject([{ kind: "topic" }]);
+	expect(
+		candidates({ ...active, conversations: false }, extra, morning, [topic], events),
+	).toMatchObject([{ kind: "calendar" }]);
+	expect(
+		candidates(defaults, extra, morning, [{ ...topic, revisitAt: morning }], events),
+	).toHaveLength(1);
+});
+it("selects only a known option, passes no internal IDs, and stays silent on invalid model output", async () => {
+	const items = candidates({ ...defaults, level: "active" }, extra, morning, [topic], [event]);
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"index":1,"hint":"route"}')
+		.mockResolvedValueOnce('{"index":1,"hint":"delete"}')
+		.mockResolvedValueOnce('{"index":9,"hint":"route"}')
+		.mockRejectedValueOnce(Error("timeout"))
+		.mockResolvedValueOnce("invalid");
+	const choose = () => chooseSuggestion(items, defaults, morning, { generate });
+	expect((await choose())?.message).toContain("出発時刻");
+	expect(JSON.stringify(generate.mock.calls)).not.toMatch(/owner-id|user-key|internal-thread/);
+	for (let i = 0; i < 4; i++) expect(await choose()).toBeUndefined();
+});

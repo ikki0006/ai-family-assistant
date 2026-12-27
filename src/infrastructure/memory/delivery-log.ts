@@ -4,7 +4,7 @@ import { type Preferences, type Slot, canSuggest } from "../../domain/proactive/
 export class FamilyDeliveries implements DeliveryLog {
 	constructor(private readonly sql: SqlStorage) {
 		sql.exec(
-			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL)",
+			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT)",
 		);
 	}
 	prune(now: number) {
@@ -25,15 +25,23 @@ export class FamilyDeliveries implements DeliveryLog {
 			.one();
 		return row.used < limit && (row.last === null || now - row.last >= 30 * 60000);
 	}
-	reserve(slot: Slot, now: number) {
+	eligible(key: string) {
+		return (
+			this.sql.exec("SELECT 1 FROM family_deliveries WHERE candidate=? LIMIT 1", key).toArray()
+				.length === 0
+		);
+	}
+	reserve(slot: Slot, now: number, candidate?: string) {
+		if (candidate && !this.eligible(candidate)) return false;
 		return (
 			this.sql
 				.exec(
-					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved') RETURNING slot",
+					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved',?) RETURNING slot",
 					slot.key,
 					slot.day,
 					slot.kind,
 					now,
+					candidate ?? null,
 				)
 				.toArray().length === 1
 		);
@@ -43,7 +51,7 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	skip(slot: Slot, now: number) {
 		this.sql.exec(
-			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped')",
+			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped',NULL)",
 			slot.key,
 			slot.day,
 			slot.kind,

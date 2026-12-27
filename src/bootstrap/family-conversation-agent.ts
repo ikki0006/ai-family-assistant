@@ -50,7 +50,7 @@ import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
 import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
-import { runBriefings, scheduleBriefings } from "./briefings";
+import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { calendarChanges } from "./calendar-changes";
 import { receiveLinkCode } from "./profile-links";
 
@@ -635,7 +635,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			followup === "history",
 		);
 		if (routed && this.suggestionBlocked(routed)) return;
-		if (!routed || this.suggestionLimited(routed.mode)) return;
+		if (!routed || (await this.suggestionLimited(routed.mode, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
@@ -673,6 +673,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (
 				!this.answerIsCurrent(snapshot, job.followupId) ||
 				this.suggestionBlocked(routed) ||
+				(await this.suggestionLimited(routed.mode, job.groupId)) ||
 				!(await planner.sourcesCurrent())
 			)
 				return;
@@ -719,6 +720,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
 			this.recordSuggestion(routed, proposalButtons);
+			if (routed.mode === "suggest") {
+				const now = Date.now();
+				const slot = inlineSlot(now);
+				this.deliveries.reserve(slot, now);
+				this.deliveries.sent(slot);
+				this.store.markSuggestion(now);
+			}
 			const questionId = this.trackQuestion(
 				owner,
 				planner.storedAnswer(text),
@@ -1312,12 +1320,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private recordSuggestion(route: { proposeJob: boolean; thread: string }, buttons?: QuickReply[]) {
 		if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, Date.now());
 	}
-	private suggestionLimited(mode: string) {
-		if (mode !== "suggest") return false;
-		const now = Date.now();
-		if (now - this.store.participation().last_suggestion < 30 * 60000) return true;
-		this.store.markSuggestion(now);
-		return false;
+	private async suggestionLimited(mode: string, group: string) {
+		return mode === "suggest" && !(await allowParticipation(this.env, this.deliveries, group));
 	}
 	private followupCandidate(message: IncomingText, now: number) {
 		if (message.quotedMessageId) {

@@ -38,5 +38,4 @@ jobs:
           CANDIDATE: ${{ inputs.candidate }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
-          CF_EVAL_ANALYTICS_TOKEN: ${{ secrets.CF_EVAL_ANALYTICS_TOKEN }}
         run: node scripts/improvement-agent/live-eval.mjs --symptom "$SYMPTOM" --candidate "$CANDIDATE"

@@ -16,31 +16,42 @@ function spend(rows) {
 	return cost;
 }
 
-async function checkBudget({ accountId, analyticsToken }, reserve, fetcher) {
-	if (!/^[a-f0-9]{32}$/.test(accountId ?? "") || !analyticsToken?.trim()) throw Error();
+async function checkBudget({ accountId, token }, meter, fetcher) {
+	meter.reason = "CF_IMPROVEMENT_GATEWAY_TOKEN が未設定";
+	if (!token?.trim()) throw Error();
+	meter.reason = "CLOUDFLARE_ACCOUNT_ID の設定不備";
+	if (!/^[a-f0-9]{32}$/.test(accountId ?? "")) throw Error();
+	meter.reason = "Cloudflare Analytics への接続失敗";
 	const now = Date.now();
 	const ago = (days) => new Date(now - days * 86400000).toISOString();
 	const response = await fetcher("https://api.cloudflare.com/client/v4/graphql", {
 		method: "POST",
 		redirect: "error",
 		signal: AbortSignal.timeout(10000),
-		headers: { Authorization: `Bearer ${analyticsToken}`, "Content-Type": "application/json" },
+		headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
 		body: JSON.stringify({
 			query,
 			variables: { account: accountId, day: ago(1), month: ago(31), now: ago(0) },
 		}),
 	});
-	if (!response.ok) throw Error();
-	const { data, errors } = await response.json();
-	const accounts = data?.viewer?.accounts;
-	if (
-		(errors != null && (!Array.isArray(errors) || errors.length)) ||
-		!Array.isArray(accounts) ||
-		accounts.length !== 1
-	)
+	if (!response.ok) {
+		meter.reason = `Cloudflare Analytics が HTTP ${response.status} を返しました`;
 		throw Error();
+	}
+	meter.reason = "Cloudflare Analytics の応答不備";
+	const { data, errors } = await response.json();
+	if (errors != null && (!Array.isArray(errors) || errors.length)) {
+		meter.reason =
+			"Cloudflare GraphQL エラー。Account Analytics → Read と対象アカウントを確認してください";
+		throw Error();
+	}
+	const accounts = data?.viewer?.accounts;
+	if (!Array.isArray(accounts) || accounts.length !== 1) throw Error();
 	const [{ day, month }] = accounts;
-	if (Math.min(2 - spend(day), 40 - spend(month)) < reserve + 0.1) throw Error();
+	meter.reason = "共有Gatewayの利用額を取得できません";
+	const remaining = Math.min(2 - spend(day), 40 - spend(month));
+	meter.reason = "共有予算の不足";
+	if (remaining < meter.reserve + 0.1) throw Error();
 }
 
 export const maxCalls = 8;
@@ -65,8 +76,7 @@ export function liveBudget(config, model, fetcher = fetch) {
 		if (decision && body.model !== model) throw Error();
 		if (!decision) body.generationConfig.maxOutputTokens = outputLimit;
 		if (Buffer.byteLength(JSON.stringify(body)) > maxBytes) throw Error();
-		meter.reason = "共有予算の不足または取得失敗";
-		await checkBudget(config, meter.reserve, fetcher);
+		await checkBudget(config, meter, fetcher);
 		meter.reason = "Gatewayの制限・通信失敗または使用量異常";
 		meter.calls++;
 		const result = await requestModel(config, model, body, decision ? 5000 : 30000, fetcher);

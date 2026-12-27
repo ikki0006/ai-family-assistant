@@ -21,7 +21,7 @@
 1. `migrations/0004_improvements.sql`を含むD1 migrationを配備する。
 2. GitHubのSettings → Developer settings → Personal access tokens → Fine-grained tokensで対象リポジトリだけを選び、ActionsをRead and writeにする。
 3. Worker Secret `GH_IMPROVEMENT_TOKEN`にそのトークンを登録する。個人IDによる承認者制限は行わず、既存の許可済み家族グループに限定する。ローカルでは同名の`.dev.vars`を使う。
-4. Cloudflareで対象アカウントの`AI Gateway → Run`だけを持つ専用APIトークンを発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。下記の既存Gatewayで両社のキーを確認する。Terraform管理トークンはActionsに渡さない。
+4. Cloudflareで対象アカウントの `AI Gateway → Run` と `Account Analytics → Read` を持つ自己改善用のAPIトークンを1つ発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。下記の既存Gatewayで両社のキーを確認する。Terraform管理トークンはActionsに渡さない。
 5. Settings → Actions → General → Workflow permissionsでGitHub ActionsによるPR作成を許可する。PR公開jobだけが`contents: write`と`pull-requests: write`を使う。
 6. `.github/workflows/improvement.yml`をmainへ反映してから利用する。Workflow/ref/repositoryはコードで固定し、LINEから変更できない。
 
@@ -129,9 +129,9 @@ pnpm eval:agent --compare "$baseline"
 
 ### 認証情報と費用
 
-- 既存のActions変数 `CLOUDFLARE_ACCOUNT_ID` とSecret `CF_IMPROVEMENT_GATEWAY_TOKEN` を使う。別途、Cloudflareの対象アカウントで **Account Analytics Read** のみを許可したAPIトークンをActionsのRepository secret `CF_EVAL_ANALYTICS_TOKEN` に設定する。Worker・Buildには追加しない。
+- 既存のActions変数 `CLOUDFLARE_ACCOUNT_ID` とSecret `CF_IMPROVEMENT_GATEWAY_TOKEN` を使う。予算確認と推論に同じトークンを使う。コード生成側でもアカウントの分析情報を読み取れるため、対象はこのアカウントに限定する。Worker・Buildには追加しない。
 - 推論前に毎回[Cloudflare GraphQL Analytics](https://developers.cloudflare.com/ai-gateway/observability/analytics/)で共有Gatewayの24時間・31日分の費用を取得する。[Terraformの設定](../infra/ai.tf)の2 USD・40 USDから各費用を引き、どちらも評価8回分の見積もりと0.10 USDの余裕がある場合だけ進む。結果が空・不明なら停止。Analyticsはサンプリングと遅延があるため、同時利用を含む厳密な請求上限ではない。
 - 1実行はmainのみ4回、比較時8回まで。リトライなし。入力はリクエスト全体で20,000バイト以内、見積もりは1バイト1トークンに1,024トークンを加算。Heliumは出力512トークンまで。リポジトリ設定の単価で8回分を見積もると返信なし約0.017 USD、説明のみ約0.283 USD。Gatewayの制限も適用される。
-- ローカルでは信頼済みのmainで同じ3つの環境変数を用意し、`pnpm eval:live --symptom plain` または `pnpm eval:live --symptom silent --candidate <SHA>` を明示的に実行する。候補のコミットは事前にfetchする。通常の `pnpm verify` はモックだけを使う。
+- ローカルでは信頼済みのmainで同じ2つの環境変数を用意し、`pnpm eval:live --symptom plain` または `pnpm eval:live --symptom silent --candidate <SHA>` を明示的に実行する。候補のコミットは事前にfetchする。通常の `pnpm verify` はモックだけを使う。
 
 [ADR-0057](adr/0057-live-evaluation.md)に評価対象を限定する理由を記載した。

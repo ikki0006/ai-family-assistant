@@ -13,7 +13,6 @@ const config = {
 	accountId: "a".repeat(32),
 	gatewayId: "ai-family-assistant",
 	token: "gateway-secret",
-	analyticsToken: "analytics-secret",
 };
 function analytics(day = 0.2, month = 4) {
 	return Response.json({
@@ -50,9 +49,10 @@ async function simulate(suite, candidate, respond, budget = () => analytics()) {
 	let checks = 0;
 	const fetcher = async (url, init) => {
 		assert.equal(init.redirect, "error");
+		assert.ok(!init.body.includes(config.token));
 		if (url === "https://api.cloudflare.com/client/v4/graphql") {
-			assert.equal(init.headers.Authorization, "Bearer analytics-secret");
-			assert.ok(!JSON.stringify(init).includes(config.token));
+			assert.equal(init.headers.Authorization, "Bearer gateway-secret");
+			assert.equal(init.headers["cf-aig-authorization"], undefined);
 			return budget(++checks);
 		}
 		assert.match(
@@ -62,7 +62,7 @@ async function simulate(suite, candidate, respond, budget = () => analytics()) {
 		assert.equal(init.headers["cf-aig-authorization"], "Bearer gateway-secret");
 		assert.equal(init.headers["cf-aig-collect-log"], "false");
 		assert.equal(init.headers["cf-aig-skip-cache"], "true");
-		assert.ok(!JSON.stringify(init).includes(config.analyticsToken));
+		assert.equal(init.headers.Authorization, undefined);
 		const body = JSON.parse(init.body);
 		calls.push(body);
 		return respond(body, calls.length);
@@ -148,6 +148,38 @@ test("disagreement, truncation, invalid usage and ambiguous writes never pass", 
 	}
 });
 
+test("missing shared token stops before either API and names the setting", async () => {
+	let requests = 0;
+	const { status, markdown } = await evaluateLive({
+		config: { ...config, token: " " },
+		suite: suites.silent,
+		sample,
+		fetcher: async () => {
+			requests++;
+			throw Error();
+		},
+	});
+	assert.equal(status, "未判定");
+	assert.equal(requests, 0);
+	assert.match(markdown, /CF_IMPROVEMENT_GATEWAY_TOKEN が未設定/);
+});
+
+test("GraphQL errors stop even with partial data and never expose the provider message", async () => {
+	const r = await simulate(
+		suites.silent,
+		undefined,
+		() => decision(true),
+		async () =>
+			Response.json({
+				...(await analytics().json()),
+				errors: [{ message: "非公開" }],
+			}),
+	);
+	assert.equal(r.calls.length, 0);
+	assert.equal(r.status, "未判定");
+	assert.match(r.markdown, /Account Analytics → Read/);
+});
+
 test("daily, monthly and unavailable analytics stop before inference, including mid-run", async () => {
 	for (const result of [
 		analytics(1.9),
@@ -164,6 +196,7 @@ test("daily, monthly and unavailable analytics stop before inference, including 
 		);
 		assert.equal(r.status, "未判定");
 		assert.equal(r.calls.length, 0);
+		if (result.status === 403) assert.match(r.markdown, /HTTP 403/);
 	}
 	const r = await simulate(
 		suites.plain,

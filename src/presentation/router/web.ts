@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import type { CalendarSettings } from "../../application/ports/calendar-accounts";
 import type {
 	JobPage,
 	LibraryQuery,
@@ -13,6 +14,7 @@ import type {
 	familyLists,
 	familyTasks,
 } from "../../application/schedules/family-overview";
+import { type WebContext, calendarRouter } from "./calendar";
 
 const ref = z.string().regex(/^[0-9a-f]{32}$/);
 const number = z
@@ -63,6 +65,7 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 }
 
 export interface WebDependencies {
+	calendars?: CalendarSettings;
 	webJobs(query: LibraryQuery): Promise<JobPage>;
 	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;
 	webSpaces(query: LibraryQuery): Promise<SpacePage>;
@@ -80,7 +83,7 @@ export interface WebDependencies {
 }
 
 export function webRouter(web?: WebDependencies) {
-	return new Hono()
+	return new Hono<WebContext>()
 		.use("*", async (c, next) => {
 			await next();
 			c.header("Cache-Control", "private, no-store");
@@ -96,12 +99,20 @@ export function webRouter(web?: WebDependencies) {
 			const token = c.req.header("Cf-Access-Jwt-Assertion");
 			if (!token) return c.text("ログインが必要です。", 401);
 			try {
-				await web.verify(token);
+				const identity = await web.verify(token);
+				if (
+					identity &&
+					typeof identity === "object" &&
+					"owner" in identity &&
+					typeof identity.owner === "string"
+				)
+					c.set("owner", identity.owner);
 			} catch {
 				return c.text("アクセス権を確認できません。", 403);
 			}
 			await next();
 		})
+		.route("/", calendarRouter(web?.calendars))
 		.get("/api/reminders", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			return c.json({ reminders: await web.list() }, 200);

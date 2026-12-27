@@ -1,6 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { CalendarDays, Clock3, House, MessagesSquare, Moon, RefreshCw, Sun } from "lucide-react";
+import {
+	CalendarDays,
+	Clock3,
+	House,
+	MessagesSquare,
+	Moon,
+	RefreshCw,
+	Settings,
+	Sun,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { type LoadPage, MissingItem, SignInRequired } from "../application/list";
 import type { PageData, Section } from "../domain/family";
@@ -76,7 +85,7 @@ function Navigation({ section }: { section: Section }) {
 		</div>
 	);
 }
-function Header({ section }: { section: Section }) {
+export function Header({ section }: { section: Section | "calendar" }) {
 	const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
 	useEffect(() => {
 		document.documentElement.classList.toggle("dark", dark);
@@ -88,17 +97,36 @@ function Header({ section }: { section: Section }) {
 					<Mascot pose="face" className="size-10" />
 					くろひつじ
 				</div>
-				<Button
-					variant="ghost"
-					size="icon"
-					className="-mr-2"
-					aria-label={dark ? "ライトモードに切り替え" : "ダークモードに切り替え"}
-					onClick={() => setDark(!dark)}
-				>
-					{dark ? <Sun size={21} /> : <Moon size={21} />}
-				</Button>
+				<div className="flex items-center gap-2">
+					<Link
+						to="/"
+						search={{ view: "calendar" }}
+						aria-label="カレンダー設定"
+						aria-current={section === "calendar" ? "page" : undefined}
+						className="grid size-11 place-items-center rounded-full bg-secondary text-primary"
+					>
+						<Settings size={20} aria-hidden />
+					</Link>
+					<Button
+						variant="ghost"
+						size="icon"
+						className="-mr-2"
+						aria-label={dark ? "ライトモードに切り替え" : "ダークモードに切り替え"}
+						onClick={() => setDark(!dark)}
+					>
+						{dark ? <Sun size={21} /> : <Moon size={21} />}
+					</Button>
+				</div>
 			</div>
-			<Navigation section={section} />
+			{section === "calendar" ? (
+				<div className="mx-auto max-w-4xl px-5 pb-4 sm:px-8">
+					<Link to="/" search={{ view: "reminders" }} className="text-primary">
+						← 家族のメニュー
+					</Link>
+				</div>
+			) : (
+				<Navigation section={section} />
+			)}
 		</header>
 	);
 }

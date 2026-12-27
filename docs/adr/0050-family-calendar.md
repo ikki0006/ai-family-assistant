@@ -4,6 +4,8 @@
 
 Accepted (2026-12-27)
 
+個人の連携とWebからの予定操作は[ADR-0051](0051-personal-calendar.md)で拡張。
+
 ## Context
 
 家族の予定は Google で変更される。LINE の通知とは更新の単位や配信先が異なる。

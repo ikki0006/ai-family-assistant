@@ -32,7 +32,7 @@ async function authorize(json: string, request: typeof fetch, signal: AbortSigna
 	const response = await request(tokenUrl, {
 		method: "POST",
 		signal,
-		redirect: "error",
+		redirect: "manual",
 		body: new URLSearchParams({
 			grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
 			assertion,
@@ -83,7 +83,7 @@ export function googleCalendar(
 			const response = await request(url.toString(), {
 				headers: { Authorization: `Bearer ${token}` },
 				signal,
-				redirect: "error",
+				redirect: "manual",
 			});
 			if (!response.ok) throw Error("Calendar read failed");
 			const result = page.parse(await response.json());

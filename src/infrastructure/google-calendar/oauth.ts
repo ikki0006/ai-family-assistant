@@ -82,7 +82,7 @@ async function post(url: string, params: Record<string, string>) {
 	const response = await fetch(url, {
 		method: "POST",
 		body: new URLSearchParams(params),
-		redirect: "error",
+		redirect: "manual",
 		signal: AbortSignal.timeout(8000),
 	});
 	if (!response.ok) {
@@ -147,7 +147,7 @@ export async function api(url: string, token: string, options: RequestInit = {})
 	const response = await fetch(url, {
 		...options,
 		headers,
-		redirect: "error",
+		redirect: "manual",
 		signal: AbortSignal.timeout(8000),
 	});
 	if (response.status === 403) await checkGooglePermissions(response);

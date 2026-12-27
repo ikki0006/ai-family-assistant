@@ -115,6 +115,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0053](0053-calendar-controls.md) | 個人予定の操作権限とLINE承認 | 採用 |
 | [0054](0054-family-briefings.md) | 家族への声かけと反応の境界 | 採用 |
 | [0055](0055-family-assets.md) | 家族の資産を既存のWebとMCPで共有 | 採用 |
+| [0056](0056-assistant-review.md) | 秘書の対応漏れを短期の実行記録から検出する | 提案中 |
 
 ## 新規ADRの基準
 

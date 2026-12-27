@@ -59,7 +59,7 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
-		assets: assetPanel(DB),
+		assets: assetPanel(DB, group),
 		briefings: {
 			...briefingSettings(DB, group),
 			stats: async () => {

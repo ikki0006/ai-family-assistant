@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import type { AssetPanel } from "../../application/ports/assets";
 import type { CalendarSettings } from "../../application/ports/calendar-accounts";
 import type {
 	JobPage,
@@ -14,7 +15,7 @@ import type {
 	familyLists,
 	familyTasks,
 } from "../../application/schedules/family-overview";
-import { type AssetPanel, assetRouter } from "./assets";
+import { assetRouter } from "./assets";
 import { briefingRouter } from "./briefings";
 import { type WebContext, calendarRouter } from "./calendar";
 

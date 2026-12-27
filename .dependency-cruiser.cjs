@@ -55,11 +55,20 @@ module.exports = {
 			severity: "error",
 			from: {
 				pathNot:
-					"^src/(application/balances/|infrastructure/(persistence/d1/balances\\.ts)|presentation/router/balance-mcp\\.ts|bootstrap/(mcp|assets)\\.ts)$|^src/application/balances/",
+					"^src/(application/balances/|infrastructure/(persistence/d1/(balances|assets)\\.ts)|presentation/router/balance-mcp\\.ts|bootstrap/(mcp|assets)\\.ts)$|^src/application/balances/",
 			},
 			to: {
-				path: "^src/(application/ports/balances\\.ts|application/balances/|infrastructure/(persistence/d1/balances\\.ts))",
+				path: "^src/(application/ports/balances\\.ts|application/balances/|infrastructure/(persistence/d1/(balances|assets)\\.ts))",
 			},
+		},
+		{
+			name: "asset-ports-stay-private",
+			severity: "error",
+			from: {
+				pathNot:
+					"^src/(application/balances/|infrastructure/persistence/d1/assets\\.ts$|presentation/router/(assets|web)\\.ts$|bootstrap/assets\\.ts$)",
+			},
+			to: { path: "^src/application/ports/assets\\.ts$" },
 		},
 		{ name: "no-circular", severity: "error", from: {}, to: { circular: true } },
 		{

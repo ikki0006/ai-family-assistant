@@ -123,4 +123,24 @@ export const assetApi: import("../application/assets").AssetApi = {
 		if (!response.ok) throw Error("Unavailable");
 		return response.json();
 	},
+	async change(body) {
+		const response = await client.api.assets.$post(
+			{},
+			{
+				init: {
+					method: "POST",
+					cache: "no-store",
+					redirect: "error",
+					headers: { "Content-Type": "application/json", "X-Family-Request": "1" },
+					body: JSON.stringify(body),
+				},
+			},
+		);
+		if (!response.ok)
+			throw Error(
+				response.status === 409
+					? "先に変更がありました。更新して確認してください。"
+					: "入力内容とログイン状態を確認してください。",
+			);
+	},
 };

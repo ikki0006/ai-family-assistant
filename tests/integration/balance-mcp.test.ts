@@ -5,6 +5,7 @@ import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import claimsMigration from "../../migrations/0001_generation_claims.sql?raw";
 import migration from "../../migrations/0010_private_balances.sql?raw";
+import assetsMigration from "../../migrations/0016_assets.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { getHealth } from "../../src/application/health/get-health";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -38,6 +39,7 @@ const input = {
 };
 beforeAll(async () => {
 	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+	await db.exec(assetsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await db.exec(claimsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	keys = await generateKeyPair("RS256", { extractable: true });
 	jwks = createLocalJWKSet({

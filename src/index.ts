@@ -1,7 +1,7 @@
 export { FamilyConversationAgent } from "./bootstrap/family-conversation-agent";
 import { createApp } from "./bootstrap/create-app";
 import type { Bindings } from "./bootstrap/create-app";
-import { dispatchMemory } from "./bootstrap/dispatch-memory";
+import { dispatchBackground } from "./bootstrap/dispatch-background";
 import { dispatchReminders } from "./bootstrap/dispatch-reminders";
 import { processGenerationBatch } from "./bootstrap/process-generation-batch";
 import { runGarbageReminder } from "./bootstrap/run-garbage-reminder";
@@ -11,7 +11,7 @@ export default {
 		const results = await Promise.allSettled([
 			runGarbageReminder(controller.scheduledTime, env),
 			dispatchReminders(controller.scheduledTime, env),
-			dispatchMemory(controller.scheduledTime, env),
+			dispatchBackground(controller.scheduledTime, env),
 		]);
 		if (results.some((r) => r.status === "rejected")) throw new Error("Scheduled dispatch failed");
 	},

@@ -72,3 +72,37 @@ it("never exposes provider error content", async () => {
 		"Web search failed",
 	);
 });
+it("fits external evidence without dropping the latest request or mutating history", async () => {
+	const generate = vi.fn().mockResolvedValueOnce('{"query":"test"}').mockResolvedValueOnce("回答");
+	const search = vi
+		.fn()
+		.mockResolvedValue([
+			{ title: "情報", url: "https://example.test/", content: "文".repeat(1000) },
+		]);
+	const messages = [{ role: "assistant" as const, content: "古".repeat(10000) }, ...input.messages];
+	await answerWithSearch({ ...input, messages }, { generate }, { search }, async () => true, 0);
+	const request = generate.mock.calls[1]?.[0];
+	expect(new TextEncoder().encode(JSON.stringify(request)).length).toBeLessThanOrEqual(32000);
+	expect(request.messages[0]).toEqual(input.messages[0]);
+	expect(messages).toHaveLength(2);
+});
+it("prefers the quoted question and preceding answer over a second oversized source", async () => {
+	const generate = vi.fn().mockResolvedValueOnce('{"query":"test"}').mockResolvedValueOnce("回答");
+	const search = vi.fn().mockResolvedValue(
+		[1, 2].map((i) => ({
+			title: "情報",
+			url: `https://example.test/${i}`,
+			content: "文".repeat(5000),
+		})),
+	);
+	const messages = [{ role: "assistant" as const, content: "説明".repeat(600) }, ...input.messages];
+	const result = await answerWithSearch(
+		{ ...input, messages },
+		{ generate },
+		{ search },
+		async () => true,
+		0,
+	);
+	expect(generate.mock.calls[1]?.[0].messages[0]).toEqual(messages[0]);
+	expect(result.text).not.toContain("https://example.test/2");
+});

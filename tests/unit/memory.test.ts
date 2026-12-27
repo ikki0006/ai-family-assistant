@@ -212,3 +212,29 @@ it("keeps the end of the last answer in link and source context without repeatin
 	expect(quoted.split("候補はどちら？")).toHaveLength(2);
 	expect(JSON.parse(quoted).quotedBotMessage).toBe(answer.text);
 });
+
+it("accounts for tool instructions, space names and complete job rows within the same window", () => {
+	const source = snapshot();
+	const current = source.messages.at(-1);
+	if (!current) throw Error();
+	current.text = "資料の進み具合は？";
+	const input = buildContext(
+		source,
+		now,
+		{ profiles: [], facts: [] },
+		{
+			instructions: ["ツール説明".repeat(250)],
+			spaces: ["資料集"],
+			jobs: Array.from({ length: 10 }, (_, i) => ({ id: i, last: "架空".repeat(400) })),
+		},
+	);
+	expect(contextSize(JSON.stringify(input))).toBeLessThanOrEqual(32000);
+	expect(input.system).toContain("ツール説明");
+	expect(input.messages.at(-1)?.content).toContain(current.text);
+	expect(input.messages.some((m) => m.content.includes("資料集"))).toBe(true);
+	const progress =
+		input.messages.find((m) => m.content.includes("同じ話題の調査状況"))?.content ?? "";
+	const rows = JSON.parse(progress.slice(progress.indexOf("[")));
+	expect(rows[0].id).toBe(0);
+	expect(rows.length).toBeLessThan(10);
+});

@@ -17,6 +17,18 @@ export async function runWorkflow(goal: string, raw: string, tools: Tools) {
 		return { kind: "notice" as const, reason: "limit" as const };
 	return advance(goal, state, tools);
 }
+// Preserve complete rows and make omissions explicit to the report generator.
+export function stepResult(value: unknown) {
+	const full = JSON.stringify(value);
+	if (full.length <= 3000) return full;
+	const rows = Array.isArray(value) ? value : [value];
+	const included: unknown[] = [];
+	for (const row of rows) {
+		if (JSON.stringify([...included, row]).length > 2940) continue;
+		included.push(row);
+	}
+	return JSON.stringify({ rows: included, omitted: rows.length - included.length });
+}
 async function advance(goal: string, state: Workflow, tools: Tools) {
 	while (state.results.length < state.steps.length) {
 		const index = state.results.length;
@@ -25,8 +37,7 @@ async function advance(goal: string, state: Workflow, tools: Tools) {
 		if (step.kind === "ask") return { kind: "ask" as const, step, index };
 		if (step.kind === "wait" && Date.parse(step.at) > tools.now())
 			return { kind: "wait" as const, until: Date.parse(step.at) };
-		const result =
-			step.kind === "wait" ? step.at : JSON.stringify(await tools.read(step)).slice(0, 3000);
+		const result = step.kind === "wait" ? step.at : stepResult(await tools.read(step));
 		state.results.push(result);
 		if (!(await tools.checkpoint(state))) return { kind: "stale" as const };
 	}

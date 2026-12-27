@@ -4,7 +4,7 @@ import type { SourceConsultation } from "../improvements/consult-source";
 import { type ListAction, parseListAction } from "../lists/manage-lists";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
-import { agentPrompt } from "../prompts/tool-agent";
+
 import { type ScheduleCommand, manageSchedule } from "../schedules/manage-schedule";
 import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval-policy";
 import { type Repositories, lineInventory } from "./line-tools";
@@ -62,10 +62,7 @@ export async function runAgent(
 		now: Date.now(),
 	};
 	const inventory = lineInventory(ctx, latest.text);
-	const result = await select({ ...input, system: `${input.system}\n${agentPrompt}` }, [
-		...inventory.reads,
-		...(turn.historyTools ?? []),
-	]);
+	const result = await select(input, [...inventory.reads, ...(turn.historyTools ?? [])]);
 	if ("text" in result) return answer(result.text);
 	const { selected } = result;
 	switch (selected.kind) {

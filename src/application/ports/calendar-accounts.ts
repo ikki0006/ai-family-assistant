@@ -1,5 +1,5 @@
 export type Sharing = "off" | "private" | "busy" | "details";
-export type Provider = "line" | "google" | "edit";
+export type Provider = "google" | "edit";
 export interface CalendarItem {
 	ref: string;
 	label: string;
@@ -26,7 +26,16 @@ export type Source = CalendarItem & {
 export type Member = { id: string; name: string };
 export type AccountSettings = {
 	name: string | null;
-	providers: { line: boolean; google: boolean };
+	providers: { google: boolean };
+	profiles: {
+		ref: string;
+		names: string[];
+		pending: string[];
+		status: "self" | "linked" | "available";
+		matched: boolean;
+		ambiguous: boolean;
+	}[];
+	linkCode: { code: string; expires: number; name: string } | null;
 	accounts: { ref: string; email: string; writable: boolean; calendars: CalendarItem[] }[];
 };
 export type CalendarChange = {
@@ -47,6 +56,8 @@ export type WebEvent = {
 };
 export interface CalendarSettings {
 	settings(owner: string): Promise<AccountSettings>;
+	link(owner: string, ref: string): Promise<void>;
+	issueCode(owner: string, name: string): Promise<void>;
 	begin(
 		owner: string,
 		provider: Provider,

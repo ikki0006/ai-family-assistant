@@ -6,7 +6,17 @@ import type { CalendarSettings } from "../../application/ports/calendar-accounts
 const ref = z.uuid();
 const local = z.iso.datetime({ local: true, precision: -1 }).refine((v) => v.length === 16);
 const action = z.discriminatedUnion("type", [
-	z.strictObject({ type: z.literal("begin"), provider: z.enum(["line", "google", "edit"]) }),
+	z.strictObject({ type: z.literal("link"), ref: z.string().regex(/^[a-f0-9]{64}$/) }),
+	z.strictObject({
+		type: z.literal("issueCode"),
+		name: z
+			.string()
+			.trim()
+			.min(1)
+			.max(20)
+			.regex(/^[^\r\n]+$/),
+	}),
+	z.strictObject({ type: z.literal("begin"), provider: z.enum(["google", "edit"]) }),
 	z.strictObject({
 		type: z.literal("share"),
 		ref,
@@ -62,6 +72,12 @@ export function calendarRouter(service?: CalendarSettings) {
 			const a = parsed.data;
 			try {
 				switch (a.type) {
+					case "link":
+						await service.link(owner, a.ref);
+						break;
+					case "issueCode":
+						await service.issueCode(owner, a.name);
+						break;
 					case "begin": {
 						const { url, verifier } = await service.begin(owner, a.provider, redirect(c.req.url));
 						setCookie(c, cookie, verifier, {

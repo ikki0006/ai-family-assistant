@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Link2, LockKeyhole } from "lucide-react";
-import { useState } from "react";
+import { Link, useRouter } from "@tanstack/react-router";
+import { CalendarDays, Link2, LockKeyhole, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { Action, CalendarApi, Entry, Item, Settings, Sharing } from "../application/calendar";
+import { FamilyProfiles } from "./family-profiles";
 import { Header } from "./portal";
 import { Button } from "./ui/button";
 
@@ -21,62 +23,42 @@ function Connections({ data, run }: { data: Settings; run: Run }) {
 				<Link2 size={19} />
 				アカウント連携
 			</h2>
-			{!data.name ? (
-				<>
-					<p>
-						家族LINEでくろひつじをメンションして「プロフィール登録:
-						呼び名」と送り、同じLINEアカウントで本人確認してください。
-					</p>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<span>
+					自分のプロフィール　<strong>{data.name}</strong>
+				</span>
+				<Button
+					variant="ghost"
+					onClick={() =>
+						run(
+							{ type: "unlink" },
+							"プロフィールとすべてのカレンダーの連携を解除しますか？ 家族のプロフィールとGoogleの予定は残ります。",
+						)
+					}
+				>
+					連携を解除
+				</Button>
+			</div>
+			<p className="text-sm">
+				自分が所有するカレンダーを選べます。同じアカウントを再連携すると共有設定はすべて「使わない」に戻ります。
+			</p>
+			{data.providers.google ? (
+				<div className="flex flex-wrap gap-2">
+					<Button onClick={() => run({ type: "begin", provider: "google" })}>Googleと連携</Button>
 					<Button
-						disabled={!data.providers.line}
-						onClick={() => run({ type: "begin", provider: "line" })}
+						variant="outline"
+						onClick={() =>
+							run(
+								{ type: "begin", provider: "edit" },
+								"Webから予定を登録・変更できる権限を追加しますか？",
+							)
+						}
 					>
-						LINEで本人確認
+						編集権限つきで連携
 					</Button>
-					{!data.providers.line && <p>LINE Login の設定が必要です。</p>}
-				</>
+				</div>
 			) : (
-				<>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<span>
-							LINE 連携済み　<strong>{data.name}</strong>
-						</span>
-						<Button
-							variant="ghost"
-							onClick={() =>
-								run(
-									{ type: "unlink" },
-									"すべてのカレンダー連携とLINEの本人確認を解除しますか？ Googleの予定は残ります。",
-								)
-							}
-						>
-							連携を解除
-						</Button>
-					</div>
-					<p className="text-sm">
-						自分が所有するカレンダーを選べます。同じアカウントを再連携すると共有設定はすべて「使わない」に戻ります。
-					</p>
-					{data.providers.google ? (
-						<div className="flex flex-wrap gap-2">
-							<Button onClick={() => run({ type: "begin", provider: "google" })}>
-								Googleと連携
-							</Button>
-							<Button
-								variant="outline"
-								onClick={() =>
-									run(
-										{ type: "begin", provider: "edit" },
-										"Webから予定を登録・変更できる権限を追加しますか？",
-									)
-								}
-							>
-								編集権限つきで連携
-							</Button>
-						</div>
-					) : (
-						<p>Google OAuth の設定が必要です。</p>
-					)}
-				</>
+				<p>Google OAuth の設定が必要です。</p>
 			)}
 		</section>
 	);
@@ -270,37 +252,101 @@ function Selection({
 		</div>
 	);
 }
+export function SettingsDialog({ api }: { api: CalendarApi }) {
+	const ref = useRef<HTMLDialogElement>(null);
+	const router = useRouter();
+	useEffect(() => {
+		const dialog = ref.current;
+		dialog?.showModal();
+		return () => dialog?.close();
+	}, []);
+	function close() {
+		const state = router.state.location.state;
+		if ("fromFamilyMenu" in state && state.fromFamilyMenu) router.history.back();
+		else
+			router.navigate({
+				to: "/",
+				search: (prev: Record<string, unknown>) => ({ ...prev, settings: undefined }),
+				hash: true,
+				replace: true,
+			});
+	}
+	return (
+		<dialog
+			ref={ref}
+			aria-labelledby="settings-title"
+			onCancel={(e) => {
+				e.preventDefault();
+				close();
+			}}
+			className="m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-xl overscroll-contain rounded-3xl border bg-background text-foreground shadow-xl backdrop:bg-foreground/40 backdrop:backdrop-blur-sm"
+		>
+			<div className="sticky top-0 z-10 flex items-center justify-between border-b bg-background px-5 py-2">
+				<h1 className="text-xl font-bold" id="settings-title">
+					設定
+				</h1>
+				<Button size="icon" variant="ghost" aria-label="設定を閉じる" onClick={close}>
+					<X size={20} />
+				</Button>
+			</div>
+			<div className="space-y-4 p-3 sm:p-5">
+				<CalendarContent api={api} overlay />
+			</div>
+		</dialog>
+	);
+}
+
 export function CalendarPage({ api }: { api: CalendarApi }) {
+	return (
+		<>
+			<Header section="calendar" />
+			<main className="mx-auto max-w-3xl space-y-5 px-4 py-8 sm:px-8">
+				<h1 className="text-2xl font-bold">マイカレンダー</h1>
+				<CalendarContent api={api} overlay={false} />
+			</main>
+		</>
+	);
+}
+function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean }) {
 	const cache = useQueryClient();
 	const settings = useQuery({
 		queryKey: ["calendar-settings"],
 		queryFn: () => api.settings(),
+		refetchInterval: (query) => (query.state.data?.linkCode ? 5000 : false),
 		retry: false,
 		gcTime: 0,
 	});
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState(
 		location.hash === "#failed"
-			? "連携できませんでした。LINEのプロフィール、権限、接続設定を確認してください。"
+			? "Googleと連携できませんでした。権限と接続設定を確認してください。"
 			: location.hash === "#linked"
 				? "連携しました。"
 				: "",
 	);
+	async function afterChange(action: Action) {
+		if (action.type === "begin") return;
+		await settings.refetch();
+		if (action.type === "write")
+			await cache.invalidateQueries({ queryKey: ["my-calendar", action.ref] });
+		if (action.type === "issueCode") return;
+		setNotice(
+			action.type === "link" ? "自分のプロフィールを登録しました。" : "設定を反映しました。",
+		);
+	}
 	const run: Run = async (action, message) => {
 		if (busy || (message && !confirm(message))) return false;
 		setBusy(true);
 		setNotice("");
 		try {
 			await api.change(action);
-			if (action.type !== "begin") {
-				await settings.refetch();
-				if (action.type === "write")
-					await cache.invalidateQueries({ queryKey: ["my-calendar", action.ref] });
-				setNotice("設定を反映しました。");
-			}
+			await afterChange(action);
 			return true;
 		} catch {
-			setNotice("処理を確認できません。再操作の前に画面を更新して確認してください。");
+			if (action.type === "link") {
+				await settings.refetch();
+				setNotice("プロフィールが変更されたか、すでに連携済みです。一覧を確認してください。");
+			} else setNotice("処理を確認できません。再操作の前に画面を更新して確認してください。");
 			return false;
 		} finally {
 			setBusy(false);
@@ -308,22 +354,36 @@ export function CalendarPage({ api }: { api: CalendarApi }) {
 	};
 	return (
 		<>
-			<Header section="calendar" />
-			<main className="mx-auto max-w-3xl space-y-5 px-4 py-8 sm:px-8">
-				<h1 className="text-2xl font-bold">マイカレンダー</h1>
+			{!overlay && (
 				<p className="flex items-start gap-2 rounded-xl bg-secondary p-4 text-sm">
 					<LockKeyhole className="shrink-0" size={18} />
 					初期状態は非公開です。家族LINEでは共有した範囲だけを使います。時刻は日本時間です。
 				</p>
-				{notice && <output className="block rounded-xl bg-warm p-3 text-warm-ink">{notice}</output>}
-				{settings.isError && (
-					<p role="alert">読み込めませんでした。ログイン状態を確認して再読み込みしてください。</p>
-				)}
-				{settings.isPending && <p>読み込み中…</p>}
-				{settings.isSuccess && (
-					<fieldset disabled={busy} className="min-w-0 space-y-5">
-						<Connections run={run} data={settings.data} />
-						{settings.data.accounts.map((a) => (
+			)}
+			{notice && <output className="block rounded-xl bg-warm p-3 text-warm-ink">{notice}</output>}
+			{settings.isError && (
+				<p role="alert">読み込めませんでした。ログイン状態を確認して再読み込みしてください。</p>
+			)}
+			{settings.isPending && <p>読み込み中…</p>}
+			{settings.isSuccess && (
+				<fieldset disabled={busy} className="min-w-0 space-y-5">
+					{(overlay || !settings.data.name) && (
+						<FamilyProfiles run={run} data={settings.data} refresh={() => settings.refetch()} />
+					)}
+					{overlay && settings.data.name && (
+						<Link
+							to="/"
+							search={{ view: "calendar" }}
+							replace
+							className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary px-4 font-semibold text-primary-foreground"
+						>
+							<CalendarDays size={18} />
+							マイカレンダーを開く
+						</Link>
+					)}
+					{settings.data.name && <Connections run={run} data={settings.data} />}
+					{!overlay &&
+						settings.data.accounts.map((a) => (
 							<section key={a.ref} className={card}>
 								<h2 className="break-all text-lg font-bold">{a.email}</h2>
 								<p className="text-sm text-muted-foreground">
@@ -348,9 +408,8 @@ export function CalendarPage({ api }: { api: CalendarApi }) {
 								</Button>
 							</section>
 						))}
-					</fieldset>
-				)}
-			</main>
+				</fieldset>
+			)}
 		</>
 	);
 }

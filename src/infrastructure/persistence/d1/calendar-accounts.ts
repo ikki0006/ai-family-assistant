@@ -21,23 +21,7 @@ export function calendarAccounts(db: D1Database, group: string) {
 				group,
 				owner,
 			).first<Member>(),
-		async link(owner: string, speaker: string) {
-			const result = await stmt(
-				"INSERT INTO family_members(id,group_id,speaker,owner) SELECT ?,group_id,speaker,? FROM family_profiles WHERE group_id=? AND speaker=? AND confirmed_at>0 AND names_json!='[]'",
-				crypto.randomUUID(),
-				owner,
-				group,
-				speaker,
-			).run();
-			if (!result.meta.changes) throw Error("Profile not confirmed");
-		},
-		async start(
-			owner: string,
-			state: string,
-			provider: Provider,
-			proof: string,
-			member: string | null,
-		) {
+		async start(owner: string, state: string, provider: Provider, proof: string, member: string) {
 			await db.batch([
 				stmt("DELETE FROM calendar_grants WHERE expires<=?", Date.now()),
 				stmt(
@@ -54,13 +38,13 @@ export function calendarAccounts(db: D1Database, group: string) {
 		},
 		consume: (owner: string, state: string, proof: string) =>
 			stmt(
-				"DELETE FROM calendar_grants WHERE state=? AND group_id=? AND owner=? AND proof=? AND expires>? RETURNING member,provider",
+				"DELETE FROM calendar_grants WHERE provider IN ('google','edit') AND state=? AND group_id=? AND owner=? AND proof=? AND expires>? RETURNING member,provider",
 				state,
 				group,
 				owner,
 				proof,
 				Date.now(),
-			).first<{ member: string | null; provider: Provider }>(),
+			).first<{ member: string; provider: Provider }>(),
 		async save(row: Connection, items: { id: string; summary: string }[]) {
 			const { member, id, subject, email, token, writable } = row;
 			await db.batch([

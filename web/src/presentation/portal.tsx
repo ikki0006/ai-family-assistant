@@ -100,9 +100,11 @@ export function Header({ section }: { section: Section | "calendar" }) {
 				<div className="flex items-center gap-2">
 					<Link
 						to="/"
-						search={{ view: "calendar" }}
+						search={(prev: Record<string, unknown>) => ({ ...prev, settings: "family" })}
+						hash={true}
+						state={(prev) => ({ ...prev, fromFamilyMenu: true })}
+						aria-haspopup="dialog"
 						aria-label="カレンダー設定"
-						aria-current={section === "calendar" ? "page" : undefined}
 						className="grid size-11 place-items-center rounded-full bg-secondary text-primary"
 					>
 						<Settings size={20} aria-hidden />

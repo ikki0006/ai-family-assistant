@@ -11,16 +11,17 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
-| [0051](0051-personal-calendar.md) | calendar accounts web | 個人設定はAccessとLINE本人を照合。家族LINEには共有範囲だけを渡し、Googleへの書き込みは許可した本人のWebのみ。 |
+| [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
+| [0051](0051-personal-calendar.md) | calendar accounts web | LINE連携方法は0052で更新。家族LINEには共有範囲だけを渡し、Googleへの書き込みは許可した本人のWebのみ。 |
 | [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。予定名を含む照会回答を会話履歴に複製しない。 |
 | [0031](0031-private-balance-mcp.md) | balance balances mcp | 残高は認証済み本人の所有範囲に限定し、LINE・記憶・モデルツールへ渡さない。 |
 | [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。個人残高との認可境界を保ち、LINEの本人性をMCPから推定しない。 |
 | [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
 | [0037](0037-thread-retention.md) | thread threads conversation memory session | 原文30日、話題要約180日。回答中の履歴ツール使用後は参照のみ。話題の削除はLINEの確認と版照合を必須とする。 |
-| [0035](0035-family-turns.md) | conversation decisions decision confirmation participation quick reply-choices pending thread application-agent tool-agent secretary identity | 話題別会話を標準とする。同じ許可グループで共有操作の確認を引き継げる。タスク完了とプロフィール変更は本人のみ。LINEの削除・上書きは別途確認する。 |
+| [0035](0035-family-turns.md) | conversation decisions decision confirmation participation quick reply-choices pending thread application-agent tool-agent secretary identity | 話題別会話を標準とする。同じ許可グループで共有操作の確認を引き継げる。タスク完了とプロフィール変更は本人のみ。初回確定は0052参照。LINEの削除・上書きは別途確認する。 |
 | [0034](0034-line-tool-calling.md) | application-agent tools tool confirmation registry | ツール実行前に今回の対象と版を検証する。承認操作はモデルに任せない。参加条件は0035に従う。 |
 | [0033](0033-conversation-threads.md) | thread conversation decisions decision | 話題ごとに履歴を分離し、予定は必要なときに参照する。試験フラグは0035で廃止済み。 |
-| [0022](0022-family-profiles.md) | profiles profile | プロフィールは本人確認を経て保存し、通常の履歴リセットと明示的な削除を区別する。 |
+| [0022](0022-family-profiles.md) | profiles profile | プロフィールの初回確定は0052参照。通常の履歴リセットと明示的な削除を区別する。 |
 | [0026](0026-photo-understanding.md) | photos photo image | 写真の内容を永続化しない。 |
 | [0019](0019-background-memory.md) | memory session summarize | 回答は記憶整理の完了に依存させない。長期記憶にはユーザー発言の根拠を必要とする。 |
 | [0029](0029-read-only-source-consultation.md) | consult-source source-repository | 改善相談のソース調査は対象を固定し、読み取り専用とする。 |
@@ -106,7 +107,8 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0048](0048-web-topics.md) | 家族用Webでの話題の閲覧 | 採用 |
 | [0049](0049-space-relations.md) | スペースと会話の寿命・関係 | 採用 |
 | [0050](0050-family-calendar.md) | 家族カレンダーの参照境界 | 採用 |
-| [0051](0051-personal-calendar.md) | 個人カレンダーと本人確認 | 採用 |
+| [0051](0051-personal-calendar.md) | 個人カレンダーと本人確認 | 一部0052で更新 |
+| [0052](0052-family-profile-selection.md) | Webでの家族プロフィール選択 | 採用 |
 
 ## 新規ADRの基準
 

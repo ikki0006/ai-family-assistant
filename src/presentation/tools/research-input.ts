@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { conditionalReads } from "../../domain/jobs/workflow";
 const field = z
 	.string()
 	.trim()
@@ -14,6 +15,11 @@ export const researchPlan = z.strictObject({
 });
 
 const step = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("decide"),
+		purpose: field,
+		options: z.array(z.enum(conditionalReads)).min(1).max(3),
+	}),
 	z.strictObject({
 		kind: z.literal("ask"),
 		question: field,

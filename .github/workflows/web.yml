@@ -24,7 +24,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:quality
       - run: pnpm test
-      - run: pnpm test:workers tests/integration/web.test.ts tests/integration/personal-calendar.test.ts
+      - run: pnpm test:workers tests/integration/web.test.ts tests/integration/personal-calendar.test.ts tests/integration/briefings.test.ts tests/integration/threads.test.ts
       - run: google-chrome --version
       - run: pnpm test:web
         env:

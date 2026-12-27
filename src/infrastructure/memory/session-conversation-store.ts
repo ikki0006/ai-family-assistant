@@ -146,6 +146,7 @@ export class SessionConversationStore implements ConversationStore {
 			.toArray();
 		const selected = await this.selectMemoryMessages(rows, day);
 		if (!selected.length) return null;
+		const previousAction = thread ? this.threads.action(thread) : undefined;
 		const previous = thread
 			? this.threads.get(thread)?.summary
 			: this.sql
@@ -154,6 +155,7 @@ export class SessionConversationStore implements ConversationStore {
 		return {
 			messages: selected,
 			previousSummary: previous ?? "",
+			...(previousAction ? { previousAction } : {}),
 			summaryOnly: Boolean(replay),
 			day,
 			...(thread ? { thread } : {}),
@@ -181,7 +183,11 @@ export class SessionConversationStore implements ConversationStore {
 	async completeMemory(
 		batch: MemoryBatch,
 		summary: string,
-		topic?: { title: string; status: OpenStatus },
+		topic?: {
+			title: string;
+			status: OpenStatus;
+			nextAction?: import("../../domain/threads/thread").NextAction | null | "keep";
+		},
 	) {
 		if (batch.revision !== this.meta().revision || batch.epoch !== this.meta().epoch) return;
 		if (batch.thread) {
@@ -192,6 +198,7 @@ export class SessionConversationStore implements ConversationStore {
 				topic.title,
 				topic.status,
 				batch.messages.at(-1)?.occurredAt ?? 0,
+				topic.nextAction,
 			);
 		} else
 			await this.saveSummary(

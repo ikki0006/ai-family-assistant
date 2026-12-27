@@ -6,6 +6,7 @@ import {
 } from "../application/schedules/family-overview";
 import { createAccessVerifier } from "../infrastructure/auth/cloudflare-access";
 import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
@@ -25,6 +26,7 @@ export function createWeb(
 		CONVERSATIONS?: {
 			idFromName(group: string): DurableObjectId;
 			get(id: DurableObjectId): {
+				briefingStats?(): Promise<import("../domain/proactive/schedule").BriefingStats>;
 				researchOverview?: WebDependencies["jobs"];
 				webJobs?: WebDependencies["webJobs"];
 				webTopics?: WebDependencies["webTopics"];
@@ -56,6 +58,18 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
+		briefings: {
+			...briefingSettings(DB, group),
+			stats: async () => {
+				const ns = env.CONVERSATIONS;
+				return (
+					ns
+						?.get(ns.idFromName(group))
+						.briefingStats?.()
+						.catch(() => null) ?? null
+				);
+			},
+		},
 		calendars: calendarSettings(env, DB, group),
 		webJobs: async (query) => {
 			const ns = env.CONVERSATIONS;

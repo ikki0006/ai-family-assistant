@@ -104,7 +104,7 @@ export function Header({ section }: { section: Section }) {
 						hash={true}
 						state={(prev) => ({ ...prev, fromFamilyMenu: true })}
 						aria-haspopup="dialog"
-						aria-label="カレンダー設定"
+						aria-label="声かけ・カレンダー設定"
 						className="grid size-11 place-items-center rounded-full bg-secondary text-primary"
 					>
 						<Settings size={20} aria-hidden />

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { CalendarDays, Link2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { BriefingApi } from "../application/briefings";
 import type {
 	Action,
 	CalendarApi,
@@ -10,6 +11,7 @@ import type {
 	Settings,
 	Sharing,
 } from "../application/calendar";
+import { Briefings } from "./briefings";
 import { calendarNotice } from "./calendar-notice";
 import { FamilyProfiles } from "./family-profiles";
 import { Button } from "./ui/button";
@@ -119,7 +121,7 @@ function Selection({ item, run, edit }: { item: Item; run: Run; edit: boolean })
 		</div>
 	);
 }
-export function SettingsDialog({ api }: { api: CalendarApi }) {
+export function SettingsDialog({ api, briefings }: { api: CalendarApi; briefings: BriefingApi }) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const router = useRouter();
 	useEffect(() => {
@@ -157,6 +159,7 @@ export function SettingsDialog({ api }: { api: CalendarApi }) {
 				</Button>
 			</div>
 			<div className="space-y-4 p-3 sm:p-5">
+				<Briefings api={briefings} />
 				<CalendarContent api={api} />
 			</div>
 		</dialog>

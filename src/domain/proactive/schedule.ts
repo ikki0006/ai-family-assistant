@@ -1,0 +1,85 @@
+import { formatJst } from "../reminders/recurrence";
+
+export interface Preferences {
+	version: number;
+	morning: boolean;
+	morningAt: string;
+	evening: boolean;
+	eveningAt: string;
+	conversations: boolean;
+	preparation: boolean;
+	level: "quiet" | "standard" | "active";
+	limit: number;
+	quietFrom: string;
+	quietTo: string;
+}
+export const defaults: Preferences = {
+	version: 0,
+	morning: true,
+	morningAt: "08:00",
+	evening: false,
+	eveningAt: "21:00",
+	conversations: true,
+	preparation: true,
+	level: "standard",
+	limit: 2,
+	quietFrom: "22:00",
+	quietTo: "08:00",
+};
+export type Slot = { key: string; day: string; kind: "morning" | "evening" | "extra" };
+export function quiet(p: Preferences, at: number) {
+	const time = formatJst(at).slice(11);
+	return p.quietFrom > p.quietTo
+		? time >= p.quietFrom || time < p.quietTo
+		: time >= p.quietFrom && time < p.quietTo;
+}
+export function dayStart(day: string) {
+	return Date.parse(`${day}T00:00:00+09:00`);
+}
+export function slots(p: Preferences, tick: number): Slot[] {
+	const stamp = formatJst(tick);
+	const day = stamp.slice(0, 10);
+	const due: Slot[] = [];
+	for (const kind of ["morning", "evening"] as const) {
+		if (!p[kind]) continue;
+		const date = `${day}T${kind === "morning" ? p.morningAt : p.eveningAt}:00+09:00`;
+		const elapsed = tick - Date.parse(date);
+		if (elapsed >= 0 && elapsed < 10 * 60000) due.push({ day, kind, key: `${day}/${kind}` });
+	}
+	if (due.length || !canSuggest(p, tick) || (!p.preparation && !p.conversations)) return due;
+	const cadence = p.level === "active" ? 30 : 60;
+	if (Math.floor((tick - dayStart(day)) / 60000) % cadence === 0)
+		due.push({ day, kind: "extra", key: `${stamp}/extra` });
+	return due;
+}
+export function canSuggest(p: Preferences, now: number) {
+	return p.level !== "quiet" && p.limit > 0 && !quiet(p, now);
+}
+export function fresh(tick: number, now: number) {
+	return (
+		Number.isSafeInteger(tick) &&
+		tick > 0 &&
+		tick <= now &&
+		now - tick < 10 * 60000 &&
+		formatJst(tick).slice(0, 10) === formatJst(now).slice(0, 10)
+	);
+}
+
+export type Reaction = "helpful" | "later" | "dismiss";
+export const reactions = [
+	{ label: "役立った", value: "helpful", reply: "ありがとう！ 今後の参考にします。" },
+	{ label: "あとで", value: "later", reply: "1時間後から、まだ必要そうなら改めて声をかけます。" },
+	{ label: "今回は不要", value: "dismiss", reply: "この件の声かけはここまでにします。" },
+] as const;
+export type BriefingStats = {
+	scheduled: number;
+	extra: number;
+	proposals: number;
+	helpful: number;
+	later: number;
+	dismiss: number;
+	skipped: number;
+	declined: number;
+	failed: number;
+	uncertain: number;
+};

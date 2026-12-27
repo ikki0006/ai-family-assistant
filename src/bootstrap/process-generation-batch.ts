@@ -35,6 +35,19 @@ async function processResearch(body: Record<string, unknown>, env: Bindings) {
 async function processTypedJob(body: unknown, env: Bindings): Promise<boolean> {
 	if (typeof body !== "object" || body === null || !("type" in body)) return false;
 	switch (body.type) {
+		case "briefing": {
+			if (
+				"groupId" in body &&
+				typeof body.groupId === "string" &&
+				body.groupId &&
+				body.groupId === env.LINE_ALLOWED_GROUP_ID?.trim() &&
+				"tick" in body &&
+				typeof body.tick === "number" &&
+				Number.isSafeInteger(body.tick)
+			)
+				await conversation(env, body.groupId).runBriefings?.(body.tick);
+			return true;
+		}
 		case "research":
 			return processResearch(body, env);
 		case "memory":

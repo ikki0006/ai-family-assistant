@@ -1,0 +1,191 @@
+import { expect, it, vi } from "vitest";
+import { deliverBriefings } from "../../src/application/proactive/deliver";
+import { defaults, quiet, slots } from "../../src/domain/proactive/schedule";
+const morning = Date.parse("2030-03-01T08:00:00+09:00");
+it("uses JST and a bounded catch-up window with stable day keys", () => {
+	const p = { ...defaults, morningAt: "07:58" };
+	expect(slots(p, morning)[0]?.key).toBe("2030-03-01/morning");
+	expect(slots(defaults, morning + 5 * 60000)).toEqual(slots(p, morning));
+	expect(slots(p, morning + 10 * 60000)).toEqual([]);
+	expect(quiet(p, morning - 1)).toBe(true);
+	expect(quiet(p, morning)).toBe(false);
+	expect(quiet({ ...p, quietFrom: "10:00", quietTo: "12:00" }, morning + 3 * 3600000)).toBe(true);
+	expect(slots({ ...defaults, level: "quiet" }, morning + 3600000)).toEqual([]);
+});
+it("rejects stale configuration, invalidated sources and late deliveries before reserving", async () => {
+	const send = vi.fn();
+	const settings = { load: vi.fn().mockResolvedValue(defaults), save: vi.fn() };
+	const log = { available: () => true, reserve: vi.fn(() => true), sent: vi.fn(), skip: vi.fn() };
+	const run = (valid = true, now = morning) =>
+		deliverBriefings(
+			morning,
+			settings,
+			log,
+			(fn) => fn(),
+			async () => ({ current: async () => valid, send }),
+			() => now,
+		);
+	settings.load.mockResolvedValueOnce(defaults).mockResolvedValueOnce({ ...defaults, version: 1 });
+	await run();
+	await run(false);
+	await run(true, morning + 600000);
+	expect(log.reserve).not.toHaveBeenCalled();
+	await run();
+	expect(send).toHaveBeenCalledWith("2030-03-01/morning", false);
+	expect(log.sent).toHaveBeenCalledOnce();
+});
+it("never extends the deadline by retrying a later tick", async () => {
+	const prepare = vi.fn(async () => ({ current: async () => true, send: vi.fn() }));
+	const log = { available: () => true, reserve: vi.fn(() => true), sent: vi.fn(), skip: vi.fn() };
+	await deliverBriefings(
+		morning + 300000,
+		{ load: async () => defaults, save: vi.fn() },
+		log,
+		(fn) => fn(),
+		prepare,
+		() => morning + 600000,
+	);
+	expect(log.reserve).not.toHaveBeenCalled();
+});
+import { agendaDay, renderAgenda } from "../../src/application/proactive/agenda";
+it("projects recurring alerts into tomorrow and labels calendar gaps", () => {
+	const day = agendaDay({ kind: "evening", day: "2030-03-01", key: "x" });
+	const text = renderAgenda(
+		{
+			day,
+			calendar: {
+				events: [
+					{
+						title: "架空の会",
+						start: "2030-03-02 10:30",
+						endExclusive: "2030-03-02 11:00",
+						allDay: false,
+					},
+				],
+				truncated: true,
+			},
+			notifications: [
+				{
+					id: "r",
+					title: "支度",
+					next_at: morning,
+					anchor_at: morning,
+					event_at: morning + 3600000,
+					kind: "daily",
+					group_id: "x",
+					status: "active",
+					version: 1,
+					last_event: "e",
+				},
+			],
+			now: morning + 13 * 3600000,
+			tasks: [
+				{
+					title: "返却",
+					id: "x",
+					members: [{ name: "家族", speaker: "a" }],
+					nextAt: morning,
+					occurrences: [],
+					notifiedDay: null,
+					status: "active",
+					schedule: { kind: "once", at: morning },
+				},
+			],
+		},
+		true,
+	);
+	expect(text).toContain("明日（03/02）");
+	expect(text).toMatch(/08:00　通知　支度（開始 09:00）\n10:30　架空の会\n未完了　タスク　返却/);
+	expect(text).toContain("一部");
+});
+
+it("does not count a late evening task as overdue and previews the next day", () => {
+	const at = morning + 15 * 3600000;
+	const text = renderAgenda(
+		{
+			day: "2030-03-02",
+			calendar: null,
+			notifications: [],
+			now: morning + 13 * 3600000,
+			tasks: [
+				{
+					id: "x",
+					title: "植木",
+					members: [{ name: "家族", speaker: "a" }],
+					nextAt: at,
+					occurrences: [],
+					notifiedDay: null,
+					status: "active",
+					schedule: { kind: "daily", at },
+				},
+			],
+		},
+		true,
+	);
+	expect(text).toContain("23:00　タスク　植木");
+	expect(text).not.toContain("未完了");
+});
+import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
+const topic = {
+	source: "user-key",
+	thread: "internal-thread",
+	at: morning - 86400000,
+	version: 1,
+	owner: "owner-id",
+	action: "宿を予約する",
+	revisitAt: null,
+};
+const event = {
+	title: "架空の会",
+	start: "2030-03-01 12:00",
+	endExclusive: "2030-03-01 13:00",
+	allDay: false,
+};
+const extra = { day: "2030-03-01", kind: "extra" as const, key: "slot" };
+it("gates preparation, urgency, masked entries and untimed topics by initiative", () => {
+	const active = { ...defaults, level: "active" as const };
+	const events = [event, { ...event, title: "A・予定あり" }, { ...event, title: "非公開" }];
+	expect(candidates(defaults, extra, morning, [topic], events)).toEqual([]);
+	expect(candidates(active, extra, morning, [topic], events)).toHaveLength(2);
+	expect(
+		candidates({ ...active, preparation: false }, extra, morning, [topic], events),
+	).toMatchObject([{ kind: "topic" }]);
+	expect(
+		candidates({ ...active, conversations: false }, extra, morning, [topic], events),
+	).toMatchObject([{ kind: "calendar" }]);
+	expect(
+		candidates(defaults, extra, morning, [{ ...topic, revisitAt: morning }], events),
+	).toHaveLength(1);
+});
+it("selects only a known option, passes no internal IDs, and stays silent on invalid model output", async () => {
+	const items = candidates({ ...defaults, level: "active" }, extra, morning, [topic], [event]);
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"index":1,"hint":"route"}')
+		.mockResolvedValueOnce('{"index":1,"hint":"delete"}')
+		.mockResolvedValueOnce('{"index":9,"hint":"route"}')
+		.mockRejectedValueOnce(Error("timeout"))
+		.mockResolvedValueOnce("invalid")
+		.mockResolvedValueOnce('{"index":null}');
+	const choose = () => chooseSuggestion(items, defaults, morning, { generate });
+	expect((await choose()).choice?.message).toContain("出発時刻");
+	expect(JSON.stringify(generate.mock.calls)).not.toMatch(/owner-id|user-key|internal-thread/);
+	for (let i = 0; i < 4; i++) expect(await choose()).toEqual({ decision: "failed" });
+	expect(await choose()).toEqual({ decision: "declined" });
+});
+it("drops a stale proposal without suppressing its regular agenda", async () => {
+	const send = vi.fn();
+	const log = { available: () => true, reserve: vi.fn(() => true), sent: vi.fn(), skip: vi.fn() };
+	for (const tick of [morning, morning + 3600000]) {
+		await deliverBriefings(
+			tick,
+			{ load: async () => defaults, save: vi.fn() },
+			log,
+			(fn) => fn(),
+			async () => ({ current: async () => true, candidate: () => undefined, send }),
+			() => tick,
+		);
+	}
+	expect(send).toHaveBeenCalledExactlyOnceWith("2030-03-01/morning", false);
+	expect(log.skip).toHaveBeenCalledOnce();
+});

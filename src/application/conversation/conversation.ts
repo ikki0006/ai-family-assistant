@@ -29,6 +29,7 @@ export interface MemoryBatch {
 	thread?: string;
 	messages: ConversationMessage[];
 	previousSummary: string;
+	previousAction?: import("../../domain/threads/thread").NextAction;
 	day: string;
 	revision: number;
 	epoch: number;

@@ -7,9 +7,12 @@ import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw"
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
+import briefingMigration from "../../migrations/0015_family_briefings.sql?raw";
 import { deliverReminder } from "../../src/application/reminders/deliver-reminder";
 import { manageReminders } from "../../src/application/reminders/manage-reminders";
 import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
+import { defaults } from "../../src/domain/proactive/schedule";
+import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 import { decision, modelText, toolCall } from "./gemini-fixtures";
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -17,6 +20,8 @@ const group = `C${"1".repeat(32)}`;
 const repo = createReminderRepository(db);
 const now = Date.parse("2026-10-04T08:00:00Z");
 beforeAll(async () => {
+	await db.exec(briefingMigration.replaceAll("\n", " "));
+	await briefingSettings(db, group).save({ ...defaults, quietTo: defaults.quietFrom });
 	await (env as unknown as { DB: D1Database }).DB.exec(profileMigration.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
 	await db.exec(memoryMigration.replace(/\n/g, " "));

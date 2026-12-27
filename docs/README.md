@@ -4,6 +4,7 @@
 
 | 知りたいこと | 参照先 |
 | --- | --- |
+| 朝夕の予定と自発提案、LINEでの反応 | [家族への声かけ](proactive.md) |
 | 家族プロフィール、Google OAuth、LINEでの予定操作 | [カレンダー設定](personal-calendar.md) |
 | レイヤー、保存先、処理の流れ | [アーキテクチャ](architecture.md) |
 | 初回構築、Secrets、LINE設定、Workers Builds、DB更新 | [配備・運用](deployment.md) |

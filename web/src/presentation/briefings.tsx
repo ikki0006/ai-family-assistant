@@ -1,0 +1,226 @@
+import { useQuery } from "@tanstack/react-query";
+import { BellRing } from "lucide-react";
+import { useState } from "react";
+import type { BriefingApi, BriefingStats, Preferences } from "../application/briefings";
+import { Button } from "./ui/button";
+const levels = [
+	["quiet", "控えめ", "朝・夜のまとめだけで提案します。"],
+	["standard", "標準", "1時間ごとに、確認の時期が来た話や直近の準備を検討します。"],
+	["active", "積極的", "30分ごとに、期限のない話や少し先の準備も検討します。"],
+] as const;
+const field = "rounded-xl border bg-background min-h-11 px-2 text-base min-w-0";
+function Form({
+	settings,
+	api,
+	reload,
+}: { settings: Preferences; api: BriefingApi; reload: () => Promise<void> }) {
+	const [draft, set] = useState<Preferences>();
+	const p = draft ?? settings;
+	const [notice, say] = useState("");
+	const [pending, busy] = useState(false);
+	function change(next: Partial<Preferences>) {
+		set({ ...p, ...next });
+		say("");
+	}
+	function check(key: "morning" | "evening" | "preparation" | "conversations", label: string) {
+		return (
+			<label className="flex min-h-11 items-center gap-3 font-medium">
+				<input
+					className="size-5 accent-primary"
+					type="checkbox"
+					checked={p[key]}
+					onChange={(e) => change({ [key]: e.target.checked })}
+				/>
+				{label}
+			</label>
+		);
+	}
+	function time(key: "morningAt" | "eveningAt" | "quietFrom" | "quietTo", label: string) {
+		return (
+			<input
+				aria-label={label}
+				className={field}
+				type="time"
+				step={300}
+				required
+				value={p[key]}
+				onChange={(e) => change({ [key]: e.target.value })}
+			/>
+		);
+	}
+	async function save() {
+		if (p.morning && p.evening && p.morningAt === p.eveningAt)
+			return say("朝と夜は別の時刻にしてください。");
+		busy(true);
+		try {
+			const result = await api.save(p);
+			await reload();
+			set(undefined);
+			say(
+				result === "ok"
+					? "家族の設定を保存しました。"
+					: "先に変更がありました。最新の設定を確認してください。",
+			);
+		} catch {
+			say("保存を確認できませんでした。再読み込みしてください。");
+		} finally {
+			busy(false);
+		}
+	}
+	return (
+		<form
+			onSubmit={(e) => {
+				e.preventDefault();
+				void save();
+			}}
+		>
+			<fieldset disabled={pending} className="min-w-0 space-y-4">
+				<p className="text-sm text-muted-foreground">
+					家族LINE全員に届きます。時刻は日本時間で5分刻みです。
+				</p>
+				<div className="space-y-2">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						{check("morning", "朝の予定")}
+						{time("morningAt", "朝の配信時刻")}
+					</div>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						{check("evening", "夜の振り返り")}
+						{time("eveningAt", "夜の配信時刻")}
+					</div>
+					<p className="text-sm text-muted-foreground">
+						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
+					</p>
+				</div>
+				<fieldset className="grid gap-2 border-t pt-3">
+					<legend className="font-bold">くろひつじの積極性</legend>
+					{levels.map(([level, label, help]) => (
+						<label
+							key={level}
+							className="flex cursor-pointer items-start gap-3 rounded-2xl border p-3 has-checked:bg-secondary"
+						>
+							<input
+								type="radio"
+								className="mt-1 size-4 shrink-0 accent-primary"
+								name="initiative"
+								checked={p.level === level}
+								onChange={() => change({ level })}
+							/>
+							<span>
+								<strong>{label}</strong>
+								<span className="block text-sm">{help}</span>
+							</span>
+						</label>
+					))}
+				</fieldset>
+				<div>
+					{check("conversations", "会話の続きから提案")}
+					{check("preparation", "予定の準備を提案")}
+				</div>
+				{p.level !== "quiet" && (
+					<>
+						<label className="flex items-center justify-between gap-2">
+							追加の提案は1日
+							<select
+								className={field}
+								value={p.limit}
+								onChange={(e) => change({ limit: Number(e.target.value) })}
+							>
+								{[0, 1, 2, 3, 4, 5].map((n) => (
+									<option key={n} value={n}>
+										{n === 0 ? "なし" : `最大${n}回`}
+									</option>
+								))}
+							</select>
+						</label>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span>おやすみ時間</span>
+							<div className="flex flex-wrap items-center gap-1">
+								{time("quietFrom", "おやすみ開始")}〜{time("quietTo", "おやすみ終了")}
+							</div>
+						</div>
+						<p className="text-sm text-muted-foreground">
+							同じ開始・終了時刻で静音を解除します。朝・夜のまとめと登録済みの通知は設定時刻に届きます。
+						</p>
+					</>
+				)}
+				<Button type="submit" className="w-full">
+					{pending ? "保存中…" : "声かけ設定を保存"}
+				</Button>
+			</fieldset>
+			<output className="block pt-2 text-sm">{notice}</output>
+		</form>
+	);
+}
+
+export function Briefings({ api }: { api: BriefingApi }) {
+	const [open, toggle] = useState(false);
+	const query = useQuery({
+		queryKey: ["briefings"],
+		queryFn: api.read,
+		enabled: open,
+		retry: false,
+		refetchOnWindowFocus: false,
+	});
+	return (
+		<section className="rounded-2xl border bg-card px-4">
+			<button
+				type="button"
+				className="flex w-full items-center gap-2 py-4 text-left font-bold"
+				aria-expanded={open}
+				onClick={() => toggle(!open)}
+			>
+				<BellRing size={19} />
+				くろひつじの声かけ<span className="ml-auto text-sm">{open ? "閉じる" : "設定"}</span>
+			</button>
+			{open && (
+				<div className="pb-3">
+					{query.data ? (
+						<>
+							<Form
+								settings={query.data.settings}
+								api={api}
+								reload={async () => {
+									const result = await query.refetch({ throwOnError: true });
+									if (!result.data) throw Error();
+								}}
+							/>
+							{query.data.stats && <Results stats={query.data.stats} />}
+						</>
+					) : query.isError ? (
+						"設定を取得できませんでした。"
+					) : (
+						"読み込み中…"
+					)}
+				</div>
+			)}
+		</section>
+	);
+}
+
+function Results({ stats: s }: { stats: BriefingStats }) {
+	return (
+		<section className="space-y-3 border-t pt-4 text-sm">
+			<h2 className="font-bold">声かけの記録（過去30日）</h2>
+			<p>
+				朝・夜のまとめ {s.scheduled}通　追加の提案 {s.extra}通
+			</p>
+			<p>反応ボタン付きの提案 {s.proposals}件</p>
+			<dl className="grid grid-cols-3 gap-2 text-center">
+				{[
+					["役立った", s.helpful],
+					["あとで", s.later],
+					["今回は不要", s.dismiss],
+				].map(([label, n]) => (
+					<div className="rounded-xl bg-secondary py-2" key={label}>
+						<dt>{label}</dt>
+						<dd className="text-lg font-bold">{n}</dd>
+					</div>
+				))}
+			</dl>
+			<p className="text-muted-foreground">
+				AIの見送り {s.declined}回　判定失敗 {s.failed}回<br />
+				追加の対象なし・失効 {s.skipped}回　送信結果不明 {s.uncertain}通
+			</p>
+		</section>
+	);
+}

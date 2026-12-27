@@ -1,0 +1,273 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { beforeAll, expect, it, vi } from "vitest";
+import migration from "../../migrations/0015_family_briefings.sql?raw";
+import { deliverBriefings } from "../../src/application/proactive/deliver";
+import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
+import { defaults } from "../../src/domain/proactive/schedule";
+import { FamilyDeliveries } from "../../src/infrastructure/memory/delivery-log";
+import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
+const { DB: db, CONVERSATIONS: ns } = env as unknown as {
+	DB: D1Database;
+	CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent>;
+};
+beforeAll(async () => {
+	await db.exec(migration.replaceAll("\n", " "));
+});
+it("bounds settings writes to one group and rejects stale edits", async () => {
+	const repo = briefingSettings(db, "family");
+	expect(await repo.save({ ...defaults, limit: 1 })).toBe(true);
+	expect(await repo.save(defaults)).toBe(false);
+	expect(await repo.save({ ...defaults, version: 1, limit: 3 })).toBe(true);
+	expect(await repo.save({ ...defaults, version: 1 })).toBe(false);
+	expect(await repo.load()).toMatchObject({ limit: 3, version: 2 });
+	expect(await briefingSettings(db, "other").load()).toEqual(defaults);
+});
+it("reserves once across retries after unknown LINE delivery, even across restarts", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const now = Date.parse("2030-01-01T08:00:00+09:00");
+		const send = vi.fn().mockRejectedValueOnce(Error("timeout"));
+		const run = () =>
+			deliverBriefings(
+				now,
+				briefingSettings(db, "retry"),
+				new FamilyDeliveries(state.storage.sql),
+				(fn) => fn(),
+				async () => ({ current: async () => true, send }),
+				() => now,
+			);
+		await expect(run()).rejects.toThrow("timeout");
+		await run();
+		expect(send).toHaveBeenCalledOnce();
+	});
+});
+import { createWeb } from "../../src/bootstrap/web";
+import { webRouter } from "../../src/presentation/router/web";
+it("requires an authenticated same-origin family write and a valid five-minute slot", async () => {
+	const web = createWeb({
+		DB: db,
+		ASSETS: { fetch },
+		LINE_ALLOWED_GROUP_ID: `C${"a".repeat(32)}`,
+		WEB_ACCESS_TEAM: "team",
+		WEB_ACCESS_EMAILS: "a@b.invalid",
+		WEB_ACCESS_AUD: "web",
+	});
+	if (!web) throw Error();
+	const app = webRouter({ ...web, verify: async () => ({ owner: "member" }) });
+	const url = "https://example.invalid/api/briefings";
+	const headers = {
+		"Cf-Access-Jwt-Assertion": "test",
+		"Content-Type": "application/json",
+		"X-Family-Request": "1",
+		Origin: "https://example.invalid",
+	};
+	const post = (morningAt: string, origin = headers.Origin) =>
+		app.request(url, {
+			method: "POST",
+			headers: { ...headers, Origin: origin },
+			body: JSON.stringify({ ...defaults, morningAt }),
+		});
+	expect((await app.request(url)).status).toBe(401);
+	expect((await post("08:00", "https://other.invalid")).status).toBe(403);
+	expect((await post("23:59")).status).toBe(400);
+	expect((await post("08:05")).status).toBe(200);
+	expect((await post("08:15")).status).toBe(409);
+	expect(await (await app.request(url, { headers })).json()).toMatchObject({
+		settings: { morningAt: "08:05", version: 1 },
+	});
+});
+import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
+import { modelText } from "./gemini-fixtures";
+it("links a permitted proposal once and suppresses repeats across queue redelivery", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const group = `C${"d".repeat(32)}`;
+		const tick = Date.parse("2030-03-01T10:00:00+09:00");
+		const settings = briefingSettings(db, group);
+		await settings.save({ ...defaults, level: "active", limit: 3 });
+		const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
+		const original = globalThis.fetch;
+		const run = vi.fn(async () => modelText('{"index":0,"hint":"discuss"}'));
+		const queue = vi.fn();
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: {
+				DB: db,
+				LINE_ALLOWED_GROUP_ID: group,
+				AI: { gateway: () => ({ run }) },
+				AI_GATEWAY_ID: "test",
+				LINE_CHANNEL_ACCESS_TOKEN: "test",
+				JOBS_QUEUE: { send: queue },
+			},
+		});
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		let count = 0;
+		const sent = vi.fn<typeof fetch>(async () =>
+			Response.json({ sentMessages: [{ id: count++ === 0 ? "line" : crypto.randomUUID() }] }),
+		);
+		globalThis.fetch = sent;
+		try {
+			await store.append(
+				{
+					id: "source",
+					day: "2030-03-01",
+					occurredAt: tick - 7200000,
+					role: "user",
+					text: "予約しよう",
+					speaker: "a",
+				},
+				"id",
+				tick,
+			);
+			store.threads.link("source", "topic");
+			const batch = await store.memoryBatch(store.claimMemory(tick, true) ?? "", tick);
+			if (!batch) throw Error();
+			await store.completeMemory(batch, "予約", {
+				title: "旅行",
+				status: "active",
+				nextAction: { action: "宿を予約する", owner: null, source: "source", revisitAt: null },
+			});
+			await instance.scheduleBriefings(tick);
+			expect(queue).toHaveBeenCalledWith({ type: "briefing", groupId: group, tick });
+			await instance.runBriefings(tick);
+			await instance.runBriefings(tick);
+			expect(store.threads.anchor("line")).toBe("topic");
+			expect(store.threads.needsApproval("topic")).toBe(true);
+			clock.mockReturnValue(tick + 3600000);
+			await instance.runBriefings(tick + 3600000);
+			expect(run).toHaveBeenCalledOnce();
+			expect(sent).toHaveBeenCalledOnce();
+			expect(store.outgoing("line", tick)).toContain("宿を予約する");
+			let items = JSON.parse(String(sent.mock.calls[0]?.[1]?.body)).messages[0].quickReply.items;
+			const click = async (index: number) => {
+				const eventId = crypto.randomUUID();
+				await instance.receive({
+					groupId: group,
+					chatType: "group",
+					speaker: "a",
+					eventId,
+					messageId: `postback:${eventId}`,
+					mentioned: true,
+					postback: items[index].action.data,
+					occurredAt: Date.now(),
+					replyToken: "r",
+					text: "",
+				});
+			};
+			await settings.save({ ...defaults, version: 1, limit: 3 });
+			await click(1);
+			await click(0);
+			expect(await instance.briefingStats()).toMatchObject({
+				proposals: 1,
+				helpful: 0,
+				later: 1,
+				extra: 1,
+				skipped: 1,
+			});
+			expect(run).toHaveBeenCalledOnce();
+			clock.mockReturnValue(tick + 7200000);
+			await instance.runBriefings(tick + 7200000);
+			expect(run).toHaveBeenCalledTimes(2);
+			items = JSON.parse(String(sent.mock.calls.at(-1)?.[1]?.body)).messages[0].quickReply.items;
+			await click(2);
+			await settings.save({ ...defaults, version: 2, level: "active", limit: 3 });
+			clock.mockReturnValue(tick + 10800000);
+			await instance.runBriefings(tick + 10800000);
+			expect(run).toHaveBeenCalledTimes(2);
+			expect(await instance.briefingStats()).toMatchObject({ proposals: 2, dismiss: 1, extra: 2 });
+			expect(await instance.researchOverview()).toEqual([]);
+			expect(
+				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()),
+			).not.toMatch(/宿|予約|source/);
+		} finally {
+			globalThis.fetch = original;
+			clock.mockRestore();
+		}
+	});
+});
+it("snoozes a single candidate, respects limits and expires aggregate history", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const now = Date.parse("2030-03-01T10:00:00+09:00");
+		const slot = { kind: "extra" as const, key: "a", day: "2030-03-01" };
+		expect(log.reserve(slot, now, "proposal")).toBe(true);
+		log.sent(slot);
+		expect(log.react("a", "later", now)).toBe(true);
+		expect(log.react("a", "helpful", now)).toBe(false);
+		expect(log.eligible("proposal", now + 3599999)).toBe(false);
+		expect(log.eligible("proposal", now + 3600000)).toBe(true);
+		const second = { ...slot, key: "b" };
+		expect(log.available(second, defaults, now + 3600000)).toBe(true);
+		expect(log.reserve(second, now + 3600000, "proposal")).toBe(true);
+		log.sent(second);
+		expect(log.react("b", "dismiss", now + 3600001)).toBe(true);
+		expect(log.eligible("proposal", now + 7200000)).toBe(false);
+		expect(log.available({ ...slot, key: "c" }, defaults, now + 7200000)).toBe(false);
+		expect(log.stats(now + 7200000)).toMatchObject({ extra: 2, later: 1, dismiss: 1, helpful: 0 });
+		log.prune(now + 31 * 86400000);
+		expect(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()).toHaveLength(0);
+	});
+});
+import reminders from "../../migrations/0003_reminders.sql?raw";
+import recurrence from "../../migrations/0006_calendar_reminders.sql?raw";
+import profiles from "../../migrations/0007_family_profiles.sql?raw";
+import tasks from "../../migrations/0009_family_tasks.sql?raw";
+import eventTime from "../../migrations/0011_reminder_event_time.sql?raw";
+import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
+import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+it("delivers a single 08:00 agenda with group-local reminders during a calendar outage", async () => {
+	for (const sql of [reminders, recurrence, profiles, tasks, eventTime])
+		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
+	const tick = Date.parse("2030-03-01T08:00:00+09:00");
+	const group = `C${"c".repeat(32)}`;
+	const repo = createReminderRepository(db);
+	await createFamilyTasks(db).save(group, "new", { tasks: [], version: 0 }, [
+		{
+			id: "task",
+			title: "架空の作業",
+			schedule: { kind: "once", at: tick + 7200000 },
+			nextAt: tick + 7200000,
+			members: [{ name: "A", speaker: "a" }],
+			occurrences: [],
+			notifiedDay: null,
+			status: "active",
+		},
+	]);
+	await repo.create(group, "current", "架空の荷物", { kind: "once", at: tick + 3600000 });
+	await repo.create("other", "another", "別の家族", { kind: "once", at: tick + 3600000 });
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
+		const original = globalThis.fetch;
+		const sent = vi.fn<typeof fetch>(async () =>
+			Response.json({ sentMessages: [{ id: "morning" }] }),
+		);
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: {
+				DB: db,
+				LINE_ALLOWED_GROUP_ID: group,
+				LINE_CHANNEL_ACCESS_TOKEN: "fixture",
+				GOOGLE_FAMILY_CALENDAR_ID: "unavailable",
+				GOOGLE_SERVICE_ACCOUNT_JSON: "{}",
+			},
+		});
+		globalThis.fetch = sent;
+		try {
+			await instance.runBriefings(tick);
+			clock.mockReturnValue(tick + 300000);
+			await instance.runBriefings(tick + 300000);
+			expect(sent).toHaveBeenCalledOnce();
+			const message = JSON.parse(String(sent.mock.calls[0]?.[1]?.body));
+			expect(message.to).toBe(group);
+			expect(message.messages[0].text).toContain("09:00　通知　架空の荷物");
+			expect(message.messages[0].text).toContain("10:00　タスク　架空の作業");
+			expect(message.messages[0].text).toContain("取得できません");
+			expect(message.messages[0].text).not.toContain("別の家族");
+			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+			expect(store.outgoing("morning", tick)).not.toContain("架空の荷物");
+			expect(await instance.briefingStats()).toMatchObject({ scheduled: 1, proposals: 0 });
+		} finally {
+			clock.mockRestore();
+			globalThis.fetch = original;
+		}
+	});
+});

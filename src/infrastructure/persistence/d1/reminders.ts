@@ -1,7 +1,19 @@
 import type { ReminderRepository } from "../../../application/ports/reminder-repository";
 import type { Reminder } from "../../../domain/reminders/recurrence";
-export function createReminderRepository(db: D1Database): ReminderRepository {
+export function createReminderRepository(
+	db: D1Database,
+): ReminderRepository & { active(group: string): Promise<Reminder[]> } {
 	return {
+		async active(group) {
+			return (
+				await db
+					.prepare(
+						"SELECT * FROM reminders WHERE group_id=? AND status='active' ORDER BY next_at,id",
+					)
+					.bind(group)
+					.all<Reminder>()
+			).results;
+		},
 		async list(group, recurringOnly = false) {
 			return (
 				await db

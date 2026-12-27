@@ -17,6 +17,7 @@ export type ResearchAction =
 	  }
 	| { cancel: string; version: number };
 export type ReplyChoice =
+	| { kind: "briefing"; slot: string; reaction: import("../../domain/proactive/schedule").Reaction }
 	| { kind: "job_answer"; round?: number | undefined; id: string; index: number; choice: number }
 	| {
 			kind: "research";

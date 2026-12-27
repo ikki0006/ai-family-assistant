@@ -9,14 +9,17 @@ import profiles from "../../migrations/0007_family_profiles.sql?raw";
 import lists from "../../migrations/0008_family_lists.sql?raw";
 import tasks from "../../migrations/0009_family_tasks.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
+import briefingMigration from "../../migrations/0015_family_briefings.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
+import { defaults } from "../../src/domain/proactive/schedule";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
+import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../../src/infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../../src/infrastructure/persistence/d1/long-term-memory";
@@ -31,6 +34,8 @@ const speaker = `U${"a".repeat(32)}`;
 const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(0, 16)}:00+09:00`;
 const entry = { title: "架空の風船を準備する", kind: "weekly", at };
 beforeAll(async () => {
+	await db.exec(briefingMigration.replaceAll("\n", " "));
+	await briefingSettings(db, group).save({ ...defaults, quietTo: defaults.quietFrom });
 	await db.exec(claims.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	for (const sql of [reminders, memory, calendar, eventTimeMigration, profiles, lists, tasks])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));

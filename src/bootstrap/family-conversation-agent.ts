@@ -49,6 +49,9 @@ import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
+import { reactions } from "../domain/proactive/schedule";
+import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
+import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { calendarChanges } from "./calendar-changes";
 import { receiveLinkCode } from "./profile-links";
 
@@ -100,6 +103,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	readonly lifecycle = Lifecycle.install(this).use(this.sessions);
 	private readonly store = new SessionConversationStore(this.ctx.storage.sql, this.sessions);
 	private readonly quickReplies = new QuickReplies(this.ctx.storage.sql);
+	private readonly deliveries = new FamilyDeliveries(this.ctx.storage.sql);
 	private readonly questions = new PendingQuestions(this.ctx.storage.sql);
 	private readonly photos = new PhotoReferences(this.ctx.storage.sql);
 	private organizing = false;
@@ -450,6 +454,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await this.flushMemoryDeletions(group);
 		return "話題を削除しました。";
 	}
+	private unavailable(choice: ReplyChoice) {
+		return choice.kind === "improvement" && !this.env.DB;
+	}
 	private async resolvePostback(
 		incoming: IncomingText,
 		group: string,
@@ -458,7 +465,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const choice = await this.locked(async () =>
 			this.quickReplies.consume(message.postback ?? "", message.speaker, Date.now()),
 		);
-		if (!choice || (choice.kind === "improvement" && !this.env.DB)) {
+		if (!choice || this.unavailable(choice)) {
 			message = { ...message, text: "期限切れまたは無効なボタンの選択" };
 			await this.immediateSender(message).reply(
 				message.replyToken,
@@ -468,6 +475,20 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		if (choice.origin)
 			message = { ...message, quotedMessageId: choice.origin, text: choice.label ?? "" };
+		if (choice.kind === "briefing") {
+			await this.locked(async () => {
+				const ok =
+					choice.origin &&
+					this.store.threads.anchor(choice.origin) &&
+					this.deliveries.react(choice.slot, choice.reaction, Date.now());
+				const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
+				await this.immediateSender(message).reply(
+					message.replyToken,
+					reply || "この声かけの受付は終了しました。",
+				);
+			});
+			return null;
+		}
 		if (choice.kind === "job_answer") {
 			await this.locked(async () => {
 				const ok = this.store.threads.jobs.resume(
@@ -632,7 +653,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			followup === "history",
 		);
 		if (routed && this.suggestionBlocked(routed)) return;
-		if (!routed || this.suggestionLimited(routed.mode)) return;
+		if (!routed || (await this.suggestionLimited(routed.mode, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
@@ -670,6 +691,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (
 				!this.answerIsCurrent(snapshot, job.followupId) ||
 				this.suggestionBlocked(routed) ||
+				(await this.suggestionLimited(routed.mode, job.groupId)) ||
 				!(await planner.sourcesCurrent())
 			)
 				return;
@@ -900,6 +922,22 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				.list(undefined, document)
 				.map((job) => researchOverview(job, jobs.history(job.id), jobs.documents.get(job.id)));
 		});
+	}
+	async briefingStats() {
+		return this.deliveries.stats(Date.now());
+	}
+	async scheduleBriefings(tick: number) {
+		await scheduleBriefings(this.env, this.deliveries, tick);
+	}
+	async runBriefings(tick: number) {
+		await runBriefings(
+			this.env,
+			this.deliveries,
+			this.store,
+			this.quickReplies,
+			(fn) => this.locked(fn),
+			tick,
+		);
 	}
 	async scheduleResearch(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -1297,18 +1335,33 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return { text, choices, buttons };
 	}
 
-	private suggestionBlocked(route: { proposeJob: boolean; thread: string }) {
-		return route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now());
+	private suggestionBlocked(route: {
+		mode: string;
+		photo: string | undefined;
+		proposeJob: boolean;
+		thread: string;
+	}) {
+		return (
+			(route.mode === "suggest" && !!route.photo) ||
+			(route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now()))
+		);
 	}
-	private recordSuggestion(route: { proposeJob: boolean; thread: string }, buttons?: QuickReply[]) {
+	private recordSuggestion(
+		route: { mode: string; proposeJob: boolean; thread: string },
+		buttons?: QuickReply[],
+	) {
+		if (route.mode === "suggest") {
+			const now = Date.now();
+			const slot = inlineSlot(now);
+			this.deliveries.reserve(slot, now);
+			this.deliveries.sent(slot);
+			this.store.markSuggestion(now);
+		}
+
 		if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, Date.now());
 	}
-	private suggestionLimited(mode: string) {
-		if (mode !== "suggest") return false;
-		const now = Date.now();
-		if (now - this.store.participation().last_suggestion < 30 * 60000) return true;
-		this.store.markSuggestion(now);
-		return false;
+	private async suggestionLimited(mode: string, group: string) {
+		return mode === "suggest" && !(await allowParticipation(this.env, this.deliveries, group));
 	}
 	private followupCandidate(message: IncomingText, now: number) {
 		if (message.quotedMessageId) {

@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runnerImport } from "vite";
+import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
+import { liveBudget } from "./live-budget.mjs";
+import { evaluateLive, readPrompt } from "./live-eval.mjs";
+
+const {
+	module: { suites, sample },
+} = await runnerImport("./tests/evals/reminder.ts");
+const config = {
+	accountId: "a".repeat(32),
+	gatewayId: "ai-family-assistant",
+	token: "gateway-secret",
+	analyticsToken: "analytics-secret",
+};
+function analytics(day = 0.2, month = 4) {
+	return Response.json({
+		data: {
+			viewer: { accounts: [{ day: [{ sum: { cost: day } }], month: [{ sum: { cost: month } }] }] },
+		},
+	});
+}
+function completion(part) {
+	return Response.json({
+		usageMetadata: { promptTokenCount: 2000, candidatesTokenCount: 25 },
+		candidates: [{ finishReason: "STOP", content: { parts: [part] } }],
+	});
+}
+const tool = {
+	functionCall: {
+		name: "create_reminder",
+		args: { title: "風船を持参", kind: "once", at: "2031-05-11T09:00:00+09:00" },
+	},
+};
+function decision(direct) {
+	const no = { noul: 0, confidence: 1 };
+	return Response.json({
+		answers: {
+			directed_to_bot: direct ? { noul: 1, confidence: 1 } : no,
+			should_participate: no,
+			schedule_read: no,
+			thread: { choice: "t0", confidence: 1 },
+		},
+	});
+}
+async function simulate(suite, candidate, respond, budget = () => analytics()) {
+	const calls = [];
+	let checks = 0;
+	const fetcher = async (url, init) => {
+		assert.equal(init.redirect, "error");
+		if (url === "https://api.cloudflare.com/client/v4/graphql") {
+			assert.equal(init.headers.Authorization, "Bearer analytics-secret");
+			assert.ok(!JSON.stringify(init).includes(config.token));
+			return budget(++checks);
+		}
+		assert.match(
+			url,
+			/^https:\/\/gateway\.ai\.cloudflare\.com\/v1\/a{32}\/ai-family-assistant\/google-ai-studio\/v1beta\//,
+		);
+		assert.equal(init.headers["cf-aig-authorization"], "Bearer gateway-secret");
+		assert.equal(init.headers["cf-aig-collect-log"], "false");
+		assert.equal(init.headers["cf-aig-skip-cache"], "true");
+		assert.ok(!JSON.stringify(init).includes(config.analyticsToken));
+		const body = JSON.parse(init.body);
+		calls.push(body);
+		return respond(body, calls.length);
+	};
+	const result = await evaluateLive({
+		suite,
+		candidate,
+		sample,
+		config,
+		fetcher,
+		pause: async () => {},
+	});
+	assert.doesNotMatch(result.markdown, /secret|風船|非公開|候補文/);
+	return { ...result, calls, checks };
+}
+
+test("both prompt formats are data only; expressions and missing keys are rejected", () => {
+	for (const [name, suite] of [
+		["tool-agent", suites.plain],
+		["decisions", suites.silent],
+	]) {
+		const source = readFileSync(`src/application/prompts/${name}.ts`, "utf8");
+		assert.deepEqual(readPrompt(source, suite.prompt), suite.prompt);
+	}
+	assert.equal(
+		readPrompt('export const agentPrompt="候補文"; throw Error()', suites.plain.prompt),
+		"候補文",
+	);
+	assert.throws(() =>
+		readPrompt("export const agentPrompt=process.env.TOKEN", suites.plain.prompt),
+	);
+	assert.throws(() => readPrompt("export const routingQuestions={}", suites.silent.prompt));
+});
+
+test("compares paired tool decisions with fixed inputs, no side effects and no raw output", async () => {
+	const r = await simulate(suites.plain, "候補文", (body) => {
+		const candidate = body.systemInstruction.parts[0].text.endsWith("候補文");
+		if (body.contents[0].parts[0].text.includes("まだ決めてない"))
+			return completion({ text: "何時にしますか？" });
+		return completion(candidate ? tool : { text: "非公開" });
+	});
+	assert.equal(r.status, "改善");
+	assert.equal(r.calls.length, 8);
+	assert.equal(r.checks, 8);
+	assert.equal(r.calls[0].generationConfig.maxOutputTokens, 512);
+	assert.deepEqual(r.calls[0], r.calls[5]);
+	assert.deepEqual(r.calls[1], r.calls[4]);
+	assert.match(r.markdown, /単発通知（操作1回）/);
+	assert.match(r.markdown, /聞き返し（操作0回）/);
+});
+
+test("a reply to family chatter is a regression even when the missing reply improves", async () => {
+	const candidate = { ...suites.silent.prompt, directed_to_bot: "候補文" };
+	const r = await simulate(suites.silent, candidate, (body) => {
+		assert.equal(body.model, DECISION_MODEL);
+		return decision(body.questions.directed_to_bot.instructions === "候補文");
+	});
+	assert.equal(r.status, "退行");
+	assert.match(r.markdown, /静観（操作0回）/);
+});
+
+test("disagreement, truncation, invalid usage and ambiguous writes never pass", async () => {
+	const unstable = await simulate(suites.plain, undefined, (_, i) =>
+		completion(i === 1 ? tool : { text: "何時ですか？" }),
+	);
+	assert.equal(unstable.status, "未判定");
+	assert.equal(unstable.calls.length, 4);
+	for (const response of [
+		{ candidates: [] },
+		{ usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 513 } },
+		{
+			usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 100 },
+			candidates: [{ finishReason: "MAX_TOKENS" }],
+		},
+		{
+			usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 100 },
+			candidates: [{ finishReason: "STOP", content: { parts: [tool, tool] } }],
+		},
+	]) {
+		const r = await simulate(suites.plain, undefined, () => Response.json(response));
+		assert.equal(r.status, "未判定");
+		assert.equal(r.calls.length, 1);
+	}
+});
+
+test("daily, monthly and unavailable analytics stop before inference, including mid-run", async () => {
+	for (const result of [
+		analytics(1.9),
+		analytics(0, 39.9),
+		analytics(null),
+		Response.json({ errors: [{}] }),
+		new Response(null, { status: 403 }),
+	]) {
+		const r = await simulate(
+			suites.plain,
+			undefined,
+			() => completion(tool),
+			() => result,
+		);
+		assert.equal(r.status, "未判定");
+		assert.equal(r.calls.length, 0);
+	}
+	const r = await simulate(
+		suites.plain,
+		undefined,
+		() => completion(tool),
+		(i) => analytics(i === 1 ? 0 : 2),
+	);
+	assert.equal(r.status, "未判定");
+	assert.equal(r.calls.length, 1);
+});
+
+test("no retries or fallback on throttling or transport failure, hard cap even with a changed suite", async () => {
+	for (const respond of [
+		() => new Response("非公開", { status: 429 }),
+		() => {
+			throw Error("非公開");
+		},
+	]) {
+		const r = await simulate(suites.silent, undefined, respond);
+		assert.equal(r.status, "未判定");
+		assert.equal(r.calls.length, 1);
+	}
+	const expanded = { ...suites.silent, cases: [...suites.silent.cases, suites.silent.cases[0]] };
+	const r = await simulate(expanded, suites.silent.prompt, () => decision(true));
+	assert.equal(r.calls.length, 8);
+	assert.equal(r.status, "未判定");
+	const budget = liveBudget(config, REVIEW_MODEL, () => {
+		throw Error();
+	});
+	await assert.rejects(
+		budget.infer(REVIEW_MODEL, { generationConfig: {}, text: "x".repeat(20000) }),
+	);
+	assert.equal(budget.meter.calls, 0);
+});
+
+test("unrelated questions and invalid one-off schedules cannot pass", async () => {
+	const r = await simulate(suites.plain, undefined, (body) =>
+		body.contents[0].parts[0].text.includes("未定") ||
+		body.contents[0].parts[0].text.includes("まだ決めてない")
+			? completion({ text: "時間は未定ですね。風船は何色ですか？" })
+			: completion({
+					functionCall: {
+						name: "create_reminder",
+						args: { ...tool.functionCall.args, interval: 2 },
+					},
+				}),
+	);
+	assert.equal(r.status, "未達");
+	assert.match(r.markdown, /文章のみ/);
+	assert.match(r.markdown, /登録内容違い/);
+});

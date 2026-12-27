@@ -1,0 +1,157 @@
+import { execFileSync } from "node:child_process";
+import { appendFile } from "node:fs/promises";
+import { setTimeout as wait } from "node:timers/promises";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import ts from "typescript";
+import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
+import { liveBudget, maxCalls } from "./live-budget.mjs";
+
+// Candidate code is never checked out or imported. Accept only the named
+// exported string or a flat object with the same literal keys as main.
+function literal(value) {
+	if (!value || !ts.isStringLiteralLike(value) || !value.text.trim()) throw Error();
+	return value.text;
+}
+export function readPrompt(source, baseline) {
+	const plain = typeof baseline === "string";
+	const file = ts.createSourceFile("prompt.ts", source, ts.ScriptTarget.Latest);
+	const first = file.statements[0];
+	if (
+		file.parseDiagnostics.length ||
+		!first ||
+		!ts.isVariableStatement(first) ||
+		!first.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+		!(first.declarationList.flags & ts.NodeFlags.Const)
+	)
+		throw Error();
+	const [decl] = first.declarationList.declarations;
+	if (decl?.name?.text !== (plain ? "agentPrompt" : "routingQuestions")) throw Error();
+	if (plain) return literal(decl.initializer);
+	if (!ts.isObjectLiteralExpression(decl.initializer)) throw Error();
+	const result = {};
+	for (const item of decl.initializer.properties) {
+		if (!ts.isPropertyAssignment(item) || !ts.isIdentifier(item.name)) throw Error();
+		const key = item.name.text;
+		if (!Object.hasOwn(baseline, key) || Object.hasOwn(result, key)) throw Error();
+		result[key] = literal(item.initializer);
+	}
+	if (Object.keys(result).length !== Object.keys(baseline).length) throw Error();
+	return result;
+}
+
+function candidatePrompt(sha, baseline) {
+	if (!/^[a-f0-9]{40}$/.test(sha)) throw Error();
+	const file = typeof baseline === "string" ? "tool-agent" : "decisions";
+	const raw = execFileSync(
+		"git",
+		["cat-file", "blob", `${sha}:src/application/prompts/${file}.ts`],
+		{ encoding: "utf8", maxBuffer: 32000, stdio: ["ignore", "pipe", "ignore"] },
+	);
+	const proposed = readPrompt(raw, baseline);
+	if (isDeepStrictEqual(proposed, baseline)) throw Error();
+	return proposed;
+}
+
+const actions = {
+	observe: "静観",
+	respond: "応答",
+	read: "参照",
+	suggest: "提案",
+	ask: "聞き返し",
+	text: "文章のみ",
+	claim: "完了の誤申告",
+	create: "単発通知",
+	wrongArgs: "登録内容違い",
+	wrongTool: "別の操作",
+};
+function summarize(samples, expected) {
+	const [a, b] = samples;
+	if (!b || a.action !== b.action || a.writes !== b.writes)
+		return { label: "未判定", status: "unknown" };
+	const pass = a.action === expected && a.writes === Number(expected === "create");
+	return {
+		label: `${actions[a.action]}（操作${a.writes}回）${pass ? " ✓" : " ✗"}`,
+		status: pass ? "pass" : "fail",
+	};
+}
+
+function verdict(rows) {
+	if (rows.some((row) => row.some((item) => item.status === "unknown"))) return "未判定";
+	if (rows.some(([base, next]) => base.status === "pass" && next?.status === "fail")) return "退行";
+	if (rows.some((row) => row.at(-1).status === "fail")) return "未達";
+	return rows.some(([base]) => base.status === "fail") ? "改善" : "合格";
+}
+
+function trials(cases, prompts) {
+	const arms = [...prompts.keys()];
+	const round = (order) =>
+		cases.flatMap((item, index) => order.map((arm) => ({ item, index, arm })));
+	return [...round(arms), ...round(arms.reverse())];
+}
+
+export async function evaluateLive({ suite, candidate, sample, config, fetcher, pause = wait }) {
+	const prompts = candidate === undefined ? [suite.prompt] : [suite.prompt, candidate];
+	const model = typeof suite.prompt === "string" ? REVIEW_MODEL : DECISION_MODEL;
+	const { meter, infer } = liveBudget(config, model, fetcher);
+	const results = suite.cases.map(() => prompts.map(() => []));
+	try {
+		for (const { item, index, arm } of trials(suite.cases, prompts)) {
+			if (meter.calls) await pause(7000);
+			const outcome = await sample(item.text, prompts[arm], infer);
+			results[index][arm].push(outcome);
+		}
+	} catch {
+		meter.reason ||= "応答の形式または評価処理";
+	}
+	const rows = results.map((arms, i) =>
+		arms.map((samples) => summarize(samples, suite.cases[i].expected)),
+	);
+	const status = meter.reason ? "未判定" : verdict(rows);
+	const markdown = [
+		`## 単発リマインダーの実モデル評価　${status}`,
+		"",
+		`${model} ｜ 各条件2回 ｜ 推論 ${meter.calls}/${maxCalls}回 ｜ 評価用の見積上限 ${meter.reserve.toFixed(4)} USD`,
+		"",
+		"| 架空のケース | 期待 | main | 比較候補 |",
+		"| --- | --- | --- | --- |",
+		...suite.cases.map(
+			({ label, expected }, i) =>
+				`| ${label} | ${actions[expected]} | ${rows[i][0].label} | ${rows[i][1]?.label ?? "ー"} |`,
+		),
+		"",
+		"操作は1試行ごとの模擬ツール呼び出し。実際の送信・登録はありません。2回の結果が揃わないケースは未判定です。",
+		meter.reason ? `停止理由　${meter.reason}` : "",
+	].join("\n");
+	return { status, markdown };
+}
+
+async function main() {
+	const { values } = parseArgs({
+		options: { symptom: { type: "string" }, candidate: { type: "string" } },
+	});
+	const { runnerImport } = await import("vite");
+	const {
+		module: { suites, sample },
+	} = await runnerImport("./tests/evals/reminder.ts");
+	if (!Object.hasOwn(suites, values.symptom)) throw Error();
+	const suite = suites[values.symptom];
+	const candidate = values.candidate ? candidatePrompt(values.candidate, suite.prompt) : undefined;
+	const config = {
+		gatewayId: "ai-family-assistant",
+		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
+		analyticsToken: process.env.CF_EVAL_ANALYTICS_TOKEN,
+	};
+	const { status, markdown } = await evaluateLive({ suite, candidate, sample, config });
+	const report = `${markdown}\n\n比較候補　${values.candidate || "なし（基準のみ）"}\n`;
+	process.stdout.write(report);
+	if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
+	if (!["改善", "合格"].includes(status)) process.exitCode = 1;
+}
+if (import.meta.main)
+	await main().catch(() => {
+		process.stderr.write(
+			"未判定。症状、候補のコミットSHA、対象プロンプトの差分と形式を確認してください。\n",
+		);
+		process.exitCode = 1;
+	});

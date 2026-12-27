@@ -10,6 +10,7 @@ import { getHealth } from "../../src/application/health/get-health";
 import type { Bindings } from "../../src/bootstrap/create-app";
 import { createApp } from "../../src/bootstrap/create-app";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
+import { createWeb } from "../../src/bootstrap/web";
 import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
 import { balanceServer } from "../../src/presentation/router/balance-mcp";
@@ -497,4 +498,32 @@ it("rejects extra bank credentials and oversized request bodies", async () => {
 		body: "x".repeat(17 * 1024),
 	});
 	expect(response.status).toBe(413);
+});
+
+it("reads only the verified Web subject's MCP records using a separate audience", async () => {
+	const account = await service.createAccount("テスト口座");
+	await service.recordBalance({ ...input, as_of: "2020-01-01T00:00:00Z", account_id: account.id });
+	const web = createWeb({
+		DB: db,
+		WEB_ACCESS_TEAM: "fictional",
+		WEB_ACCESS_EMAILS: config.email,
+		WEB_ACCESS_AUD: "web",
+		LINE_ALLOWED_GROUP_ID: `C${"a".repeat(32)}`,
+		ASSETS: { fetch: vi.fn() },
+	});
+	if (!web) throw Error("missing web");
+	const verify = createMcpAuthenticator({ ...config, audience: "web" }, jwks);
+	const router = createRouter({ getHealth, web: { ...web, verify } });
+	const path = "/app/api/assets";
+	const read = async (audience: string, subject = config.subject) =>
+		router.request(path, {
+			headers: { "Cf-Access-Jwt-Assertion": await token({ audience, subject }) },
+		});
+	expect((await read(config.audience)).status).toBe(403);
+	expect(await (await read("web", "second")).json()).toMatchObject({ accounts: [] });
+	const response = await read("web");
+	expect(response.headers.get("cache-control")).toContain("no-store");
+	expect(await response.json()).toMatchObject({
+		accounts: [{ id: account.id, history: [{ yen: input.balance_yen }] }],
+	});
 });

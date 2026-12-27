@@ -14,6 +14,7 @@ import type {
 	familyLists,
 	familyTasks,
 } from "../../application/schedules/family-overview";
+import { type AssetPanel, assetRouter } from "./assets";
 import { briefingRouter } from "./briefings";
 import { type WebContext, calendarRouter } from "./calendar";
 
@@ -66,6 +67,7 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 }
 
 export interface WebDependencies {
+	assets?: AssetPanel;
 	briefings?: import("../../application/ports/briefings").BriefingPanel;
 	calendars?: CalendarSettings;
 	webJobs(query: LibraryQuery): Promise<JobPage>;
@@ -114,6 +116,7 @@ export function webRouter(web?: WebDependencies) {
 			}
 			await next();
 		})
+		.route("/", assetRouter(web?.assets))
 		.route("/", briefingRouter(web?.briefings))
 		.route("/", calendarRouter(web?.calendars))
 		.get("/api/reminders", async (c) => {

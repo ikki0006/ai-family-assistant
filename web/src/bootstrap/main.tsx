@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
-import { briefingApi, calendarApi, loadPage } from "../infrastructure/api";
+import { assetApi, briefingApi, calendarApi, loadPage } from "../infrastructure/api";
+import { Assets } from "../presentation/assets";
 import { SettingsDialog } from "../presentation/calendar";
 import { Portal, parseSection } from "../presentation/portal";
 import "../presentation/theme.css";
@@ -21,7 +22,7 @@ function Home() {
 	const { view, settings } = home.useSearch();
 	return (
 		<>
-			<Portal load={loadPage} section={view} />
+			{view === "assets" ? <Assets api={assetApi} /> : <Portal load={loadPage} section={view} />}
 			{settings && <SettingsDialog api={calendarApi} briefings={briefingApi} />}
 		</>
 	);

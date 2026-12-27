@@ -12,6 +12,7 @@ import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
+import { assetPanel } from "./assets";
 import { calendarSettings } from "./calendar-settings";
 
 export interface WebBindings extends CalendarBindings {
@@ -58,6 +59,7 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
+		assets: assetPanel(DB),
 		briefings: {
 			...briefingSettings(DB, group),
 			stats: async () => {

@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0055](0055-family-assets.md) | assets balances | 本人の残高はWebと口座MCPで扱い、家族には許可済みの集計だけを返す。 |
 | [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
@@ -113,6 +114,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0052](0052-family-profile-selection.md) | Webでの家族プロフィール選択 | 採用 |
 | [0053](0053-calendar-controls.md) | 個人予定の操作権限とLINE承認 | 採用 |
 | [0054](0054-family-briefings.md) | 家族への声かけと反応の境界 | 採用 |
+| [0055](0055-family-assets.md) | 家族の資産と本人の残高 | 採用 |
 
 ## 新規ADRの基準
 

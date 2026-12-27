@@ -113,3 +113,14 @@ export const briefingApi: import("../application/briefings").BriefingApi = {
 		return "ok";
 	},
 };
+
+export const assetApi: import("../application/assets").AssetApi = {
+	async load() {
+		const response = await client.api.assets.$get(
+			{},
+			{ init: { cache: "no-store", redirect: "error" } },
+		);
+		if (!response.ok) throw Error("Unavailable");
+		return response.json();
+	},
+};

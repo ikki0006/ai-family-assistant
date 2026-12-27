@@ -30,6 +30,8 @@ export interface Bindings extends McpBindings, WebBindings {
 			webTopics?: import("../presentation/router/web").WebDependencies["webTopics"];
 			webSpaces?: import("../presentation/router/web").WebDependencies["webSpaces"];
 			researchOverview?(): Promise<import("../domain/jobs/overview").ResearchOverview[]>;
+			scheduleBriefings?(now: number): Promise<void>;
+			runBriefings?(now: number): Promise<void>;
 			scheduleResearch?(now: number): Promise<void>;
 			runResearch?(id: string, version: number): Promise<void>;
 			scheduleMemory(now: number): Promise<void>;

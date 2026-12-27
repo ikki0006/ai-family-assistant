@@ -136,3 +136,31 @@ it("summarizes outstanding bot proposals without accepting them as facts or appr
 		profiles: [],
 	});
 });
+it("ignores ungrounded actions without losing the summary", async () => {
+	const next = { source: "u1", action: "買う", owner: null, revisitAt: null };
+	for (const nextAction of [
+		{ ...next, source: "a1" },
+		{ ...next, source: "other" },
+		{ ...next, owner: "other" },
+		{ ...next, revisitAt: now + 30 * 86400000 },
+		{ ...next, action: "https://example.invalid" },
+	]) {
+		const result = await organizeMemory(
+			{ ...batch, thread: "t" },
+			[],
+			{
+				generate: async () =>
+					JSON.stringify({
+						summary: "会話",
+						title: "旅行",
+						status: "active",
+						updates: [],
+						retire: [],
+						nextAction,
+					}),
+			},
+			now,
+		);
+		expect(result).toMatchObject({ summary: "会話", topic: { nextAction: null } });
+	}
+});

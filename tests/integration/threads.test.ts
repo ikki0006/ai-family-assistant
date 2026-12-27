@@ -441,3 +441,42 @@ it("only anchors a continuation to the actual reply in the same thread", async (
 		expect(store.threads.replyThread("other", "answer:other")).toBeUndefined();
 	});
 });
+it("keeps a next step anchored to a user through a bot push and drops it on unsend", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const thread = "topic";
+		await add(store, "user", now - 1000, "宿を予約しなきゃ", thread);
+		const token = store.claimMemory(now, true) ?? "";
+		const batch = await store.memoryBatch(token, now);
+		if (!batch) throw Error();
+		const nextAction = { source: "user", action: "宿を予約する", owner: "person", revisitAt: null };
+		const result = await organizeMemory(
+			batch,
+			[],
+			{
+				generate: async () =>
+					JSON.stringify({
+						summary: "宿の相談",
+						title: "旅行",
+						status: "active",
+						updates: [],
+						retire: [],
+						nextAction,
+					}),
+			},
+			now,
+		);
+		await store.completeMemory(batch, result.summary, result.topic);
+		expect(store.threads.openActions(now)).toMatchObject([{ ...nextAction, thread }]);
+		await store.appendAssistant("push:1", "相談しましょう", now, "1", thread);
+		expect(store.threads.openActions(now)).toHaveLength(1);
+		const bot = await store.memoryBatch(token, now);
+		expect(bot?.previousAction).toEqual(nextAction);
+		await add(store, "later", now + 1, "予約した", thread);
+		expect(store.threads.openActions(now + 1)).toHaveLength(0);
+		await store.forget("later", now + 2);
+		expect(store.threads.action(thread)).toBeUndefined();
+		await store.forget("user", now + 3);
+		expect(store.threads.openActions(now + 3)).toHaveLength(0);
+	});
+});

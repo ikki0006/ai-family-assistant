@@ -1,5 +1,7 @@
 import {
 	type ConversationThread,
+	type NextAction,
+	type OpenAction,
 	type OpenStatus,
 	archiveAfter,
 	keywords,
@@ -23,6 +25,9 @@ export class ThreadRepository {
 			"CREATE TABLE IF NOT EXISTS thread_sources(message_id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, summarized INTEGER NOT NULL DEFAULT 0)",
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS sources_by_thread ON thread_sources(thread)");
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS thread_actions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL REFERENCES thread_sources(message_id) ON DELETE CASCADE,action TEXT NOT NULL,owner TEXT,revisitAt INTEGER)",
+		);
 		this.webTopics = new WebTopics(sql);
 		this.jobs = new ResearchJobs(sql);
 		installSavedJobs(sql);
@@ -90,7 +95,48 @@ export class ThreadRepository {
 			.toArray();
 		return [...recent, ...extra];
 	}
-	organize(id: string, summary: string, title: string, status: OpenStatus, through: number) {
+	action(thread: string) {
+		return this.sql
+			.exec<NextAction>(
+				"SELECT source,action,owner,revisitAt FROM thread_actions WHERE thread=?",
+				thread,
+			)
+			.toArray()[0];
+	}
+	openActions(now: number) {
+		return this.sql
+			.exec<OpenAction>(
+				`SELECT a.*,t.version,m.at FROM thread_actions a JOIN threads t ON a.thread=t.id JOIN family_messages m ON a.source=m.id
+ WHERE t.status IN ('active','waiting') AND m.at>? AND m.at<=?
+ AND NOT EXISTS (SELECT 1 FROM thread_sources s JOIN family_messages f ON s.message_id=f.id WHERE s.thread=t.id AND s.summarized=0 AND f.role='user')
+ ORDER BY a.revisitAt IS NULL,a.revisitAt,m.at DESC LIMIT 32`,
+				now - archiveAfter,
+				now,
+			)
+			.toArray();
+	}
+	private updateAction(id: string, next: NextAction | null) {
+		this.sql.exec("DELETE FROM thread_actions WHERE thread=?", id);
+		if (!next) return;
+		this.sql.exec(
+			`INSERT INTO thread_actions(thread,source,action,owner,revisitAt)
+ SELECT s.thread,m.id,?,?,? FROM thread_sources s JOIN family_messages m ON m.id=s.message_id JOIN threads t ON t.id=s.thread
+ WHERE s.thread=? AND m.id=? AND m.role='user' AND m.id NOT LIKE 'postback:%' AND t.status IN ('active','waiting')`,
+			next.action,
+			next.owner,
+			next.revisitAt,
+			id,
+			next.source,
+		);
+	}
+	organize(
+		id: string,
+		summary: string,
+		title: string,
+		status: OpenStatus,
+		through: number,
+		next?: NextAction | null | "keep",
+	) {
 		this.sql.exec(
 			"UPDATE threads SET summary=?,title=?,status=CASE WHEN status='archived' THEN status WHEN last_message_at>? THEN 'active' ELSE ? END,summarized_through=max(summarized_through,?),version=version+1 WHERE id=?",
 			summary,
@@ -100,6 +146,8 @@ export class ThreadRepository {
 			through,
 			id,
 		);
+		if (status === "resolved") this.updateAction(id, null);
+		else if (next !== undefined && next !== "keep") this.updateAction(id, next);
 	}
 	sources(thread: string) {
 		return this.sql
@@ -109,6 +157,10 @@ export class ThreadRepository {
 	}
 	invalidateSource(id: string) {
 		this.jobs.spaces.forget("message", id);
+		this.sql.exec(
+			"DELETE FROM thread_actions WHERE thread=(SELECT thread FROM thread_sources WHERE message_id=?)",
+			id,
+		);
 		this.sql.exec(
 			"UPDATE threads SET title='',summary='',status=CASE WHEN status='archived' THEN status ELSE 'active' END,summarized_through=0,version=version+1 WHERE id=(SELECT thread FROM thread_sources WHERE message_id=?)",
 			id,
@@ -129,6 +181,10 @@ export class ThreadRepository {
 		this.sql.exec("DELETE FROM threads WHERE id=?", id);
 	}
 	pruneThreads(now: number) {
+		this.sql.exec(
+			"DELETE FROM thread_actions WHERE source NOT IN (SELECT id FROM family_messages WHERE at>?)",
+			now - archiveAfter,
+		);
 		this.sql.exec(
 			"DELETE FROM expiring_threads WHERE last_message_at<? AND NOT EXISTS(SELECT 1 FROM research_jobs WHERE thread=expiring_threads.id AND status IN ('scheduled','running','waiting','planned','working'))",
 			now - threadLifetime,

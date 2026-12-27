@@ -26,3 +26,11 @@ export function keywords(text: string) {
 	}
 	return [...terms];
 }
+
+export type NextAction = {
+	source: string;
+	action: string;
+	owner: string | null;
+	revisitAt: number | null;
+};
+export type OpenAction = NextAction & { thread: string; version: number; at: number };

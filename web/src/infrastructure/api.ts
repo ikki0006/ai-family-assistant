@@ -56,3 +56,39 @@ export const loadPage: LoadPage = async (section, hash) => {
 	if (!response.ok) throw new Error("unavailable");
 	return response.json();
 };
+
+import type { Action, CalendarApi } from "../application/calendar";
+async function calendarPost(body: Action | { type: "events"; ref: string; start: string }) {
+	const response = await client.api.calendar.$post(
+		{},
+		{
+			init: {
+				cache: "no-store",
+				redirect: "error",
+				headers: { "Content-Type": "application/json", "X-Calendar-Request": "1" },
+				body: JSON.stringify(body),
+			},
+		},
+	);
+	if (!response.ok) throw Error("Calendar unavailable");
+	return response.json();
+}
+export const calendarApi: CalendarApi = {
+	async settings() {
+		const response = await client.api.calendar.$get(
+			{},
+			{ init: { cache: "no-store", redirect: "error" } },
+		);
+		if (!response.ok) throw Error("Calendar unavailable");
+		return response.json();
+	},
+	async events(ref, start) {
+		const data = await calendarPost({ type: "events", ref, start });
+		if (!("events" in data)) throw Error("No events response");
+		return data;
+	},
+	async change(action) {
+		const data = await calendarPost(action);
+		if ("url" in data) location.assign(data.url);
+	},
+};

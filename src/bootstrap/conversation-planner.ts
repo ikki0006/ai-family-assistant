@@ -18,8 +18,8 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
-import { googleCalendar } from "../infrastructure/google-calendar/client";
 import { documentAddress, documentLink } from "./document-link";
+import { sharedCalendar } from "./shared-calendar";
 
 import { relevantMemories } from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
@@ -64,14 +64,9 @@ export class ConversationPlanner {
 	) {}
 	private usedHistory = false;
 	private usedCalendar = false;
-	private calendar(group: string) {
-		const {
-			GOOGLE_SERVICE_ACCOUNT_JSON: json,
-			GOOGLE_FAMILY_CALENDAR_ID: id,
-			LINE_ALLOWED_GROUP_ID: allowed,
-		} = this.env;
-		if (json?.trim() && id?.trim() && allowed?.trim() === group)
-			return googleCalendar(json, id.trim());
+	private calendarCurrent?: () => Promise<boolean>;
+	async sourcesCurrent() {
+		return (!this.calendarCurrent || (await this.calendarCurrent())) && this.documentIsCurrent();
 	}
 	private topic: string | undefined;
 	private documentStamp?: number;
@@ -296,7 +291,9 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
-		const calendar = this.calendar(job.groupId);
+		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
+			this.calendarCurrent = check;
+		});
 		const onCalendarRead = () => {
 			if (this.store.meta().revision !== snapshot.revision) throw Error("Stale request");
 			this.usedCalendar = true;

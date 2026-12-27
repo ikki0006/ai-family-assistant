@@ -650,7 +650,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (
 				!this.answerIsCurrent(snapshot, job.followupId) ||
 				this.suggestionBlocked(routed) ||
-				!planner.documentIsCurrent()
+				!(await planner.sourcesCurrent())
 			)
 				return;
 			this.quickReplies.clearConversation(owner);

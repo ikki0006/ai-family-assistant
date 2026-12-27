@@ -5,13 +5,15 @@ import {
 	familyTasks,
 } from "../application/schedules/family-overview";
 import { createAccessVerifier } from "../infrastructure/auth/cloudflare-access";
+import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
+import { calendarSettings } from "./calendar-settings";
 
-export interface WebBindings {
+export interface WebBindings extends CalendarBindings {
 	ASSETS?: Pick<Fetcher, "fetch">;
 	WEB_ACCESS_TEAM?: string;
 	WEB_ACCESS_AUD?: string;
@@ -54,6 +56,7 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
+		calendars: calendarSettings(env, DB, group),
 		webJobs: async (query) => {
 			const ns = env.CONVERSATIONS;
 			const agent = ns?.get(ns.idFromName(group));

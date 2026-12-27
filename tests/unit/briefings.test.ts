@@ -231,3 +231,45 @@ it("limits budget prompts to enabled, eligible topics and calendar events", asyn
 		expect(choice?.message).toContain("費用");
 	}
 });
+
+import {
+	investigation,
+	investigationRequest,
+} from "../../src/application/improvements/reminder-investigation";
+
+it("keeps symptoms independent and only accepts discussion of a known repeated symptom", async () => {
+	const stats = {
+		requests: 2,
+		missed: 2,
+		silent: 1,
+		plain: 1,
+		pending: 2,
+		uncertain: 2,
+		confirmations: 0,
+		helpful: 0,
+		later: 0,
+		dismiss: 0,
+		quoted: 0,
+		registered: 0,
+	};
+	expect(investigation(null, () => true)).toBeUndefined();
+	expect(investigation(stats, () => true)).toBeUndefined();
+	const repeated = { ...stats, silent: 2, plain: 3 };
+	const item = investigation(repeated, () => true);
+	if (!item) throw Error("missing investigation");
+	expect(item.key).toBe("improvement:plain");
+	expect(investigation(repeated, (key) => key !== item.key)?.key).toBe("improvement:silent");
+	expect(investigationRequest("お願いします！", () => item.key)).toContain("説明だけ");
+	expect(investigationRequest("お願い", () => "unrelated")).toBeUndefined();
+	expect(investigationRequest("お願いしないで", () => item.key)).toBeUndefined();
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"index":0,"hint":"budget"}')
+		.mockResolvedValueOnce('{"index":null}');
+	const choose = () => chooseSuggestion([item], defaults, morning, { generate }, true);
+	expect((await choose()).decision).toBe("failed");
+	expect((await choose()).decision).toBe("declined");
+	expect(JSON.stringify(generate.mock.calls)).not.toContain("説明だけ");
+	generate.mockResolvedValueOnce('{"index":0,"hint":"discuss"}');
+	expect((await choose()).choice?.message).toContain("説明だけ");
+});

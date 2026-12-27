@@ -33,10 +33,12 @@ const group = `C${"a".repeat(32)}`;
 const speaker = `U${"a".repeat(32)}`;
 const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(0, 16)}:00+09:00`;
 const entry = { title: "架空の風船を準備する", kind: "weekly", at };
+import improvements from "../../migrations/0004_improvements.sql?raw";
 import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
 import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(improvements.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	for (const sql of [balanceSchema, assetSchema])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
@@ -2059,6 +2061,13 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 				await instance.organize(token);
 				expect(store.threads.openActions(tick)).toEqual([]);
 				expect(store.reviews.stats(tick)?.missed).toBe(stage === "uncertain" ? 0 : 1);
+				if (stage === "dismissed") {
+					// A still actionable reminder takes priority over investigating earlier misses.
+					await settings.save({ ...(await settings.load()), morningAt: "10:00" });
+					Object.assign(Reflect.get(instance, "env"), { GH_IMPROVEMENT_TOKEN: "test" });
+					await missedNotification(store, "earlier-a", tick - 86400000);
+					await missedNotification(store, "earlier-b", tick - 86400000);
+				}
 				run.mockImplementationOnce(async () => {
 					if (stage === "registered")
 						await repo.create(group, "mcp:reminder:synthetic", "別経路", { at: due, kind: "once" });
@@ -2077,6 +2086,7 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 					expect(answers[1]).toContain("2031-03-02 12:00");
 					expect(answers[1]).not.toContain("展示会");
 					expect(JSON.stringify(run.mock.calls[2])).not.toContain("展示会");
+					expect(JSON.stringify(run.mock.calls[2])).not.toContain("improvement");
 					expect(store.threads.needsApproval(store.threads.anchor(source) ?? "")).toBe(true);
 					if (stage === "dismissed") await click(button(buttons, 2));
 					clock.mockReturnValue(tick + 3600000);
@@ -2130,6 +2140,120 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 					.prepare("DELETE FROM reminders WHERE group_id=? AND anchor_at=?")
 					.bind(group, due)
 					.run();
+			}
+		});
+	},
+);
+
+async function missedNotification(store: SessionConversationStore, id: string, now: number) {
+	await store.append(
+		{
+			id,
+			day: new Date(now + 8 * 3600000).toISOString().slice(0, 10),
+			occurredAt: now - 3600000,
+			role: "user",
+			text: "架空の秘密の合言葉を通知して",
+			speaker,
+		},
+		id,
+		now,
+	);
+	store.reviews.start(id, "observe", "direct", true);
+	store.reviews.classify([{ source: id, expected: "once" }]);
+}
+
+it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "unconfigured"])(
+	"only offers repeated misses in a scheduled briefing and keeps approval separate (%s)",
+	async (stage) => {
+		await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
+			const tick = Date.parse("2031-03-02T08:00:00+09:00");
+			const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
+			try {
+				const store = new SessionConversationStore(sql, instance.sessions);
+				const settings = briefingSettings(db, group);
+				await settings.save({
+					...(await settings.load()),
+					morning: true,
+					morningAt: "08:00",
+					quietTo: stage === "quiet" ? "09:00" : "08:00",
+					conversations: stage !== "disabled",
+					preparation: false,
+				});
+				Object.assign(Reflect.get(instance, "env"), {
+					LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+					GH_IMPROVEMENT_TOKEN: stage === "unconfigured" ? undefined : "test",
+				});
+				await missedNotification(store, "a", tick);
+				await missedNotification(store, "b", tick);
+				run.mockImplementationOnce(async () => {
+					if (stage === "withdrawn") await store.forget("a", tick);
+					return modelText('{"index":0,"hint":"discuss"}');
+				});
+				await instance.runBriefings(tick);
+				expect(answers).toHaveLength(1);
+				expect(JSON.stringify(run.mock.calls)).not.toContain("合言葉");
+				if (["withdrawn", "disabled", "quiet", "unconfigured"].includes(stage)) {
+					expect(answers[0]).not.toContain("改善案");
+					expect(buttons[0]).toEqual([]);
+					expect(run).toHaveBeenCalledTimes(stage === "withdrawn" ? 1 : 0);
+					return;
+				}
+				expect(answers[0]).toContain("返信しなかった可能性");
+				expect(answers[0]).not.toContain("合言葉");
+				expect(buttons[0]).toHaveLength(2);
+				expect(store.reviews.stats(tick)?.confirmations).toBe(0);
+				if (stage === "dismissed") await click(button(buttons, 1));
+				if (stage !== "accepted") {
+					const next = tick + 86400000;
+					clock.mockReturnValue(next);
+					await instance.runBriefings(next);
+					expect(answers.at(-1)).not.toContain("改善案");
+					expect(run).toHaveBeenCalledOnce();
+					return;
+				}
+				const quote = sql
+					.exec<{ line_id: string }>(
+						"SELECT line_id FROM thread_members WHERE message_id LIKE 'push:%'",
+					)
+					.one().line_id;
+				expect(store.reviews.investigationKey("unknown", tick)).toBeUndefined();
+				expect(store.reviews.investigationKey(quote, tick + 31 * 86400000)).toBeUndefined();
+				const line = globalThis.fetch;
+				const dispatch = vi.fn(() => new Response(null, { status: 204 }));
+				let approve = "";
+				globalThis.fetch = async (url, init) => {
+					if (!String(url).startsWith("https://api.github.com/")) {
+						const msg = JSON.parse(String(init?.body)).messages[0];
+						if (msg.type === "flex") approve = msg.contents.footer.contents[0].action.data;
+						return line(url, init);
+					}
+					if (init?.method !== "GET") return dispatch();
+					if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+					if (String(url).includes("git/trees/"))
+						return Response.json({
+							tree: [
+								{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" },
+							],
+						});
+					return new Response("synthetic source");
+				};
+				run
+					.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+					.mockResolvedValueOnce(
+						modelText('{"action":"improve","specification":"通知の依頼への返信漏れを防ぐ"}'),
+					);
+				clock.mockReturnValue(tick + 1000);
+				await send("お願い", false, quote);
+				expect(run).toHaveBeenCalledTimes(3);
+				expect(JSON.stringify(run.mock.calls[2])).toContain("架空の例と反例");
+				expect(JSON.stringify(run.mock.calls[2])).not.toContain("合言葉");
+				expect(approve).toBeTruthy();
+				expect(dispatch).not.toHaveBeenCalled();
+				await click(approve);
+				await click(approve);
+				expect(dispatch).toHaveBeenCalledOnce();
+			} finally {
+				clock.mockRestore();
 			}
 		});
 	},

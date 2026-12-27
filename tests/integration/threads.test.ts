@@ -569,6 +569,7 @@ it("never recreates a removed source from a surviving reply anchor after migrati
 it("joins one memory judgment to a completed turn without turning uncertainty or family chatter into a miss", async () => {
 	await runInDurableObject(stub(), async (instance, state) => {
 		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await store.appendAssistant("proof", "架空の回答", now - 101, "line", "thread");
 		const ids = [
 			"silence",
 			"plain",
@@ -588,6 +589,7 @@ it("joins one memory judgment to a completed turn without turning uncertainty or
 				observe ? "observe" : id === "unavailable" ? "unavailable" : "respond",
 				id === "unrelated" ? "passive" : observe ? "continuation" : "direct",
 				true,
+				id === "silence" ? "proof" : undefined,
 			);
 			if (observe || id === "pending") continue;
 			if (id === "registered" || id === "rejected") store.reviews.registration(id, id);
@@ -630,6 +632,8 @@ it("joins one memory judgment to a completed turn without turning uncertainty or
 			uncertain: 1,
 			pending: 0,
 		});
+		await store.forget("proof", now);
+		expect(store.reviews.stats(now)).toMatchObject({ requests: 9, missed: 1, silent: 0, plain: 1 });
 		expect(store.reviews.stats(now + 30 * day)).toMatchObject({ requests: 0, missed: 0 });
 		await store.prune(now + 31 * day);
 		expect(store.reviews.stats(now)).toMatchObject({

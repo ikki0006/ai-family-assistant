@@ -10,7 +10,7 @@ export async function reminderReviews(
 	db: D1Database,
 	group: string,
 	now: number,
-): Promise<Topic[]> {
+): Promise<Topic[] | null> {
 	try {
 		const rows = await store.missedReminders(now);
 		const result: Topic[] = [];
@@ -37,6 +37,6 @@ export async function reminderReviews(
 		return result;
 	} catch {
 		diagnostics.failure("conversation_review_failed");
-		return [];
+		return null;
 	}
 }

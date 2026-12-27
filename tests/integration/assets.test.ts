@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import accounts from "../../migrations/0010_private_balances.sql?raw";
 import assets from "../../migrations/0016_assets.sql?raw";
+import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
 import { assetRouter } from "../../src/presentation/router/assets";
@@ -144,4 +145,45 @@ it("shares registered accounts and their history within one family, allowing edi
 	).toBe("ok");
 	expect(await family.latest()).toMatchObject([{ record: { balance_yen: 510 } }]);
 	expect((await other.load("familyB")).accounts).toEqual([]);
+});
+
+it("distinguishes zero from missing balances and flags a misclassified liability in Web and MCP", async () => {
+	const mcp = manageBalances(createBalanceRepository(db, "family"), "example");
+	const account = await mcp.createAccount("架空の負債");
+	expect(await mcp.summary()).toMatchObject({ total_yen: null, complete: false });
+	const record = await mcp.recordBalance({
+		account_id: account.id,
+		balance_yen: -300,
+		as_of: "2020-01-01T00:00:00Z",
+		idempotency_key: "liability-key",
+	});
+	expect(await mcp.summary()).toMatchObject({ total_yen: "-300", complete: true });
+	const a = (await panel.load("example")).accounts[0];
+	if (!a) throw Error("missing");
+	expect(
+		await panel.change("example", {
+			type: "profile",
+			id: account.id,
+			version: a.version,
+			head: record.sequence,
+			profile,
+		}),
+	).toBe("ok");
+	expect((await panel.load("example")).summary.invalid).toEqual([account.id]);
+	expect(await mcp.summary()).toMatchObject({
+		total_yen: null,
+		complete: false,
+		accounts: [{ invalid: true, record: null }],
+	});
+	await mcp.recordBalance({
+		account_id: account.id,
+		balance_yen: 0,
+		as_of: "2020-01-02T00:00:00Z",
+		idempotency_key: "zero-key",
+	});
+	expect(await mcp.summary()).toMatchObject({
+		total_yen: "0",
+		complete: true,
+		accounts: [{ invalid: false }],
+	});
 });

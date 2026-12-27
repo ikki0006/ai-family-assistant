@@ -27,8 +27,8 @@ function totals(rows: AccountRow[], records: BalanceRecord[]) {
 		const profile: Profile = JSON.parse(row.profile);
 		if (!profile.included) return [];
 		const record = latest.get(row.id) ?? null;
-		const invalid = record && !matchesBalance(profile, record.balance_yen);
-		return [{ account: accountView(row), record: invalid ? null : record }];
+		const invalid = record !== null && !matchesBalance(profile, record.balance_yen);
+		return [{ account: accountView(row), invalid, record: invalid ? null : record }];
 	});
 }
 export function createBalanceRepository(

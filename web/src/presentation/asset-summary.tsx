@@ -94,7 +94,6 @@ export function Dashboard({
 					<p role="alert">
 						要訂正　資産・負債の符号が異なるため集計から除外しました（
 						{data.accounts
-							.filter((a) => a.profile)
 							.filter((a) => s.invalid.includes(a.id))
 							.map((a) => a.name)
 							.join("、")}
@@ -144,7 +143,6 @@ export function Dashboard({
 			{!data.accounts.length && <p>「登録・まとめて更新」から口座を追加できます。</p>}
 			{data.accounts
 				.filter((a) => a.profile)
-
 				.map((a) => (
 					<div className="rounded-2xl border bg-card p-4" key={a.id}>
 						<p className="text-sm text-muted-foreground">

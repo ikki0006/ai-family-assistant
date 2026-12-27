@@ -100,7 +100,7 @@ export function registerBalanceTools(
 		"get_balance_summary",
 		{
 			...toolOptions(
-				`${scope}集計対象口座でas_ofが最新の記録を合計。同時刻は保存順序sequenceの大きい訂正を優先。未記録はnull。合計は整数円の10進文字列。現在の実残高ではない。`,
+				`${scope}集計対象口座でas_ofが最新の記録を合計。同時刻は保存順序sequenceの大きい訂正を優先。未記録と符号不一致（invalid=true）は除外。complete=falseなら注記を伝える。合計は整数円の10進文字列、有効な記録がなければnull。現在の実残高ではない。`,
 			),
 			inputSchema: z.object({}).strict(),
 		},

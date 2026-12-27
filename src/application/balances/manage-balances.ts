@@ -38,6 +38,8 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 		},
 		async summary() {
 			const accounts = await repo.latest();
+			const hasRecords = accounts.some((entry) => entry.record !== null);
+			const complete = hasRecords && accounts.every((entry) => entry.record !== null);
 			const total = accounts.reduce(
 				(sum, entry) => sum + BigInt(entry.record?.balance_yen ?? 0),
 				0n,
@@ -45,11 +47,18 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 			return {
 				accounts,
 				currency: "JPY",
-				total_yen: total.toString(),
+				total_yen: hasRecords ? total.toString() : null,
+				complete,
 				total_encoding: "decimal_integer_string",
 				source: "user_reported",
 				bank_verified: false,
-				note: "集計対象口座の最新申告額の合計です。基準日時は口座ごとに異なり、現在の実残高ではありません。未記録口座は合計に含みません。",
+				note: accounts.some((entry) => entry.invalid)
+					? "要訂正。分類と金額の符号が合わない口座（invalid=true）を除外しています。資産画面で確認してください。"
+					: !hasRecords
+						? "集計できる記録がありません。"
+						: complete
+							? "各口座の最新申告額を合計しています。基準日時は口座ごとに異なります。"
+							: "未記録の口座を除いた暫定合計です。",
 			};
 		},
 	};

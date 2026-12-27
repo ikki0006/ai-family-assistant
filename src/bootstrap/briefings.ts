@@ -1,5 +1,7 @@
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
+import { reactions } from "../domain/proactive/schedule";
+import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 
 import { type Suggestion, candidates, chooseSuggestion } from "../application/proactive/suggest";
 import { type Preferences, type Slot, slots } from "../domain/proactive/schedule";
@@ -24,6 +26,7 @@ export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, ti
 		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
 }
 type Context = {
+	replies: QuickReplies;
 	env: Bindings;
 	db: D1Database;
 	group: string;
@@ -54,7 +57,7 @@ async function select(
 	const hashed = await Promise.all(
 		options.map(async (item) => ({ ...item, key: await fingerprint(item.key) })),
 	);
-	const remaining = hashed.filter((i) => log.eligible(i.key));
+	const remaining = hashed.filter((i) => log.eligible(i.key, tick));
 	const eligible = [
 		...remaining.filter((i) => i.kind === "topic").slice(0, 8),
 		...remaining.filter((i) => i.kind === "calendar").slice(0, 8),
@@ -70,7 +73,7 @@ async function select(
 function relevant(ctx: Context, choice: Suggestion) {
 	const now = Date.now();
 	if (now - ctx.store.participation().last_suggestion < 1800000) return false;
-	if (!ctx.log.eligible(choice.key)) return false;
+	if (!ctx.log.eligible(choice.key, now)) return false;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
 	return openTopics(ctx.store, now).some(
 		(t) =>
@@ -81,7 +84,19 @@ function relevant(ctx: Context, choice: Suggestion) {
 }
 async function send(ctx: Context, slot: Slot, agenda: string, choice: Suggestion | undefined) {
 	const { token, store, group } = ctx;
+	const buttons = choice
+		? ctx.replies.issue(
+				reactions.map((r) => ({
+					label: r.label,
+					choice: { kind: "briefing" as const, slot: slot.key, reaction: r.value },
+				})),
+				"family",
+				Date.now(),
+				86400000,
+			)
+		: undefined;
 	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
+		ctx.replies.link(buttons, `push:${id}`);
 		const history =
 			choice?.kind === "topic"
 				? choice.message
@@ -102,6 +117,7 @@ async function send(ctx: Context, slot: Slot, agenda: string, choice: Suggestion
 		group,
 		[agenda, choice?.message].filter(Boolean).join("\n\n"),
 		`briefing:${group}:${slot.key}`,
+		buttons,
 	);
 	if (choice) store.markSuggestion(Date.now());
 }
@@ -139,6 +155,7 @@ export async function runBriefings(
 	env: Bindings,
 	log: FamilyDeliveries,
 	store: SessionConversationStore,
+	replies: QuickReplies,
 	locked: Lock,
 	tick: number,
 ) {
@@ -146,7 +163,7 @@ export async function runBriefings(
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
 	if (!group || !db || !token) return;
 	await deliverBriefings(tick, briefingSettings(db, group), log, locked, (slot, p) =>
-		prepare({ env, db, group, token, store, log, tick }, slot, p),
+		prepare({ replies, env, db, group, token, store, log, tick }, slot, p),
 	);
 }
 export async function allowParticipation(env: Bindings, log: FamilyDeliveries, group: string) {

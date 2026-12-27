@@ -98,7 +98,10 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			},
 		});
 		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
-		const sent = vi.fn(async () => Response.json({ sentMessages: [{ id: "line" }] }));
+		let count = 0;
+		const sent = vi.fn<typeof fetch>(async () =>
+			Response.json({ sentMessages: [{ id: count++ === 0 ? "line" : crypto.randomUUID() }] }),
+		);
 		globalThis.fetch = sent;
 		try {
 			await store.append(
@@ -132,9 +135,62 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			expect(run).toHaveBeenCalledOnce();
 			expect(sent).toHaveBeenCalledOnce();
 			expect(store.outgoing("line", tick)).toContain("宿を予約する");
+			const items = JSON.parse(String(sent.mock.calls[0]?.[1]?.body)).messages[0].quickReply.items;
+			const click = async (index: number) => {
+				const eventId = crypto.randomUUID();
+				await instance.receive({
+					groupId: group,
+					chatType: "group",
+					speaker: "a",
+					eventId,
+					messageId: `postback:${eventId}`,
+					mentioned: true,
+					postback: items[index].action.data,
+					occurredAt: Date.now(),
+					replyToken: "r",
+					text: "",
+				});
+			};
+			await click(1);
+			await click(0);
+			expect(await instance.briefingStats()).toMatchObject({
+				proposals: 1,
+				helpful: 0,
+				later: 1,
+				extra: 1,
+				skipped: 1,
+			});
+			expect(run).toHaveBeenCalledOnce();
+			expect(await instance.researchOverview()).toEqual([]);
+			expect(
+				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()),
+			).not.toMatch(/宿|予約|source/);
 		} finally {
 			globalThis.fetch = original;
 			clock.mockRestore();
 		}
+	});
+});
+it("snoozes a single candidate, respects limits and expires aggregate history", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const now = Date.parse("2030-03-01T10:00:00+09:00");
+		const slot = { kind: "extra" as const, key: "a", day: "2030-03-01" };
+		expect(log.reserve(slot, now, "proposal")).toBe(true);
+		log.sent(slot);
+		expect(log.react("a", "later", now)).toBe(true);
+		expect(log.react("a", "helpful", now)).toBe(false);
+		expect(log.eligible("proposal", now + 3599999)).toBe(false);
+		expect(log.eligible("proposal", now + 3600000)).toBe(true);
+		const second = { ...slot, key: "b" };
+		expect(log.available(second, defaults, now + 3600000)).toBe(true);
+		expect(log.reserve(second, now + 3600000, "proposal")).toBe(true);
+		log.sent(second);
+		expect(log.react("b", "dismiss", now + 3600001)).toBe(true);
+		expect(log.eligible("proposal", now + 7200000)).toBe(false);
+		expect(log.available({ ...slot, key: "c" }, defaults, now + 7200000)).toBe(false);
+		expect(log.stats(now + 7200000)).toMatchObject({ extra: 2, later: 1, dismiss: 1, helpful: 0 });
+		log.prune(now + 31 * 86400000);
+		expect(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()).toHaveLength(0);
 	});
 });

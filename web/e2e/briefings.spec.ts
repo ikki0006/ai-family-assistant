@@ -21,7 +21,21 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 			settings = { ...r.request().postDataJSON(), version: settings.version + 1 };
 			return r.fulfill({ json: { ok: true } });
 		}
-		return r.fulfill({ json: { settings } });
+		return r.fulfill({
+			json: {
+				settings,
+				stats: {
+					scheduled: 4,
+					extra: 2,
+					proposals: 3,
+					helpful: 2,
+					later: 0,
+					dismiss: 0,
+					skipped: 5,
+					uncertain: 0,
+				},
+			},
+		});
 	});
 	await page.goto("/app/?settings=family");
 	const panel = page.getByRole("dialog");
@@ -32,6 +46,7 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByLabel("追加の提案は1日").selectOption("3");
 	await panel.getByText("声かけ設定を保存").click();
 	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
+	await expect(panel.getByText("反応ボタン付きの提案 3件")).toBeVisible();
 	expect(settings).toMatchObject({ level: "active", limit: 3, morningAt: "08:15" });
 	expect(await panel.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
 	await panel.evaluate((d) => {

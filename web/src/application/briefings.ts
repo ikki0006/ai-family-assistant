@@ -11,7 +11,17 @@ export type Preferences = {
 	quietFrom: string;
 	quietTo: string;
 };
+export type BriefingStats = {
+	scheduled: number;
+	extra: number;
+	proposals: number;
+	helpful: number;
+	later: number;
+	dismiss: number;
+	skipped: number;
+	uncertain: number;
+};
 export interface BriefingApi {
-	read(): Promise<{ settings: Preferences }>;
+	read(): Promise<{ settings: Preferences; stats: BriefingStats | null }>;
 	save(settings: Preferences): Promise<"ok" | "conflict">;
 }

@@ -66,7 +66,7 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 }
 
 export interface WebDependencies {
-	briefings?: import("../../application/ports/briefings").BriefingSettings;
+	briefings?: import("../../application/ports/briefings").BriefingPanel;
 	calendars?: CalendarSettings;
 	webJobs(query: LibraryQuery): Promise<JobPage>;
 	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;

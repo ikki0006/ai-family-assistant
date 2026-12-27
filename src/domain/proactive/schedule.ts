@@ -64,3 +64,20 @@ export function fresh(tick: number, now: number) {
 		formatJst(tick).slice(0, 10) === formatJst(now).slice(0, 10)
 	);
 }
+
+export type Reaction = "helpful" | "later" | "dismiss";
+export const reactions = [
+	{ label: "役立った", value: "helpful", reply: "ありがとう！ 今後の参考にします。" },
+	{ label: "あとで", value: "later", reply: "1時間後から、まだ必要そうなら改めて声をかけます。" },
+	{ label: "今回は不要", value: "dismiss", reply: "この件の声かけはここまでにします。" },
+] as const;
+export type BriefingStats = {
+	scheduled: number;
+	extra: number;
+	proposals: number;
+	helpful: number;
+	later: number;
+	dismiss: number;
+	skipped: number;
+	uncertain: number;
+};

@@ -26,6 +26,7 @@ export function createWeb(
 		CONVERSATIONS?: {
 			idFromName(group: string): DurableObjectId;
 			get(id: DurableObjectId): {
+				briefingStats?(): Promise<import("../domain/proactive/schedule").BriefingStats>;
 				researchOverview?: WebDependencies["jobs"];
 				webJobs?: WebDependencies["webJobs"];
 				webTopics?: WebDependencies["webTopics"];
@@ -57,7 +58,18 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
-		briefings: briefingSettings(DB, group),
+		briefings: {
+			...briefingSettings(DB, group),
+			stats: async () => {
+				const ns = env.CONVERSATIONS;
+				return (
+					ns
+						?.get(ns.idFromName(group))
+						.briefingStats?.()
+						.catch(() => null) ?? null
+				);
+			},
+		},
 		calendars: calendarSettings(env, DB, group),
 		webJobs: async (query) => {
 			const ns = env.CONVERSATIONS;

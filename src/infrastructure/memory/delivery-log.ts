@@ -1,10 +1,16 @@
 import type { DeliveryLog } from "../../application/ports/briefings";
-import { type Preferences, type Slot, canSuggest } from "../../domain/proactive/schedule";
+import {
+	type BriefingStats,
+	type Preferences,
+	type Reaction,
+	type Slot,
+	canSuggest,
+} from "../../domain/proactive/schedule";
 
 export class FamilyDeliveries implements DeliveryLog {
 	constructor(private readonly sql: SqlStorage) {
 		sql.exec(
-			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT)",
+			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT,reaction TEXT,reacted INTEGER)",
 		);
 	}
 	prune(now: number) {
@@ -25,18 +31,53 @@ export class FamilyDeliveries implements DeliveryLog {
 			.one();
 		return row.used < limit && (row.last === null || now - row.last >= 30 * 60000);
 	}
-	eligible(key: string) {
+	eligible(key: string, now: number) {
+		const row = this.sql
+			.exec<{ reaction: Reaction | null; reacted: number | null }>(
+				"SELECT reaction,reacted FROM family_deliveries WHERE candidate=? ORDER BY at DESC LIMIT 1",
+				key,
+			)
+			.toArray()[0];
 		return (
-			this.sql.exec("SELECT 1 FROM family_deliveries WHERE candidate=? LIMIT 1", key).toArray()
-				.length === 0
+			!row || (row.reaction === "later" && row.reacted !== null && now - row.reacted >= 3600000)
 		);
 	}
-	reserve(slot: Slot, now: number, candidate?: string) {
-		if (candidate && !this.eligible(candidate)) return false;
+	react(slot: string, reaction: Reaction, now: number) {
 		return (
 			this.sql
 				.exec(
-					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved',?) RETURNING slot",
+					"UPDATE family_deliveries SET reaction=?,reacted=? WHERE slot=? AND status='sent' AND candidate IS NOT NULL AND reaction IS NULL AND at>? RETURNING slot",
+					reaction,
+					now,
+					slot,
+					now - 86400000,
+				)
+				.toArray().length === 1
+		);
+	}
+	stats(now: number) {
+		return this.sql
+			.exec<BriefingStats>(
+				`SELECT
+ count(*) FILTER(WHERE status='sent' AND kind!='extra') AS scheduled,
+ count(*) FILTER(WHERE status='sent' AND kind='extra') AS extra,
+ count(*) FILTER(WHERE status='sent' AND candidate IS NOT NULL) AS proposals,
+ count(*) FILTER(WHERE reaction='helpful') AS helpful,
+ count(*) FILTER(WHERE reaction='later') AS later,
+ count(*) FILTER(WHERE reaction='dismiss') AS dismiss,
+ count(*) FILTER(WHERE status='skipped') AS skipped,
+ count(*) FILTER(WHERE status='reserved') AS uncertain
+ FROM family_deliveries WHERE at>=?`,
+				now - 30 * 86400000,
+			)
+			.one();
+	}
+	reserve(slot: Slot, now: number, candidate?: string) {
+		if (candidate && !this.eligible(candidate, now)) return false;
+		return (
+			this.sql
+				.exec(
+					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved',?,NULL,NULL) RETURNING slot",
 					slot.key,
 					slot.day,
 					slot.kind,
@@ -51,7 +92,7 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	skip(slot: Slot, now: number) {
 		this.sql.exec(
-			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped',NULL)",
+			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped',NULL,NULL,NULL)",
 			slot.key,
 			slot.day,
 			slot.kind,

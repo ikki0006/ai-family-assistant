@@ -49,6 +49,7 @@ import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
+import { reactions } from "../domain/proactive/schedule";
 import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { calendarChanges } from "./calendar-changes";
@@ -471,6 +472,20 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		if (choice.origin)
 			message = { ...message, quotedMessageId: choice.origin, text: choice.label ?? "" };
+		if (choice.kind === "briefing") {
+			await this.locked(async () => {
+				const ok =
+					choice.origin &&
+					this.store.threads.anchor(choice.origin) &&
+					this.deliveries.react(choice.slot, choice.reaction, Date.now());
+				const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
+				await this.immediateSender(message).reply(
+					message.replyToken,
+					reply || "この声かけの受付は終了しました。",
+				);
+			});
+			return null;
+		}
 		if (choice.kind === "job_answer") {
 			await this.locked(async () => {
 				const ok = this.store.threads.jobs.resume(
@@ -636,10 +651,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		if (routed && this.suggestionBlocked(routed)) return;
 		if (!routed || (await this.suggestionLimited(routed.mode, job.groupId))) return;
-		if (routed.photo)
-			return routed.mode === "suggest"
-				? undefined
-				: this.answerPhotoQuestion(job, snapshot, routed.photo);
+		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
 			this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
@@ -908,11 +920,21 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				.map((job) => researchOverview(job, jobs.history(job.id), jobs.documents.get(job.id)));
 		});
 	}
+	async briefingStats() {
+		return this.deliveries.stats(Date.now());
+	}
 	async scheduleBriefings(tick: number) {
 		await scheduleBriefings(this.env, this.deliveries, tick);
 	}
 	async runBriefings(tick: number) {
-		await runBriefings(this.env, this.deliveries, this.store, (fn) => this.locked(fn), tick);
+		await runBriefings(
+			this.env,
+			this.deliveries,
+			this.store,
+			this.quickReplies,
+			(fn) => this.locked(fn),
+			tick,
+		);
 	}
 	async scheduleResearch(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -1310,8 +1332,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return { text, choices, buttons };
 	}
 
-	private suggestionBlocked(route: { proposeJob: boolean; thread: string }) {
-		return route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now());
+	private suggestionBlocked(route: {
+		mode: string;
+		photo: string | undefined;
+		proposeJob: boolean;
+		thread: string;
+	}) {
+		return (
+			(route.mode === "suggest" && !!route.photo) ||
+			(route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now()))
+		);
 	}
 	private recordSuggestion(
 		route: { mode: string; proposeJob: boolean; thread: string },

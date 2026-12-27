@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BellRing } from "lucide-react";
 import { useState } from "react";
-import type { BriefingApi, Preferences } from "../application/briefings";
+import type { BriefingApi, BriefingStats, Preferences } from "../application/briefings";
 import { Button } from "./ui/button";
 const levels = [
 	["quiet", "控えめ", "朝・夜のまとめだけで提案します。"],
@@ -175,14 +175,17 @@ export function Briefings({ api }: { api: BriefingApi }) {
 			{open && (
 				<div className="pb-3">
 					{query.data ? (
-						<Form
-							settings={query.data.settings}
-							api={api}
-							reload={async () => {
-								const result = await query.refetch({ throwOnError: true });
-								if (!result.data) throw Error();
-							}}
-						/>
+						<>
+							<Form
+								settings={query.data.settings}
+								api={api}
+								reload={async () => {
+									const result = await query.refetch({ throwOnError: true });
+									if (!result.data) throw Error();
+								}}
+							/>
+							{query.data.stats && <Results stats={query.data.stats} />}
+						</>
 					) : query.isError ? (
 						"設定を取得できませんでした。"
 					) : (
@@ -190,6 +193,33 @@ export function Briefings({ api }: { api: BriefingApi }) {
 					)}
 				</div>
 			)}
+		</section>
+	);
+}
+
+function Results({ stats: s }: { stats: BriefingStats }) {
+	return (
+		<section className="space-y-3 border-t pt-4 text-sm">
+			<h2 className="font-bold">声かけの記録（過去30日）</h2>
+			<p>
+				朝・夜のまとめ {s.scheduled}通　追加の提案 {s.extra}通
+			</p>
+			<p>反応ボタン付きの提案 {s.proposals}件</p>
+			<dl className="grid grid-cols-3 gap-2 text-center">
+				{[
+					["役立った", s.helpful],
+					["あとで", s.later],
+					["今回は不要", s.dismiss],
+				].map(([label, n]) => (
+					<div className="rounded-xl bg-secondary py-2" key={label}>
+						<dt>{label}</dt>
+						<dd className="text-lg font-bold">{n}</dd>
+					</div>
+				))}
+			</dl>
+			<p className="text-muted-foreground">
+				追加の見送り {s.skipped}回　送信結果が不明 {s.uncertain}通
+			</p>
 		</section>
 	);
 }

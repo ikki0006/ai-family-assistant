@@ -9,3 +9,7 @@ export interface DeliveryLog {
 	sent(slot: Slot): void;
 	skip(slot: Slot, now: number): void;
 }
+
+export type BriefingPanel = BriefingSettings & {
+	stats(): Promise<import("../../domain/proactive/schedule").BriefingStats | null>;
+};

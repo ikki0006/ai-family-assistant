@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { BriefingSettings } from "../../application/ports/briefings";
+import type { BriefingPanel } from "../../application/ports/briefings";
 import type { WebContext } from "./calendar";
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5][05]$/);
 const preferences = z
@@ -19,11 +19,11 @@ const preferences = z
 	})
 	.refine((p) => !p.morning || !p.evening || p.morningAt !== p.eveningAt);
 
-export function briefingRouter(service?: BriefingSettings) {
+export function briefingRouter(service?: BriefingPanel) {
 	return new Hono<WebContext>()
 		.get("/api/briefings", async (c) => {
 			if (!service || !c.get("owner")) return c.json({ error: "forbidden" }, 403);
-			return c.json({ settings: await service.load() }, 200);
+			return c.json({ settings: await service.load(), stats: await service.stats() }, 200);
 		})
 		.post("/api/briefings", async (c) => {
 			if (

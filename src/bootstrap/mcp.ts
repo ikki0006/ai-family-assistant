@@ -12,6 +12,10 @@ export interface McpBindings {
 	MCP_ACCESS_EMAIL?: string;
 	MCP_LINE_USER_ID?: string;
 }
+import { familyCollections } from "../application/schedules/family-overview";
+import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
+import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
+import { registerFamilyTools } from "../presentation/router/family-mcp";
 interface Dependencies extends McpBindings {
 	WEB_ACCESS_AUD?: string;
 	DB?: D1Database;
@@ -19,6 +23,8 @@ interface Dependencies extends McpBindings {
 	CONVERSATIONS?: {
 		idFromName(name: string): DurableObjectId;
 		get(id: DurableObjectId): {
+			webJobs?: import("../presentation/router/web").WebDependencies["webJobs"];
+			webSpaces?: import("../presentation/router/web").WebDependencies["webSpaces"];
 			research?: import("../application/ports/research").ResearchHandler;
 			schedule(command: ScheduleCommand): Promise<import("../application/tools/result").ToolResult>;
 		};
@@ -56,6 +62,22 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return agent.research(command);
 				},
 			);
+			const agent = () => conversations.get(conversations.idFromName(group));
+			registerFamilyTools(server, {
+				group,
+				lists: createFamilyLists(db),
+				garbage: () => familyCollections(createGarbageScheduleStore(db), Date.now()),
+				spaces: async (query) => {
+					const a = agent();
+					if (!a.webSpaces) throw Error("Unavailable");
+					return a.webSpaces(query);
+				},
+				jobs: async (query) => {
+					const a = agent();
+					if (!a.webJobs) throw Error("Unavailable");
+					return a.webJobs(query);
+				},
+			});
 			return registerBalanceTools(server, createBalanceRepository(db, group), owner);
 		},
 	};

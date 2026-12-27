@@ -1,4 +1,5 @@
 import { scheduleContext } from "../conversation/schedule-context";
+import { collectionRows } from "../lists/manage-lists";
 import type { ListAction } from "../lists/manage-lists";
 import type { FamilyLists, ListState } from "../ports/family-lists";
 import type { GarbageScheduleStore } from "../ports/garbage-schedule";
@@ -59,14 +60,7 @@ export function lineInventory(ctx: Repositories, question: string) {
 			description: lineTools.list_collections,
 			async read() {
 				state = await ctx.lists.load(group);
-				return JSON.stringify(
-					state.lists.map(({ id, name, aliases, items }) => ({
-						id,
-						name,
-						aliases,
-						items: items.map((i) => ({ id: i.id, text: i.text })),
-					})),
-				);
+				return JSON.stringify(collectionRows(state));
 			},
 		},
 		{

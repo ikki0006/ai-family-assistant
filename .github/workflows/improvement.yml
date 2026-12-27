@@ -117,6 +117,8 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: hashicorp/setup-terraform@v3
       - run: pnpm install --frozen-lockfile
+      - name: Capture synthetic behavior before applying changes
+        run: pnpm eval:agent --capture "$RUNNER_TEMP/agent-base.json"
       - id: candidate
         run: echo "name=$CANDIDATE" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
@@ -126,6 +128,8 @@ jobs:
       - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
       - name: Verify without AI or production secrets
         run: pnpm verify
+        env:
+          AGENT_EVAL_BASELINE: ${{ runner.temp }}/agent-base.json
   publish:
     needs: verify
     if: ${{ !cancelled() && needs.verify.result == 'success' && needs.verify.outputs.candidate != '' }}

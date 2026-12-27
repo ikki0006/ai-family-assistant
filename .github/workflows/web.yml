@@ -22,6 +22,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm typecheck
+      - run: pnpm eval:agent
       - run: pnpm test:quality
       - run: pnpm test
       - run: pnpm test:workers tests/integration/web.test.ts tests/integration/personal-calendar.test.ts tests/integration/briefings.test.ts tests/integration/threads.test.ts

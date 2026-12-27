@@ -15,6 +15,7 @@ test("permits only bounded application and test files", () => {
 		"../x",
 		".github/workflows/x.yml",
 		"tests/unit/../../x.test.ts",
+		"tests/evals/agent.ts",
 		"src/index.ts",
 		"src/presentation/router/line-webhook.ts",
 		"migrations/0007.sql",

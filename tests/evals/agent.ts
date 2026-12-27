@@ -4,6 +4,7 @@ import { routeConversation } from "../../src/application/decisions/route-convers
 import { handleImprovement } from "../../src/application/improvements/handle-improvement";
 import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
 import { defaults } from "../../src/domain/proactive/schedule";
+import { correctReminderClaim, reviewTime } from "../../src/domain/reminders/review";
 
 type Scenario = { id: string; expected: string; check: () => boolean | Promise<boolean> };
 const day = "2030-05-10";
@@ -210,6 +211,21 @@ async function suggest(output: string) {
 	return chooseSuggestion(items, defaults, now, { generate: async () => output });
 }
 const initiative: Scenario[] = [
+	{
+		id: "suggest.registration",
+		expected: "未実行の完了宣言は後続の質問があっても確認に直す",
+		check: () =>
+			correctReminderClaim(
+				"2030年5月10日11時に通知して",
+				"登録しました。他にも通知しますか？",
+				now,
+			)?.includes("11:00") === true,
+	},
+	{
+		id: "suggest.ambiguous-time",
+		expected: "時刻の幅がある過去の依頼を自発通知の候補にしない",
+		check: () => reviewTime("2030年5月10日11時から12時に通知して", now) === undefined,
+	},
 	{
 		id: "suggest.visible",
 		expected: "公開された予定だけを準備提案に使う",

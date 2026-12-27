@@ -13,6 +13,7 @@ export type FailureCode =
 	| "conversation_commit_failed"
 	| "conversation_tool_invalid"
 	| "conversation_tool_read_failed"
+	| "conversation_review_failed"
 	| "conversation_record_failed"
 	| "llm_invalid_response"
 	| "line_not_configured"

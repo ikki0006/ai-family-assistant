@@ -412,7 +412,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 		return change.type === "schedule"
 			? await manageSchedule(
-					{ ...scheduleRepositories(db), group, actor, now, channel: "line" },
+					{
+						...scheduleRepositories(db),
+						group,
+						actor,
+						now,
+						channel: "line",
+						onRegistration: (event, result) => this.store.reviews.registration(event, result),
+					},
 					change.command,
 				)
 			: (
@@ -730,6 +737,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.storedAnswer(text),
 				`answer:${job.eventId}`,
 			);
+			this.store.reviews.sending(reference.messageId);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
 			this.recordSuggestion(routed, proposalButtons);
 			const questionId = this.trackQuestion(
@@ -740,8 +748,17 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				operation,
 				choices,
 			);
+			this.store.reviews.accepted(
+				reference.messageId,
+				Boolean(questionId ?? proposalButtons),
+				planner.isPlainAnswer(generated, prepared),
+			);
 			const id = `answer:${job.eventId}`;
-			const proposal = routed.requireApproval && Boolean(questionId ?? proposalButtons);
+			const proposal = markProposal(
+				prepared.reconfirm,
+				routed.requireApproval,
+				Boolean(questionId ?? proposalButtons),
+			);
 			this.quickReplies.link(proposalButtons ?? buttons, id);
 			await this.store
 				.appendAssistant(
@@ -982,7 +999,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await this.flushMemoryDeletions(group);
 			await repo.apply(group, result.updates, result.retire, Date.now());
 			for (const p of result.profiles) await profileRepo.propose(group, p);
-			await this.store.completeMemory(batch, result.summary, result.topic);
+			await this.store.completeMemory(batch, result.summary, result.topic, result.reviews);
 			this.store.releaseMemory(token);
 		});
 	}
@@ -1531,4 +1548,8 @@ async function researchKey(input: import("../application/ports/research").Resear
 		...input,
 		key: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
 	};
+}
+
+function markProposal(reconfirm: boolean, requireApproval: boolean, question: boolean) {
+	return reconfirm || (requireApproval && question);
 }

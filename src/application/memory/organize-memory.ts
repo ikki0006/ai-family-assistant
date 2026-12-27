@@ -1,11 +1,13 @@
+import { reminderRequest } from "../../domain/reminders/review";
 import { contextSize } from "../conversation/build-context";
 import type { MemoryBatch } from "../conversation/conversation";
 import type { FamilyProfile } from "../ports/family-profiles";
 import type { MemoryFact, MemoryUpdate } from "../ports/long-term-memory";
 import type { TextGenerator } from "../ports/text-generator";
-import { ORGANIZE_MEMORY_PROMPT } from "../prompts/organize-memory";
+import { ORGANIZE_MEMORY_PROMPT, REVIEW_REQUESTS_PROMPT } from "../prompts/organize-memory";
 import { proposedAction, threadPrompt, threadProposal } from "../threads/organize-thread";
 import { parseProfileProposals } from "./profile-proposals";
+import { expectations, reviewSources } from "./review-requests";
 export async function organizeMemory(
 	batch: MemoryBatch,
 	existing: MemoryFact[],
@@ -15,14 +17,19 @@ export async function organizeMemory(
 ) {
 	const users = batch.messages.filter((m) => m.role === "user" && !m.id.startsWith("postback:"));
 	const summaryOnly = Boolean(batch.summaryOnly) || !users.length;
+	const sourcesToReview = summaryOnly ? [] : reviewSources(users);
 	const raw = await generator.generate({
-		system: ORGANIZE_MEMORY_PROMPT + (batch.thread ? threadPrompt : ""),
+		system:
+			ORGANIZE_MEMORY_PROMPT +
+			(batch.thread ? threadPrompt : "") +
+			(sourcesToReview.length ? REVIEW_REQUESTS_PROMPT : ""),
 		messages: [
 			{
 				role: "user",
 				content: JSON.stringify({
 					now: new Date(now).toISOString(),
 					previousSummary: batch.previousSummary,
+					...(sourcesToReview.length ? { reviewSources: sourcesToReview } : {}),
 					previousAction: batch.previousAction,
 					summaryOnly,
 					profiles: profiles.map(({ speaker, names, pending }) => ({ speaker, names, pending })),
@@ -35,6 +42,7 @@ export async function organizeMemory(
 	const value = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as {
 		title?: unknown;
 		nextAction?: unknown;
+		reviews?: unknown;
 		status?: unknown;
 		profiles?: unknown;
 		summary?: unknown;
@@ -113,13 +121,30 @@ export async function organizeMemory(
 			throw new Error("Unknown memory");
 		return v.id;
 	});
+	const reviews = expectations(value.reviews, sourcesToReview);
 	return {
 		summary: value.summary,
 		topic: batch.thread
-			? { ...threadProposal(value), nextAction: proposedAction(value.nextAction, users) }
+			? { ...threadProposal(value), nextAction: topicAction(value.nextAction, users, reviews) }
 			: undefined,
 		updates,
 		retire,
 		profiles: parseProfileProposals(value.profiles, users),
+		reviews,
 	};
+}
+
+// Never turn a missed or already handled request into a second, unguarded topic suggestion.
+function topicAction(
+	input: unknown,
+	users: MemoryBatch["messages"],
+	reviews: ReturnType<typeof expectations>,
+) {
+	const next = proposedAction(input, users);
+	const reserved =
+		next &&
+		next !== "keep" &&
+		(reviews.some((r) => r.source === next.source && r.expected === "once") ||
+			users.some((m) => m.id === next.source && reminderRequest(m.text)));
+	return reserved ? ("keep" as const) : next;
 }

@@ -33,6 +33,7 @@ import { readToolsPrompt } from "../application/prompts/read-tools";
 import { proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
+import { correctReminderClaim } from "../domain/reminders/review";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
@@ -65,6 +66,18 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private usedHistory = false;
+	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
+		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
+	}
+	private referenceOnly() {
+		return (
+			this.usedHistory ||
+			this.usedCalendar ||
+			this.calendarProposal ||
+			this.documentStamp !== undefined ||
+			!!this.assetCommit
+		);
+	}
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -145,6 +158,10 @@ export class ConversationPlanner {
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
 		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
+		if (mode === "respond" && reply && latest && this.isPlainAnswer(reply.generated, reply)) {
+			const correction = correctReminderClaim(latest.text, reply.answer, Date.now());
+			if (correction) return preparedTurn({ answer: correction }, latest.speaker, true);
+		}
 		return reply;
 	}
 	private async prepareReply(
@@ -400,6 +417,7 @@ export class ConversationPlanner {
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {
 						this.calendarProposal = true;
@@ -512,8 +530,9 @@ function generationFailure(error: unknown, reference: string) {
 			: "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
 	return `${message}（確認コード ${reference}）`;
 }
-function preparedTurn(plan: TurnPlan, owner: string) {
+function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 	return {
+		reconfirm,
 		answer: plan.answer ?? "",
 		choices: plan.choices ?? [],
 		generated: true,

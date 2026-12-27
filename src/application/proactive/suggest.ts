@@ -5,8 +5,9 @@ import type { CalendarEvent } from "../ports/family-calendar";
 import type { TextGenerator } from "../ports/text-generator";
 import { briefingPrompt, budgetHint } from "../prompts/briefings";
 
+export type Topic = OpenAction & { reminderAt?: number };
 type Candidate = { key: string; text: string } & (
-	| { kind: "topic"; topic: OpenAction }
+	| { kind: "topic"; topic: Topic }
 	| { kind: "calendar"; start: string }
 );
 export type Suggestion = Candidate & { message: string; budget?: boolean };
@@ -14,7 +15,7 @@ export function candidates(
 	p: Preferences,
 	slot: Slot,
 	now: number,
-	topics: OpenAction[],
+	topics: Topic[],
 	events: CalendarEvent[],
 	deferred: ReadonlySet<string> = new Set(),
 ): Candidate[] {
@@ -53,6 +54,11 @@ const hints = {
 	prepare: "集合場所や事前に済ませたいことを確認しておくと安心です。",
 };
 function phrase(item: Candidate, hint: unknown, budget: boolean) {
+	if (item.kind === "topic" && item.topic.reminderAt) {
+		return hint === "discuss"
+			? `${formatJst(item.topic.reminderAt)}（日本時間）の通知はまだ必要ですか？ 必要ならこのメッセージに返信してください。`
+			: undefined;
+	}
 	if (hint === "budget" && budget)
 		return `「${item.text}」に向けて、必要な費用と支払いの時期を家族で確認しませんか？`;
 	if (item.kind === "topic")

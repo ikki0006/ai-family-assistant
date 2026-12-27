@@ -17,6 +17,9 @@ export function scheduleRepositories(db: D1Database) {
 	};
 }
 interface Turn extends AgentTurn {
+	onRegistration?: NonNullable<
+		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
+	>;
 	allowImprovement?: boolean;
 	passiveSuggestion?: boolean;
 	log: ConversationLog;
@@ -37,6 +40,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		turn,
 		{
 			...scheduleRepositories(db),
+			...(turn.onRegistration ? { onRegistration: turn.onRegistration } : {}),
 			lists: createFamilyLists(db),
 			garbage: createGarbageScheduleStore(db),
 			memory: createLongTermMemory(db),

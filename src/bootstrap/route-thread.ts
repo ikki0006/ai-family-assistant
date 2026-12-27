@@ -1,8 +1,9 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { immediateContinuation } from "../application/conversation/continuation";
+import { immediateContinuation, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
+import { mayRequestReminder } from "../application/memory/review-requests";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
@@ -10,6 +11,7 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import type { Bindings } from "./create-app";
 
+type DecisionRoute = Route & { unavailable?: boolean };
 async function decide(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -17,19 +19,18 @@ async function decide(
 	log: ConversationLog,
 	before: number,
 	snapshot: ConversationSnapshot,
-): Promise<Route> {
+): Promise<DecisionRoute> {
 	const { AI, AI_GATEWAY_ID } = env;
 	if (
 		input.quotedThread ||
 		(!input.passive &&
 			!input.candidates.length &&
 			!input.photos?.length &&
-			input.recent.length === 1) ||
-		!AI ||
-		!AI_GATEWAY_ID ||
-		(input.passive && !store.threads.reserveScan(Date.now()))
+			input.recent.length === 1)
 	)
 		return routeConversation(input, undefined);
+	if (!AI || !AI_GATEWAY_ID || (input.passive && !store.threads.reserveScan(Date.now())))
+		return { ...(await routeConversation(input, undefined)), unavailable: true };
 	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
 	const initial = await routeConversation(input, engine);
 	if (!initial.lookup || initial.mode === "observe") return initial;
@@ -119,14 +120,14 @@ export async function routeThread(
 		};
 	});
 	if (!input) return;
-	let route: Route;
+	let route: DecisionRoute;
 	try {
 		route = input.continuation
 			? { mode: "respond", thread: input.continuation.thread, approval: true }
 			: await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = { mode: passive ? "observe" : "respond", lookup: true };
+		route = { mode: passive ? "observe" : "respond", lookup: true, unavailable: true };
 	}
 	if (historyRequest) route.mode = "read";
 	log.routing(
@@ -141,6 +142,7 @@ export async function routeThread(
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
+		recordRoute(store, route, job, snapshot, log);
 		if (route.mode === "observe") {
 			if (route.start || route.thread) threads.link(latest.id, thread);
 			return;
@@ -165,4 +167,30 @@ export async function routeThread(
 			},
 		};
 	});
+}
+
+function recordRoute(
+	store: SessionConversationStore,
+	route: DecisionRoute,
+	job: GenerationJob,
+	snapshot: ConversationSnapshot,
+	log: ConversationLog,
+) {
+	try {
+		const latest = snapshot.messages.at(-1);
+		if (!latest) return;
+		const passive = job.passive || (job.followupId && !job.quotedMessageId);
+		const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
+		const continuation =
+			pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
+		store.reviews.start(
+			latest.id,
+			route.unavailable ? "unavailable" : route.mode,
+			continuation ? "continuation" : passive ? "passive" : "direct",
+			mayRequestReminder(latest.text),
+			continuation ? pair.reply.id : undefined,
+		);
+	} catch {
+		log.failure("conversation_review_failed");
+	}
 }

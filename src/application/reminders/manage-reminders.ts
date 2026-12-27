@@ -70,6 +70,24 @@ function actionSchedule(
 	return { title: parsed.title, schedule };
 }
 
+export async function createReminder(
+	repo: ReminderRepository,
+	group: string,
+	event: string,
+	action: ReminderAction,
+	now: number,
+) {
+	const result = actionSchedule(action, null, now);
+	if ("error" in result) return { registered: false, text: result.error };
+	if ((await repo.list(group)).length >= 100)
+		return { registered: false, text: "通知は100件までです。不要な通知を削除してください。" };
+	const reminder = await repo.create(group, event, result.title, result.schedule);
+	return {
+		registered: true,
+		text: `登録しました。\n${describeReminder(reminder)}\n通知は5分間隔で確認するため、通常0〜5分ほど遅れます。`,
+	};
+}
+
 async function saveSchedule(
 	repo: ReminderRepository,
 	group: string,
@@ -81,12 +99,6 @@ async function saveSchedule(
 	const result = actionSchedule(action, previous, now);
 	if ("error" in result) return result.error;
 	const { title, schedule } = result;
-	if (action.action === "create") {
-		if ((await repo.list(group)).length >= 100)
-			return "通知は100件までです。不要な通知を削除してください。";
-		const reminder = await repo.create(group, event, title, schedule);
-		return `登録しました。\n${describeReminder(reminder)}\n通知は5分間隔で確認するため、通常0〜5分ほど遅れます。`;
-	}
 	if (!previous) return "対象の通知を指定してください。";
 	const next = {
 		...previous,
@@ -146,7 +158,8 @@ export async function manageReminders(
 			? rows.map((r, i) => `${i + 1}. ${describeReminder(r)}`).join("\n\n")
 			: "登録されたリマインドはありません。";
 	}
-	if (action.action === "create") return saveSchedule(repo, group, event, action, null, now);
+	if (action.action === "create")
+		return (await createReminder(repo, group, event, action, now)).text;
 	const previous = action.id ? await repo.get(group, action.id) : null;
 	const error = previousReminderError(previous, action, event);
 	if (error) return error;

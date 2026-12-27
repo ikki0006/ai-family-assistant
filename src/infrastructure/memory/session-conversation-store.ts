@@ -5,11 +5,13 @@ import type {
 	ConversationSnapshot,
 	MemoryBatch,
 	MemoryReference,
+	ReminderExpectation,
 } from "../../application/conversation/conversation";
 import type { ConversationStore } from "../../application/ports/conversation-store";
 import type { SpaceChange } from "../../application/ports/spaces";
 import type { HistoryEntry, HistoryFilter } from "../../application/ports/thread-repository";
 import { type OpenStatus, rawLifetime } from "../../domain/threads/thread";
+import { TurnReviews } from "./turn-reviews";
 
 import { ThreadIndex } from "./thread-index";
 
@@ -28,6 +30,7 @@ type IndexRow = {
 };
 export class SessionConversationStore implements ConversationStore {
 	readonly threads: ThreadIndex;
+	readonly reviews: TurnReviews;
 	constructor(
 		private readonly sql: SqlStorage,
 		private readonly sessions: Sessions,
@@ -57,6 +60,7 @@ export class SessionConversationStore implements ConversationStore {
 			"CREATE TABLE IF NOT EXISTS thread_tombstones(id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
 		);
 		this.threads = new ThreadIndex(sql);
+		this.reviews = new TurnReviews(sql);
 		sql.exec("CREATE INDEX IF NOT EXISTS family_messages_time ON family_messages(at)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_tombstones (id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
@@ -188,6 +192,7 @@ export class SessionConversationStore implements ConversationStore {
 			status: OpenStatus;
 			nextAction?: import("../../domain/threads/thread").NextAction | null | "keep";
 		},
+		reviews?: ReminderExpectation[],
 	) {
 		if (batch.revision !== this.meta().revision || batch.epoch !== this.meta().epoch) return;
 		if (batch.thread) {
@@ -207,6 +212,7 @@ export class SessionConversationStore implements ConversationStore {
 				batch.messages.at(-1)?.occurredAt ?? 0,
 				batch.revision,
 			);
+		if (!batch.summaryOnly && reviews) this.reviews.classify(reviews);
 		for (const m of batch.messages) {
 			if (batch.thread)
 				this.sql.exec(
@@ -350,6 +356,10 @@ export class SessionConversationStore implements ConversationStore {
 	}
 	webTopics(query: import("../../application/ports/library").TopicQuery, now: number) {
 		return this.threads.webTopics.page(query, now, (row) => this.readMessage(row));
+	}
+	async missedReminders(now: number) {
+		const rows = this.reviews.open(now);
+		return Promise.all(rows.map(async (row) => ({ ...row, message: await this.readMessage(row) })));
 	}
 	async threadHistory(thread: string, before: number, limit?: number) {
 		// Read newest first. The model input includes at least 80 bytes of metadata per turn.

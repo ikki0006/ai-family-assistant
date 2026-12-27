@@ -335,3 +335,115 @@ it("handles a pasted code only in the allowed LINE group without sending it to t
 		}
 	});
 });
+
+it.each([
+	["cancel", "failed-denied"],
+	["unknown", "failed"],
+	["missing-cookie", "failed-session"],
+	["expired", "failed-session"],
+	["client", "failed-client"],
+	["grant", "failed-grant"],
+	["network", "failed-token"],
+	["partial", "failed-scope"],
+	["no-refresh", "failed-refresh"],
+	["unverified", "failed-identity"],
+	["key", "failed-key"],
+	["disabled", "failed-api-disabled"],
+	["insufficient", "failed-scope"],
+	["unavailable", "failed-calendar-list"],
+	["duplicate", "failed-save"],
+	["ok", "linked"],
+])("returns only a safe Google callback category for %s", async (scenario, expected) => {
+	await service.link("alice", (await profile("alice", "架空")).ref);
+	const web = createWeb({
+		...config,
+		CALENDAR_TOKEN_KEY: scenario === "key" ? "malformed-secret" : config.CALENDAR_TOKEN_KEY,
+		ASSETS: { fetch: async () => new Response("") },
+		WEB_ACCESS_TEAM: "test",
+		WEB_ACCESS_AUD: "test",
+		WEB_ACCESS_EMAILS: "a@example.invalid",
+	});
+	if (!web) throw Error();
+	const app = webRouter({ ...web, verify: async (owner: string) => ({ owner }) });
+	const auth = { "Cf-Access-Jwt-Assertion": "alice" };
+	const begin = await app.request("https://unit.invalid/api/calendar", {
+		method: "POST",
+		headers: {
+			...auth,
+			Origin: "https://unit.invalid",
+			"Content-Type": "application/json",
+			"X-Calendar-Request": "1",
+		},
+		body: JSON.stringify({ type: "begin", provider: "google" }),
+	});
+	const cookie = begin.headers.get("set-cookie")?.split(";")[0] ?? "";
+	const params = new URL(((await begin.json()) as { url: string }).url).searchParams;
+	const callback = new URL("https://unit.invalid/calendar/callback");
+	callback.searchParams.set("state", params.get("state") ?? "");
+	if (scenario === "expired") await db.exec("UPDATE calendar_grants SET expires=0");
+	if (scenario === "cancel" || scenario === "unknown") {
+		callback.searchParams.set("error", scenario === "cancel" ? "access_denied" : "private-message");
+		callback.searchParams.set("error_description", "private-details");
+	} else callback.searchParams.set("code", "sensitive-code");
+
+	const mock = vi.fn<typeof fetch>();
+	if (scenario === "network") mock.mockRejectedValueOnce(Error("sensitive-error"));
+	if (scenario === "client" || scenario === "grant")
+		mock.mockResolvedValueOnce(
+			Response.json(
+				{ error: `invalid_${scenario}`, error_description: "private" },
+				{ status: 400 },
+			),
+		);
+	mock
+		.mockResolvedValueOnce(
+			Response.json({
+				access_token: "secret",
+				refresh_token: scenario === "no-refresh" ? undefined : "private",
+				scope: scenario === "partial" ? "openid email" : params.get("scope"),
+			}),
+		)
+		.mockResolvedValueOnce(
+			Response.json({
+				sub: "example",
+				email: "test@example.invalid",
+				email_verified: scenario !== "unverified",
+			}),
+		);
+	if (scenario === "disabled" || scenario === "insufficient")
+		mock.mockResolvedValueOnce(
+			Response.json(
+				{
+					error: {
+						message: "sensitive",
+						details: [
+							{
+								reason:
+									scenario === "disabled" ? "SERVICE_DISABLED" : "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+							},
+						],
+					},
+				},
+				{ status: 403 },
+			),
+		);
+	if (scenario === "unavailable")
+		mock.mockResolvedValueOnce(new Response("private", { status: 503 }));
+	const item = { id: "calendar", summary: "private", accessRole: "owner" };
+	mock.mockResolvedValueOnce(
+		Response.json({ items: scenario === "duplicate" ? [item, item] : [item] }),
+	);
+	vi.stubGlobal("fetch", mock);
+	try {
+		const result = await app.request(callback.href, {
+			headers: { ...auth, Cookie: scenario === "missing-cookie" ? "" : cookie },
+		});
+		expect(result.status).toBe(303);
+		expect(result.headers.get("Location")).toBe(`/app/?view=calendar#${expected}`);
+		expect((await service.settings("alice")).accounts).toHaveLength(scenario === "ok" ? 1 : 0);
+		if (["cancel", "unknown", "missing-cookie", "expired"].includes(scenario))
+			expect(mock).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});

@@ -3,6 +3,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { CalendarDays, Link2, LockKeyhole, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Action, CalendarApi, Entry, Item, Settings, Sharing } from "../application/calendar";
+import { calendarNotice } from "./calendar-notice";
 import { FamilyProfiles } from "./family-profiles";
 import { Header } from "./portal";
 import { Button } from "./ui/button";
@@ -317,13 +318,7 @@ function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean 
 		gcTime: 0,
 	});
 	const [busy, setBusy] = useState(false);
-	const [notice, setNotice] = useState(
-		location.hash === "#failed"
-			? "Googleと連携できませんでした。権限と接続設定を確認してください。"
-			: location.hash === "#linked"
-				? "連携しました。"
-				: "",
-	);
+	const [notice, setNotice] = useState(() => calendarNotice(location.hash));
 	async function afterChange(action: Action) {
 		if (action.type === "begin") return;
 		await settings.refetch();
@@ -360,7 +355,11 @@ function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean 
 					初期状態は非公開です。家族LINEでは共有した範囲だけを使います。時刻は日本時間です。
 				</p>
 			)}
-			{notice && <output className="block rounded-xl bg-warm p-3 text-warm-ink">{notice}</output>}
+			{notice && (
+				<output className="block rounded-xl bg-warm p-3 text-warm-ink [overflow-wrap:anywhere]">
+					{notice}
+				</output>
+			)}
 			{settings.isError && (
 				<p role="alert">読み込めませんでした。ログイン状態を確認して再読み込みしてください。</p>
 			)}

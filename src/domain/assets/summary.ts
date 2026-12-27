@@ -69,15 +69,23 @@ function month(accounts: Account[], key: string) {
 	let net = 0n;
 	let count = 0;
 	let confirmed = 0;
+	const category: Bucket = new Map();
+	const balances: { id: string; yen: string; confirmed: boolean }[] = [];
 	for (const account of accounts) {
 		const item = account.history.find((r) => jst(r.at).toISOString().slice(0, 7) <= key);
 		if (!item || mismatch(account, item)) continue;
 		net += BigInt(item.yen);
 		count++;
-		if (jst(item.at).toISOString().startsWith(key)) confirmed++;
+		const verified = jst(item.at).toISOString().startsWith(key);
+		if (verified) confirmed++;
+		balances.push({ id: account.id, yen: String(item.yen), confirmed: verified });
+		if (item.yen < 0 || debt(account.profile)) continue;
+		for (const part of parts(item, account)) add(category, part.category, part.yen);
 	}
 	return {
 		month: key,
+		category: breakdown(category),
+		balances,
 		net: count ? String(net) : null,
 		confirmed,
 		complete: count > 0 && confirmed === accounts.length,
@@ -105,6 +113,12 @@ export function summarize(rows: Account[], at: string) {
 		const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
 		return month(accounts, date.toISOString().slice(0, 7));
 	});
+	// Annual points are year-end snapshots, never sums of monthly balances.
+	const annual = [...trend.slice(0, 1)];
+	for (let i = 1; i < 5; i++) {
+		const key = `${now.getUTCFullYear() - i}-12`;
+		annual.push(trend.find((row) => row.month === key) ?? month(accounts, key));
+	}
 	const [latest, prior] = trend;
 	const delta = monthlyDelta(latest, prior);
 	const invalid = accounts
@@ -120,5 +134,5 @@ export function summarize(rows: Account[], at: string) {
 					.startsWith(latest?.month ?? ""),
 		)
 		.map((a) => a.name);
-	return { pending, invalid, ...current(accounts), count: accounts.length, trend, delta };
+	return { pending, invalid, ...current(accounts), count: accounts.length, trend, annual, delta };
 }

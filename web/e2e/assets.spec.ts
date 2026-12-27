@@ -14,10 +14,14 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 		count: 1,
 		invalid: [],
 		delta: null,
-		trend: [{ month: "2026-01", net: "10000", complete: true, confirmed: 1 }],
+		trend: [
+			{ month: "2026-01", net: "10000", complete: true, confirmed: 1, balances: [], category: [] },
+		],
 		total: "10000",
 		liability: "0",
 		ready: "0",
+		annual: [],
+		category: [{ name: profile.category, yen: "10000" }],
 		liquid: [{ name: profile.liquid, yen: "10000" }],
 	};
 	const account = {
@@ -126,11 +130,22 @@ test("shares a family goal and explicitly enables or disables priced LINE report
 				summary: {
 					count: 1,
 					invalid: [],
-					trend: [{ month: "2026-03", net: "40000", complete: true, confirmed: 1 }],
+					trend: [
+						{
+							month: "2026-03",
+							net: "40000",
+							complete: true,
+							confirmed: 1,
+							balances: [],
+							category: [],
+						},
+					],
 					total: "40000",
 					liability: "0",
 					ready: "40000",
 					delta: null,
+					category: [],
+					annual: [],
 					liquid: [],
 				},
 				accounts: [],
@@ -159,4 +174,105 @@ test("shares a family goal and explicitly enables or disables priced LINE report
 	await save.click();
 	await expect(page.getByText("LINE自動配信 オフ")).toBeVisible();
 	expect(settings).toEqual({ version: 2, report: false, goal: null });
+});
+
+test("explores family totals, allocations, separate debt and target projections across months and years", async ({
+	page,
+}, info) => {
+	const categories = ["未分類", "預貯金", "現金", "投資信託", "株式"];
+	const accounts = ["生活口座", "運用口座", "住宅ローン"].map((name, i) => ({
+		id: String(i),
+		name,
+		profile: {
+			included: true,
+			bank: "",
+			holder: "",
+			category: i === 2 ? "借入" : "預貯金",
+			liquid: "未確認",
+			plan: "通常",
+		},
+		head: 1,
+		version: 1,
+		history: [
+			{
+				seq: 1,
+				at: "2026-06-01T00:00:00.000Z",
+				yen: [3400000, 4800000, -1000000][i],
+				details: null,
+			},
+		],
+	}));
+	const period = (i: number) => {
+		const month = new Date(Date.UTC(2026, 5 - i, 1)).toISOString().slice(0, 7);
+		const cash = 3400000 - i * 30000;
+		const fund = 4800000 - i * 60000;
+		return {
+			month,
+			net: String(cash + fund - 1000000),
+			complete: i !== 8,
+			confirmed: i === 8 ? 2 : 3,
+			balances: [cash, fund, -1000000].map((v, j) => ({
+				id: String(j),
+				yen: String(v),
+				confirmed: i !== 8 || j !== 0,
+			})),
+			category: [
+				{ name: "預貯金", yen: String(cash) },
+				{ name: "投資信託", yen: String(fund) },
+			],
+		};
+	};
+	const summary = {
+		count: 3,
+		invalid: [],
+		total: "8200000",
+		liability: "1000000",
+		ready: "3400000",
+		delta: "90000",
+		trend: Array.from({ length: 12 }, (_, i) => period(i)),
+		annual: [0, 6, 18, 30, 42].map(period),
+		category: period(0).category,
+		plan: [],
+		holder: [{ name: "家族", yen: "7200000" }],
+		liquid: [
+			{ name: "すぐ使える", yen: "3400000" },
+			{ name: "売却・出金が必要", yen: "4800000" },
+		],
+	};
+	const data = {
+		viewer: "example",
+		accounts,
+		categories,
+		plans: ["通常"],
+		liquidity: ["未確認"],
+		summary,
+		settings: { goal: { month: "2027-06", yen: 8000000 }, version: 1, report: false },
+		progress: { percent: "90", remaining: "800000" },
+	};
+	await page.route("**/api/assets", (r) => r.fulfill({ json: data }));
+	await page.goto("/app/?view=assets");
+	await expect(page.getByText("2027年3月に目標額に届くペースです。")).toBeVisible();
+	await expect(page.getByText("58.5%")).toBeVisible();
+	await expect(page.getByText("41.5%")).toBeVisible();
+	await expect(page.locator("svg circle[stroke]").first()).not.toHaveCSS("stroke", "none");
+	const button = (name: string) => page.getByRole("button", { name, exact: true });
+	await button("種類別").click();
+	await expect(button("2026年6月 8,200,000円").locator("rect")).toHaveCount(2);
+	await expect(page.getByText("2026年6月 総資産")).toBeVisible();
+	await page.screenshot({ path: info.outputPath("assets.png"), fullPage: true });
+	await page.evaluate(() => document.documentElement.classList.add("dark"));
+	await button("年別").click();
+	await button("2025年12月 7,660,000円").click();
+	await expect(page.getByText("2025年12月 総資産")).toBeVisible();
+	await button("口座別").click();
+	await page.getByLabel("推移を確認する口座").selectOption("2");
+	await expect(button("2025年12月 -1,000,000円")).toHaveAttribute("aria-pressed", "true");
+	await button("月別").click();
+	await expect(button("2026年6月 -1,000,000円")).toHaveAttribute("aria-pressed", "true");
+	await button("名義").click();
+	await expect(page.getByRole("heading", { name: "名義別の純資産" })).toBeVisible();
+	await button("純資産").click();
+	await button("2025年10月 暫定 6,480,000円").click();
+	await expect(page.getByText("暫定 6,480,000円").first()).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

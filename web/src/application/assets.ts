@@ -10,7 +10,15 @@ export type Account = Target & {
 	profile: Profile;
 	history: Snapshot[];
 };
-type Bucket = { name: string; yen: string }[];
+export type Bucket = { name: string; yen: string }[];
+export type Period = {
+	month: string;
+	net: string | null;
+	complete: boolean;
+	confirmed: number;
+	category: Bucket;
+	balances: { id: string; yen: string; confirmed: boolean }[];
+};
 export type Summary = {
 	invalid: string[];
 	count: number;
@@ -18,7 +26,8 @@ export type Summary = {
 	liability: string;
 	ready: string | null;
 	delta: string | null;
-	trend: { month: string; net: string | null; complete: boolean; confirmed: number }[];
+	trend: Period[];
+	annual: Period[];
 	category: Bucket;
 	plan: Bucket;
 	liquid: Bucket;
@@ -113,4 +122,18 @@ export function reusable(profile: Profile, last: Snapshot) {
 	return last.details.parts.every(
 		(p) => isDebt(p) === isDebt(profile) && (plan === "未確認" || p.plan === plan),
 	);
+}
+
+// Largest remainders keep the displayed tenths of a percent at exactly 100%.
+export function allocationShares(items: Bucket) {
+	const total = items.reduce((sum, item) => sum + BigInt(item.yen), 0n);
+	const shares = new Map<string, number>();
+	if (total <= 0n) return shares;
+	const ranked = items.map(({ name, yen }) => ({ name, scaled: BigInt(yen) * 1000n }));
+	ranked.sort((a, b) => Number((b.scaled % total) - (a.scaled % total)));
+	const extra = 1000 - ranked.reduce((sum, row) => sum + Number(row.scaled / total), 0);
+	ranked.forEach(({ name, scaled }, i) =>
+		shares.set(name, (Number(scaled / total) + Number(i < extra)) / 10),
+	);
+	return shares;
 }

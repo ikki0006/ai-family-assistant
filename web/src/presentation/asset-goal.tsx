@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type AssetApi, type Portfolio, amount } from "../application/assets";
+import { GoalOutlook } from "./asset-projection";
 import { Button } from "./ui/button";
 
 const field = "mt-1 min-h-11 w-full min-w-0 rounded-xl border bg-background px-3 text-base";
@@ -27,7 +28,7 @@ function Progress({ data }: { data: Portfolio }) {
 				<>
 					<progress
 						aria-label="純資産の目標達成率"
-						className="w-full accent-primary"
+						className="goal-progress mt-1 h-2 w-full overflow-hidden rounded-full bg-secondary"
 						value={Math.max(0, Math.min(100, Number(progress.percent)))}
 						max={100}
 					/>
@@ -80,6 +81,7 @@ export function FamilyGoal({
 				</span>
 			</div>
 			<Progress data={data} />
+			<GoalOutlook data={data} />
 			<details className="border-t pt-3 text-sm">
 				<summary className="cursor-pointer font-semibold text-primary">
 					目標とLINE配信を設定

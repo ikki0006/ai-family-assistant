@@ -15,6 +15,8 @@ import { type McpBindings, createMcp } from "./mcp";
 import { type WebBindings, createWeb } from "./web";
 
 export interface Bindings extends McpBindings, WebBindings {
+	GOOGLE_SERVICE_ACCOUNT_JSON?: string;
+	GOOGLE_FAMILY_CALENDAR_ID?: string;
 	JOBS_QUEUE?: Queue;
 	CONVERSATIONS?: {
 		idFromName(name: string): DurableObjectId;

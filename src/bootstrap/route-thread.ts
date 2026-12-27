@@ -1,3 +1,4 @@
+import { isCalendarCommand } from "../application/agent/calendar";
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
 import { immediateContinuation } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
@@ -18,6 +19,7 @@ async function decide(
 	before: number,
 	snapshot: ConversationSnapshot,
 ): Promise<Route> {
+	if (!input.passive && isCalendarCommand(input.recent.at(-1)?.text ?? "")) return { mode: "read" };
 	const { AI, AI_GATEWAY_ID } = env;
 	if (
 		input.quotedThread ||

@@ -1693,3 +1693,21 @@ it("prefers the document made by the current topic for an inferred follow-up", a
 		expect(result).not.toContain("他の話題の計画");
 	});
 });
+
+it("checks the family calendar without inference and isolates calendar reads from follow-up commands", async () => {
+	await withAgent(async (instance, run, send, answers) => {
+		await send("家族カレンダー");
+		expect(run).not.toHaveBeenCalled();
+		expect(answers[0]).toContain("接続設定");
+		const bindings = Reflect.get(instance, "env") as Bindings;
+		bindings.GOOGLE_SERVICE_ACCOUNT_JSON = "{}";
+		bindings.GOOGLE_FAMILY_CALENDAR_ID = "fixture";
+		run
+			.mockResolvedValueOnce(response("read_family_calendar", { start: "2027-01-01", days: 1 }))
+			.mockResolvedValueOnce(modelText("カレンダーを取得できません。"));
+		await send("1月1日の予定は？");
+		expect(answers[1]).toContain("取得できません");
+		expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("unavailable");
+		expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
+	});
+});

@@ -29,7 +29,6 @@ export interface Bindings extends McpBindings, WebBindings {
 			webJobs?: import("../presentation/router/web").WebDependencies["webJobs"];
 			webTopics?: import("../presentation/router/web").WebDependencies["webTopics"];
 			webSpaces?: import("../presentation/router/web").WebDependencies["webSpaces"];
-			researchOverview?(): Promise<import("../domain/jobs/overview").ResearchOverview[]>;
 			briefingStats?(): Promise<import("../domain/proactive/schedule").BriefingStats>;
 			scheduleBriefings?(now: number): Promise<void>;
 			runBriefings?(now: number): Promise<void>;

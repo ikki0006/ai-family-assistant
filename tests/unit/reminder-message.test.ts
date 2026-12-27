@@ -59,3 +59,22 @@ it("freezes the event date before a LINE confirmation can cross midnight", () =>
 		command: { entry: { title: "展示会へ", eventAt: "2030-01-01T19:00:00+09:00" } },
 	});
 });
+
+it("prefers the structured start to a relative date in the title", () => {
+	const eventAt = "2030-01-01T20:00:00+09:00";
+	const command = prepareSchedule(
+		{
+			type: "create_reminder",
+			key: "request2",
+			entry: {
+				title: " 明日19時の展示会へ ",
+				eventAt,
+				kind: "once",
+				interval: 1,
+				at: "2030-01-01T18:30:00+09:00",
+			},
+		},
+		start - 16 * 60000,
+	);
+	expect(command).toMatchObject({ entry: { title: "展示会へ", eventAt } });
+});

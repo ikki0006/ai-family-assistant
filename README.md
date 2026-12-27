@@ -135,7 +135,7 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
 | `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
 | `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
-| `MCP_MODE` | `family`（旧 `schedules` も同じ。家族の予定・話題・仕事・資産） |
+| `MCP_MODE` | `family`（家族の予定・話題・仕事・資産） |
 | `MCP_ALLOW_WRITE` | 既定は読み取り専用。文字列 `true` で口座登録・残高追記を含む変更操作を許可 |
 | `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
 
@@ -178,7 +178,7 @@ Workerの配備とdotの接続確認は別々に行う。
 
 ### 家族の資産
 
-既存D1の未適用分（0010、0016を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。従来の `MCP_MODE=balances` は廃止。利用していた場合は `family` に変更し、以前の記録はWebで共有を確定する。新規口座は家族で共有される。
+既存D1の未適用分（0010、0016を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。MCPを使う場合は `MCP_MODE=family` を設定する。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
 
 | ツール | 引数・結果 |
 | --- | --- |

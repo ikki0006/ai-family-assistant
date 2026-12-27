@@ -14,10 +14,10 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
-		async accounts(owner, now) {
+		async accounts(now) {
 			const rows = await db
 				.prepare(`WITH visible AS (
- SELECT * FROM private_balance_accounts WHERE family_group=? OR (family_group IS NULL AND owner_id=?)
+ SELECT * FROM private_balance_accounts WHERE family_group=?
  ), ranked AS (
  SELECT account_id,sequence seq,balance_yen yen,as_of at,details,
  row_number() OVER (PARTITION BY account_id ORDER BY as_of DESC,sequence DESC) pos
@@ -25,12 +25,12 @@ export function assetStore(db: D1Database, group: string): AssetStore {
  SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
  FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1)
  ORDER BY a.display_name,a.id,r.pos`)
-				.bind(group, owner, now)
+				.bind(group, now)
 				.all<
 					Row & {
 						id: string;
 						name: string;
-						profile: string | null;
+						profile: string;
 						version: number;
 						head: number;
 					}
@@ -40,7 +40,7 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 				const account: Account = result.get(r.id) ?? {
 					id: r.id,
 					name: r.name,
-					profile: r.profile ? JSON.parse(r.profile) : null,
+					profile: JSON.parse(r.profile),
 					version: r.version,
 					head: r.head,
 					history: [],
@@ -73,12 +73,12 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 			]);
 			return match?.results.length === 1;
 		},
-		async configure(owner, target, profile) {
+		async configure(target, profile) {
 			const result = await db
 				.prepare(
-					`UPDATE private_balance_accounts AS a SET profile=?,family_group=?,version=version+1 WHERE (family_group=? OR (family_group IS NULL AND owner_id=?)) AND id=? AND version=? AND ${head}=?`,
+					`UPDATE private_balance_accounts AS a SET profile=?,version=version+1 WHERE family_group=? AND id=? AND version=? AND ${head}=?`,
 				)
-				.bind(JSON.stringify(profile), group, group, owner, target.id, target.version, target.head)
+				.bind(JSON.stringify(profile), group, target.id, target.version, target.head)
 				.run();
 			return result.meta.changes === 1;
 		},

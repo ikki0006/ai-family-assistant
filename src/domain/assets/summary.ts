@@ -10,7 +10,7 @@ function jst(value: string) {
 	return new Date(Date.parse(value) + 9 * 3600000);
 }
 function parts(record: Snapshot, a: Account): Part[] {
-	if (a.profile && pension(a.profile)) {
+	if (pension(a.profile)) {
 		const plan = a.profile.plan;
 		return (record.details?.parts ?? [{ category: "未分類" as const, yen: record.yen }]).map(
 			(p) => ({ ...p, plan, liquid: "引き出し制限あり" }),
@@ -31,7 +31,7 @@ function current(accounts: Account[]) {
 	let liability = 0n;
 	for (const a of accounts) {
 		const item = a.history[0];
-		if (!item || !a.profile || mismatch(a, item)) continue;
+		if (!item || mismatch(a, item)) continue;
 		add(holder, a.profile.holder || "名義未設定", item.yen);
 		if (item.yen < 0) {
 			liability -= BigInt(item.yen);
@@ -58,7 +58,7 @@ function current(accounts: Account[]) {
 	};
 }
 function mismatch(account: Account, item: Snapshot) {
-	return !account.profile || !matchesBalance(account.profile, item.yen);
+	return !matchesBalance(account.profile, item.yen);
 }
 function month(accounts: Account[], key: string) {
 	let net = 0n;
@@ -79,7 +79,7 @@ function month(accounts: Account[], key: string) {
 	};
 }
 export function summarize(rows: Account[], at: string) {
-	const accounts = rows.filter((a) => a.profile?.included);
+	const accounts = rows.filter((a) => a.profile.included);
 	const now = jst(at);
 	const trend = Array.from({ length: 12 }, (_, i) => {
 		const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));

@@ -6,7 +6,7 @@ export function installSpaceLinks(sql: SqlStorage) {
  SELECT j.id AS job, j.thread, coalesce(d.space,p.space) AS space,
  coalesce(owned.locator,d.locator) AS locator, owned.revision, p.space IS NOT NULL AS pending
  FROM research_jobs j
- LEFT JOIN job_documents owned ON owned.job=j.id AND j.status='completed'
+ LEFT JOIN document_revisions owned ON owned.source_job=j.id
  LEFT JOIN space_plans p ON p.job=j.id
  LEFT JOIN document_watches watch ON watch.job=j.id
  LEFT JOIN documents d ON d.locator=coalesce(owned.locator,watch.locator,json_extract(j.workflow,'$.update.key'))

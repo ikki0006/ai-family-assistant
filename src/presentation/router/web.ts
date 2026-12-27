@@ -74,10 +74,6 @@ export interface WebDependencies {
 	webJobs(query: LibraryQuery): Promise<JobPage>;
 	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;
 	webSpaces(query: LibraryQuery): Promise<SpacePage>;
-	jobs(
-		document?: string,
-		version?: number,
-	): Promise<import("../../domain/jobs/overview").ResearchOverview[]>;
 	verify(assertion: string): Promise<unknown>;
 	list(): ReturnType<typeof listFamilyReminders>;
 	recurring(): ReturnType<typeof listFamilyReminders>;
@@ -132,8 +128,6 @@ export function webRouter(web?: WebDependencies) {
 			if (!web) return c.json({ error: "unavailable" }, 503);
 			const query = libraryQuery(c.req.raw.headers);
 			if (!query || query.space) return c.json({ error: "invalid_request" }, 400);
-			if (!c.req.header("X-Family-Page") && !query.run && !query.document)
-				return c.json({ jobs: await web.jobs() }, 200);
 			const data = await web.webJobs(query);
 			if ((query.run || query.document) && !data.jobs.length)
 				return c.json({ error: "not_found" }, 404);
@@ -174,9 +168,7 @@ export function webRouter(web?: WebDependencies) {
 			const query = libraryQuery(c.req.raw.headers);
 			if (!query?.document || query.run || query.space)
 				return c.json({ error: "invalid_document" }, 400);
-			const [latest] = query.revision
-				? (await web.webJobs(query)).jobs
-				: await web.jobs(query.document, query.version);
+			const [latest] = (await web.webJobs(query)).jobs;
 			if (
 				latest?.document?.key !== query.document ||
 				(query.version && latest.document.version !== query.version)

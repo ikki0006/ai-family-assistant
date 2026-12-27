@@ -563,6 +563,7 @@ it("combines read-only family assets and schedules, refusing the retired route a
 	};
 	expect(createMcp({ ...env, WEB_ACCESS_AUD: config.audience })).toBeUndefined();
 	expect(createMcp({ ...env, LINE_ALLOWED_GROUP_ID: "" })).toBeUndefined();
+	expect(createMcp({ ...env, MCP_MODE: "schedules" })).toBeUndefined();
 	expect(createMcp({ ...env, MCP_MODE: "balances" })).toBeUndefined();
 	const service = createMcp(env);
 	if (!service) throw Error();

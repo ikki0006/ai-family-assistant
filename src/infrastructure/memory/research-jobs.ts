@@ -9,6 +9,7 @@ import {
 } from "../../domain/jobs/research";
 import { type Workflow, workflow } from "../../domain/jobs/workflow";
 import { DocumentWatches } from "./document-watches";
+import { installOnce } from "./schema-steps";
 import { SpaceStore } from "./space-store";
 import { WebLibrary } from "./web-library";
 
@@ -92,21 +93,24 @@ export class ResearchJobs {
  goal TEXT NOT NULL, query TEXT NOT NULL, due INTEGER NOT NULL, remaining INTEGER NOT NULL,
  status TEXT NOT NULL DEFAULT 'scheduled', version INTEGER NOT NULL DEFAULT 1,
  attempts INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL,
- last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT)`);
+ last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT,extra_query TEXT,workflow TEXT)`);
 		this.documents = new JobDocuments(sql);
-		if (
-			!sql
-				.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='extra_query'")
-				.toArray().length
-		)
-			sql.exec("ALTER TABLE research_jobs ADD COLUMN extra_query TEXT");
-		if (
-			!sql.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='workflow'").toArray()
-				.length
-		) {
-			sql.exec("DROP TRIGGER IF EXISTS research_run");
-			sql.exec("ALTER TABLE research_jobs ADD COLUMN workflow TEXT");
-		}
+		installOnce(sql, "job-columns", () => {
+			if (
+				!sql
+					.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='extra_query'")
+					.toArray().length
+			)
+				sql.exec("ALTER TABLE research_jobs ADD COLUMN extra_query TEXT");
+			if (
+				!sql
+					.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='workflow'")
+					.toArray().length
+			) {
+				sql.exec("DROP TRIGGER IF EXISTS research_run");
+				sql.exec("ALTER TABLE research_jobs ADD COLUMN workflow TEXT");
+			}
+		});
 		sql.exec("CREATE INDEX IF NOT EXISTS research_due ON research_jobs(status,available)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS research_runs(job TEXT NOT NULL REFERENCES research_jobs(id) ON DELETE CASCADE,version INTEGER NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL, PRIMARY KEY(job,version))",
@@ -288,13 +292,12 @@ END`);
 		this.sql.exec("INSERT INTO research_keys VALUES(?,?,?)", key, request, id);
 		return { id, thread: topic };
 	}
-	list(thread?: string, document?: string) {
+	list(thread?: string) {
 		return this.sql
 			.exec<ResearchJob>(
-				`SELECT * FROM research_jobs WHERE (? IS NULL OR thread=?) ORDER BY id IS ? DESC,status IN ('scheduled','running','waiting','planned','working') DESC,due DESC LIMIT 30`,
+				`SELECT * FROM research_jobs WHERE (? IS NULL OR thread=?) ORDER BY status IN ('scheduled','running','waiting','planned','working') DESC,due DESC LIMIT 30`,
 				thread ?? null,
 				thread ?? null,
-				document ? (this.documents.latest(document)?.job ?? null) : null,
 			)
 			.toArray()
 			.map((row) => ({ ...row, status: publicStatus(row.status) }));

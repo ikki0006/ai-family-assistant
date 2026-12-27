@@ -11,8 +11,7 @@ const spaceRows = `SELECT s.id,s.title,(SELECT count(*) FROM documents WHERE spa
 const documentRows = `SELECT r.locator AS key,r.revision AS version,r.source_job AS source,
  (SELECT goal FROM document_revisions WHERE locator=r.locator ORDER BY revision LIMIT 1) AS title,s.title AS space,(SELECT count(*) FROM document_revisions WHERE locator=r.locator) AS count
  FROM document_revisions r JOIN documents d ON d.locator=r.locator LEFT JOIN spaces s ON s.id=d.space
- WHERE r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=r.locator)
- AND NOT EXISTS(SELECT 1 FROM verified_reports v WHERE v.locator=r.locator AND v.verified IS NULL)`;
+ WHERE r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=r.locator)`;
 
 export class SpaceStore implements SpaceCatalog {
 	constructor(private sql: SqlStorage) {
@@ -173,12 +172,12 @@ export class SpaceStore implements SpaceCatalog {
 		const { key, source, destination } = change;
 		const doc = this.document(key);
 		if (!doc || doc.space || doc.source !== source) return false;
-		// All versions must be migrated and verified. A draft must not become permanent by accident.
+		// A reserved edition must be published before the document can be filed.
 		if (
 			this.sql
 				.exec(
-					`SELECT 1 FROM job_documents d LEFT JOIN verified_reports c ON c.source_job=d.job
- WHERE d.locator=? AND c.verified IS NULL LIMIT 1`,
+					`SELECT 1 FROM job_documents d LEFT JOIN document_revisions c ON c.source_job=d.job AND c.locator=d.locator AND c.revision=d.revision
+ WHERE d.locator=? AND c.source_job IS NULL LIMIT 1`,
 					key,
 				)
 				.toArray().length

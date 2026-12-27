@@ -41,7 +41,7 @@ export type Snapshot = { seq: number; yen: number; at: string; details: Details 
 export type Account = {
 	id: string;
 	name: string;
-	profile: Profile | null;
+	profile: Profile;
 	version: number;
 	head: number;
 	history: Snapshot[];

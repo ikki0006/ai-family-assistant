@@ -7,7 +7,7 @@ export type Snapshot = { seq: number; yen: number; at: string; details: Details 
 export type Target = { id: string; version: number; head: number };
 export type Account = Target & {
 	name: string;
-	profile: Profile | null;
+	profile: Profile;
 	history: Snapshot[];
 };
 type Bucket = { name: string; yen: string }[];

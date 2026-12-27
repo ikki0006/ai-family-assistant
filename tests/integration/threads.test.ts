@@ -42,12 +42,19 @@ it("migrates prior links once, isolates topics, resumes an archived topic after 
 	await runInDurableObject(stub(), async (instance, state) => {
 		const sql = state.storage.sql;
 		const old = new SessionConversationStore(sql, instance.sessions);
+		sql.exec("DELETE FROM schema_steps WHERE name='thread-sources'");
 		await add(old, "legacy", now - day, "架空の灯台");
 		sql.exec("INSERT INTO thread_members VALUES('legacy','abcd1234',NULL,NULL)");
 		sql.exec("INSERT INTO memory_processed VALUES('legacy',?)", now - day);
 		const store = new SessionConversationStore(sql, instance.sessions);
 		const index = store.threads;
 		expect(index.sources("abcd1234")).toEqual(["legacy"]);
+		expect(
+			sql.exec("SELECT name FROM schema_steps WHERE name='thread-sources'").toArray(),
+		).toHaveLength(1);
+		expect(
+			new SessionConversationStore(sql, instance.sessions).threads.sources("abcd1234"),
+		).toEqual(["legacy"]);
 		for (let i = 0; i < 6; i++) await add(store, `other${i}`, now - 100 + i, "別件", `other${i}`);
 		const token = store.claimMemory(now, true);
 		const batch = await store.memoryBatch(token ?? "", now);
@@ -518,5 +525,20 @@ it("a late older request cannot revive a completed next step", async () => {
 			nextAction: { source: "old", action: "予約", owner: null, revisitAt: null },
 		});
 		expect(store.threads.openActions(now)).toEqual([]);
+	});
+});
+
+it("never recreates a removed source from a surviving reply anchor after migration", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const store = new SessionConversationStore(sql, instance.sessions);
+		await add(store, "anchor", now, "架空の資料", "topic");
+		expect(store.threads.sources("topic")).toEqual(["anchor"]);
+		sql.exec("DELETE FROM thread_sources WHERE message_id='anchor'");
+		expect(
+			sql.exec("SELECT thread FROM thread_members WHERE message_id='anchor'").one().thread,
+		).toBe("topic");
+		const reopened = new SessionConversationStore(sql, instance.sessions);
+		expect(reopened.threads.sources("topic")).toEqual([]);
 	});
 });

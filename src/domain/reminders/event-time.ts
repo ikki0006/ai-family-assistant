@@ -19,15 +19,19 @@ export function eventLabel(at: number, now: number) {
 	return `${label}${Number(date.slice(11, 13))}時${minute === "00" ? "" : `${minute}分`}`;
 }
 
-// Compatibility with the former tool prompt, which put the start in the sentence.
-export function splitEventTitle(title: string, now: number) {
+// Resolve relative dates at input. An explicit start always wins over generated prose.
+export function normalizeReminderTitle(raw: string, now: number, eventAt?: string) {
+	const title = raw.trim();
 	const match = /^(今日|明日|明後日)\s*([01]?\d|2[0-3])時(?:([0-5]?\d)分)?(?:から)?の(.+)$/u.exec(
 		title,
 	);
-	if (!match) return { title };
+	if (!match) return eventAt === undefined ? { title } : { title, eventAt };
 	const days = ["今日", "明日", "明後日"].indexOf(match[1] ?? "");
 	const date = formatJst(now + days * 86400000).slice(0, 10);
 	const hour = String(match[2]).padStart(2, "0");
 	const minute = (match[3] ?? "00").padStart(2, "0");
-	return { title: match[4]?.trim() || title, eventAt: `${date}T${hour}:${minute}:00+09:00` };
+	return {
+		title: match[4]?.trim() || title,
+		eventAt: eventAt ?? `${date}T${hour}:${minute}:00+09:00`,
+	};
 }

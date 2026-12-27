@@ -49,7 +49,7 @@ async function connect(write = true, linked = true, research = false) {
 		DB: db,
 		CONVERSATIONS: ns,
 		LINE_ALLOWED_GROUP_ID: group,
-		MCP_MODE: research ? "family" : "schedules",
+		MCP_MODE: "family",
 		...(research
 			? {
 					TAVILY_API_KEY: "fake",
@@ -309,7 +309,7 @@ it("records an unclassified liability in the combined MCP and shows the same net
 			idempotency_key: "example-liability",
 		});
 		expect(JSON.parse(await call(c, "get_balance_summary")).data.total_yen).toBe("-240");
-		const view = await assetPanel(db, group).load("other");
+		const view = await assetPanel(db, group).load();
 		expect(view.summary.liability).toBe("240");
 		expect(view.summary.trend[0]?.net).toBe("-240");
 	} finally {

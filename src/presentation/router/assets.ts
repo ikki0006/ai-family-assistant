@@ -47,7 +47,7 @@ export function assetRouter(panel?: AssetPanel) {
 			if (!panel || !owner?.trim()) return c.json({ error: "forbidden" }, 403);
 			return c.json(
 				{
-					...(await panel.load(owner)),
+					...(await panel.load()),
 					viewer: Array.from(
 						new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(owner))),
 						(b) => b.toString(16).padStart(2, "0"),

@@ -34,7 +34,7 @@ Web用Cloudflare Accessで認証したクライアントから、同じホスト
 
 指定した版の `goal`、`version`、`checked`（Unixミリ秒または `null`）、`markdown` をJSONで返す。版を省くと最新版になる。過去版は `X-Family-Version` に正の整数を指定し、版番号の再利用も区別する場合は `X-Family-Revision` に版履歴の `ref` も指定する。資料の指定不備は400、削除済み・該当なしは404。表の抽出はブラウザでのJSON保存時に行う。
 
-`GET /app/api/jobs` と `GET /app/api/spaces` は `X-Family-Page`（1から開始）を指定して読み、`more` が真なら続きがある。お願いの `ref` は `X-Family-Run`、スペースの `ref` は `X-Family-Space` に渡して詳細を取得する。`jobs` に資料を指定すると版履歴も取得できる。ページ指定のお願い一覧では、履歴は直近1件まで、資料のある依頼は本文の代わりに `published` の `key`・`version`・`ref` を返す。この3値をそれぞれ資料・版・版参照のヘッダーに渡すと、その版を取得できる。既存クライアントがヘッダーなしで `jobs` を呼ぶ場合は従来の最大30件を返す。
+`GET /app/api/jobs` と `GET /app/api/spaces` は `X-Family-Page`（1から開始）を指定して読み、`more` が真なら続きがある。お願いの `ref` は `X-Family-Run`、スペースの `ref` は `X-Family-Space` に渡して詳細を取得する。`jobs` に資料を指定すると版履歴も取得できる。お願い一覧では、履歴は直近1件まで、資料のある依頼は本文の代わりに `published` の `key`・`version`・`ref` を返す。この3値をそれぞれ資料・版・版参照のヘッダーに渡すと、その版を取得できる。ヘッダーなしで `jobs` を呼ぶ場合も1ページ目の最大10件を返す。
 
 `GET /app/api/spaces` で `X-Family-Catalog: documents` を指定すると全資料の一覧になる。`GET /app/api/topics` は話題一覧を返す。話題の `ref` を `X-Family-Topic` で渡すと詳細、さらに `X-Family-Related: 1` を付けると関連するお願いを取得できる。いずれも `X-Family-Page` でページを指定する。
 

@@ -1,8 +1,10 @@
-import { exportPKCS8, generateKeyPair, jwtVerify } from "jose";
+import { CompactEncrypt, base64url } from "jose";
 import { expect, it, vi } from "vitest";
 import { calendarAccessTool, calendarTool } from "../../src/application/agent/calendar";
+import type { Source } from "../../src/application/ports/calendar-accounts";
 import type { FamilyCalendar } from "../../src/application/ports/family-calendar";
-import { googleCalendar } from "../../src/infrastructure/google-calendar/client";
+import { accessToken } from "../../src/infrastructure/google-calendar/oauth";
+import { personalEvents } from "../../src/infrastructure/google-calendar/personal";
 
 const now = Date.parse("2026-12-31T15:00:00Z");
 async function week(calendar: FamilyCalendar) {
@@ -17,21 +19,45 @@ async function week(calendar: FamilyCalendar) {
 	return JSON.parse(await tool.read({ start: "2027-01-01", days: 7 })).google.schedule as string;
 }
 it("uses a signed read-only assertion and only the configured calendar across JST midnight", async () => {
-	const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
-	const email = "fixture@example.invalid";
-	const json = JSON.stringify({
-		client_email: email,
-		private_key: await exportPKCS8(privateKey),
-		token_uri: "https://example.invalid/",
-	});
+	const key = crypto.getRandomValues(new Uint8Array(32));
+	const env = {
+		GOOGLE_CALENDAR_CLIENT_ID: "test",
+		GOOGLE_CALENDAR_CLIENT_SECRET: "secret",
+		CALENDAR_TOKEN_KEY: base64url.encode(key),
+	};
+	const token = await new CompactEncrypt(new TextEncoder().encode("refresh"))
+		.setProtectedHeader({ alg: "dir", enc: "A256GCM", kid: "account" })
+		.encrypt(key);
+	const source: Source = {
+		ref: "test",
+		label: "fixture",
+		sharing: "details",
+		editors: "none",
+		version: 1,
+		connection: "account",
+		remote_id: "example#family",
+		speaker: "test",
+		name: "fixture",
+		token,
+		member: "test",
+		writable: 0,
+	};
 	const request = vi
 		.fn<typeof fetch>()
 		.mockResolvedValueOnce(Response.json({ access_token: "fixture" }))
 		.mockResolvedValueOnce(
 			Response.json({
 				items: [
-					{ summary: "架空の合宿", start: { date: "2027-01-01" }, end: { date: "2027-01-03" } },
 					{
+						id: "eventA",
+						etag: "1",
+						summary: "架空の合宿",
+						start: { date: "2027-01-01" },
+						end: { date: "2027-01-03" },
+					},
+					{
+						id: "eventB",
+						etag: "2",
 						summary: "非表示タイトル",
 						visibility: "private",
 						start: { dateTime: "2026-12-31T16:00:00Z" },
@@ -41,24 +67,35 @@ it("uses a signed read-only assertion and only the configured calendar across JS
 				nextPageToken: "more",
 			}),
 		);
-	const result = await week(googleCalendar(json, "example#family", request));
+	vi.stubGlobal("fetch", request);
+	let result: string;
+	try {
+		await expect(accessToken(env, { ...source, connection: "other" })).rejects.toThrow(
+			"Wrong account",
+		);
+		await expect(
+			personalEvents(source, "fixture", "2027-01-01", "2027-01-08", true),
+		).rejects.toThrow("Not shared");
+		result = await week({
+			list: async (a, b) => personalEvents(source, await accessToken(env, source), a, b, false),
+		});
+	} finally {
+		vi.unstubAllGlobals();
+	}
 	expect(request).toHaveBeenCalledTimes(2);
 	const [auth, events] = request.mock.calls;
 	expect(auth?.[1]?.redirect).toBe("manual");
 	expect(events?.[1]?.redirect).toBe("manual");
 	expect(auth?.[0]).toBe("https://oauth2.googleapis.com/token");
-	const jwt = new URLSearchParams(String(auth?.[1]?.body)).get("assertion") ?? "";
-	const { payload } = await jwtVerify(jwt, publicKey, {
-		issuer: email,
-		audience: "https://oauth2.googleapis.com/token",
-	});
-	expect(payload.scope).toBe("https://www.googleapis.com/auth/calendar.events.readonly");
+	const params = new URLSearchParams(String(auth?.[1]?.body));
+	expect(params.get("grant_type")).toBe("refresh_token");
+	expect(params.get("refresh_token")).toBe("refresh");
 	const url = new URL(String(events?.[0]));
 	expect(url.pathname).toBe("/calendar/v3/calendars/example%23family/events");
 	expect(url.searchParams.get("timeMin")).toBe("2027-01-01T00:00:00+09:00");
 	expect(url.searchParams.get("timeMax")).toBe("2027-01-08T00:00:00+09:00");
 	expect(url.searchParams.get("singleEvents")).toBe("true");
-	expect(events?.[1]?.headers).toEqual({ Authorization: "Bearer fixture" });
+	expect(new Headers(events?.[1]?.headers).get("Authorization")).toBe("Bearer fixture");
 	expect(result).toContain("2027-01-01〜2027-01-02 終日");
 	expect(result).toContain("2027-01-01 01:00〜02:00");
 	expect(result).not.toContain("非表示タイトル");

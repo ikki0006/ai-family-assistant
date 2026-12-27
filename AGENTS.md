@@ -16,3 +16,9 @@
 - In local Codex sessions, review the actual diff before delivery without waiting for a separate request. Include staged changes and relevant new files. Preserve unrelated edits. Compare behavior to the request, callers and tests. Fix concrete findings, rerun affected checks and review the resulting changes.
 - For LLM changes, inspect explicit and inferred requests, Decisions routing, thread isolation, recipient confidence thresholds, family handoff within the same group, independent LINE confirmation for deletion or overwrite, unsend before commit, target versions, user-message provenance and LINE/MCP identity boundaries. Keep personal balances and execution approval out of model tools. Check malformed outputs, timeouts and Gateway budgets.
 - Use synthetic regression cases with observable outcomes. Distinguish mocked checks from actual model evaluations. Report findings fixed, remaining issues and checks run. Local review uses the current session without triggering Actions or extra API calls. Actions uses the bounded loop in docs/improvements.md.
+
+## Retiring behavior
+
+- Keep one current implementation. Unless compatibility is explicitly requested or still required by an active consumer, remove superseded routes, modes, settings, prompts and UI together. Update documentation, examples and tests for the current contract. Check callers, external integrations and stored links before retiring an interface.
+- Treat stored data independently. Never discard or broaden access to existing records as a side effect of cleanup. Use an idempotent, verified one-time migration when needed. Record completion and avoid recurring scans or permanent fallback reads. Preserve provenance, deletion, expiry, replay protection and authorization.
+- During self-review, identify any parallel paths retained, their active consumer and their removal condition. See docs/compatibility-cleanup.md for the family Worker rollout.

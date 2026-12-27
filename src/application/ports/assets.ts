@@ -5,13 +5,13 @@ export type AssetChange =
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
-	accounts(owner: string, now: string): Promise<Account[]>;
+	accounts(now: string): Promise<Account[]>;
 	profile(id: string): Promise<Profile | null>;
 	create(owner: string, id: string, name: string, profile: Profile): Promise<boolean>;
-	configure(owner: string, target: Target, profile: Profile): Promise<boolean>;
+	configure(target: Target, profile: Profile): Promise<boolean>;
 	save(entry: Entry, now: string): Promise<boolean>;
 }
 export interface AssetPanel {
-	load(owner: string): Promise<{ accounts: Account[]; summary: ReturnType<typeof summarize> }>;
+	load(): Promise<{ accounts: Account[]; summary: ReturnType<typeof summarize> }>;
 	change(owner: string, change: AssetChange): Promise<"ok" | "invalid" | "conflict">;
 }

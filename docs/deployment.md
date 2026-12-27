@@ -36,8 +36,8 @@ Settings → Secrets and variables → Actions のRepository secretsを使用す
 ### Access設定の移行と同期
 
 1. 既存のGoogle IdPのUUIDとチーム名（`example.cloudflareaccess.com` なら `example`）で共通設定を登録する。トークンにはAccessアプリ・ポリシーとWorkers Scriptsの編集権限が必要。
-2. MCPの旧 `TF_BALANCE_ACCESS` は `TF_MCP_ACCESS` が空の間だけ使われる。旧設定の `email` と `redirect_uri` を新設定に移し、Web用には `emails` を設定する。旧形式の `google_idp_id` が残っていれば共通値との一致を確認する。共通設定なしの旧形式では従来どおり自動同期しない。
-3. mainからplanし、対象と意図しない削除がないことを確認してapplyする。成功後に旧Secretを削除する。古い値を残すと新設定を外したときに再利用される。
+2. `TF_MCP_ACCESS` には `email` と `redirect_uri`、`TF_WEB_ACCESS` には `emails` を設定する。`TF_BALANCE_ACCESS` は参照しない。管理中のアプリの設定が不足しているときはplan前に停止する。
+3. mainからplanし、対象と意図しない削除がないことを確認してapplyする。切り替え後、他に利用元がなければ旧Secretを削除する。
 4. 共通設定があればActionsのapplyは差分ゼロでも対象アプリのWorker Secretsを一括更新する。MCPは `MCP_ACCESS_TEAM`、`MCP_ACCESS_AUD`、`MCP_ACCESS_EMAIL`、Webは `WEB_ACCESS_TEAM`、`WEB_ACCESS_AUD`、`WEB_ACCESS_EMAILS`。AUDはアプリ別のTerraform出力を使う。Workerの新バージョンが作られるためコード公開と重ねない。同期に失敗した場合、適用済みのインフラ変更は残る。権限とWorkerの公開状況を確認してapplyを再実行する。
 
 ローカルTerraformはWorker Secretsを同期しない。既存の `balance_access` と `web_access` にはそれぞれ共通の `google_idp_id` も含め、Actionsと同じ値を維持する。管理中の設定を外すとアプリが削除対象になる。
@@ -216,9 +216,9 @@ Queue/DLQには本文を含めず、会話参照・グループID・reply token�
 
 ## お願いの実行結果と資料の移行（ADR-0044）
 
-家族DOのSQLiteにテーブル、ビュー、トリガーを追加する。D1マイグレーションや追加のSecretsは不要。既存の5分Cronで家族ごとに最大25ジョブずつ移行する。旧資料は未分類で移行し、LINEで保存を承認するまでは話題の期限や削除に連動する。過去の定期調査では最終結果の確認時刻と最後に成功した実行の時刻が一致する場合だけ、その実行に本文を割り当てる。
+家族DOのSQLite初期化時に、公開済み資料と定期調査の結果を照合する。D1マイグレーションや追加のSecretsは不要。保存先を選んでいない資料は未分類のまま話題の期限や削除に連動する。過去の定期調査では最終結果の確認時刻と最後に成功した実行の時刻が一致する場合だけ、その実行に本文を割り当てる。
 
-- Workersのログで `report_migration` を確認する。`checked` は今回走査したジョブ数、`mismatches` は照合に失敗した件数、`done` は移行完了を示す。本文やIDは出力しない。完了後の巡回では移行ログを出さない。
-- 不一致があればカーソルを進めず、旧資料を参照し、次回に同じ範囲を検査する。例外は `report_migration_failed` として記録する。予約済みの調査は継続する。異常が続く場合は旧データを保持し、移行処理を修正する。
+- `schema_steps` に処理ごとの完了を記録する。以降の起動では完了済みの移行を省略する。Cronでの移行は行わない。
+- `Report migration mismatch` または `Thread source mismatch` では該当する家族DOの初期化が止まる。完了記録は付かず、異なる本文や出典は上書きしない。配備を止め、元データを保持したまま原因を修正し、再起動時に再検証する。完了記録の手動追加は行わない。
 - 再実行ではその時点に存在する元データのみを読み、削除済みの行を再作成しない。既存リンクで最新版を開けることと、旧版の表示を確認する。
-- 保存済み資料がある場合は明示削除の伝播を維持できるWorkerに限って切り戻す。対応前の版しかなければ現行版を修正する。追加したSQLiteのトリガーは残るので、書き込み時のトリガー障害には別途修正が必要。旧形式への書き込みと削除連動を維持し、テーブル削除や古いバックアップの復元は行わない。
+- 保存済み資料がある場合は明示削除の伝播を維持できるWorkerに限って切り戻す。対応前の版しかなければ現行版を修正する。追加したSQLiteのトリガーは残るので、書き込み時のトリガー障害には別途修正が必要。削除連動を維持し、テーブル削除や古いバックアップの復元は行わない。

@@ -50,6 +50,18 @@ function response(name: string, args: Record<string, unknown> = {}) {
 		],
 	});
 }
+async function jobDetails(instance: FamilyConversationAgent, document?: string) {
+	if (document) return (await instance.webJobs({ document, page: 1 })).jobs;
+	const { jobs } = await instance.webJobs({ page: 1 });
+	return (
+		await Promise.all(
+			jobs.map(async ({ ref }) => {
+				if (!ref) throw Error("Missing reference");
+				return (await instance.webJobs({ run: ref, page: 1 })).jobs;
+			}),
+		)
+	).flat();
+}
 async function withAgent(
 	test: (
 		instance: FamilyConversationAgent,
@@ -684,7 +696,7 @@ it("retries a failed push with the staged report and the same LINE key without r
 			expect(keys).toHaveLength(2);
 			expect(keys[0]).toBeTruthy();
 			expect(keys[0]).toBe(keys[1]);
-			expect((await instance.researchOverview())[0]?.history.map((row) => row.outcome)).toEqual([
+			expect((await jobDetails(instance))[0]?.history.map((row) => row.outcome)).toEqual([
 				"reported",
 				"retry",
 			]);
@@ -726,7 +738,7 @@ it.each(["cancel", "quota"])("checks %s again before an additional search", asyn
 		await instance.runResearch("run", 1);
 		expect(lookup).toHaveBeenCalledTimes(1);
 		expect(answers).toHaveLength(mode === "cancel" ? 0 : 1);
-		expect((await instance.researchOverview())[0]?.status).toBe(
+		expect((await jobDetails(instance))[0]?.status).toBe(
 			mode === "cancel" ? "cancelled" : "completed",
 		);
 	});
@@ -748,7 +760,7 @@ it("plans only after approval, waits for a family choice, and resumes at the sav
 			}),
 		);
 		await send("展示の計画を立てて");
-		expect(await instance.researchOverview()).toEqual([]);
+		expect(await jobDetails(instance)).toEqual([]);
 		expect(answers[0]).toContain("いつ？");
 		const ok = buttons[0]?.[0];
 		if (!ok) throw Error();
@@ -760,7 +772,7 @@ it("plans only after approval, waits for a family choice, and resumes at the sav
 			await instance.runResearch(row.id, row.version);
 		};
 		await tick();
-		expect((await instance.researchOverview())[0]).toMatchObject({
+		expect((await jobDetails(instance))[0]).toMatchObject({
 			status: "waiting",
 			progress: { done: 1 },
 		});
@@ -768,7 +780,7 @@ it("plans only after approval, waits for a family choice, and resumes at the sav
 		if (!select) throw Error("missing choices");
 		await click(select);
 		await tick();
-		expect((await instance.researchOverview())[0]).toMatchObject({
+		expect((await jobDetails(instance))[0]).toMatchObject({
 			next: Date.parse(at),
 			progress: { done: 2 },
 		});
@@ -783,7 +795,7 @@ it("plans only after approval, waits for a family choice, and resumes at the sav
 			clock.mockRestore();
 		}
 		expect(answers.at(-1)).toContain("午後の展示です");
-		expect((await instance.researchOverview())[0]?.status).toBe("completed");
+		expect((await jobDetails(instance))[0]?.status).toBe("completed");
 		expect(run).toHaveBeenCalledTimes(2);
 		expect(JSON.parse(run.mock.calls[1]?.[0].query.contents[0].parts[0].text).results[1]).toBe(
 			"午後",
@@ -798,11 +810,11 @@ it("offers a plan without executing and respects dismissal", async () => {
 			);
 			await send("展示の候補と準備を整理できず困ったな", false);
 			expect(answers[0]).toContain("展示を比較");
-			expect(await instance.researchOverview()).toEqual([]);
+			expect(await jobDetails(instance)).toEqual([]);
 			const decline = buttons[0]?.[1];
 			if (!decline) throw Error("missing");
 			await click(decline);
-			expect(await instance.researchOverview()).toEqual([]);
+			expect(await jobDetails(instance)).toEqual([]);
 			const { until_at } = sql
 				.exec<{ until_at: number }>("SELECT until_at FROM job_suggestions")
 				.one();
@@ -843,7 +855,7 @@ it("links the approved document and revises it only in the original thread after
 				.mockResolvedValueOnce(modelText("## 旅の準備\n- 傘"));
 			await send("旅行の準備をまとめて");
 			await approve();
-			const first = (await instance.researchOverview())[0]?.document;
+			const first = (await jobDetails(instance))[0]?.document;
 			if (!first) throw Error("no document");
 			expect(answers.at(-1)).toContain(`https://example.org/app/?view=jobs#doc-${first.key}`);
 			expect(first.version).toBe(1);
@@ -862,9 +874,9 @@ it("links the approved document and revises it only in the original thread after
 			expect(answers.at(-1)).toContain("第1版を更新");
 			expect(answers.at(-1)).toContain("保存先「旅行の準備」に新しい版");
 			expect(buttons.at(-1)).toHaveLength(2);
-			expect(await instance.researchOverview()).toHaveLength(1);
+			expect(await jobDetails(instance)).toHaveLength(1);
 			await approve();
-			expect((await instance.researchOverview(first.key))[0]?.document).toMatchObject({
+			expect((await jobDetails(instance, first.key))[0]?.document).toMatchObject({
 				key: first.key,
 				version: 2,
 				markdown: expect.stringContaining("帽子"),
@@ -875,7 +887,7 @@ it("links the approved document and revises it only in the original thread after
 			run.mockResolvedValueOnce(change);
 			await send("また更新して");
 			expect(buttons.at(-1)).toEqual([]);
-			expect(await instance.researchOverview()).toHaveLength(2);
+			expect(await jobDetails(instance)).toHaveLength(2);
 		},
 		1,
 		["t0", "t0"],
@@ -966,7 +978,7 @@ it("chooses a space before execution and files only the delivered revision", asy
 		await click(button(buttons, 2));
 		expect(answers.at(-1)).toContain("新規作成 展示会");
 		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
-		expect(await instance.researchOverview()).toEqual([]);
+		expect(await jobDetails(instance)).toEqual([]);
 		const approve = button(buttons);
 		await click(approve);
 		expect(answers.at(-1)).toContain("引き受けました");
@@ -978,14 +990,14 @@ it("chooses a space before execution and files only the delivered revision", asy
 			.one();
 		expect(sql.exec("SELECT * FROM documents").toArray()).toEqual([]);
 		await instance.runResearch(row.id, row.version);
-		const doc = (await instance.researchOverview())[0]?.document;
+		const doc = (await jobDetails(instance))[0]?.document;
 		if (!doc) throw Error("missing report");
 		await spaceMessage(instance, "資料一覧");
 		expect(answers.at(-1)).toContain("第1版・展示会");
 		await spaceMessage(instance, `資料削除 #${doc.key.slice(0, 8)}`);
 		expect(answers.at(-1)).toContain("全1版");
 		await click(button(buttons));
-		expect(await instance.researchOverview()).toEqual([]);
+		expect(await jobDetails(instance)).toEqual([]);
 		expect(sql.exec("SELECT * FROM document_revisions").toArray()).toEqual([]);
 		expect(sql.exec("SELECT id FROM family_messages WHERE id LIKE 'research:%'").toArray()).toEqual(
 			[],
@@ -1017,11 +1029,11 @@ it("confirms new names, reuses an existing space, and cancels an undelivered job
 		await click(button(buttons));
 		await click(stale);
 		expect(answers.at(-1)).toContain("変わった");
-		expect(await instance.researchOverview()).toHaveLength(1);
+		expect(await jobDetails(instance)).toHaveLength(1);
 		await spaceMessage(instance, remove);
 		expect(answers.at(-1)).toContain("保存待ち1件");
 		await click(button(buttons));
-		expect(await instance.researchOverview()).toEqual([]);
+		expect(await jobDetails(instance)).toEqual([]);
 		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
 	});
 });
@@ -1038,7 +1050,7 @@ it("files an existing result only on approval and includes the space in a confir
 			.exec<{ id: string; version: number }>("SELECT id,version FROM research_jobs")
 			.one();
 		await instance.runResearch(row.id, row.version);
-		const doc = (await instance.researchOverview())[0]?.document;
+		const doc = (await jobDetails(instance))[0]?.document;
 		if (!doc) throw Error();
 		await spaceMessage(instance, `資料保存 #${doc.key.slice(0, 8)} おでかけ`);
 		expect(answers.at(-1)).toContain("新規");
@@ -1062,7 +1074,7 @@ it("approves a suggested shared destination in one tap and reuses it across topi
 			await send(`${goal}をまとめて`);
 			const first = goal === "展示の準備";
 			expect(answers.at(-1)).toContain(first ? "新規の「展示イベント」" : "既存の「展示イベント」");
-			expect(await instance.researchOverview()).toHaveLength(first ? 0 : 1);
+			expect(await jobDetails(instance)).toHaveLength(first ? 0 : 1);
 			if (!first)
 				expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain(space);
 			await click(button(buttons));
@@ -1082,7 +1094,7 @@ it("honors a one-off request without creating a permanent destination", async ()
 		await send("今回だけ候補を比較して");
 		expect(answers.at(-1)).toContain("スペースに保存せず");
 		await click(button(buttons));
-		expect(await instance.researchOverview()).toHaveLength(1);
+		expect(await jobDetails(instance)).toHaveLength(1);
 		expect(sql.exec("SELECT * FROM spaces").toArray()).toEqual([]);
 	});
 });
@@ -1120,7 +1132,7 @@ it("requires independent selection and approval for saved documents with identic
 		await click(button(buttons, index));
 		expect(answers.at(-1)).toContain("第1版を更新");
 		expect(answers.at(-1)).toContain("料金を追記");
-		expect(await instance.researchOverview()).toHaveLength(0);
+		expect(await jobDetails(instance)).toHaveLength(0);
 		const approve = button(buttons);
 		await click(approve);
 		await click(approve);
@@ -1132,11 +1144,11 @@ it("requires independent selection and approval for saved documents with identic
 		const input = JSON.parse(run.mock.calls[1]?.[0].query.contents[0].parts[0].text);
 		expect(input.prior).toBe("旧案A");
 		expect(JSON.stringify(input)).not.toContain("旧案B");
-		expect((await instance.researchOverview(key))[0]?.document).toMatchObject({
+		expect((await jobDetails(instance, key))[0]?.document).toMatchObject({
 			version: 2,
 			markdown: "旧案A\n\n新しい料金表",
 		});
-		expect((await instance.researchOverview(keys[1]))[0]?.document?.version).toBe(1);
+		expect((await jobDetails(instance, keys[1]))[0]?.document?.version).toBe(1);
 		expect(run).toHaveBeenCalledTimes(2);
 	});
 });
@@ -1162,11 +1174,11 @@ it("prioritizes a family document URL, rejects missing targets and rechecks the 
 		);
 		await click(button(buttons));
 		expect(answers.at(-1)).toContain("第2版を更新");
-		expect(await instance.researchOverview()).toHaveLength(0);
+		expect(await jobDetails(instance)).toHaveLength(0);
 		sql.exec("DELETE FROM documents WHERE locator=?", key);
 		await click(button(buttons));
 		expect(answers.at(-1)).toContain("削除");
-		expect(await instance.researchOverview()).toHaveLength(0);
+		expect(await jobDetails(instance)).toHaveLength(0);
 	});
 });
 
@@ -1209,7 +1221,7 @@ it("reproposes a newer revision when two approved edits race and requires a new 
 		await execute("金額追加");
 		await execute("地図追加");
 		expect(answers.at(-1)).toContain("第2版を更新");
-		expect((await instance.researchOverview(key))[0]?.document?.markdown).toBe("本文\n\n金額あり");
+		expect((await jobDetails(instance, key))[0]?.document?.markdown).toBe("本文\n\n金額あり");
 		await click(button(buttons));
 		expect(answers.at(-1)).toContain("引き受けました");
 		await execute("地図追加");
@@ -1218,7 +1230,7 @@ it("reproposes a newer revision when two approved edits race and requires a new 
 		expect(answers.at(-1)).toContain("終了");
 		await click(answer);
 		await execute("地図追加");
-		expect((await instance.researchOverview(key))[0]?.document).toMatchObject({
+		expect((await jobDetails(instance, key))[0]?.document).toMatchObject({
 			version: 3,
 			markdown: "本文\n\n金額と地図あり",
 		});
@@ -1707,8 +1719,9 @@ it("checks the family calendar without inference and isolates calendar reads fro
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("check_family_calendar");
 		expect(answers[0]).toContain("接続設定");
 		const bindings = Reflect.get(instance, "env") as Bindings;
-		bindings.GOOGLE_SERVICE_ACCOUNT_JSON = "{}";
-		bindings.GOOGLE_FAMILY_CALENDAR_ID = "fixture";
+		bindings.GOOGLE_CALENDAR_CLIENT_ID = "fixture";
+		bindings.GOOGLE_CALENDAR_CLIENT_SECRET = "fixture";
+		bindings.CALENDAR_TOKEN_KEY = "fixture";
 		run.mockResolvedValueOnce(response("check_family_calendar"));
 		await send(`${assistantConfig.aliases[0]}、Googleカレンダーの予定見れる？`, false);
 		expect(answers[1]).toContain("取得できません");

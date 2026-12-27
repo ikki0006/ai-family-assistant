@@ -174,7 +174,7 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			await instance.runBriefings(tick + 10800000);
 			expect(run).toHaveBeenCalledTimes(2);
 			expect(await instance.briefingStats()).toMatchObject({ proposals: 2, dismiss: 1, extra: 2 });
-			expect(await instance.researchOverview()).toEqual([]);
+			expect((await instance.webJobs({ page: 1 })).jobs).toEqual([]);
 			expect(
 				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()),
 			).not.toMatch(/宿|予約|source/);
@@ -246,8 +246,9 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 				DB: db,
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "fixture",
-				GOOGLE_FAMILY_CALENDAR_ID: "unavailable",
-				GOOGLE_SERVICE_ACCOUNT_JSON: "{}",
+				GOOGLE_CALENDAR_CLIENT_ID: "fixture",
+				GOOGLE_CALENDAR_CLIENT_SECRET: "fixture",
+				CALENDAR_TOKEN_KEY: "fixture",
 			},
 		});
 		globalThis.fetch = sent;

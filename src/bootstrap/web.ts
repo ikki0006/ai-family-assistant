@@ -28,7 +28,6 @@ export function createWeb(
 			idFromName(group: string): DurableObjectId;
 			get(id: DurableObjectId): {
 				briefingStats?(): Promise<import("../domain/proactive/schedule").BriefingStats>;
-				researchOverview?: WebDependencies["jobs"];
 				webJobs?: WebDependencies["webJobs"];
 				webTopics?: WebDependencies["webTopics"];
 				webSpaces?: WebDependencies["webSpaces"];
@@ -90,12 +89,6 @@ export function createWeb(
 			const agent = ns?.get(ns.idFromName(group));
 			if (!agent?.webSpaces) throw Error("Spaces unavailable");
 			return agent.webSpaces(query);
-		},
-		jobs: async (document, version) => {
-			const ns = env.CONVERSATIONS;
-			const agent = ns?.get(ns.idFromName(group));
-			if (!agent?.researchOverview) throw new Error("Research unavailable");
-			return agent.researchOverview(document, version);
 		},
 		list: () => listFamilyReminders(repo, group),
 		recurring: () => listFamilyReminders(repo, group, true),

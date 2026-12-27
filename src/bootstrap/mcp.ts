@@ -29,7 +29,7 @@ interface Dependencies extends McpBindings {
 }
 
 export function familyMode(mode?: string) {
-	return mode === "family" || mode === "schedules";
+	return mode === "family";
 }
 export function createMcp(env: Dependencies): McpDependencies | undefined {
 	const {

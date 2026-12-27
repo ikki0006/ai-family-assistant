@@ -10,7 +10,7 @@ export interface ResearchCatalog {
 		target(
 			thread: string,
 			ref: DocumentRef,
-		): { job: string; goal: string; revision: number; space?: string } | undefined;
+		): { job: string; goal: string; revision: number; space?: string | null } | undefined;
 	};
 	list(thread: string): Pick<ResearchJob, "id" | "version" | "status" | "goal">[];
 }

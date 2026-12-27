@@ -1,14 +1,11 @@
 # 予定の参照と通知
 
-[個人カレンダーの設定と共有](personal-calendar.md)はWebから行えます。以下の共有用接続は任意です。
+## Google カレンダーを家族LINEで使う
 
-## Google 家族カレンダー（LINE限定）
+1. [WebでGoogleアカウントを接続](personal-calendar.md)し、所有するカレンダーから家族LINEで使う範囲を選ぶ。
+2. 許可グループで「Googleカレンダーは見られる？」と尋ねる。`check_family_calendar` で日本時間の今日を照会し、予定名を含めずに接続結果を返す。予定ゼロでも接続成功として扱う。
 
-1. Google Cloud で Calendar API を有効にする。専用サービスアカウントに家族カレンダーを「予定の表示（すべての予定の詳細）」で共有する。IAM ロールや書き込み権限は不要。
-2. 本番 Worker の Secret に `GOOGLE_SERVICE_ACCOUNT_JSON`（JSON 鍵の全文）と `GOOGLE_FAMILY_CALENDAR_ID`（共有したカレンダーの「カレンダーの統合」にある ID）を設定する。秘密鍵は Git やチャットに貼らない。
-3. 許可グループで bot に「Googleカレンダーは見られる？」と尋ねる。LLM が `check_family_calendar` を選ぶと、日本時間の今日を実際に照会する。予定ゼロでも接続成功として扱い、接続結果だけをアプリから直接返す。予定名はモデルにも LINE にも送らない。
-
-「明日の予定は？」など具体的な照会では LLM が `read_family_calendar` で対象日を選び、最大31日間の Google の予定と D1 の通知を参照できる。予定名と日時は回答生成時に AI Gateway 経由で Gemini に渡る。非公開の予定名は伏せる。Google の取得は１回20件まで。個人の空き時間、登録・変更、Web・MCP への公開は対象外。予定一覧コマンドは従来どおり LINE 通知を確認する。
+「明日の予定は？」など具体的な照会では LLM が `read_family_calendar` で対象日を選ぶ。共有設定に応じて予定名と日時、または予定のある時間帯を回答生成時に AI Gateway 経由で Gemini に渡す。非公開の予定名は伏せる。共有対象は最大10カレンダー、回答用の予定は合計40件まで。予定一覧コマンドでは LINE 通知を確認する。
 
 ## 会話から予定を調べる
 

@@ -135,24 +135,17 @@ export function Dashboard({
 				</>
 			)}
 			<h2 className="font-bold">家族の口座</h2>
-			{data.accounts.some((a) => !a.profile) && (
-				<p className="rounded-xl bg-warm p-4 text-warm-ink">
-					以前MCPで登録した口座があります。「登録・まとめて更新」から家族に共有できます。
-				</p>
-			)}
 			{!data.accounts.length && <p>「登録・まとめて更新」から口座を追加できます。</p>}
-			{data.accounts
-				.filter((a) => a.profile)
-				.map((a) => (
-					<div className="rounded-2xl border bg-card p-4" key={a.id}>
-						<p className="text-sm text-muted-foreground">
-							{[a.profile?.holder, a.profile?.bank, a.profile?.included ? "" : "集計対象外"]
-								.filter(Boolean)
-								.join(" ・ ")}
-						</p>
-						{history(a)}
-					</div>
-				))}
+			{data.accounts.map((a) => (
+				<div className="rounded-2xl border bg-card p-4" key={a.id}>
+					<p className="text-sm text-muted-foreground">
+						{[a.profile.holder, a.profile.bank, a.profile.included ? "" : "集計対象外"]
+							.filter(Boolean)
+							.join(" ・ ")}
+					</p>
+					{history(a)}
+				</div>
+			))}
 		</div>
 	);
 }

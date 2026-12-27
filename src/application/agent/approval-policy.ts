@@ -1,4 +1,4 @@
-import { splitEventTitle } from "../../domain/reminders/event-time";
+import { normalizeReminderTitle } from "../../domain/reminders/event-time";
 import { describeRecurrence } from "../../domain/reminders/recurrence";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ScheduleCommand } from "../ports/schedule-command";
@@ -10,8 +10,8 @@ export function confirmChange(question: string, change: ConfirmedChange) {
 export function prepareSchedule(command: ScheduleCommand, now: number): ScheduleCommand {
 	if (command.type !== "create_reminder" && command.type !== "update_reminder") return command;
 	const { entry } = command;
-	const parsed = splitEventTitle(entry.title, now);
-	return { ...command, entry: { ...parsed, ...entry, title: parsed.title } };
+	const parsed = normalizeReminderTitle(entry.title, now, entry.eventAt);
+	return { ...command, entry: { ...entry, ...parsed } };
 }
 
 export function scheduleConfirmation(

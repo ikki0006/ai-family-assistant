@@ -76,40 +76,27 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 test("keeps pre-family records outside the family view until sharing is confirmed", async ({
 	page,
 }) => {
-	const history = [{ seq: 1, at: "2026-01-01T00:00:00.000Z", yen: -500, details: null }];
-	const original = {
-		id: "earlier",
-		name: "架空の記録",
-		profile: null,
-		version: 0,
-		head: 1,
-		history,
-	};
-	let sent: unknown;
+	let writes = 0;
 	await page.route("**/api/assets", (r) => {
-		if (r.request().method() === "POST") {
-			sent = r.request().postDataJSON();
-			return r.fulfill({ json: { ok: true } });
-		}
+		if (r.request().method() === "POST") writes++;
 		return r.fulfill({
 			json: {
 				viewer: "a",
-				accounts: [original],
+				accounts: [],
 				summary: { count: 0, invalid: [], trend: [], delta: null },
-				categories: ["未分類", "借入"],
-				plans: ["未確認", "通常"],
-				liquidity: ["未確認", "対象外"],
+				categories: ["未分類"],
+				plans: ["未確認"],
+				liquidity: ["未確認"],
 			},
 		});
 	});
 	await page.goto("/app/?view=assets");
-	await expect(page.getByText(/以前MCPで登録した口座/)).toBeVisible();
-	await expect(page.getByText(original.name)).not.toBeVisible();
+	await expect(page.getByText("家族の純資産")).toBeVisible();
+	await expect(page.getByText(/以前MCPで登録した口座/)).toHaveCount(0);
 	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
-	await page.getByText("以前の記録を引き継ぐ").click();
-	expect(sent).toBeUndefined();
-	await page.getByRole("button", { name: "履歴を含めて家族に共有する" }).click();
-	await expect
-		.poll(() => sent)
-		.toMatchObject({ type: "profile", id: original.id, version: 0, head: 1 });
+	await expect(page.getByText("口座はまだありません。")).toBeVisible();
+	await expect(page.getByText("以前の記録を引き継ぐ")).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "履歴を含めて家族に共有する" })).toHaveCount(0);
+	await expect(page.getByText("＋ 口座・資産を追加")).toBeVisible();
+	expect(writes).toBe(0);
 });

@@ -62,7 +62,7 @@ it("stores Web allocations once, checks origin, stale edits, owner and immutable
 	expect((await post({ ...entry, key: crypto.randomUUID() })).status).toBe(409);
 	expect(await assetPanel(db, "other").change("fictional", entry)).toBe("invalid");
 	expect(await panel.change("other", entry)).toBe("ok");
-	const [account] = (await panel.load("fictional")).accounts;
+	const [account] = (await panel.load()).accounts;
 	expect(account?.history).toHaveLength(1);
 	expect(account?.history[0]?.details).toEqual(details);
 	expect(await createBalanceRepository(db, "family").latest()).toMatchObject([
@@ -93,43 +93,62 @@ it("shares registered accounts and their history within one family, allowing edi
 		.bind("familyA", a.id, 300, "2020-01-01T00:00:00.000Z", "2020-01-01T00:00:00.000Z", "legacy-01")
 		.run();
 	const other = assetPanel(db, "second");
-	const read = () => panel.load("familyB");
+	const read = () => panel.load();
 	expect((await read()).accounts.some((x) => x.id === a.id)).toBe(false);
-	const account = (await panel.load("familyA")).accounts.find((x) => x.id === a.id);
-	if (!account) throw Error("missing");
-	const register = { type: "profile", version: 0, id: a.id, head: account.head, profile } as const;
+	const register = { type: "profile", version: 0, id: a.id, head: 1, profile } as const;
 	expect((await read()).accounts).toEqual([]);
 	expect(await createBalanceRepository(db, "family").accounts()).toEqual([]);
-	expect(await panel.change("familyB", register)).toBe("conflict");
-	expect(await panel.change("familyA", register)).toBe("ok");
+	for (const actor of ["familyA", "familyB"])
+		expect(await panel.change(actor, register)).toBe("conflict");
+	expect(
+		await db
+			.prepare("SELECT family_group FROM private_balance_accounts WHERE id=?")
+			.bind(a.id)
+			.first(),
+	).toEqual({ family_group: null });
+	expect(
+		await db
+			.prepare("SELECT balance_yen FROM private_balance_records WHERE account_id=?")
+			.bind(a.id)
+			.first("balance_yen"),
+	).toBe(300);
+	const account = await createBalanceRepository(db, "family").create("familyA", "家族口座");
+	const savedFirst = await createBalanceRepository(db, "family").record("familyA", {
+		account_id: account.id,
+		balance_yen: 300,
+		as_of: "2020-01-01T00:00:00.000Z",
+		idempotency_key: "family-01",
+	});
+	const update = { ...register, id: account.id, head: savedFirst.sequence };
+	expect(await panel.change("familyA", update)).toBe("ok");
 	const shared = await read();
-	expect(shared.accounts.find((x) => x.id === a.id)).toMatchObject({
+	expect(shared.accounts.find((x) => x.id === account.id)).toMatchObject({
 		profile,
 		history: [{ yen: 300 }],
 	});
 	expect(shared.summary.total).toBe("300");
-	expect(await other.change("familyA", { ...register, version: 1 })).toBe("conflict");
-	expect(await panel.change("familyB", { ...register, version: 1 })).toBe("ok");
-	expect(await panel.change("familyA", { ...register, version: 1 })).toBe("conflict");
+	expect(await other.change("familyA", { ...update, version: 1 })).toBe("conflict");
+	expect(await panel.change("familyB", { ...update, version: 1 })).toBe("ok");
+	expect(await panel.change("familyA", { ...update, version: 1 })).toBe("conflict");
 	const family = createBalanceRepository(db, "family");
 	const foreign = createBalanceRepository(db, "second");
 	const input = {
-		account_id: a.id,
+		account_id: account.id,
 		balance_yen: 450,
 		as_of: "2021-01-01T00:00:00.000Z",
 		idempotency_key: "family-test",
 	};
 	await expect(foreign.record("familyA", input)).rejects.toThrow("account_not_found");
-	await expect(foreign.history(a.id, input.as_of, input.as_of, 10)).rejects.toThrow(
+	await expect(foreign.history(account.id, input.as_of, input.as_of, 10)).rejects.toThrow(
 		"account_not_found",
 	);
 	const saved = await family.record("familyB", input);
-	expect((await panel.load("familyA")).summary.total).toBe("450");
-	expect(await family.history(a.id, input.as_of, input.as_of, 10)).toEqual([saved]);
+	expect((await panel.load()).summary.total).toBe("450");
+	expect(await family.history(account.id, input.as_of, input.as_of, 10)).toEqual([saved]);
 	expect(await foreign.accounts()).toEqual([]);
 	const entry = {
 		type: "record",
-		id: a.id,
+		id: account.id,
 		version: 2,
 		head: saved.sequence,
 		key: crypto.randomUUID(),
@@ -144,7 +163,7 @@ it("shares registered accounts and their history within one family, allowing edi
 		}),
 	).toBe("ok");
 	expect(await family.latest()).toMatchObject([{ record: { balance_yen: 510 } }]);
-	expect((await other.load("familyB")).accounts).toEqual([]);
+	expect((await other.load()).accounts).toEqual([]);
 });
 
 it("distinguishes zero from missing balances and flags a misclassified liability in Web and MCP", async () => {
@@ -158,18 +177,18 @@ it("distinguishes zero from missing balances and flags a misclassified liability
 		idempotency_key: "liability-key",
 	});
 	expect(await mcp.summary()).toMatchObject({ total_yen: "-300", complete: true });
-	const a = (await panel.load("example")).accounts[0];
-	if (!a) throw Error("missing");
+	const accountView = (await panel.load()).accounts[0];
+	if (!accountView) throw Error("missing");
 	expect(
 		await panel.change("example", {
 			type: "profile",
 			id: account.id,
-			version: a.version,
+			version: accountView.version,
 			head: record.sequence,
 			profile,
 		}),
 	).toBe("ok");
-	expect((await panel.load("example")).summary.invalid).toEqual([account.id]);
+	expect((await panel.load()).summary.invalid).toEqual([account.id]);
 	expect(await mcp.summary()).toMatchObject({
 		total_yen: null,
 		complete: false,

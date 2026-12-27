@@ -3,9 +3,9 @@ import { validEntry, validLabel } from "../../domain/assets/value";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
-		async load(owner) {
+		async load() {
 			const now = new Date(clock()).toISOString();
-			const accounts = await store.accounts(owner, now);
+			const accounts = await store.accounts(now);
 			const summary = summarize(accounts, now);
 			return {
 				summary,
@@ -23,7 +23,7 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			const ok =
 				change.type === "create"
 					? await store.create(owner, change.id, change.name, change.profile)
-					: await store.configure(owner, change, change.profile);
+					: await store.configure(change, change.profile);
 			return ok ? "ok" : "conflict";
 		},
 	};

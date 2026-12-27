@@ -37,5 +37,10 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.evaluate((d) => {
 		d.scrollTop = 0;
 	});
+	const toggle = panel.getByRole("button", { name: /くろひつじの声かけ/ });
+	await toggle.click();
+	settings = { ...settings, version: 2, morningAt: "09:05" };
+	await toggle.click();
+	await expect(panel.getByLabel("朝の配信時刻")).toHaveValue("09:05");
 	await page.screenshot({ path: `test-results/briefings-${info.project.name}.png` });
 });

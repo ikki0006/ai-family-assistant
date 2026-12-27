@@ -1,6 +1,6 @@
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
-import { familyTasks } from "../application/schedules/family-overview";
+
 import { slots } from "../domain/proactive/schedule";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import type { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
@@ -39,9 +39,12 @@ export async function runBriefings(
 		const snapshot = async () => {
 			const [notifications, tasks] = await Promise.all([
 				createReminderRepository(db).active(group),
-				familyTasks(createFamilyTasks(db), group, tick),
+				createFamilyTasks(db).load(group),
 			]);
-			return renderAgenda({ day, calendar, notifications, tasks }, slot.kind === "evening");
+			return renderAgenda(
+				{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
+				slot.kind === "evening",
+			);
 		};
 		const text = await snapshot();
 		return {

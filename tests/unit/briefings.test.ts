@@ -78,12 +78,17 @@ it("projects recurring alerts into tomorrow and labels calendar gaps", () => {
 					last_event: "e",
 				},
 			],
+			now: morning + 13 * 3600000,
 			tasks: [
 				{
 					title: "返却",
-					members: [{ name: "家族", pending: 1, dueAt: morning }],
+					id: "x",
+					members: [{ name: "家族", speaker: "a" }],
+					nextAt: morning,
+					occurrences: [],
+					notifiedDay: null,
 					status: "active",
-					recurrence: "単発",
+					schedule: { kind: "once", at: morning },
 				},
 			],
 		},
@@ -92,4 +97,31 @@ it("projects recurring alerts into tomorrow and labels calendar gaps", () => {
 	expect(text).toContain("明日（03/02）");
 	expect(text).toMatch(/08:00　通知　支度（開始 09:00）\n10:30　架空の会\n未完了　タスク　返却/);
 	expect(text).toContain("一部");
+});
+
+it("does not count a late evening task as overdue and previews the next day", () => {
+	const at = morning + 15 * 3600000;
+	const text = renderAgenda(
+		{
+			day: "2030-03-02",
+			calendar: null,
+			notifications: [],
+			now: morning + 13 * 3600000,
+			tasks: [
+				{
+					id: "x",
+					title: "植木",
+					members: [{ name: "家族", speaker: "a" }],
+					nextAt: at,
+					occurrences: [],
+					notifiedDay: null,
+					status: "active",
+					schedule: { kind: "daily", at },
+				},
+			],
+		},
+		true,
+	);
+	expect(text).toContain("23:00　タスク　植木");
+	expect(text).not.toContain("未完了");
 });

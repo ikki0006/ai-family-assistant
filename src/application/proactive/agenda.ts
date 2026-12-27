@@ -1,15 +1,16 @@
 import { type Slot, dayStart } from "../../domain/proactive/schedule";
 import { eventTime } from "../../domain/reminders/event-time";
 import { type Reminder, formatJst, nextOccurrence } from "../../domain/reminders/recurrence";
+import { type FamilyTask, advanceTask } from "../../domain/tasks/task";
 import type { FamilyCalendar } from "../ports/family-calendar";
-import type { familyTasks } from "../schedules/family-overview";
 type Item = { time: string; label: string };
 type CalendarPage = Awaited<ReturnType<FamilyCalendar["list"]>>;
 export interface Agenda {
 	day: string;
 	calendar: CalendarPage | null;
 	notifications: Reminder[];
-	tasks: Awaited<ReturnType<typeof familyTasks>>;
+	tasks: FamilyTask[];
+	now: number;
 }
 export function agendaDay(slot: Slot) {
 	return formatJst(dayStart(slot.day) + (slot.kind === "evening" ? 86400000 : 0)).slice(0, 10);
@@ -33,15 +34,20 @@ function reminders(rows: Reminder[], day: string): Item[] {
 		return [{ time: formatJst(at).slice(11), label: `通知　${r.title}${note}` }];
 	});
 }
-function taskItems({ tasks, day }: Agenda): Item[] {
-	return tasks.flatMap((task) => {
-		if (task.status !== "active") return [];
+function taskItems({ tasks, day, now }: Agenda): Item[] {
+	const start = dayStart(day);
+	return tasks.flatMap((source) => {
+		if (source.status !== "active") return [];
+		const task = { ...source, occurrences: [...source.occurrences] };
+		advanceTask(task, start + 86400000 - 1);
 		return task.members.flatMap((m) => {
-			if (m.dueAt === null) return [];
-			const due = formatJst(m.dueAt);
-			if (due.slice(0, 10) > day) return [];
-			const time = due.slice(0, 10) === day ? due.slice(11) : "未完了";
-			return [{ time, label: `タスク　${task.title}（${m.name}）` }];
+			const due = task.occurrences.filter((o) => o.doneAt === null && o.speaker === m.speaker);
+			const times = new Set<string>();
+			for (const o of due) {
+				if (o.dueAt < start && o.dueAt <= now) times.add("未完了");
+				if (formatJst(o.dueAt).startsWith(day)) times.add(formatJst(o.dueAt).slice(11));
+			}
+			return [...times].map((time) => ({ time, label: `タスク　${task.title}（${m.name}）` }));
 		});
 	});
 }
@@ -58,7 +64,9 @@ export function renderAgenda(agenda: Agenda, evening: boolean) {
 	const lines = [`${greeting}（${day.slice(5).replace("-", "/")}）の予定です。`, ""];
 	for (const item of items.slice(0, 12))
 		lines.push(
-			`${item.time}　${Array.from(item.label.replace(/\s+/gu, " ")).slice(0, 96).join("")}`,
+			`${item.time}　${Array.from(item.label.replace(/[\r\n\t]+/gu, " "))
+				.slice(0, 96)
+				.join("")}`,
 		);
 	if (!items.length) lines.push("表示できる予定・通知・タスクはありません。");
 	if (items.length > 12) lines.push(`ほか${items.length - 12}件`);

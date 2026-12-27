@@ -13,8 +13,9 @@ function Form({
 	settings,
 	api,
 	reload,
-}: { settings: Preferences; api: BriefingApi; reload: () => Promise<Preferences> }) {
-	const [p, set] = useState(settings);
+}: { settings: Preferences; api: BriefingApi; reload: () => Promise<void> }) {
+	const [draft, set] = useState<Preferences>();
+	const p = draft ?? settings;
 	const [notice, say] = useState("");
 	const [pending, busy] = useState(false);
 	function change(next: Partial<Preferences>) {
@@ -53,7 +54,8 @@ function Form({
 		busy(true);
 		try {
 			const result = await api.save(p);
-			set(await reload());
+			await reload();
+			set(undefined);
 			say(
 				result === "ok"
 					? "家族の設定を保存しました。"
@@ -179,7 +181,6 @@ export function Briefings({ api }: { api: BriefingApi }) {
 							reload={async () => {
 								const result = await query.refetch({ throwOnError: true });
 								if (!result.data) throw Error();
-								return result.data.settings;
 							}}
 						/>
 					) : query.isError ? (

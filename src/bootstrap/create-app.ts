@@ -3,7 +3,7 @@ import type { IncomingText } from "../application/conversation/respond-to-mentio
 import { getHealth } from "../application/health/get-health";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReminderJob } from "../application/ports/reminder-repository";
-import type { ScheduleCommand } from "../application/schedules/manage-schedule";
+import type { ScheduleCommand } from "../application/ports/schedule-command";
 import type { ConfigurationIssue } from "../core/diagnostics";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createLineReplySender } from "../infrastructure/line/reply-sender";

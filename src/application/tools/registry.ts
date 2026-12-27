@@ -1,4 +1,4 @@
-import type { ScheduleCommand } from "../schedules/manage-schedule";
+import type { ScheduleCommand } from "../ports/schedule-command";
 
 export const scheduleTools = {
 	list_tasks: {
@@ -54,14 +54,24 @@ export function scheduleReads() {
 			: [],
 	);
 }
-export function scheduleHelp(all = false, search = false) {
+export function scheduleHelp(all = false, search = false, calendar = false) {
 	return [
 		all ? "家族で使えるツール" : "家族の予定に使えるツール",
 		...[...Object.values(scheduleTools), garbageTool].map((tool) => `・${tool.description}`),
+		...(calendar
+			? [
+					"・Googleカレンダーの共有予定を確認する。操作が許可された予定の追加・変更・削除は依頼者の確認後に行う。",
+				]
+			: []),
 		...(all
-			? Object.entries(lineTools)
-					.filter(([name]) => !["search_web", "schedule_research"].includes(name) || search)
-					.map(([, description]) => `・${description}`)
+			? [
+					"・過去の会話や保存した資料を探し、内容を確認する。",
+					"・共有リストを作成し、項目の追加・編集・削除を行う。",
+					"・覚えている内容を確認し、新しい情報を記憶する。",
+					"・複数の作業を計画し、途中で家族に質問して結果をまとめる。調査の停止もできる。",
+					...(search ? ["・Webで最新情報を調べる。日時を指定して定期的に調査する。"] : []),
+					"・このbotの仕組みを調べ、改善案を作る。実行前に確認する。",
+				]
 			: []),
 	].join("\n");
 }

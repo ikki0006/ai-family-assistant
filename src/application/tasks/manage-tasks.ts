@@ -27,31 +27,6 @@ export type TaskAction = {
 	day?: number;
 	month?: number;
 };
-export function parseTaskAction(value: unknown): TaskAction {
-	if (!value || typeof value !== "object" || Array.isArray(value))
-		throw new Error("Invalid task action");
-	const v = value as Record<string, unknown>;
-	if (!["create", "list", "complete", "pause", "resume", "delete"].includes(String(v.op)))
-		throw new Error("Invalid task operation");
-	for (const key of ["id", "occurrenceId", "title", "at"])
-		if (v[key] !== undefined && (typeof v[key] !== "string" || (v[key] as string).length > 300))
-			throw new Error("Invalid task field");
-	if (
-		v.assignees !== undefined &&
-		(!Array.isArray(v.assignees) ||
-			v.assignees.length < 1 ||
-			v.assignees.length > 6 ||
-			!v.assignees.every((s) => typeof s === "string" && /^U[0-9a-f]{32}$/.test(s)))
-	)
-		throw new Error("Invalid task assignees");
-	if (
-		v.kind !== undefined &&
-		!["once", "daily", "weekly", "monthly", "yearly"].includes(String(v.kind))
-	)
-		throw new Error("Invalid task recurrence");
-	validateRecurrenceFields(v);
-	return v as TaskAction;
-}
 export function taskInventory(state: TaskState, now: number): string {
 	if (!state.tasks.length) return "登録されたタスクはありません。";
 	return state.tasks
@@ -111,15 +86,6 @@ export async function executeTask(
 	return save(
 		`「${task.title}」の通知を${action.op === "pause" ? "停止" : "再開"}しました。未完了分は保持しています。`,
 	);
-}
-
-function validateRecurrenceFields(v: Record<string, unknown>) {
-	for (const key of ["interval", "day", "month"])
-		if (
-			v[key] !== undefined &&
-			(!Number.isInteger(v[key]) || Number(v[key]) < 1 || Number(v[key]) > 100)
-		)
-			throw new Error("Invalid task recurrence field");
 }
 
 async function createTask(

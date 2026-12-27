@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { ScheduleCommand } from "../../application/schedules/manage-schedule";
+import type { ScheduleCommand } from "../../application/ports/schedule-command";
 import { type ScheduleTool, scheduleReads, scheduleTools } from "../../application/tools/registry";
 import { registerResearch } from "./research-mcp";
 

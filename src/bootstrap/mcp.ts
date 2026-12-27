@@ -1,4 +1,4 @@
-import type { ScheduleCommand } from "../application/schedules/manage-schedule";
+import type { ScheduleCommand } from "../application/ports/schedule-command";
 import { createMcpAuthenticator } from "../infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../infrastructure/persistence/d1/balances";
 import { registerBalanceTools } from "../presentation/router/balance-mcp";

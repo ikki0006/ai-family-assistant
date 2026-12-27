@@ -19,3 +19,16 @@
 会話履歴・長期記憶・プロフィールの消去ではリストは残る。リストの情報を消したい場合はリスト側で削除する。削除しても元のLINEメッセージや会話履歴は別途残る。再実行防止のイベントIDは本文なしで保持する。
 
 本番利用には `0008_family_lists.sql` の適用後、Workerを配備する。通知用CronやQueueは追加しない。
+
+## MCPからの操作
+
+`list_collections` が全リストと項目、共通の `version` を返す。`manage_collection` は同じ版で1回だけ反映する。別のリストが変わっても版は進むため、古い版のまま再送せず、一覧を読み直す。
+
+| op | 指定する値（versionは全操作で必須） |
+| --- | --- |
+| create | name、任意で最初の項目のtextとnote |
+| add | listId、text、任意でnote |
+| rename / delete | listId、確認した現在のリスト名をconfirmedNameに入れる。改名には新しいnameも指定 |
+| edit / remove | listId、itemId、確認した現在の本文をconfirmedNameに入れる。編集にはtextかnoteも指定 |
+
+MCPクライアントは上書き・削除の内容を利用者に確認する。LINEのボタン承認と異なり、サーバーではクライアントから申告された対象名と版を検証する。

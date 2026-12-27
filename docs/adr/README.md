@@ -52,7 +52,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0049](0049-space-relations.md) | spaces library research jobs | テーマ別の関連は依頼・資料から導く。自然失効後は保存済み資料に紐づく最小の実行記録だけ残す。明示削除は派生版にも反映。 |
 | [0044](0044-report-storage.md) | report documents revisions spaces | 家族DOで実行結果と配信済みの版を分離する。未分類の資料は元の削除に連動し、保存済みの版は自然失効後も保持する。 |
 | [0042](0042-research-jobs.md) | research jobs | 家族DO内で話題と予約調査を管理する。LINEで承認し、稼働中の話題要約を保持する。 |
-| [0043](0043-family-agent.md) | workflow mcp | familyとschedulesで仕事・話題を共有。承認した計画を保存し、回答や指定日時で再開する。 |
+| [0043](0043-family-agent.md) | workflow mcp | 家族MCPで仕事・話題を共有。条件付き参照は0059を参照。承認した計画を保存し、回答や指定日時で再開する。 |
 | [0040](0040-web-reminders.md) | web app presentation reminders | 家族用WebのAccessをMCPと分離。ブラウザからサーバーへの依存はRPCの公開型のみ。 |
 | [0039](0039-terraform-dispatch.md) | infra terraform dispatch | Terraformの本番操作はローカルとmainからの手動Actionsで行い、R2のstateを共有する。 |
 | [0008](0008-workers-builds-and-provisioned-resources.md) | infra terraform wrangler | Terraformの管理範囲とWorkers Buildsによる配備を分ける。 |
@@ -120,6 +120,9 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0054](0054-family-briefings.md) | 家族への声かけと反応の境界 | 採用 |
 | [0055](0055-family-assets.md) | 家族の資産を既存のWebとMCPで共有 | 採用 |
 | [0056](0056-assistant-review.md) | 秘書の対応漏れを短期の実行記録から検出する | 採用 |
+| [0057](0057-live-evaluation.md) | 実モデル評価の手動起動と予算制御 | 採用 |
+| [0058](0058-family-tools.md) | 家族MCPのリスト操作と資料改訂 | 採用 |
+| [0059](0059-conditional-read.md) | 承認した工程の途中で参照先を選択 | 採用 |
 
 ## 新規ADRの基準
 

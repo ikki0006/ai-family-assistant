@@ -2,11 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Lifecycle } from "agents/lifecycle";
 import { Sessions } from "agents/sessions";
 import type { ConversationOperation } from "../application/agent/run-agent";
-import {
-	addressQuestion,
-	confirmOptions,
-	eraseRequest,
-} from "../application/conversation/confirmation";
+import { confirmOptions, eraseRequest } from "../application/conversation/confirmation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { isBareUrl } from "../application/conversation/message-url";
 import { explicitReminderRequest } from "../application/conversation/participation";
@@ -29,17 +25,15 @@ import type { QuickReply } from "../application/ports/quick-reply";
 import type { ReadTool } from "../application/ports/read-tools";
 import type { ReminderJob } from "../application/ports/reminder-repository";
 import type { ReplySender } from "../application/ports/reply-sender";
+import type { ScheduleCommand } from "../application/ports/schedule-command";
 import { parseProfileCommand } from "../application/profiles/manage-profile";
 import { isAssistantCall } from "../application/prompts/identity";
-import {
-	type ScheduleCommand,
-	executeSchedule,
-	manageSchedule,
-} from "../application/schedules/manage-schedule";
+import { executeSchedule, manageSchedule } from "../application/schedules/manage-schedule";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { reactions } from "../domain/proactive/schedule";
+import { providers } from "../infrastructure/google-calendar/oauth";
 import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { calendarChanges } from "./calendar-changes";
@@ -161,6 +155,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					scheduleHelp(
 						incoming.text.trim().startsWith("ツール"),
 						Boolean(this.env.TAVILY_API_KEY?.trim()),
+						Boolean(this.env.DB && providers(this.env).google),
 					),
 				);
 				return;
@@ -343,16 +338,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private async confirmPostback(
 		message: IncomingText,
 		group: string,
-		choice: Extract<ReplyChoice, { kind: "change" | "erase" | "dismiss" }>,
+		choice: Extract<ReplyChoice, { kind: "change" | "erase" }>,
 	) {
 		const sender = this.immediateSender(message);
 		await this.locked(async () => {
-			if (choice.kind === "dismiss") {
-				const id = this.store.threads.questionFor(choice.anchor);
-				if (id) this.closeQuestion(id);
-				await sender.reply(message.replyToken, "了解です。操作はしません。");
-				return;
-			}
 			if (!choice.approve) {
 				await sender.reply(message.replyToken, "キャンセルしました。");
 				return;
@@ -1019,15 +1008,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			? this.quickReplies.issue(
 					choices.map((label) => ({
 						label,
-						choice:
-							anchor && text === addressQuestion && label === "いいえ"
-								? { kind: "dismiss" as const, anchor }
-								: {
-										kind: "conversation" as const,
-										...(anchor ? { anchor } : {}),
-										text: label,
-										question: text.replace(/https?:\/\/[^\s]+/g, "").slice(0, 1000),
-									},
+						choice: {
+							kind: "conversation" as const,
+							...(anchor ? { anchor } : {}),
+							text: label,
+							question: text.replace(/https?:\/\/[^\s]+/g, "").slice(0, 1000),
+						},
 					})),
 					speaker,
 					Date.now(),
@@ -1157,8 +1143,8 @@ function isResearchChoice(choice: ReplyChoice): choice is ResearchChoice {
 
 function isConfirmation(
 	choice: ReplyChoice,
-): choice is Extract<ReplyChoice, { kind: "change" | "erase" | "dismiss" }> {
-	return choice.kind === "change" || choice.kind === "erase" || choice.kind === "dismiss";
+): choice is Extract<ReplyChoice, { kind: "change" | "erase" }> {
+	return choice.kind === "change" || choice.kind === "erase";
 }
 
 async function researchKey(input: import("../application/ports/research").ResearchCommand) {

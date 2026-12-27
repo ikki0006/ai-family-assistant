@@ -63,7 +63,7 @@ export class QuickReplies {
 	}
 	clearConversation(owner: string) {
 		this.sql.exec(
-			"DELETE FROM quick_replies WHERE owner=? AND json_extract(payload, '$.kind') IN ('conversation','dismiss')",
+			"DELETE FROM quick_replies WHERE owner=? AND json_extract(payload, '$.kind') = 'conversation'",
 			owner,
 		);
 	}

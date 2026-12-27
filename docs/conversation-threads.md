@@ -28,7 +28,7 @@ LINEのテキスト会話では、話題ごとの履歴とツールを標準で�
 
 ## スペースの資料を質問する
 
-LINEで「週末のお出かけスペースにある展示の資料では、集合場所はどこ？」のように質問できる。資料の内容が必要なときだけ `read_saved_document` を単独で使う。通常会話に専用の判定呼び出しを追加しない。自発提案やMCPでは使わない。
+LINEで「週末のお出かけスペースにある展示の資料では、集合場所はどこ？」のように質問できる。資料の内容が必要なときだけ `read_saved_document` を単独で使う。通常会話に専用の判定呼び出しを追加しない。自発提案では使わない。MCPでは[資料のキーと版を指定して読む](jobs.md)。
 
 1. 家族用Webの資料リンクがあれば対象を固定する。版指定付きは版番号と版参照を照合し、それ以外は最新版を使う。見つからないリンクを別の資料に置き換えない。
 2. リンクがなければ今回の発言で指定したスペース名、引用した配信の資料の最新版、同じ話題のお願いが公開した資料の順に絞る。該当する話題の資料がなければ今回の検索語で家族の保存済み資料を探せる。スペース名と検索語は今回の発言に含まれる文字列だけを受け付ける。
@@ -66,20 +66,22 @@ LINEでBotをメンションして次のコマンドを送る。番号は一覧�
 
 LINEで「@くろひつじ ツール一覧」と送ると有効な機能を表示する。「予定のツール一覧」なら予定関連のみ。定義は[ツール一覧](../src/application/tools/registry.ts)で管理する。
 
-| 操作 | LINEでの扱い | 予定MCP |
+| 操作 | LINEでの扱い | 認証済み家族MCP |
 | --- | --- | --- |
 | list_tasks、list_reminders | Geminiが必要な一覧を参照 | 読み取り可能 |
-| get_garbage_schedule | ごみ収集設定の参照 | 非公開 |
-| create_task、create_reminder、update_reminder | 登録、一覧を参照して更新 | 書き込み有効時 |
-| change_task、change_reminder | 一覧を参照して停止・再開・削除 | 書き込み有効時 |
-| complete_task | 本人の担当分の完了処理 | 書き込み有効かつ本人連携時 |
-| list_collections、manage_collection | 一覧を参照して操作。リスト全体の削除には確認が必要 | 非公開 |
+| get_garbage_schedule | ごみ収集設定の参照 | 読み取り可能 |
+| create_task、create_reminder、update_reminder | 登録、一覧を参照して更新 | 操作可能 |
+| change_task、change_reminder | 一覧を参照して停止・再開・削除 | 操作可能 |
+| complete_task | 本人の担当分の完了処理 | 本人連携時 |
+| list_collections、manage_collection | 一覧を参照して操作。削除や上書きにはボタン確認 | 版と確認対象を照合 |
+| plan_job、read_saved_document | 計画の承認、保存資料の参照 | [保存先の一覧と資料の改訂にも対応](jobs.md) |
+| read_family_calendar、propose_calendar_change | 共有設定に従って参照。操作権限と依頼者のボタン確認が必要 | 非公開 |
 | list_memories、remember | 長期記憶の参照、明示依頼に含まれる原文の保存 | 非公開 |
-| search_threads、get_thread、search_conversations | 話題検索、詳細、原文検索 | 非公開 |
+| search_threads、get_thread、search_conversations | 話題検索、詳細、原文検索 | list_threads、get_thread で題名や要約を取得。原文検索は不可 |
 | search_web | Tavily設定時のみ。現在の発言から検索語を作成 | 非公開 |
 | inspect_code、propose_improvement | ソースの調査と改善提案。実行には別途承認が必要 | 非公開 |
 
-明示依頼では、Geminiが最大3種類の参照をまとめて要求し、結果を見て回答または1件の操作を選ぶ。参照不要の登録などは直接選べる。変更対象は今回取得した一覧と版番号で検証し、操作者・グループ・再送キーはLINEイベントから決める。宛先が曖昧な場合や通知を提案する段階では変更ツールを渡さない。改善承認やURL読み取りは専用処理を使う。
+明示依頼では、Geminiが最大3種類の参照をまとめて要求し、結果を見て回答または1件の操作を選ぶ。参照不要の登録などは直接選べる。変更対象は今回取得した一覧と版番号で検証し、操作者・グループ・再送キーはLINEイベントから決める。自発参加からの変更は具体的な提案を出し、家族が確認ボタンで承認した場合にだけ実行する。改善承認やURL読み取りは専用処理を使う。
 
 ## 障害の調べ方
 

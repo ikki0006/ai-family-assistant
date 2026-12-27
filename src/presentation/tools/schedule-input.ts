@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ScheduleCommand } from "../../application/schedules/manage-schedule";
+import type { ScheduleCommand } from "../../application/ports/schedule-command";
 const schedule = {
 	title: z.string().trim().min(1).max(200).describe("家族のLINEに通知する具体的な行動"),
 	at: z

@@ -81,21 +81,9 @@ pnpm run deploy
 
 [docsの索引](docs/README.md)から、機能仕様・運用・予算・残タスク・設計判断を参照できる。
 
-## 仕事を任せる
-
-家族の相談から調査や準備を提案することもある。検索と実行は承認後に開始する。自発的な仕事の提案は家族全体で24時間に1回まで、同じ話題では7日間、断った場合は30日間控える。
-
-LINEで「週末の展示を調べて、予算を相談してから回り方をまとめて」と頼み、表示された工程と検索語を確認して承認する。家族の通知予定・タスク・リスト、同じ話題の調査、Web検索、選択式の質問、日時待ちを最大6工程まで組み合わせる。質問には7日以内にボタンで回答する。ボタンが消えたらメンションして「回答待ち」。開始・再開は5分ごと。MCPでは書き込みを有効にして `plan_job` を使う。
-
-家族用Webと同じWorkerに `MCP_RESOURCE` を設定済みなら、複数工程の結果はLINEに抜粋と「お願い」の資料リンクを送る。未設定なら本文を送る。元の話題で「この資料に雨の日の候補も追加して」と頼むと、対象の版と工程を確認してから更新できる。
-
-## 予約調査
-
-LINEで「明日の朝9時から3日間、週末の展示情報を毎日調べて」と依頼する。目的、外部検索語、開始日時、期間を確認してボタンで承認する。比較が必要な場合は追加検索語も確認する。調査中は同じ話題の他の調査結果を最大3件まで参照できる。既存のTavily、AI Gateway、Queue、Cron、LINE Pushを使用する。新しいD1マイグレーションは不要。家族用Webの[お願い](docs/web.md)で進捗を確認できる。停止は同じ話題で「この調査を止めて」と依頼し、確認ボタンを押す。実行条件は[ADR-0042](docs/adr/0042-research-jobs.md)を参照。
-
 ## Remote MCP（dots）
 
-既存Workerの `/mcp` で、家族の予定、話題、仕事、[資産](docs/family-assets.md)を一つの接続で扱える。**家族が共有した口座の名前、残高、履歴も、ツールを呼び出したMCPクライアントに返る。** 既存の接続でツールを再取得する。資産専用のAccessアプリやTerraformの追加設定は不要。
+既存Workerの `/mcp` で、家族の予定、共有リスト、話題、仕事、保存資料、[資産](docs/family-assets.md)を一つの接続で扱える。**家族が共有した口座の名前、残高、履歴も、ツールを呼び出したMCPクライアントに返る。** 既存の接続でツールを再取得する。資産専用のAccessアプリやTerraformの追加設定は不要。
 
 | ツール | 操作 |
 | --- | --- |
@@ -104,16 +92,15 @@ LINEで「明日の朝9時から3日間、週末の展示情報を毎日調べ�
 | `complete_task` | 本人の指定期限分だけ完了。本人のLINE連携が必要 |
 | `change_task` / `change_reminder` | 停止・再開・削除（タスクは全担当者に影響） |
 | `update_reminder` | リマインダーのタイトル・日時・周期を変更 |
+| `list_collections` / `manage_collection` | [共有リスト](docs/lists.md)を参照し、取得した版に対して変更 |
+| `get_garbage_schedule` | 収集予定を確認 |
+| `list_threads` / `get_thread` | 家族の話題と要約を参照 |
+| `list_agent_jobs` / `create_agent_job` / `plan_job` / `cancel_agent_job` | [調査・仕事](docs/jobs.md)の参照、計画、停止 |
+| `list_spaces` / `read_saved_document` | 保存先と資料の版を参照 |
 
-日時は日本時間。タスク担当はLINEで確定した呼び名を使い、同名や未確定なら登録しない。変更前は一覧からIDとversionを取得し、書き込みごとに一意のkeyを発行する。同じ操作の再送に限り同じkeyを使う。通知は既存の5分CronとLINE Pushに任せる。dotsへの定期送信はない。
+予定ツールの日時は日本時間。タスク担当はLINEで確定した呼び名を使い、同名や未確定なら登録しない。変更前は一覧からIDとversionを取得し、書き込みごとに一意のkeyを発行する。同じ操作の再送に限り同じkeyを使う。通知は既存の5分CronとLINE Pushに任せる。dotsへの定期送信はない。
 
-### 仕事と話題の共有
-
-追加設定は不要。dotsでツールを再取得する。接続先に家族の全話題のタイトル・要約、調査の目的・結果・実行状況が渡る。発言原文、LINE ID、個人口座は含めない。
-
-- `list_threads` と `get_thread` で話題を探し、`list_agent_jobs` で予約調査を確認する。
-- `create_agent_job` と `plan_job` で登録し、`cancel_agent_job` で停止する。MCPで登録するとLINE上での追加確認なしで指定日時に検索語がTavilyに送られ、結果が家族LINEに届く。クライアント側で操作内容を確認する。
-- 登録時は `goal`、`query`、比較用の任意の `extraQuery`、日本時間の `at`（秒は00、末尾は+09:00）、`days`（1〜30）、一意な `key` を指定する。`thread` 省略で新規話題。停止時は最新一覧の `id` と `version` を使う。MCPの接続解除後も登録済み調査は継続する。話題を削除すると調査も消える。再送による復活を防ぐため、操作キーのハッシュだけを削除後30日間保持する。
+予定操作の結果は日本語の本文と `structuredContent` に返る。業務上の拒否は `ok: false` と `code` を確認する。リスト・資料の変更前にはMCPクライアントで利用者に確認する。
 
 ### 設定と認証
 
@@ -137,7 +124,7 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
 | `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
 
-先頭4項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。**認証済みのMCP接続は予定の変更・削除、調査の登録・停止、口座登録・残高追記も行える。** 操作前の確認は接続先のクライアントで設定する。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
+先頭4項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。**認証済みのMCP接続は予定・共有リストの変更や削除、調査の登録・停止、資料の改訂、口座登録・残高追記も行える。** 操作前の確認は接続先のクライアントで設定する。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
 
 ### ローカル検証
 

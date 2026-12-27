@@ -24,6 +24,7 @@ export async function deliverBriefings(
 			if (draft && !(await draft.current())) return;
 			const now = clock();
 			if (!fresh(tick, now) || !log.available(slot, p, now)) return;
+			if (slot.kind !== "extra" && !slots(p, now).some((s) => s.key === slot.key)) return;
 			if (!draft) return log.skip(slot, now);
 			// Once LINE may have received a push, never replace its content on queue redelivery.
 			if (!log.reserve(slot, now)) return;

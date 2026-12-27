@@ -27,13 +27,15 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	reserve(slot: Slot, now: number) {
 		return (
-			this.sql.exec(
-				"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved')",
-				slot.key,
-				slot.day,
-				slot.kind,
-				now,
-			).rowsWritten === 1
+			this.sql
+				.exec(
+					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved') RETURNING slot",
+					slot.key,
+					slot.day,
+					slot.kind,
+					now,
+				)
+				.toArray().length === 1
 		);
 	}
 	sent(slot: Slot) {

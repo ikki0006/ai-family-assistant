@@ -34,3 +34,16 @@ it("rejects stale configuration, invalidated sources and late deliveries before 
 	expect(send).toHaveBeenCalledWith("2030-03-01/morning");
 	expect(log.sent).toHaveBeenCalledOnce();
 });
+it("never extends the deadline by retrying a later tick", async () => {
+	const prepare = vi.fn(async () => ({ current: async () => true, send: vi.fn() }));
+	const log = { available: () => true, reserve: vi.fn(() => true), sent: vi.fn(), skip: vi.fn() };
+	await deliverBriefings(
+		morning + 300000,
+		{ load: async () => defaults, save: vi.fn() },
+		log,
+		(fn) => fn(),
+		prepare,
+		() => morning + 600000,
+	);
+	expect(log.reserve).not.toHaveBeenCalled();
+});

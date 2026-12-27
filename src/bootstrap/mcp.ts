@@ -6,6 +6,12 @@ import type { McpDependencies } from "../presentation/router/mcp";
 import { scheduleServer } from "../presentation/router/schedule-mcp";
 
 export interface McpBindings {
+	ASSET_MCP_ACCESS_AUD?: string;
+	ASSET_MCP_ACCESS_TEAM?: string;
+	ASSET_MCP_ACCESS_EMAIL?: string;
+	ASSET_MCP_RESOURCE?: string;
+	ASSET_MCP_ALLOW_WRITE?: string;
+
 	MCP_RESOURCE?: string;
 	MCP_ACCESS_TEAM?: string;
 	MCP_ACCESS_AUD?: string;
@@ -16,6 +22,7 @@ export interface McpBindings {
 	MCP_LINE_USER_ID?: string;
 }
 interface Dependencies extends McpBindings {
+	WEB_ACCESS_AUD?: string;
 	DB?: D1Database;
 	LINE_ALLOWED_GROUP_ID?: string;
 	CONVERSATIONS?: {
@@ -38,6 +45,8 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 		MCP_ACCESS_AUD: audience,
 		MCP_ACCESS_EMAIL: email,
 	} = env;
+	if (audience && (audience === env.WEB_ACCESS_AUD || audience === env.ASSET_MCP_ACCESS_AUD))
+		return;
 	if (!db || !resource || !team || !audience || !email) return undefined;
 	if (!/^[a-z0-9-]{1,63}$/.test(team) || !/^https:\/\/[a-z0-9.-]+\/mcp$/.test(resource))
 		return undefined;
@@ -69,5 +78,26 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return agent.research(command);
 				},
 			),
+	};
+}
+
+export function createAssetMcp(env: Dependencies): McpDependencies | undefined {
+	const {
+		DB: db,
+		ASSET_MCP_RESOURCE: resource,
+		ASSET_MCP_ACCESS_AUD: audience,
+		ASSET_MCP_ACCESS_TEAM: team,
+		ASSET_MCP_ACCESS_EMAIL: email,
+	} = env;
+	if (!db || !resource || !audience?.trim() || !team || !email) return;
+	if (audience === env.WEB_ACCESS_AUD || audience === env.MCP_ACCESS_AUD) return;
+	if (!/^[a-z0-9-]{1,63}$/.test(team) || !/^https:\/\/[a-z0-9.-]+\/asset-mcp$/.test(resource))
+		return;
+	const issuer = `https://${team}.cloudflareaccess.com`;
+	return {
+		resource,
+		authenticate: createMcpAuthenticator({ audience, issuer, email }),
+		server: ({ owner }) =>
+			balanceServer(createBalanceRepository(db), owner, env.ASSET_MCP_ALLOW_WRITE === "true"),
 	};
 }

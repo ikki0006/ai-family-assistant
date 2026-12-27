@@ -11,7 +11,7 @@ import { createSignatureVerifier } from "../infrastructure/line/verify-signature
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { createRouter } from "../presentation/router/create-router";
-import { type McpBindings, createMcp } from "./mcp";
+import { type McpBindings, createAssetMcp, createMcp } from "./mcp";
 import { type WebBindings, createWeb } from "./web";
 
 export interface Bindings extends McpBindings, WebBindings {
@@ -52,6 +52,7 @@ export interface Bindings extends McpBindings, WebBindings {
 
 export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
 	const mcp = createMcp(env);
+	const assetMcp = createAssetMcp(env);
 	const web = createWeb(env);
 	const conversations = env.CONVERSATIONS;
 	const secret = env.LINE_CHANNEL_SECRET?.trim();
@@ -62,11 +63,12 @@ export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
 	if (!token) configurationIssues.push("missing_access_token");
 	if (groupId && !/^C[0-9a-f]{32}$/.test(groupId)) configurationIssues.push("invalid_group_id");
 	if (!secret || !token || configurationIssues.length > 0) {
-		return createRouter({ getHealth, diagnostics, configurationIssues, mcp, web });
+		return createRouter({ getHealth, diagnostics, configurationIssues, mcp, assetMcp, web });
 	}
 	return createRouter({
 		web,
 		mcp,
+		assetMcp,
 		getHealth,
 		diagnostics,
 		line: {

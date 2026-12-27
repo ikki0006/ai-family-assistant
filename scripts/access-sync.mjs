@@ -27,6 +27,9 @@ export function accessInputs(env) {
 	const common = settings(env.ACCESS_COMMON);
 	const mcp = settings(env.MCP_ACCESS || env.BALANCE_ACCESS);
 	const web = settings(env.WEB_ACCESS);
+	const asset = settings(env.ASSET_MCP_ACCESS);
+	if (asset && (!common || !email(asset.email) || typeof asset.redirect_uri !== "string"))
+		throw new Error("TF_ACCESS_COMMON と TF_ASSET_MCP_ACCESS の設定を確認してください。");
 	if (common && (typeof common.team !== "string" || !/^[a-z0-9-]{1,63}$/.test(common.team)))
 		throw new Error("TF_ACCESS_COMMON のteamにはチーム名のみを指定してください。");
 	if (env.MCP_ACCESS && !common) throw new Error("TF_ACCESS_COMMON が必要です。");
@@ -37,19 +40,28 @@ export function accessInputs(env) {
 	return {
 		team: common?.team,
 		balance: withProvider(mcp, common),
+		asset: withProvider(asset, common),
 		web: withProvider(web, common),
 	};
 }
 
-function workerSecrets({ team, balance, web }, outputs) {
+function workerSecrets({ team, balance, web, asset }, outputs) {
 	const mcpAud = outputs.balance_access_aud?.value;
 	const webAud = outputs.web_access_aud?.value;
-	if (mcpAud && mcpAud === webAud) throw new Error("MCPとWebのAUDが同一です。");
+	const assetAud = outputs.asset_access_aud?.value;
+	const auds = [mcpAud, webAud, assetAud].filter(Boolean);
+	if (new Set(auds).size !== auds.length) throw new Error("AccessのAUDが重複しています。");
 	const secrets = {};
 	function add(name, text) {
 		if (typeof text !== "string" || !text.trim())
 			throw new Error("AccessのTerraform出力が不足しています。");
 		secrets[name] = { name, type: "secret_text", text };
+	}
+	if (asset) {
+		add("ASSET_MCP_ACCESS_TEAM", team);
+		add("ASSET_MCP_ACCESS_AUD", assetAud);
+		add("ASSET_MCP_ACCESS_EMAIL", JSON.parse(asset).email);
+		add("ASSET_MCP_RESOURCE", outputs.asset_mcp_resource?.value);
 	}
 	if (balance) {
 		add("MCP_ACCESS_TEAM", team);
@@ -65,12 +77,14 @@ function workerSecrets({ team, balance, web }, outputs) {
 }
 
 export async function syncAccess(env, inputs, terraform, report, request = fetch) {
-	if (!inputs.balance && !inputs.web) return;
+	if (!inputs.balance && !inputs.web && !inputs.asset) return;
 	if (!inputs.team) {
 		report("旧設定のためWorker同期は無効です。TF_ACCESS_COMMON を登録してください。");
 		return;
 	}
-	const targets = [inputs.balance && "MCP", inputs.web && "Web"].filter(Boolean).join(", ");
+	const targets = [inputs.balance && "MCP", inputs.asset && "資産MCP", inputs.web && "Web"]
+		.filter(Boolean)
+		.join(", ");
 	report(`apply時にWorkerのAccess Secretを同期します（${targets}、差分なしでも実行）。`);
 	if (env.OPERATION !== "apply") return;
 	const outputs = JSON.parse(terraform("output", "-json"));

@@ -25,6 +25,7 @@ async function credentials(env, inputs) {
 		TF_IN_AUTOMATION: "1",
 		TF_INPUT: "0",
 		TF_VAR_account_id: account,
+		...(inputs.asset ? { TF_VAR_asset_access: inputs.asset } : {}),
 		...(inputs.balance ? { TF_VAR_balance_access: inputs.balance } : {}),
 		...(inputs.web ? { TF_VAR_web_access: inputs.web } : {}),
 		AWS_ACCESS_KEY_ID: result.id,
@@ -62,6 +63,11 @@ export function execute(env, terraform, report) {
 		resources.includes("cloudflare_zero_trust_access_application.web[0]")
 	)
 		throw new Error("既存のWeb設定を維持するため、TF_WEB_ACCESS に現在の設定を登録してください。");
+	if (
+		!env.TF_VAR_asset_access &&
+		resources.includes("cloudflare_zero_trust_access_application.asset_mcp[0]")
+	)
+		throw new Error("既存の資産MCPを維持するため TF_ASSET_MCP_ACCESS を登録してください。");
 	terraform("plan", "-lock-timeout=2m", `-out=${env.TF_DATA_DIR}/production.tfplan`);
 	const plan = JSON.parse(terraform("show", "-json", `${env.TF_DATA_DIR}/production.tfplan`));
 	report(planSummary(plan, OPERATION));

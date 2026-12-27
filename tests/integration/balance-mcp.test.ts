@@ -529,3 +529,46 @@ it("reads only the verified Web subject's MCP records using a separate audience"
 		accounts: [{ id: account.id, history: [{ yen: input.balance_yen }] }],
 	});
 });
+
+import { createAssetMcp } from "../../src/bootstrap/mcp";
+it("exposes a separate read-only asset MCP, rejecting family tokens and reused audiences", async () => {
+	const url = "https://balances.example.test/asset-mcp";
+	const env = {
+		DB: db,
+		ASSET_MCP_RESOURCE: url,
+		ASSET_MCP_ACCESS_AUD: "asset",
+		ASSET_MCP_ACCESS_TEAM: "fictional",
+		ASSET_MCP_ACCESS_EMAIL: config.email,
+		MCP_ACCESS_AUD: config.audience,
+		MCP_ALLOW_WRITE: "true",
+	};
+	expect(createAssetMcp({ ...env, WEB_ACCESS_AUD: "asset" })).toBeUndefined();
+	expect(createAssetMcp({ ...env, MCP_ACCESS_AUD: "asset" })).toBeUndefined();
+	const service = createAssetMcp(env);
+	if (!service) throw Error();
+	const router = createRouter({
+		getHealth,
+		assetMcp: {
+			...service,
+			authenticate: createMcpAuthenticator({ ...config, audience: "asset" }, jwks),
+		},
+	});
+	const headers = { "Cf-Access-Jwt-Assertion": await token() };
+	expect((await router.request(url, { headers })).status).toBe(401);
+	const client = new Client({ name: "test", version: "1" });
+	await client.connect(
+		new StreamableHTTPClientTransport(new URL(url), {
+			requestInit: { headers: { "Cf-Access-Jwt-Assertion": await token({ audience: "asset" }) } },
+			fetch: async (url, init) => router.fetch(new Request(url, init)),
+		}),
+	);
+	try {
+		expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
+			"list_accounts",
+			"list_balance_history",
+			"get_balance_summary",
+		]);
+	} finally {
+		await client.close();
+	}
+});

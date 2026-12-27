@@ -222,3 +222,14 @@ Queue/DLQには本文を含めず、会話参照・グループID・reply token�
 - 不一致があればカーソルを進めず、旧資料を参照し、次回に同じ範囲を検査する。例外は `report_migration_failed` として記録する。予約済みの調査は継続する。異常が続く場合は旧データを保持し、移行処理を修正する。
 - 再実行ではその時点に存在する元データのみを読み、削除済みの行を再作成しない。既存リンクで最新版を開けることと、旧版の表示を確認する。
 - 保存済み資料がある場合は明示削除の伝播を維持できるWorkerに限って切り戻す。対応前の版しかなければ現行版を修正する。追加したSQLiteのトリガーは残るので、書き込み時のトリガー障害には別途修正が必要。旧形式への書き込みと削除連動を維持し、テーブル削除や古いバックアップの復元は行わない。
+
+## 家族の資産とChatGPT接続
+
+[資産画面](family-assets.md)は既存のWeb認証とD1の0016マイグレーションで利用できる。家族Webの許可ユーザー全員が登録口座の残高と履歴を閲覧できるため、許可メール一覧を確認する。家族Webだけを使う場合に追加Secretは不要。
+
+予定の `/mcp` と同時に口座をChatGPTに接続する場合だけ次の設定を行う。
+
+1. 既存の `TF_ACCESS_COMMON`、`TF_MCP_ACCESS`、`TF_WEB_ACCESS` を維持する。GitHub ActionsのSecret `TF_ASSET_MCP_ACCESS` に `{"email":"owner@example.test","redirect_uri":"https://chatgpt.com/connector/oauth/example"}` の形式で、本人のメールと新しい接続の正確なコールバックURLを登録する。
+2. mainのTerraformを手動でplanし、資産MCP用のAccessアプリが追加され、既存のアプリが維持されることを確認してapplyする。Workerに `ASSET_MCP_ACCESS_TEAM`、`ASSET_MCP_ACCESS_AUD`、`ASSET_MCP_ACCESS_EMAIL`、`ASSET_MCP_RESOURCE` が同期される。
+3. 同じWorkerの `https://<ホスト>/asset-mcp` で接続する。最初は本人の口座一覧、履歴、合計の3ツール。本人の口座登録と残高追記が必要なときだけWorkerの実行時に `ASSET_MCP_ALLOW_WRITE=true` を設定する。予定側の書き込み設定は引き継がない。
+4. Webと口座MCPの両方でテスト口座を確認する。表示されないときはAccessのissuerとsubが同一か確認する。切り戻すときは新しい接続を解除して書き込みを無効にする。既存の `/mcp` とその設定は残る。資産用Secretを消して既存のAccess設定を意図せず破棄する操作はワークフローが拒否する。

@@ -11,6 +11,7 @@ import { type WebDependencies, webRouter } from "./web";
 
 export interface RouterDependencies {
 	web?: WebDependencies | undefined;
+	assetMcp?: McpDependencies | undefined;
 	mcp?: McpDependencies | undefined;
 	getHealth: typeof getHealth;
 	diagnostics?: Diagnostics;
@@ -24,18 +25,21 @@ export interface RouterDependencies {
 export function createRouter(dependencies: RouterDependencies) {
 	const router = new Hono();
 	router.route("/app", webRouter(dependencies.web));
-	router.use(
-		"/mcp",
-		bodyLimit({
-			maxSize: 16 * 1024,
-			onError: (context) => context.json({ error: "payload_too_large" }, 413),
-		}),
-	);
-	router.all("/mcp", (context) =>
-		dependencies.mcp
-			? handleMcp(context.req.raw, dependencies.mcp)
-			: context.json({ error: "mcp_not_configured" }, 503),
-	);
+	for (const [path, service] of [
+		["/mcp", dependencies.mcp],
+		["/asset-mcp", dependencies.assetMcp],
+	] as const) {
+		router.use(
+			path,
+			bodyLimit({
+				maxSize: 16 * 1024,
+				onError: (c) => c.json({ error: "payload_too_large" }, 413),
+			}),
+		);
+		router.all(path, (c) =>
+			service ? handleMcp(c.req.raw, service) : c.json({ error: "mcp_not_configured" }, 503),
+		);
+	}
 	router.get("/health", (context) => context.json(dependencies.getHealth()));
 	router.use("/webhooks/line", bodyLimit({ maxSize: 256 * 1024 }));
 	router.post("/webhooks/line", async (context) => {

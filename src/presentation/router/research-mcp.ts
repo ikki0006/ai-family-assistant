@@ -1,10 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ResearchCommand, ResearchHandler } from "../../application/ports/research";
-import { researchPlan, workflowInput, workflowPlan } from "../tools/research-input";
+import { documentTarget, researchPlan, workflowInput, workflowPlan } from "../tools/research-input";
 import { key } from "../tools/schedule-input";
 
-function options(description: string, write = false) {
+export function options(description: string, write = false) {
 	return {
 		description,
 		annotations: { readOnlyHint: !write, destructiveHint: write, openWorldHint: write },
@@ -61,13 +61,35 @@ export function registerResearch(server: McpServer, run: ResearchHandler) {
 		"plan_job",
 		{
 			...options(
-				"家族LINE向けに最大6工程を本人確認後に登録。askはLINEで質問、waitは指定時刻まで待機、searchのqueryは外部送信。最後に家族へ報告。",
+				"家族LINE向けに最大6工程を本人確認後に登録。askはLINEで質問、waitは指定時刻まで待機、searchのqueryは外部送信。最後に家族へ報告。spaceは保存先名。資料の改訂はupdateに資料のkeyと現在のversionを指定し、本人の了承後にconfirmedをtrueにする。",
 				true,
 			),
-			inputSchema: z.strictObject({ ...workflowInput.shape, thread, key }),
+			inputSchema: z.strictObject({
+				...workflowInput.shape,
+				...documentTarget,
+				confirmed: z.literal(true).optional(),
+				thread,
+				key,
+			}),
 		},
-		({ thread, key, ...input }) =>
-			call({ type: "create_agent_job", thread, key, plan: workflowPlan(input) }),
+		({ thread, key, space, update, confirmed, ...input }) => {
+			if (update && (!confirmed || space))
+				return {
+					isError: true,
+					content: [
+						{
+							type: "text" as const,
+							text: "改訂には本人の確認が必要です。保存先は変更できません。",
+						},
+					],
+				};
+			return call({
+				type: "create_agent_job",
+				thread,
+				key,
+				plan: { ...workflowPlan(input), space, ...(update ? { update } : {}) },
+			});
+		},
 	);
 	server.registerTool(
 		"create_agent_job",

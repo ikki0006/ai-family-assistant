@@ -34,10 +34,20 @@ const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(
 const entry = { title: "架空の当番", kind: "weekly" as const, at };
 const repo = createReminderRepository(db);
 const taskRepo = createFamilyTasks(db);
+import collections from "../../migrations/0008_family_lists.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
-	for (const sql of [reminders, calendar, eventTimeMigration, profiles, tasks, accounts, assets])
+	for (const sql of [
+		collections,
+		reminders,
+		calendar,
+		eventTimeMigration,
+		profiles,
+		tasks,
+		accounts,
+		assets,
+	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
@@ -128,6 +138,10 @@ it("only exposes the two schedule lists in read-only mode and excludes private t
 			"list_threads",
 			"get_thread",
 			"list_agent_jobs",
+			"list_collections",
+			"get_garbage_schedule",
+			"list_spaces",
+			"read_saved_document",
 			"list_accounts",
 			"list_balance_history",
 			"get_balance_summary",
@@ -331,9 +345,17 @@ it("requires opt-in and write permission for research and shares only thread sum
 			steps: [{ kind: "lists" }, { kind: "ask", question: "曜日は？", choices: ["土曜", "日曜"] }],
 			thread: created.thread,
 			key: "document_001",
+			space: "架空の保存先",
 		};
 		const document = JSON.parse(await call(c, "plan_job", workflow));
 		expect(document.thread).toBe(created.thread);
+		expect(JSON.parse(await call(c, "list_spaces")).items).toContainEqual(
+			expect.objectContaining({ title: "架空の保存先", pending: 1 }),
+		);
+		expect(
+			(await c.callTool({ name: "plan_job", arguments: { ...workflow, space: "別の保存先" } }))
+				.isError,
+		).toBe(true);
 		expect(JSON.parse(await call(c, "plan_job", workflow))).toEqual(document);
 		expect(
 			(
@@ -364,6 +386,23 @@ it("records an unclassified liability in the combined MCP and shows the same net
 		const view = await assetPanel(db, group).load();
 		expect(view.summary.liability).toBe("240");
 		expect(view.summary.trend[0]?.net).toBe("-240");
+	} finally {
+		await c.close();
+	}
+});
+it("shares list versions and checks the approved target before changing a collection", async () => {
+	const c = await connect();
+	try {
+		const create = { op: "create", name: "架空の公園", version: 0 };
+		await call(c, "manage_collection", create);
+		const state = JSON.parse(await call(c, "list_collections"));
+		expect(state.version).toBe(1);
+		const remove = { op: "delete", listId: state.lists[0].id, version: 1 };
+		for (const args of [create, remove, { ...remove, confirmedName: "違う名前" }]) {
+			expect((await c.callTool({ name: "manage_collection", arguments: args })).isError).toBe(true);
+		}
+		await call(c, "manage_collection", { ...remove, confirmedName: create.name });
+		expect(JSON.parse(await call(c, "list_collections"))).toEqual({ version: 2, lists: [] });
 	} finally {
 		await c.close();
 	}

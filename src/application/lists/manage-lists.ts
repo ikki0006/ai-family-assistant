@@ -30,7 +30,15 @@ export function listNameKey(name: string) {
 		.replace(/\s/g, "")
 		.toLowerCase();
 }
-type ListResult = { text: string; confirm?: { listId: string; version: number } };
+export function collectionRows(state: ListState, notes = false) {
+	return state.lists.map(({ id, name, aliases, items }) => ({
+		id,
+		name,
+		aliases,
+		items: items.map(({ id, text, note }) => ({ id, text, ...(notes ? { note } : {}) })),
+	}));
+}
+type ListResult = { ok?: boolean; text: string; confirm?: { listId: string; version: number } };
 type SaveList = (message: string) => Promise<ListResult>;
 type FamilyList = ListState["lists"][number];
 export async function manageLists(
@@ -39,7 +47,7 @@ export async function manageLists(
 	event: string,
 	action: ListAction,
 	expectedVersion: number,
-	confirmedDelete = false,
+	confirmation: boolean | { name: string } = false,
 ): Promise<ListResult> {
 	const state = await repo.load(group);
 	if (action.op !== "show" && (await repo.applied(group, event)))
@@ -51,14 +59,26 @@ export async function manageLists(
 		aliases: [...l.aliases],
 		items: l.items.map((i) => ({ ...i })),
 	}));
+	const save = async (message: string) => {
+		const ok = await repo.save(group, event, state, lists);
+		return { ok, text: ok ? message : "リストが更新されました。もう一度お願いします。" };
+	};
+	return changeList(event, action, lists, confirmation, state, save);
+}
+function changeList(
+	event: string,
+	action: ListAction,
+	lists: FamilyList[],
+	confirmation: boolean | { name: string },
+	state: ListState,
+	save: SaveList,
+): Promise<ListResult> | ListResult {
 	const list = lists.find((l) => l.id === action.listId);
 	const named = action.name?.trim();
 	const text = action.text?.trim();
-	const save = async (message: string) => ({
-		text: (await repo.save(group, event, state, lists))
-			? message
-			: "リストが更新されました。もう一度お願いします。",
-	});
+	if (typeof confirmation === "object" && targetName(action, list) !== confirmation.name)
+		return { text: "確認した名前と対象が一致しません。" };
+
 	if (action.op === "show") return { text: renderLists(state, action.listId, action.page ?? 1) };
 	if (
 		(action.op === "add" || (action.op === "create" && text)) &&
@@ -67,7 +87,8 @@ export async function manageLists(
 		return { text: "共有リスト全体で200件までです。不要な項目を削除してください。" };
 	if (action.op === "create") return createList(lists, named, text, action, event, save);
 	if (!list) return { text: "対象のリストを確認できませんでした。リスト名を教えてください。" };
-	if (action.op === "delete") return deleteList(list, lists, confirmedDelete, state.version, save);
+	if (action.op === "delete")
+		return deleteList(list, lists, Boolean(confirmation), state.version, save);
 	if (action.op === "rename") return renameList(list, lists, named, save);
 	if (action.op === "add") return addItem(list, text, action, event, save);
 	return editItem(list, action, text, save);
@@ -174,4 +195,10 @@ async function editItem(
 	if (text) item.text = text;
 	if (action.note !== undefined) item.note = action.note.trim();
 	return save(`「${list.name}」の「${item.text}」を更新しました。`);
+}
+
+function targetName(action: ListAction, list?: FamilyList) {
+	return action.op === "remove" || action.op === "edit"
+		? list?.items.find((i) => i.id === action.itemId)?.text
+		: list?.name;
 }

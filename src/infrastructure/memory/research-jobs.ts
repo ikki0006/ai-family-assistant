@@ -239,19 +239,24 @@ END`);
 			? "最新版からの更新を引き受けました。"
 			: "依頼の状態が変わりました。もう一度確認してください。";
 	}
+	private registrationTarget(thread: string | undefined, plan: ResearchPlan) {
+		const update = plan.update;
+		if (!update) return { thread, plan };
+		const head = this.documents.latest(update.key);
+		if (!head || head.revision !== update.version || (thread && head.thread !== thread))
+			throw Error("Stale document");
+		if (head.thread) return { thread: head.thread, plan };
+		if (!head.space) throw Error("Expired document");
+		return {
+			thread,
+			plan: { ...plan, update: { ...update, parent: head.job, space: head.space } },
+		};
+	}
 	// The DO wraps registration and the topic creation in one SQLite transaction.
 	register(key: string, thread: string | undefined, plan: ResearchPlan, now: number) {
 		if (this.sql.exec("SELECT 1 FROM research_deleted_keys WHERE digest=?", key).toArray().length)
 			throw new Error("Deleted request");
-		const request = JSON.stringify([
-			thread,
-			plan.goal,
-			plan.query,
-			plan.at,
-			plan.days,
-			...(plan.extraQuery ? [plan.extraQuery] : []),
-			...(plan.steps ? [plan.steps] : []),
-		]);
+		const request = registrationKey(thread, plan);
 		const existing = this.sql
 			.exec<{ id: string; thread: string; request: string }>(
 				"SELECT j.id,j.thread,k.request FROM research_keys k JOIN research_jobs j ON j.id=k.job WHERE k.request_key=?",
@@ -262,9 +267,14 @@ END`);
 			if (existing.request !== request) throw new Error("Conflicting key");
 			return { id: existing.id, thread: existing.thread };
 		}
-		if (!validPlan(plan, now)) throw new Error("Invalid time");
-		const topic = thread ?? crypto.randomUUID();
-		if (!thread)
+		const target = this.registrationTarget(thread, plan);
+		const topic = target.thread ?? crypto.randomUUID();
+		const destination = plan.space
+			? (this.spaces.named(plan.space) ?? { title: plan.space })
+			: undefined;
+		const prepared = this.prepare(topic, target.plan, now, destination);
+		if ("error" in prepared) throw new Error(prepared.error);
+		if (!target.thread)
 			this.sql.exec(
 				"INSERT INTO threads(id,title,created_at,last_message_at)VALUES(?,?,?,?)",
 				topic,
@@ -282,7 +292,7 @@ END`);
 			plan.goal,
 			plan.query,
 			plan.extraQuery ?? null,
-			plan.steps ? JSON.stringify({ steps: plan.steps, results: [] }) : null,
+			prepared.raw,
 			due,
 			plan.days,
 			due,
@@ -290,6 +300,7 @@ END`);
 			topic,
 		);
 		if (!created.rowsWritten) throw new Error("Unavailable");
+		if (destination) this.spaces.reserve(id, destination, now);
 		this.sql.exec("INSERT INTO research_keys VALUES(?,?,?)", key, request, id);
 		return { id, thread: topic };
 	}
@@ -445,4 +456,17 @@ END`);
 			job.version,
 		);
 	}
+}
+
+function registrationKey(thread: string | undefined, plan: ResearchPlan) {
+	return JSON.stringify([
+		thread,
+		plan.goal,
+		plan.query,
+		plan.at,
+		plan.days,
+		...(plan.extraQuery ? [plan.extraQuery] : []),
+		...(plan.steps ? [plan.steps] : []),
+		...(plan.space || plan.update ? [{ space: plan.space, update: plan.update }] : []),
+	]);
 }

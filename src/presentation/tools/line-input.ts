@@ -3,24 +3,15 @@ import type { CommandTool, ToolCall } from "../../application/ports/read-tools";
 import { lineTools, scheduleTools } from "../../application/tools/registry";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
-import { researchPlan, workflowInput, workflowPlan } from "./research-input";
+import { documentTarget, researchPlan, workflowInput, workflowPlan } from "./research-input";
 const linePlan = workflowInput.extend({
-	space: workflowInput.shape.goal.max(40).optional(),
+	...documentTarget,
 	once: z.boolean().optional(),
 	revise: workflowInput.shape.goal.max(80).optional(),
-	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
 });
 const scheduled = researchPlan.extend({ appendTo: workflowInput.shape.goal.max(80).optional() });
 const stop = z.strictObject({ id: z.uuid(), version: z.number().int().positive() });
-const collection = z.strictObject({
-	op: z.enum(["show", "create", "rename", "delete", "add", "edit", "remove"]),
-	listId: z.string().min(1).max(256).optional(),
-	itemId: z.string().min(1).max(256).optional(),
-	name: z.string().trim().min(1).max(40).optional(),
-	text: z.string().trim().min(1).max(100).optional(),
-	note: z.string().max(300).optional(),
-	page: z.number().int().min(1).max(20).optional(),
-});
+import { collection } from "./list-input";
 const localTime = z.iso.datetime({ local: true, precision: -1 }).refine((v) => v.length === 16);
 const title = z
 	.string()

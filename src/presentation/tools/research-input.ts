@@ -23,6 +23,10 @@ const step = z.discriminatedUnion("kind", [
 	z.strictObject({ kind: z.literal("wait"), at: researchPlan.shape.at }),
 	z.strictObject({ kind: z.enum(["tasks", "reminders", "lists", "related"]) }),
 ]);
+export const documentTarget = {
+	space: field.max(40).optional(),
+	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
+};
 export const workflowInput = z.strictObject({ goal: field, steps: z.array(step).min(1).max(6) });
 export function workflowPlan(input: unknown) {
 	const { goal, steps } = workflowInput.parse(input);

@@ -449,6 +449,27 @@ it("paginates requests and per-run results across tied dates without skipping ol
 	});
 });
 
+it("resolves MCP revisions from the current document without exposing a thread identifier", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const first = publish(repo, sql, "架空の原稿");
+		const update = { key: first.key, version: 1 };
+		const request = { ...plan, days: 1, steps: [{ kind: "related" as const }], update };
+		const { jobs } = repo;
+		expect(() => jobs.register("wrong", "other", request, due)).toThrow();
+		expect(() =>
+			jobs.register("stale", undefined, { ...request, update: { ...update, version: 2 } }, due),
+		).toThrow();
+		const revised = jobs.register("revise", undefined, request, due);
+		expect(revised.thread).toBe("topic");
+		expect(jobs.register("revise", undefined, request, due)).toEqual(revised);
+		const job = jobs.claim(revised.id, 1, due);
+		if (!job) throw Error();
+		expect(jobs.documents.prior(job)?.markdown).toBe("架空の原稿");
+	});
+});
 it("revises a filed document after the source expires and keeps deletion provenance across threads", async () => {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
 		const sql = state.storage.sql;

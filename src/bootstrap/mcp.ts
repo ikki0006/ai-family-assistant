@@ -20,7 +20,7 @@ interface Dependencies extends McpBindings {
 		idFromName(name: string): DurableObjectId;
 		get(id: DurableObjectId): {
 			research?: import("../application/ports/research").ResearchHandler;
-			schedule(command: ScheduleCommand): Promise<string>;
+			schedule(command: ScheduleCommand): Promise<import("../application/tools/result").ToolResult>;
 		};
 	};
 }

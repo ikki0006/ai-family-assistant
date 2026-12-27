@@ -43,7 +43,11 @@ import type { ReplySender } from "../application/ports/reply-sender";
 import { manageProfile, parseProfileCommand } from "../application/profiles/manage-profile";
 import { isAssistantCall } from "../application/prompts/identity";
 import { deliverReminder } from "../application/reminders/deliver-reminder";
-import { type ScheduleCommand, manageSchedule } from "../application/schedules/manage-schedule";
+import {
+	type ScheduleCommand,
+	executeSchedule,
+	manageSchedule,
+} from "../application/schedules/manage-schedule";
 import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
@@ -1010,12 +1014,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
 		});
 	}
-	async schedule(command: ScheduleCommand): Promise<string> {
+	async schedule(
+		command: ScheduleCommand,
+	): Promise<import("../application/tools/result").ToolResult> {
 		const { DB: db, MCP_LINE_USER_ID: actor = "" } = this.env;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
 		if (!db || !group) throw new Error("Schedules unavailable");
 		return this.locked(() =>
-			manageSchedule(
+			executeSchedule(
 				{
 					group,
 					actor: /^U[0-9a-f]{32}$/.test(actor) ? actor : "",

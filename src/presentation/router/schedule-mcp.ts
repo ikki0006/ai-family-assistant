@@ -18,14 +18,18 @@ function options(name: ScheduleTool) {
 	};
 }
 export function scheduleServer(
-	run: (command: ScheduleCommand) => Promise<string>,
+	run: (command: ScheduleCommand) => Promise<import("../../application/tools/result").ToolResult>,
 	linked: boolean,
 	research?: import("../../application/ports/research").ResearchHandler,
 ) {
 	const server = new McpServer({ name: "family-schedules", version: "1.0.0" });
 	async function call(command: ScheduleCommand) {
 		try {
-			return { content: [{ type: "text" as const, text: await run(command) }] };
+			const outcome = await run(command);
+			return {
+				structuredContent: outcome,
+				content: [{ type: "text" as const, text: outcome.text }],
+			};
 		} catch {
 			return {
 				isError: true,

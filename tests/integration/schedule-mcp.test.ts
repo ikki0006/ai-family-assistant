@@ -96,7 +96,7 @@ async function call(c: Client, name: string, args: Record<string, unknown> = {})
 it("keeps existing schedules installations operational without adding financial tools", async () => {
 	// Check the schedule module in isolation. The authenticated Worker composes both sets below.
 	const server = scheduleServer(
-		async (command) => command.type,
+		async (command) => ({ ok: true, text: command.type }),
 		true,
 		async (command) => command.type,
 	);
@@ -173,6 +173,13 @@ it("shares LINE reminders, checks versions, and leaves scheduled delivery to the
 		const args = { ...entry, key: "new-item" };
 		await call(c, "create_reminder", args);
 		await call(c, "create_reminder", args);
+		expect(
+			(await c.callTool({ name: "create_reminder", arguments: { ...args, title: "架空の別件" } }))
+				.structuredContent,
+		).toMatchObject({ ok: false, code: "conflict" });
+		expect(
+			(await c.callTool({ name: "list_reminders", arguments: {} })).structuredContent,
+		).toMatchObject({ ok: true });
 		expect(await repo.due(group, Date.parse(at))).toHaveLength(2);
 		expect(await manageReminders(repo, group, "list", { action: "list" }, Date.now())).toContain(
 			"変更後",

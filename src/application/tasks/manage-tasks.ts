@@ -14,6 +14,7 @@ import {
 } from "../../domain/tasks/task";
 import type { FamilyProfile } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
+import { type ToolResult, rejected, success } from "../tools/result";
 export type TaskAction = {
 	op: "create" | "list" | "complete" | "pause" | "resume" | "delete";
 	id?: string;
@@ -66,7 +67,10 @@ export function taskInventory(state: TaskState, now: number): string {
 		})
 		.join("\n\n");
 }
-export async function manageTasks(
+export async function manageTasks(...args: Parameters<typeof executeTask>) {
+	return (await executeTask(...args)).text;
+}
+export async function executeTask(
 	repo: FamilyTasks,
 	group: string,
 	event: string,
@@ -75,12 +79,12 @@ export async function manageTasks(
 	profiles: FamilyProfile[],
 	now: number,
 	expectedVersion?: number,
-): Promise<string> {
+): Promise<ToolResult> {
 	const state = await repo.load(group);
-	if (action.op === "list") return taskInventory(state, now);
-	if (await repo.applied(group, event)) return "このタスク操作は反映済みです。";
+	if (action.op === "list") return success(taskInventory(state, now));
+	if (await repo.applied(group, event)) return success("このタスク操作は反映済みです。");
 	if (expectedVersion !== undefined && state.version !== expectedVersion)
-		return "タスクが更新されました。もう一度内容を確認してお願いします。";
+		return rejected("タスクが更新されました。もう一度内容を確認してお願いします。", "stale");
 	const tasks = state.tasks.map((t) => ({
 		...t,
 		members: [...t.members],
@@ -88,12 +92,15 @@ export async function manageTasks(
 	}));
 	const save = async (text: string) =>
 		(await repo.save(group, event, state, tasks))
-			? text
-			: "タスクが更新されました。もう一度お願いします。";
+			? success(text)
+			: rejected("タスクが更新されました。もう一度お願いします。", "stale");
 	if (action.op === "create") return createTask(tasks, action, actor, profiles, now, event, save);
 	const task = tasks.find((t) => t.id === action.id);
 	if (!task)
-		return "どのタスクか教えてください。対象が複数ある場合は名前と期限を指定してください。";
+		return rejected(
+			"どのタスクか教えてください。対象が複数ある場合は名前と期限を指定してください。",
+			"invalid",
+		);
 	if (action.op === "complete") return completeTask(task, action, actor, now, save);
 	if (action.op === "delete") {
 		tasks.splice(tasks.indexOf(task), 1);
@@ -122,11 +129,12 @@ async function createTask(
 	profiles: FamilyProfile[],
 	now: number,
 	event: string,
-	save: (text: string) => Promise<string>,
-): Promise<string> {
+	save: (text: string) => Promise<ToolResult>,
+): Promise<ToolResult> {
 	if (!action.title?.trim() || !action.at || !action.kind || !action.assignees?.length)
-		return "タスクの内容・担当者・初回の日時と通知時刻を教えてください。";
-	if (tasks.length >= 20) return "タスクは20件までです。不要なものを削除してください。";
+		return rejected("タスクの内容・担当者・初回の日時と通知時刻を教えてください。", "invalid");
+	if (tasks.length >= 20)
+		return rejected("タスクは20件までです。不要なものを削除してください。", "limit");
 	const members = [...new Set(action.assignees)].map((speaker, index) => ({
 		speaker,
 		name:
@@ -134,7 +142,10 @@ async function createTask(
 			(speaker === actor ? taskMemberLabel(index) : ""),
 	}));
 	if (members.some((m) => !m.name))
-		return "担当者の名前とLINEの発言者をまだ対応づけられません。本人のプロフィールを確認してから登録してください。";
+		return rejected(
+			"担当者の名前とLINEの発言者をまだ対応づけられません。本人のプロフィールを確認してから登録してください。",
+			"invalid",
+		);
 	let schedule: Schedule;
 	try {
 		schedule = {
@@ -147,7 +158,7 @@ async function createTask(
 		validateSchedule(schedule);
 		if (schedule.at <= now || !Number.isFinite(schedule.at)) throw new Error();
 	} catch {
-		return "未来の初回日時と、対応する周期・通知時刻を教えてください。";
+		return rejected("未来の初回日時と、対応する周期・通知時刻を教えてください。", "invalid");
 	}
 	const task: FamilyTask = {
 		id: `task:${event}`,
@@ -171,8 +182,8 @@ async function completeTask(
 	action: TaskAction,
 	actor: string,
 	now: number,
-	save: (text: string) => Promise<string>,
-): Promise<string> {
+	save: (text: string) => Promise<ToolResult>,
+): Promise<ToolResult> {
 	const candidates = task.occurrences.filter(
 		(o) =>
 			o.doneAt === null &&
@@ -180,9 +191,12 @@ async function completeTask(
 			(!action.occurrenceId || o.id === action.occurrenceId),
 	);
 	if (candidates.length !== 1)
-		return "あなたの未完了分を一つに特定できませんでした。どの期限のタスクを終えたか教えてください。";
+		return rejected(
+			"あなたの未完了分を一つに特定できませんでした。どの期限のタスクを終えたか教えてください。",
+			"invalid",
+		);
 	const occurrence = candidates[0];
-	if (!occurrence) return "この分は完了済みか、あなたの担当ではありません。";
+	if (!occurrence) return rejected("この分は完了済みか、あなたの担当ではありません。", "invalid");
 	occurrence.doneAt = now;
 	const others = task.occurrences.filter((o) => o.dueAt === occurrence.dueAt && o.doneAt === null);
 	return save(

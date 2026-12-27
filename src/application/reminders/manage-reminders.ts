@@ -7,6 +7,7 @@ import {
 	validateSchedule,
 } from "../../domain/reminders/recurrence";
 import type { Recurrence, Reminder, Schedule } from "../../domain/reminders/recurrence";
+import { type ToolResult, rejected, success } from "../tools/result";
 
 import type { ReminderRepository } from "../ports/reminder-repository";
 export type ReminderAction = Partial<Recurrence> & {
@@ -22,10 +23,11 @@ export function describeReminder(r: Reminder) {
 }
 function previousReminderError(previous: Reminder | null, action: ReminderAction, event: string) {
 	if (!previous || previous.status === "deleted")
-		return "対象の通知が見つかりません。リマインド一覧で確認してください。";
-	if (previous.last_event === event) return `操作は反映済みです。\n${describeReminder(previous)}`;
+		return rejected("対象の通知が見つかりません。リマインド一覧で確認してください。", "not_found");
+	if (previous.last_event === event)
+		return success(`操作は反映済みです。\n${describeReminder(previous)}`);
 	if (previous.version !== action.version)
-		return "通知の状態が変わりました。一覧を確認してもう一度依頼してください。";
+		return rejected("通知の状態が変わりました。一覧を確認してもう一度依頼してください。", "stale");
 	return null;
 }
 
@@ -99,7 +101,11 @@ export async function createReminder(
 	if ("error" in result) return { registered: false, text: result.error };
 	const existing = await repo.get(group, event);
 	if (!existing && (await full(repo, group)))
-		return { registered: false, text: "通知は100件までです。不要な通知を削除してください。" };
+		return {
+			registered: false,
+			code: "limit" as const,
+			text: "通知は100件までです。不要な通知を削除してください。",
+		};
 	const reminder = existing ?? (await repo.create(group, event, result.title, result.schedule));
 	if (!sameRequest(reminder, result.title, result.schedule))
 		return {
@@ -120,11 +126,11 @@ async function saveSchedule(
 	action: ReminderAction,
 	previous: Reminder | null,
 	now: number,
-): Promise<string> {
+): Promise<ToolResult> {
 	const result = actionSchedule(action, previous, now);
-	if ("error" in result) return result.error;
+	if ("error" in result) return rejected(result.error);
 	const { title, schedule } = result;
-	if (!previous) return "対象の通知を指定してください。";
+	if (!previous) return rejected("対象の通知を指定してください。");
 	const next = {
 		...previous,
 		title,
@@ -137,8 +143,8 @@ async function saveSchedule(
 		next_at: schedule.at,
 	};
 	return (await repo.change(group, event, previous, next))
-		? `変更しました。\n${describeReminder(next)}`
-		: "状態が変わりました。もう一度依頼してください。";
+		? success(`変更しました。\n${describeReminder(next)}`)
+		: rejected("状態が変わりました。もう一度依頼してください。", "stale");
 }
 
 async function changeStatus(
@@ -148,7 +154,7 @@ async function changeStatus(
 	action: ReminderAction,
 	previous: Reminder,
 	now: number,
-): Promise<string> {
+): Promise<ToolResult> {
 	const next = { ...previous };
 	if (action.action === "pause") next.status = "paused";
 	if (action.action === "delete") {
@@ -159,38 +165,48 @@ async function changeStatus(
 	if (action.action === "resume") {
 		const at = nextOccurrence({ ...previous, at: previous.anchor_at }, now);
 		if (at === null)
-			return "単発の通知日時を過ぎています。新しい日時へ変更してから再開してください。";
+			return rejected("単発の通知日時を過ぎています。新しい日時へ変更してから再開してください。");
 		next.next_at = at;
 		next.status = "active";
 	}
 	if (!(await repo.change(group, event, previous, next)))
-		return "状態が変わりました。もう一度依頼してください。";
-	return action.action === "delete"
-		? "通知を削除しました。"
-		: `${action.action === "pause" ? "停止" : "再開"}しました。\n${describeReminder(next)}`;
+		return rejected("状態が変わりました。もう一度依頼してください。", "stale");
+	return success(
+		action.action === "delete"
+			? "通知を削除しました。"
+			: `${action.action === "pause" ? "停止" : "再開"}しました。\n${describeReminder(next)}`,
+	);
 }
 
-export async function manageReminders(
+export function registrationResult(result: Awaited<ReturnType<typeof createReminder>>) {
+	return result.registered ? success(result.text) : rejected(result.text, result.code);
+}
+export async function manageReminders(...args: Parameters<typeof executeReminder>) {
+	return (await executeReminder(...args)).text;
+}
+export async function executeReminder(
 	repo: ReminderRepository,
 	group: string,
 	event: string,
 	action: ReminderAction,
 	now: number,
-): Promise<string | null> {
+): Promise<ToolResult> {
 	if (action.action === "list") {
 		const rows = await repo.list(group);
-		return rows.length
-			? rows.map((r, i) => `${i + 1}. ${describeReminder(r)}`).join("\n\n")
-			: "登録されたリマインドはありません。";
+		return success(
+			rows.length
+				? rows.map((r, i) => `${i + 1}. ${describeReminder(r)}`).join("\n\n")
+				: "登録されたリマインドはありません。",
+		);
 	}
 	if (action.action === "create")
-		return (await createReminder(repo, group, event, action, now)).text;
+		return registrationResult(await createReminder(repo, group, event, action, now));
 	const previous = action.id ? await repo.get(group, action.id) : null;
 	const error = previousReminderError(previous, action, event);
 	if (error) return error;
 	if (previous?.status === "done" && action.action !== "delete")
-		return "終了済みの通知です。新しい通知を登録してください。";
+		return rejected("終了済みの通知です。新しい通知を登録してください。");
 	if (action.action === "update") return saveSchedule(repo, group, event, action, previous, now);
-	if (!previous) return "対象の通知を指定してください。";
+	if (!previous) return rejected("対象の通知を指定してください。");
 	return changeStatus(repo, group, event, action, previous, now);
 }

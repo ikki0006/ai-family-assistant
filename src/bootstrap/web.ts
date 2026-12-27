@@ -6,6 +6,7 @@ import {
 } from "../application/schedules/family-overview";
 import { createAccessVerifier } from "../infrastructure/auth/cloudflare-access";
 import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
@@ -56,6 +57,7 @@ export function createWeb(
 	const repo = createReminderRepository(DB);
 	return {
 		verify,
+		briefings: briefingSettings(DB, group),
 		calendars: calendarSettings(env, DB, group),
 		webJobs: async (query) => {
 			const ns = env.CONVERSATIONS;

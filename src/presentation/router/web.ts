@@ -14,6 +14,7 @@ import type {
 	familyLists,
 	familyTasks,
 } from "../../application/schedules/family-overview";
+import { briefingRouter } from "./briefings";
 import { type WebContext, calendarRouter } from "./calendar";
 
 const ref = z.string().regex(/^[0-9a-f]{32}$/);
@@ -65,6 +66,7 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 }
 
 export interface WebDependencies {
+	briefings?: import("../../application/ports/briefings").BriefingSettings;
 	calendars?: CalendarSettings;
 	webJobs(query: LibraryQuery): Promise<JobPage>;
 	webTopics(query: TopicQuery): Promise<TopicPage | undefined>;
@@ -112,6 +114,7 @@ export function webRouter(web?: WebDependencies) {
 			}
 			await next();
 		})
+		.route("/", briefingRouter(web?.briefings))
 		.route("/", calendarRouter(web?.calendars))
 		.get("/api/reminders", async (c) => {
 			if (!web) return c.json({ error: "unavailable" }, 503);

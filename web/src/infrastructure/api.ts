@@ -87,3 +87,29 @@ export const calendarApi: CalendarApi = {
 		if ("url" in data) location.assign(data.url);
 	},
 };
+export const briefingApi: import("../application/briefings").BriefingApi = {
+	async read() {
+		const response = await client.api.briefings.$get(
+			{},
+			{ init: { cache: "no-store", redirect: "error" } },
+		);
+		if (!response.ok) throw Error("Briefings unavailable");
+		return response.json();
+	},
+	async save(settings) {
+		const response = await client.api.briefings.$post(
+			{},
+			{
+				init: {
+					cache: "no-store",
+					redirect: "error",
+					headers: { "Content-Type": "application/json", "X-Family-Request": "1" },
+					body: JSON.stringify(settings),
+				},
+			},
+		);
+		if (response.status === 409) return "conflict";
+		if (!response.ok) throw Error("Save failed");
+		return "ok";
+	},
+};

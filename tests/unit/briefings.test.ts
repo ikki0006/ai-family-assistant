@@ -47,3 +47,49 @@ it("never extends the deadline by retrying a later tick", async () => {
 	);
 	expect(log.reserve).not.toHaveBeenCalled();
 });
+import { agendaDay, renderAgenda } from "../../src/application/proactive/agenda";
+it("projects recurring alerts into tomorrow and labels calendar gaps", () => {
+	const day = agendaDay({ kind: "evening", day: "2030-03-01", key: "x" });
+	const text = renderAgenda(
+		{
+			day,
+			calendar: {
+				events: [
+					{
+						title: "架空の会",
+						start: "2030-03-02 10:30",
+						endExclusive: "2030-03-02 11:00",
+						allDay: false,
+					},
+				],
+				truncated: true,
+			},
+			notifications: [
+				{
+					id: "r",
+					title: "支度",
+					next_at: morning,
+					anchor_at: morning,
+					event_at: morning + 3600000,
+					kind: "daily",
+					group_id: "x",
+					status: "active",
+					version: 1,
+					last_event: "e",
+				},
+			],
+			tasks: [
+				{
+					title: "返却",
+					members: [{ name: "家族", pending: 1, dueAt: morning }],
+					status: "active",
+					recurrence: "単発",
+				},
+			],
+		},
+		true,
+	);
+	expect(text).toContain("明日（03/02）");
+	expect(text).toMatch(/08:00　通知　支度（開始 09:00）\n10:30　架空の会\n未完了　タスク　返却/);
+	expect(text).toContain("一部");
+});

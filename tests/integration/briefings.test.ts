@@ -41,3 +41,38 @@ it("reserves once across retries after unknown LINE delivery, even across restar
 		expect(send).toHaveBeenCalledOnce();
 	});
 });
+import { createWeb } from "../../src/bootstrap/web";
+import { webRouter } from "../../src/presentation/router/web";
+it("requires an authenticated same-origin family write and a valid five-minute slot", async () => {
+	const web = createWeb({
+		DB: db,
+		ASSETS: { fetch },
+		LINE_ALLOWED_GROUP_ID: `C${"a".repeat(32)}`,
+		WEB_ACCESS_TEAM: "team",
+		WEB_ACCESS_EMAILS: "a@b.invalid",
+		WEB_ACCESS_AUD: "web",
+	});
+	if (!web) throw Error();
+	const app = webRouter({ ...web, verify: async () => ({ owner: "member" }) });
+	const url = "https://example.invalid/api/briefings";
+	const headers = {
+		"Cf-Access-Jwt-Assertion": "test",
+		"Content-Type": "application/json",
+		"X-Family-Request": "1",
+		Origin: "https://example.invalid",
+	};
+	const post = (morningAt: string, origin = headers.Origin) =>
+		app.request(url, {
+			method: "POST",
+			headers: { ...headers, Origin: origin },
+			body: JSON.stringify({ ...defaults, morningAt }),
+		});
+	expect((await app.request(url)).status).toBe(401);
+	expect((await post("08:00", "https://other.invalid")).status).toBe(403);
+	expect((await post("23:59")).status).toBe(400);
+	expect((await post("08:05")).status).toBe(200);
+	expect((await post("08:15")).status).toBe(409);
+	expect(await (await app.request(url, { headers })).json()).toMatchObject({
+		settings: { morningAt: "08:05", version: 1 },
+	});
+});

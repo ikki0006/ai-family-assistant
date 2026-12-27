@@ -1,0 +1,41 @@
+import { expect, test } from "@playwright/test";
+test("changes family timing and initiative from the settings dialog", async ({ page }, info) => {
+	let settings = {
+		version: 0,
+		morning: true,
+		morningAt: "08:00",
+		evening: false,
+		eveningAt: "21:00",
+		level: "standard",
+		limit: 2,
+		conversations: true,
+		preparation: true,
+		quietFrom: "22:00",
+		quietTo: "08:00",
+	};
+	await page.route("**/api/reminders", (r) => r.fulfill({ json: { reminders: [] } }));
+	await page.route("**/api/calendar", (r) => r.fulfill({ status: 503 }));
+	await page.route("**/api/briefings", (r) => {
+		if (r.request().method() === "POST") {
+			expect(r.request().headers()["x-family-request"]).toBe("1");
+			settings = { ...r.request().postDataJSON(), version: settings.version + 1 };
+			return r.fulfill({ json: { ok: true } });
+		}
+		return r.fulfill({ json: { settings } });
+	});
+	await page.goto("/app/?settings=family");
+	const panel = page.getByRole("dialog");
+	await panel.getByRole("button", { name: /くろひつじの声かけ/ }).click();
+	await expect(panel.getByLabel("朝の配信時刻")).toHaveValue("08:00");
+	await panel.getByLabel("朝の配信時刻").fill("08:15");
+	await panel.getByRole("radio", { name: /積極的/ }).check();
+	await panel.getByLabel("追加の提案は1日").selectOption("3");
+	await panel.getByText("声かけ設定を保存").click();
+	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
+	expect(settings).toMatchObject({ level: "active", limit: 3, morningAt: "08:15" });
+	expect(await panel.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+	await panel.evaluate((d) => {
+		d.scrollTop = 0;
+	});
+	await page.screenshot({ path: `test-results/briefings-${info.project.name}.png` });
+});

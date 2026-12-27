@@ -1,0 +1,68 @@
+import { type Slot, dayStart } from "../../domain/proactive/schedule";
+import { eventTime } from "../../domain/reminders/event-time";
+import { type Reminder, formatJst, nextOccurrence } from "../../domain/reminders/recurrence";
+import type { FamilyCalendar } from "../ports/family-calendar";
+import type { familyTasks } from "../schedules/family-overview";
+type Item = { time: string; label: string };
+type CalendarPage = Awaited<ReturnType<FamilyCalendar["list"]>>;
+export interface Agenda {
+	day: string;
+	calendar: CalendarPage | null;
+	notifications: Reminder[];
+	tasks: Awaited<ReturnType<typeof familyTasks>>;
+}
+export function agendaDay(slot: Slot) {
+	return formatJst(dayStart(slot.day) + (slot.kind === "evening" ? 86400000 : 0)).slice(0, 10);
+}
+export async function readCalendar(calendar: FamilyCalendar | undefined, day: string) {
+	const end = formatJst(dayStart(day) + 86400000).slice(0, 10);
+	return calendar ? calendar.list(day, end).catch(() => null) : null;
+}
+function reminders(rows: Reminder[], day: string): Item[] {
+	const start = dayStart(day);
+	return rows.flatMap((r) => {
+		if (r.status !== "active") return [];
+		const at =
+			r.next_at >= start ? r.next_at : nextOccurrence({ ...r, at: r.anchor_at }, start - 1);
+		if (at === null || at >= start + 86400000) return [];
+		const event = eventTime({ ...r, next_at: at });
+		const note =
+			event === null
+				? ""
+				: `（開始 ${formatJst(event).slice(event >= start && event < start + 86400000 ? 11 : 5)}）`;
+		return [{ time: formatJst(at).slice(11), label: `通知　${r.title}${note}` }];
+	});
+}
+function taskItems({ tasks, day }: Agenda): Item[] {
+	return tasks.flatMap((task) => {
+		if (task.status !== "active") return [];
+		return task.members.flatMap((m) => {
+			if (m.dueAt === null) return [];
+			const due = formatJst(m.dueAt);
+			if (due.slice(0, 10) > day) return [];
+			const time = due.slice(0, 10) === day ? due.slice(11) : "未完了";
+			return [{ time, label: `タスク　${task.title}（${m.name}）` }];
+		});
+	});
+}
+export function renderAgenda(agenda: Agenda, evening: boolean) {
+	const { calendar, day } = agenda;
+	const items: Item[] = (calendar?.events ?? []).map((e) => ({
+		time: e.allDay ? "終日" : e.start.slice(0, 10) < day ? "継続中" : e.start.slice(11),
+		label: e.title,
+	}));
+	items.push(...reminders(agenda.notifications, day), ...taskItems(agenda));
+	const rank = (v: string) => (v === "未完了" ? "99" : v.includes(":") ? v : "");
+	items.sort((a, b) => rank(a.time).localeCompare(rank(b.time)));
+	const greeting = evening ? "お疲れさまです。明日" : "おはようございます。今日";
+	const lines = [`${greeting}（${day.slice(5).replace("-", "/")}）の予定です。`, ""];
+	for (const item of items.slice(0, 12))
+		lines.push(
+			`${item.time}　${Array.from(item.label.replace(/\s+/gu, " ")).slice(0, 96).join("")}`,
+		);
+	if (!items.length) lines.push("表示できる予定・通知・タスクはありません。");
+	if (items.length > 12) lines.push(`ほか${items.length - 12}件`);
+	if (!calendar) lines.push("共有カレンダーは未設定、または取得できませんでした。");
+	else if (calendar.truncated) lines.push("共有カレンダーは一部の予定のみ表示しています。");
+	return lines.join("\n");
+}

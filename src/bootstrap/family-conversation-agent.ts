@@ -49,6 +49,8 @@ import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
+import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
+import { runBriefings, scheduleBriefings } from "./briefings";
 import { calendarChanges } from "./calendar-changes";
 import { receiveLinkCode } from "./profile-links";
 
@@ -100,6 +102,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	readonly lifecycle = Lifecycle.install(this).use(this.sessions);
 	private readonly store = new SessionConversationStore(this.ctx.storage.sql, this.sessions);
 	private readonly quickReplies = new QuickReplies(this.ctx.storage.sql);
+	private readonly deliveries = new FamilyDeliveries(this.ctx.storage.sql);
 	private readonly questions = new PendingQuestions(this.ctx.storage.sql);
 	private readonly photos = new PhotoReferences(this.ctx.storage.sql);
 	private organizing = false;
@@ -900,6 +903,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				.list(undefined, document)
 				.map((job) => researchOverview(job, jobs.history(job.id), jobs.documents.get(job.id)));
 		});
+	}
+	async scheduleBriefings(tick: number) {
+		await scheduleBriefings(this.env, this.deliveries, tick);
+	}
+	async runBriefings(tick: number) {
+		await runBriefings(this.env, this.deliveries, this.store, (fn) => this.locked(fn), tick);
 	}
 	async scheduleResearch(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();

@@ -1,3 +1,17 @@
-onlyBuiltDependencies:
-  - esbuild
-  - workerd
+saveExact: true
+engineStrict: true
+autoInstallPeers: false
+permissions:
+  rules:
+    '@biomejs/biome':
+      build: false
+    '@tanstack/react-router':
+      skills: false
+    core-js-pure:
+      build: false
+    esbuild:
+      build: true
+    lefthook:
+      build: false
+    workerd:
+      build: true

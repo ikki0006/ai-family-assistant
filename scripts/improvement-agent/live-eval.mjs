@@ -140,7 +140,6 @@ async function main() {
 		gatewayId: "ai-family-assistant",
 		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
 		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
-		analyticsToken: process.env.CF_EVAL_ANALYTICS_TOKEN,
 	};
 	const { status, markdown } = await evaluateLive({ suite, candidate, sample, config });
 	const report = `${markdown}\n\n比較候補　${values.candidate || "なし（基準のみ）"}\n`;

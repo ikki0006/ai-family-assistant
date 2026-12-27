@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { defaultPart } from "../application/assets";
+
 import {
 	type Account,
 	type AssetApi,
@@ -10,8 +10,10 @@ import {
 	allocation,
 	amount,
 	clean,
+	defaultPart,
 	exchange,
 	isDebt,
+	reusable,
 	target,
 	unknown,
 } from "../application/assets";
@@ -313,11 +315,17 @@ export function BalanceEditor({
 					</Button>
 				)}
 				{error && <p role="alert">{error}</p>}
-				{last && !rows.length && !raw && !usd && (
-					<Button variant="outline" onClick={() => preview(true)}>
-						前回と同額・同じ内訳で確認（{yen(last.yen)}）
-					</Button>
-				)}
+				{last &&
+					!rows.length &&
+					!raw &&
+					!usd &&
+					(reusable(account.profile, last) ? (
+						<Button variant="outline" onClick={() => preview(true)}>
+							前回と同額・同じ内訳で確認（{yen(last.yen)}）
+						</Button>
+					) : (
+						<p>現在の分類や換算レートに合わせて、金額と内訳を確認してください。</p>
+					))}
 				<Button onClick={() => preview()}>確認一覧に追加</Button>
 			</div>
 		</details>

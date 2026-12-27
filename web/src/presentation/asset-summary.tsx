@@ -135,6 +135,12 @@ export function Dashboard({
 				</>
 			)}
 			<h2 className="font-bold">家族の口座</h2>
+			{data.accounts.some((a) => !a.profile) && (
+				<p className="rounded-xl bg-warm p-4 text-warm-ink">
+					未登録の口座があります。「登録・まとめて更新」で分類を保存すると履歴も共有されます。
+				</p>
+			)}
+			{!data.accounts.length && <p>「登録・まとめて更新」から口座を追加できます。</p>}
 			{data.accounts
 				.filter((a) => a.profile)
 				.map((a) => (

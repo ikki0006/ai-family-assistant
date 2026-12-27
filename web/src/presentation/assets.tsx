@@ -20,6 +20,11 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 			{latest && (
 				<p className="text-sm text-muted-foreground">{date.format(new Date(latest.at))} 時点</p>
 			)}
+			{latest?.details?.fx && (
+				<p className="text-sm">
+					米ドル {latest.details.fx.usd} × {latest.details.fx.rate}円
+				</p>
+			)}
 			{latest?.details?.parts
 				.map((p) => `${p.category}・${p.plan} ${p.yen.toLocaleString("ja-JP")}円`)
 				.join(" / ")}
@@ -30,6 +35,11 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 						<p key={row.seq} className="mt-2 flex flex-wrap justify-between gap-2">
 							<time>{date.format(new Date(row.at))}</time>
 							<span>{row.yen.toLocaleString("ja-JP")}円</span>
+							{row.details?.fx && (
+								<span className="basis-full text-xs">
+									米ドル {row.details.fx.usd} × {row.details.fx.rate}円
+								</span>
+							)}
 						</p>
 					))}
 				</details>

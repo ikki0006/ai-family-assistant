@@ -55,8 +55,7 @@ export function debt(label: Label) {
 }
 export function validLabel(label: Label) {
 	if (debt(label)) return label.liquid === "対象外" && label.plan === "通常";
-	if (["企業型DC", "iDeCo", "米国401(k)"].includes(label.plan))
-		return label.liquid === "引き出し制限あり";
+	if (pension(label)) return label.liquid === "引き出し制限あり";
 	return label.liquid !== "対象外";
 }
 function fixed(value: string, precision: number) {

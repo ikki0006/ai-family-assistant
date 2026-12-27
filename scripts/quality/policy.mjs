@@ -69,6 +69,13 @@ function checkTests(tree, original) {
 
 export function checkPolicy(path, content, original) {
 	if (
+		path.startsWith("src/") &&
+		!/^src\/infrastructure\/persistence\/d1\/(assets|balances)\.ts$/.test(path) &&
+		/private_balance_(accounts|records)/i.test(content)
+	)
+		throw new Error("Balance SQL must stay in the dedicated D1 adapters");
+
+	if (
 		/(?:\/\/|\/\*|^\s*\*)+\s*(?:biome-ignore|@ts-(?:ignore|nocheck|expect-error)|dependency-cruiser-disable)/im.test(
 			content,
 		)

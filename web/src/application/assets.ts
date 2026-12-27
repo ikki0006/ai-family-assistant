@@ -97,3 +97,13 @@ export function allocation(profile: Profile, rows: (Label & { raw: string })[], 
 	if (difference > 0) parts.push({ ...defaultPart(profile), yen: difference });
 	return parts;
 }
+
+export function reusable(profile: Profile, last: Snapshot) {
+	if (last.yen !== 0 && last.yen < 0 !== isDebt(profile)) return false;
+	if (!last.details) return true;
+	if (last.details.fx) return false;
+	const plan = defaultPart(profile).plan;
+	return last.details.parts.every(
+		(p) => isDebt(p) === isDebt(profile) && (plan === "未確認" || p.plan === plan),
+	);
+}

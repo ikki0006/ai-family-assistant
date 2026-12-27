@@ -1,9 +1,9 @@
 import type { AssetStore } from "../../../application/ports/assets";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
-export const head =
+const head =
 	"COALESCE((SELECT max(sequence) FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id),0)";
 type Row = { seq: number; yen: number; at: string; details: string | null };
-export function snapshot(row: Row): Snapshot {
+function snapshot(row: Row): Snapshot {
 	return {
 		seq: row.seq,
 		at: row.at,
@@ -15,14 +15,16 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
 		async accounts(owner, now) {
 			const rows = await db
-				.prepare(`WITH ranked AS (
+				.prepare(`WITH visible AS (
+ SELECT * FROM private_balance_accounts WHERE (owner_id=? AND family_group IS NULL) OR family_group=?
+ ), ranked AS (
  SELECT account_id,sequence seq,balance_yen yen,as_of at,details,
  row_number() OVER (PARTITION BY account_id ORDER BY as_of DESC,sequence DESC) pos
-  ,row_number() OVER (PARTITION BY account_id,strftime('%Y-%m',as_of,'+9 hours') ORDER BY as_of DESC,sequence DESC) month_pos FROM private_balance_records WHERE as_of<=?)
+  ,row_number() OVER (PARTITION BY account_id,strftime('%Y-%m',as_of,'+9 hours') ORDER BY as_of DESC,sequence DESC) month_pos FROM private_balance_records WHERE as_of<=? AND account_id IN (SELECT id FROM visible))
  SELECT (a.owner_id=?) mine,a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
- FROM private_balance_accounts a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1)
- WHERE (a.owner_id=? AND a.family_group IS NULL) OR a.family_group=? ORDER BY a.display_name,a.id,r.pos`)
-				.bind(now, owner, owner, group)
+ FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1)
+ ORDER BY a.display_name,a.id,r.pos`)
+				.bind(owner, group, now, owner)
 				.all<
 					Row & {
 						mine: number;

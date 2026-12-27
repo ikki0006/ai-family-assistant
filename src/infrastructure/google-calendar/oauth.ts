@@ -4,7 +4,6 @@ import {
 	CalendarLinkError,
 	type CalendarLinkFailure,
 	type Connection,
-	type Provider,
 	type Source,
 } from "../../application/ports/calendar-accounts";
 
@@ -39,18 +38,17 @@ function credentials(env: CalendarBindings) {
 	if (!client_id || !client_secret) throw Error("Missing OAuth settings");
 	return { client_id, client_secret };
 }
-function scopes(write: boolean) {
+function scopes() {
 	return [
 		"openid",
 		"email",
 		`${googleScope}calendarlist.readonly`,
 		`${googleScope}freebusy`,
-		googleScope + (write ? "events.owned" : "events.owned.readonly"),
+		`${googleScope}events.owned`,
 	];
 }
 export function loginUrl(
 	env: CalendarBindings,
-	provider: Provider,
 	redirect_uri: string,
 	state: string,
 	challenge: string,
@@ -63,7 +61,7 @@ export function loginUrl(
 		response_type: "code",
 		code_challenge: challenge,
 		code_challenge_method: "S256",
-		scope: scopes(provider === "edit").join(" "),
+		scope: scopes().join(" "),
 		access_type: "offline",
 		prompt: "consent select_account",
 	}).toString();
@@ -152,14 +150,9 @@ export async function api(url: string, token: string, options: RequestInit = {})
 	});
 	if (response.status === 403) await checkGooglePermissions(response);
 	if (!response.ok) throw Error("Calendar request failed");
-	return response.json();
+	return response.status === 204 ? null : response.json();
 }
-export async function googleAccount(
-	env: CalendarBindings,
-	result: unknown,
-	member: string,
-	write: boolean,
-) {
+export async function googleAccount(env: CalendarBindings, result: unknown, member: string) {
 	const parsed = z
 		.object({
 			access_token: z.string().min(1),
@@ -170,7 +163,7 @@ export async function googleAccount(
 	if (!parsed.success) throw new CalendarLinkError("token");
 	const { access_token, refresh_token, scope } = parsed.data;
 	if (
-		!scopes(write)
+		!scopes()
 			.slice(2)
 			.every((s) => scope.split(" ").includes(s))
 	)
@@ -193,7 +186,7 @@ export async function googleAccount(
 		subject: user.sub,
 		email: user.email,
 		token,
-		writable: Number(write),
+		writable: 1,
 	};
 	const { items } = await linkStep("calendar-list", async () => {
 		const data = await api(
@@ -222,7 +215,13 @@ export async function googleAccount(
 		: undefined;
 	return { row, items: items.filter((c) => c.id !== sharedId) };
 }
-export async function accessToken(env: CalendarBindings, source: Source) {
+type StoredToken = Pick<Source, "connection" | "token">;
+export async function checkConnection(env: CalendarBindings, source: StoredToken) {
+	const token = await accessToken(env, source);
+	const result = await api(`${googleApi}/users/me/calendarList?maxResults=1&fields=kind`, token);
+	z.object({ kind: z.literal("calendar#calendarList") }).parse(result);
+}
+export async function accessToken(env: CalendarBindings, source: StoredToken) {
 	const { protectedHeader, plaintext } = await compactDecrypt(source.token, encryptionKey(env), {
 		keyManagementAlgorithms: ["dir"],
 		contentEncryptionAlgorithms: ["A256GCM"],

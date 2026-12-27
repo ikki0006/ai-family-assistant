@@ -2,6 +2,7 @@ import type { ListAction } from "./family-lists";
 import type { ScheduleCommand } from "./schedule-command";
 import type { Destination, SpaceChange } from "./spaces";
 export type ConfirmedChange =
+	| import("./calendar-accounts").CalendarApproval
 	| {
 			type: "schedule";
 			command: Extract<ScheduleCommand, { key: string }>;

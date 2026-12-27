@@ -1,9 +1,10 @@
-export type Sharing = "off" | "private" | "busy" | "details";
-export type Provider = "google" | "edit";
+export type Sharing = "off" | "busy" | "details";
+export type Editors = "none" | "owner" | "family";
 export interface CalendarItem {
 	ref: string;
 	label: string;
 	sharing: Sharing;
+	editors: Editors;
 	version: number;
 }
 export interface Connection {
@@ -45,8 +46,17 @@ export type CalendarChange = {
 	end: string;
 	event?: string | undefined;
 	etag?: string | undefined;
+	remove?: boolean;
 };
-export type WebEvent = {
+export type CalendarApproval = {
+	type: "calendar";
+	actor: string;
+	source: string;
+	version: number;
+	ownerName: string;
+	change: CalendarChange;
+};
+export type CalendarEntry = {
 	title: string;
 	start: string;
 	endExclusive: string;
@@ -58,11 +68,7 @@ export interface CalendarSettings {
 	settings(owner: string): Promise<AccountSettings>;
 	link(owner: string, ref: string): Promise<void>;
 	issueCode(owner: string, name: string): Promise<void>;
-	begin(
-		owner: string,
-		provider: Provider,
-		redirect: string,
-	): Promise<{ url: string; verifier: string }>;
+	begin(owner: string, redirect: string): Promise<{ url: string; verifier: string }>;
 	finish(
 		owner: string,
 		state: string,
@@ -70,15 +76,16 @@ export interface CalendarSettings {
 		redirect: string,
 		code: string,
 	): Promise<void>;
-	share(owner: string, ref: string, sharing: Sharing, version: number): Promise<void>;
-	remove(owner: string, ref: string): Promise<void>;
-	unlink(owner: string): Promise<void>;
-	events(
+	share(
 		owner: string,
 		ref: string,
-		start: string,
-	): Promise<{ events: WebEvent[]; truncated: boolean }>;
-	write(owner: string, change: CalendarChange): Promise<void>;
+		sharing: Sharing,
+		version: number,
+		editors: Editors,
+	): Promise<void>;
+	check(owner: string, ref: string): Promise<void>;
+	remove(owner: string, ref: string): Promise<void>;
+	unlink(owner: string): Promise<void>;
 }
 
 // Only fixed categories may cross the OAuth redirect boundary.
@@ -101,3 +108,14 @@ export class CalendarLinkError extends Error {
 		super(reason);
 	}
 }
+
+export type CalendarIntent = {
+	op: "create" | "update" | "delete";
+	owner?: string | undefined;
+	calendar?: string | undefined;
+	title: string;
+	start: string;
+	end?: string | undefined;
+	newTitle?: string | undefined;
+	newStart?: string | undefined;
+};

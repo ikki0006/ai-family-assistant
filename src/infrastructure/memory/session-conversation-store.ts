@@ -66,6 +66,12 @@ export class SessionConversationStore implements ConversationStore {
 		);
 		sql.exec("CREATE TABLE IF NOT EXISTS family_resets (id TEXT PRIMARY KEY,at INTEGER NOT NULL)");
 	}
+	hasUserMessage(id: string) {
+		return (
+			this.sql.exec("SELECT 1 FROM family_messages WHERE id=? AND role='user'", id).toArray()
+				.length === 1
+		);
+	}
 	pendingMemoryDeletions(): string[] {
 		return this.sql
 			.exec<{ id: string }>("SELECT id FROM memory_deletions")

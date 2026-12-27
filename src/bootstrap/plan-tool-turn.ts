@@ -42,7 +42,10 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			memory: createLongTermMemory(db),
 		},
 		async (input, reads) => {
-			const commands = lineCommands(Boolean(turn.search)).filter((tool) => {
+			const commands = lineCommands(
+				Boolean(turn.search),
+				Boolean(turn.calendar && !turn.passiveSuggestion),
+			).filter((tool) => {
 				if (
 					turn.passiveSuggestion &&
 					["plan_job", "schedule_research", "stop_research"].includes(tool.name)

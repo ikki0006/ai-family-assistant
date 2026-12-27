@@ -1,16 +1,21 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useRouter } from "@tanstack/react-router";
-import { CalendarDays, Link2, LockKeyhole, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { CalendarDays, Link2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Action, CalendarApi, Entry, Item, Settings, Sharing } from "../application/calendar";
+import type {
+	Action,
+	CalendarApi,
+	Editors,
+	Item,
+	Settings,
+	Sharing,
+} from "../application/calendar";
 import { calendarNotice } from "./calendar-notice";
 import { FamilyProfiles } from "./family-profiles";
-import { Header } from "./portal";
 import { Button } from "./ui/button";
 
 const labels = {
-	off: "使わない",
-	private: "自分のWebだけ",
+	off: "非公開",
 	busy: "時間帯だけ共有",
 	details: "予定名と時間を共有",
 };
@@ -37,219 +42,80 @@ function Connections({ data, run }: { data: Settings; run: Run }) {
 						)
 					}
 				>
-					連携を解除
+					プロフィールを解除
 				</Button>
 			</div>
 			<p className="text-sm">
-				自分が所有するカレンダーを選べます。同じアカウントを再連携すると共有設定はすべて「使わない」に戻ります。
+				Googleには予定の編集権限を求めます。新規連携・再連携したカレンダーは非公開になり、LINEでの編集も無効になります。
 			</p>
 			{data.providers.google ? (
-				<div className="flex flex-wrap gap-2">
-					<Button onClick={() => run({ type: "begin", provider: "google" })}>Googleと連携</Button>
-					<Button
-						variant="outline"
-						onClick={() =>
-							run(
-								{ type: "begin", provider: "edit" },
-								"Webから予定を登録・変更できる権限を追加しますか？",
-							)
-						}
-					>
-						編集権限つきで連携
-					</Button>
-				</div>
+				<Button onClick={() => run({ type: "begin" })}>
+					<CalendarDays size={18} />
+					Googleカレンダーと連携
+				</Button>
 			) : (
 				<p>Google OAuth の設定が必要です。</p>
 			)}
 		</section>
 	);
 }
-
-function Editor({
-	entry,
-	id,
-	run,
-	onClose,
-}: { entry: Entry; id: string; run: Run; onClose: () => void }) {
-	const [title, setTitle] = useState(entry.title);
-	const [start, setStart] = useState(entry.start.replace(" ", "T"));
-	const [end, setEnd] = useState(entry.endExclusive.replace(" ", "T"));
-	return (
-		<div className="grid gap-3 rounded-xl bg-muted p-4">
-			<label className="grid gap-1">
-				予定名
-				<input
-					className={field}
-					maxLength={100}
-					value={title}
-					onChange={(e) => setTitle(e.target.value)}
-				/>
-			</label>
-			<label className="grid gap-1">
-				開始（日本時間）
-				<input
-					className={field}
-					type="datetime-local"
-					value={start}
-					onChange={(e) => setStart(e.target.value)}
-				/>
-			</label>
-			<label className="grid gap-1">
-				終了（日本時間）
-				<input
-					className={field}
-					type="datetime-local"
-					value={end}
-					onChange={(e) => setEnd(e.target.value)}
-				/>
-			</label>
-			<div className="flex gap-2">
-				<Button
-					disabled={!title.trim() || !start || end <= start}
-					onClick={async () => {
-						if (
-							await run(
-								{ type: "write", ref: id, title, start, end, event: entry.event, etag: entry.etag },
-								`「${title}」をGoogleカレンダーに${entry.event ? "上書き" : "登録"}しますか？`,
-							)
-						)
-							onClose();
-					}}
-				>
-					保存
-				</Button>
-				<Button variant="ghost" onClick={onClose}>
-					キャンセル
-				</Button>
-			</div>
-		</div>
-	);
-}
-function Week({ item, api, run, edit }: { item: Item; api: CalendarApi; run: Run; edit: boolean }) {
-	const [start, setStart] = useState(() =>
-		new Date(Date.now() + 32400000).toISOString().slice(0, 10),
-	);
-	const [entry, setEntry] = useState<Entry>();
-	const week = useQuery({
-		queryKey: ["my-calendar", item.ref, item.version, start],
-		queryFn: () => api.events(item.ref, start),
-		enabled: !!start,
-		retry: false,
-		gcTime: 0,
-	});
-	return (
-		<div className="space-y-3">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<label className="flex flex-wrap items-center gap-2">
-					<input
-						aria-label="表示開始日"
-						type="date"
-						className={field}
-						value={start}
-						onChange={(e) => {
-							setEntry(undefined);
-							setStart(e.target.value);
-						}}
-					/>
-					から7日間
-				</label>
-				{edit && (
-					<Button
-						disabled={!start}
-						onClick={() =>
-							setEntry({
-								title: "",
-								start: `${start}T09:00`,
-								endExclusive: `${start}T10:00`,
-								allDay: false,
-							})
-						}
-					>
-						予定を追加
-					</Button>
-				)}
-			</div>
-			{entry && (
-				<Editor
-					key={entry.event ?? "new"}
-					entry={entry}
-					id={item.ref}
-					run={run}
-					onClose={() => setEntry(undefined)}
-				/>
-			)}
-			{week.isFetching && <p>予定を確認中…</p>}
-			{week.isError && <p role="alert">取得できません。Googleとの連携を確認してください。</p>}
-			{week.isSuccess && (
-				<>
-					{!week.data.events.length && !week.data.truncated && <p>この期間の予定はありません。</p>}
-					{week.data.events.map((e) => (
-						<div
-							className="flex items-center justify-between gap-2 border-l-2 border-primary pl-3"
-							key={JSON.stringify(e)}
-						>
-							<div className="min-w-0">
-								<p className="text-sm text-muted-foreground">
-									{e.allDay
-										? `${e.start}〜${new Date(Date.parse(e.endExclusive) - 86400000).toISOString().slice(0, 10)} 終日`
-										: `${e.start}〜${e.endExclusive.slice(0, 10) === e.start.slice(0, 10) ? e.endExclusive.slice(11) : e.endExclusive}`}
-								</p>
-								<strong className="break-all">{e.title}</strong>
-							</div>
-							{edit && e.event && (
-								<Button variant="ghost" onClick={() => setEntry(e)}>
-									変更
-								</Button>
-							)}
-						</div>
-					))}
-					{week.data.truncated && (
-						<p>一部を表示しています。続きはGoogleカレンダーで確認してください。</p>
-					)}
-				</>
-			)}
-		</div>
-	);
-}
-function Selection({
-	item,
-	api,
-	run,
-	edit,
-}: { item: Item; api: CalendarApi; run: Run; edit: boolean }) {
-	const [open, setOpen] = useState(false);
+const permissions = { none: "閲覧のみ", owner: "本人のみ編集可能", family: "家族も編集可能" };
+function Selection({ item, run, edit }: { item: Item; run: Run; edit: boolean }) {
+	const { ref, version, label, sharing, editors } = item;
+	const editable = edit && sharing === "details";
 	return (
 		<div className="space-y-3 border-t pt-4">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<strong className="break-all">{item.label}</strong>
+			<strong className="block break-all">{label}</strong>
+			<label className="grid gap-1 text-sm">
+				家族LINEへの公開範囲
 				<select
 					className={field}
-					aria-label={`${item.label}の共有範囲`}
-					value={item.sharing}
+					value={sharing}
 					onChange={(e) => {
-						const sharing = e.target.value as Sharing;
+						const next = e.target.value as Sharing;
 						run(
-							{ type: "share", ref: item.ref, version: item.version, sharing },
-							sharing === "busy" || sharing === "details"
-								? `「${item.label}」を家族LINEで「${labels[sharing]}」にしますか？ 回答生成時にはAIにも渡ります。`
-								: undefined,
+							{ type: "share", ref, version, sharing: next, editors: "none" },
+							next === "off"
+								? undefined
+								: `「${label}」を家族LINEで「${labels[next]}」にしますか？ 回答生成時にはAIにも渡ります。`,
 						);
 					}}
 				>
-					{Object.entries(labels).map(([key, label]) => (
-						<option key={key} value={key}>
-							{label}
+					{Object.entries(labels).map(([k, v]) => (
+						<option value={k} key={k}>
+							{v}
 						</option>
 					))}
 				</select>
-			</div>
-			{item.sharing !== "off" && (
-				<Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-					<CalendarDays size={17} />
-					{open ? "予定を閉じる" : "予定を見る"}
-				</Button>
+			</label>
+			{sharing !== "off" && (
+				<label className="grid gap-1 text-sm">
+					LINEからの操作
+					<select
+						className={field}
+						value={editors}
+						disabled={!editable}
+						onChange={(e) => {
+							const next = e.target.value as Editors;
+							run(
+								{ type: "share", ref, version, sharing, editors: next },
+								next === "none"
+									? undefined
+									: `「${label}」を「${permissions[next]}」にしますか？ LINEで追加・変更・削除ができます。確認時はカレンダー名と予定が家族に表示されます。`,
+							);
+						}}
+					>
+						{Object.entries(permissions).map(([k, v]) => (
+							<option value={k} key={k}>
+								{v}
+							</option>
+						))}
+					</select>
+				</label>
 			)}
-			{open && item.sharing !== "off" && <Week item={item} api={api} run={run} edit={edit} />}
+			{sharing === "busy" && (
+				<p className="text-sm text-muted-foreground">時間帯だけの共有では編集できません。</p>
+			)}
 		</div>
 	);
 }
@@ -268,7 +134,7 @@ export function SettingsDialog({ api }: { api: CalendarApi }) {
 			router.navigate({
 				to: "/",
 				search: (prev: Record<string, unknown>) => ({ ...prev, settings: undefined }),
-				hash: true,
+				hash: (prev = "") => (prev.startsWith("failed") || prev === "linked" ? "" : prev),
 				replace: true,
 			});
 	}
@@ -291,25 +157,40 @@ export function SettingsDialog({ api }: { api: CalendarApi }) {
 				</Button>
 			</div>
 			<div className="space-y-4 p-3 sm:p-5">
-				<CalendarContent api={api} overlay />
+				<CalendarContent api={api} />
 			</div>
 		</dialog>
 	);
 }
 
-export function CalendarPage({ api }: { api: CalendarApi }) {
+function CheckConnection({ account, api }: { account: string; api: CalendarApi }) {
+	const [state, setState] = useState<"idle" | "checking" | "ok" | "failed">("idle");
+	async function check() {
+		setState("checking");
+		try {
+			await api.change({ type: "check", ref: account });
+			setState("ok");
+		} catch {
+			setState("failed");
+		}
+	}
 	return (
-		<>
-			<Header section="calendar" />
-			<main className="mx-auto max-w-3xl space-y-5 px-4 py-8 sm:px-8">
-				<h1 className="text-2xl font-bold">マイカレンダー</h1>
-				<CalendarContent api={api} overlay={false} />
-			</main>
-		</>
+		<div className="space-y-2">
+			<Button variant="outline" disabled={state === "checking"} onClick={check}>
+				{state === "checking" ? "確認中…" : "接続を確認"}
+			</Button>
+			{state === "ok" && (
+				<output className="block text-sm">Googleカレンダーに接続できました。</output>
+			)}
+			{state === "failed" && (
+				<output className="block text-sm">
+					接続できません。少し待って再度確認し、解消しない場合は再連携してください。
+				</output>
+			)}
+		</div>
 	);
 }
-function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean }) {
-	const cache = useQueryClient();
+function CalendarContent({ api }: { api: CalendarApi }) {
 	const settings = useQuery({
 		queryKey: ["calendar-settings"],
 		queryFn: () => api.settings(),
@@ -322,8 +203,6 @@ function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean 
 	async function afterChange(action: Action) {
 		if (action.type === "begin") return;
 		await settings.refetch();
-		if (action.type === "write")
-			await cache.invalidateQueries({ queryKey: ["my-calendar", action.ref] });
 		if (action.type === "issueCode") return;
 		setNotice(
 			action.type === "link" ? "自分のプロフィールを登録しました。" : "設定を反映しました。",
@@ -349,12 +228,6 @@ function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean 
 	};
 	return (
 		<>
-			{!overlay && (
-				<p className="flex items-start gap-2 rounded-xl bg-secondary p-4 text-sm">
-					<LockKeyhole className="shrink-0" size={18} />
-					初期状態は非公開です。家族LINEでは共有した範囲だけを使います。時刻は日本時間です。
-				</p>
-			)}
 			{notice && (
 				<output className="block rounded-xl bg-warm p-3 text-warm-ink [overflow-wrap:anywhere]">
 					{notice}
@@ -366,47 +239,36 @@ function CalendarContent({ api, overlay }: { api: CalendarApi; overlay: boolean 
 			{settings.isPending && <p>読み込み中…</p>}
 			{settings.isSuccess && (
 				<fieldset disabled={busy} className="min-w-0 space-y-5">
-					{(overlay || !settings.data.name) && (
-						<FamilyProfiles run={run} data={settings.data} refresh={() => settings.refetch()} />
-					)}
-					{overlay && settings.data.name && (
-						<Link
-							to="/"
-							search={{ view: "calendar" }}
-							replace
-							className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary px-4 font-semibold text-primary-foreground"
-						>
-							<CalendarDays size={18} />
-							マイカレンダーを開く
-						</Link>
-					)}
+					<FamilyProfiles run={run} data={settings.data} refresh={() => settings.refetch()} />
 					{settings.data.name && <Connections run={run} data={settings.data} />}
-					{!overlay &&
-						settings.data.accounts.map((a) => (
-							<section key={a.ref} className={card}>
-								<h2 className="break-all text-lg font-bold">{a.email}</h2>
-								<p className="text-sm text-muted-foreground">
-									{a.writable ? "参加者のいない単発の時間指定予定を編集できます。" : "読み取り専用"}
-								</p>
-								{!a.calendars.length && (
-									<p>選べる個人カレンダーがありません。従来の家族用カレンダーは対象外です。</p>
-								)}
-								{a.calendars.map((item) => (
-									<Selection key={item.ref} item={item} api={api} run={run} edit={a.writable} />
-								))}
-								<Button
-									variant="ghost"
-									onClick={() =>
-										run(
-											{ type: "remove", ref: a.ref },
-											"このGoogleアカウントの連携を解除しますか？ 予定はGoogleに残ります。",
-										)
-									}
-								>
-									このアカウントを解除
-								</Button>
-							</section>
-						))}
+					{settings.data.accounts.map((a) => (
+						<section key={a.ref} className={card}>
+							<h2 className="break-all text-lg font-bold">{a.email}</h2>
+							<p className="text-sm text-muted-foreground">
+								{a.writable
+									? "予定名と時間を共有すると、LINEでの編集を許可できます。"
+									: "閲覧専用です。編集するには再連携してください。"}
+							</p>
+							<CheckConnection api={api} account={a.ref} />
+							{!a.calendars.length && (
+								<p>選べる個人カレンダーがありません。従来の家族用カレンダーは対象外です。</p>
+							)}
+							{a.calendars.map((item) => (
+								<Selection key={item.ref} item={item} run={run} edit={a.writable} />
+							))}
+							<Button
+								variant="ghost"
+								onClick={() =>
+									run(
+										{ type: "remove", ref: a.ref },
+										"このGoogleアカウントの連携を解除しますか？ 予定はGoogleに残ります。",
+									)
+								}
+							>
+								このアカウントを解除
+							</Button>
+						</section>
+					))}
 				</fieldset>
 			)}
 		</>

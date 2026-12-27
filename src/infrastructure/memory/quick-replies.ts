@@ -57,17 +57,7 @@ export class QuickReplies {
 		if (!row) return null;
 		const choice = JSON.parse(row.payload) as ReplyChoice;
 		// Owner groups outstanding buttons for cleanup. Only the assignee may mark their task done.
-		if (choice.kind === "erase" && choice.personal && row.owner !== speaker) return null;
-		if (choice.kind === "change" && choice.change.type === "schedule" && row.owner !== speaker) {
-			const command = choice.change.command;
-			if (
-				command.type === "complete_task" ||
-				(command.type === "create_task" && command.names.includes("自分"))
-			)
-				return null;
-		}
-		if (choice.kind === "task_complete" && choice.owner !== speaker) return null;
-		if (row.owner && (!speaker || speaker === "unknown")) return null;
+		if (!mayConsume(choice, row.owner, speaker)) return null;
 		this.sql.exec("DELETE FROM quick_replies WHERE batch=?", row.batch);
 		return choice;
 	}
@@ -83,4 +73,29 @@ export class QuickReplies {
 	clear() {
 		this.sql.exec("DELETE FROM quick_replies");
 	}
+}
+
+function mayConsume(choice: ReplyChoice, owner: string | null, speaker: string | undefined) {
+	if (choice.kind === "change" && choice.change.type === "calendar")
+		return (
+			!!speaker && speaker === owner && speaker === choice.change.actor && speaker !== "unknown"
+		);
+	if (choice.kind === "erase" && choice.personal && owner !== speaker) return false;
+	if (
+		choice.kind === "change" &&
+		choice.change.type === "schedule" &&
+		owner !== speaker &&
+		personalTask(choice.change.command)
+	)
+		return false;
+	if (choice.kind === "task_complete" && choice.owner !== speaker) return false;
+	if (owner && (!speaker || speaker === "unknown")) return false;
+	return true;
+}
+
+function personalTask(command: import("../../application/ports/schedule-command").ScheduleCommand) {
+	return (
+		command.type === "complete_task" ||
+		(command.type === "create_task" && command.names.includes("自分"))
+	);
 }

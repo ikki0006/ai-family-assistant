@@ -85,7 +85,7 @@ function Navigation({ section }: { section: Section }) {
 		</div>
 	);
 }
-export function Header({ section }: { section: Section | "calendar" }) {
+export function Header({ section }: { section: Section }) {
 	const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
 	useEffect(() => {
 		document.documentElement.classList.toggle("dark", dark);
@@ -120,15 +120,7 @@ export function Header({ section }: { section: Section | "calendar" }) {
 					</Button>
 				</div>
 			</div>
-			{section === "calendar" ? (
-				<div className="mx-auto max-w-4xl px-5 pb-4 sm:px-8">
-					<Link to="/" search={{ view: "reminders" }} className="text-primary">
-						← 家族のメニュー
-					</Link>
-				</div>
-			) : (
-				<Navigation section={section} />
-			)}
+			<Navigation section={section} />
 		</header>
 	);
 }

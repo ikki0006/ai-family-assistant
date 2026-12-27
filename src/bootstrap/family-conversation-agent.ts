@@ -49,6 +49,7 @@ import { manageTasks } from "../application/tasks/manage-tasks";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { researchOverview } from "../domain/jobs/overview";
+import { calendarChanges } from "./calendar-changes";
 import { receiveLinkCode } from "./profile-links";
 
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
@@ -406,6 +407,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		change: Extract<ReplyChoice, { kind: "change" }>["change"],
 		now: number,
 	) {
+		if (change.type === "calendar") {
+			const service = calendarChanges(this.env, group, actor);
+			if (!service) return "編集に必要な設定を確認できませんでした。";
+			return service.apply(change, () => this.store.hasUserMessage(change.source));
+		}
 		return change.type === "schedule"
 			? await manageSchedule(
 					{ ...scheduleRepositories(db), group, actor, now, channel: "line" },

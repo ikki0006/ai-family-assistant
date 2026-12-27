@@ -15,6 +15,7 @@ export type ConversationOperation =
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
 export type Selection =
+	| { kind: "calendar"; intent: import("../ports/calendar-accounts").CalendarIntent }
 	| { kind: "research"; plan: import("../../domain/jobs/research").ResearchPlan }
 	| { kind: "stop_research"; id: string; version: number }
 	| { kind: "schedule"; command: ScheduleCommand }
@@ -29,6 +30,9 @@ export interface TurnPlan {
 	commit?: () => Promise<string>;
 }
 export interface AgentTurn {
+	calendar?:
+		| ((intent: import("../ports/calendar-accounts").CalendarIntent) => Promise<TurnPlan>)
+		| undefined;
 	group: string;
 	latest: ConversationMessage;
 	event: string;
@@ -65,6 +69,9 @@ export async function runAgent(
 	if ("text" in result) return answer(result.text);
 	const { selected } = result;
 	switch (selected.kind) {
+		case "calendar":
+			if (!turn.calendar) throw Error("Calendar unavailable");
+			return turn.calendar(selected.intent);
 		case "research":
 			return {
 				operation: { action: "research", request: { plan: selected.plan, source: latest.id } },

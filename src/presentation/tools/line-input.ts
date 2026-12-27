@@ -21,6 +21,23 @@ const collection = z.strictObject({
 	note: z.string().max(300).optional(),
 	page: z.number().int().min(1).max(20).optional(),
 });
+const localTime = z.iso.datetime({ local: true, precision: -1 }).refine((v) => v.length === 16);
+const title = z
+	.string()
+	.trim()
+	.min(1)
+	.max(100)
+	.regex(/^[^\r\n]+$/u);
+const calendarIntent = z.strictObject({
+	op: z.enum(["create", "update", "delete"]),
+	owner: title.optional(),
+	calendar: z.string().trim().min(1).max(150).optional(),
+	title,
+	start: localTime,
+	end: localTime.optional(),
+	newStart: localTime.optional(),
+	newTitle: title.optional(),
+});
 const remember = z.strictObject({ text: z.string().trim().min(1).max(300) });
 const requires: Partial<Record<WriteName, string>> = {
 	update_reminder: "list_reminders",
@@ -32,7 +49,7 @@ function parameters(schema: z.ZodObject) {
 	const { $schema, ...json } = z.toJSONSchema(schema, { io: "input" });
 	return json;
 }
-export function lineCommands(search: boolean): CommandTool[] {
+export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 	const tools: CommandTool[] = (Object.keys(scheduleInputs) as WriteName[]).map((name) => {
 		const afterRead = requires[name];
 		return {
@@ -42,6 +59,13 @@ export function lineCommands(search: boolean): CommandTool[] {
 			...(afterRead ? { afterRead } : {}),
 		};
 	});
+	if (calendar)
+		tools.push({
+			name: "propose_calendar_change",
+			description:
+				"Googleカレンダーの単発予定を追加・変更・削除する前の確認。日時は日本時間 YYYY-MM-DDTHH:mm。ownerは本人なら省略、他の人なら確定した呼び名。calendarは指定された場合だけ。createはtitle,start,end必須。update/deleteは元のtitle,start必須。updateは新しい値だけnewTitle,newStart,endで指定。終了省略は元の長さを維持。日時や対象が不明なら先に聞く。",
+			parametersJsonSchema: parameters(calendarIntent),
+		});
 	tools.push(
 		{
 			name: "manage_collection",
@@ -88,6 +112,8 @@ export function lineWorkflowPlan(args: unknown) {
 }
 
 export function parseLineCommand({ name, args }: ToolCall, event: string) {
+	if (name === "propose_calendar_change")
+		return { kind: "calendar" as const, intent: calendarIntent.parse(args) };
 	if (name === "plan_job") return { kind: "research" as const, plan: lineWorkflowPlan(args) };
 	if (name === "schedule_research") {
 		const { appendTo, ...plan } = scheduled.parse(args);

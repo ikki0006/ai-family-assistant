@@ -177,7 +177,13 @@ END`);
 		const update = prior ? { ...plan.update, parent: prior.job } : undefined;
 		return {
 			raw: plan.steps
-				? JSON.stringify({ restore: plan.restore, update, steps: plan.steps, results: [] })
+				? JSON.stringify({
+						restore: plan.restore,
+						update,
+						verify: plan.verify,
+						steps: plan.steps,
+						results: [],
+					})
 				: null,
 		};
 	}
@@ -238,7 +244,13 @@ END`);
  AND (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			now,
 			now,
-			JSON.stringify({ round: retry.version, update: plan.update, steps: plan.steps, results: [] }),
+			JSON.stringify({
+				round: retry.version,
+				update: plan.update,
+				verify: plan.verify,
+				steps: plan.steps,
+				results: [],
+			}),
 			retry.id,
 			retry.version,
 			thread,
@@ -334,11 +346,12 @@ END`);
 			).rowsWritten > 0
 		);
 	}
-	checkpoint(job: ResearchJob, state: Workflow) {
+	checkpoint(job: ResearchJob, state: Workflow, now = Date.now()) {
 		return (
 			this.sql.exec(
-				"UPDATE research_jobs SET workflow=? WHERE id=? AND version=? AND status IN ('running','working')",
+				"UPDATE research_jobs SET workflow=?,available=? WHERE id=? AND version=? AND status IN ('running','working')",
 				JSON.stringify(state),
+				now + 300000,
 				job.id,
 				job.version,
 			).rowsWritten > 0
@@ -476,6 +489,7 @@ function registrationKey(thread: string | undefined, plan: ResearchPlan) {
 		plan.query,
 		plan.at,
 		plan.days,
+		...(plan.verify ? [plan.verify] : []),
 		...(plan.extraQuery ? [plan.extraQuery] : []),
 		...(plan.steps ? [plan.steps] : []),
 		...(plan.space || plan.update ? [{ space: plan.space, update: plan.update }] : []),

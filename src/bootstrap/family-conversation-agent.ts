@@ -666,6 +666,18 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
+		const deliverAnswer = async (
+			text: string,
+			buttons: QuickReply[] | undefined,
+			proposalButtons: QuickReply[] | undefined,
+		) => {
+			const slot = this.reserveSuggestion(routed, proposalButtons);
+			if (slot === false) return false;
+			this.store.reviews.sending(messageId);
+			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
+			if (slot) this.deliveries.sent(slot);
+			return true;
+		};
 		const ready = async () =>
 			!this.suggestionBlocked(routed) &&
 			!(await this.suggestionLimited(routed.mode, job.groupId)) &&
@@ -716,11 +728,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.storedAnswer(text),
 				`answer:${job.eventId}`,
 			);
-			const slot = this.reserveSuggestion(routed, proposalButtons);
-			if (slot === false) return;
-			this.store.reviews.sending(messageId);
-			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
-			if (slot) this.deliveries.sent(slot);
+			if (!(await deliverAnswer(text, buttons, proposalButtons))) return;
 			const questionId = this.trackQuestion(
 				owner,
 				planner.storedAnswer(text),

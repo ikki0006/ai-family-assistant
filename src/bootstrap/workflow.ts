@@ -63,7 +63,8 @@ export async function advanceWorkflow(rt: Runtime, job: ResearchJob, raw: string
 		prior: jobs.documents.prior(job)?.markdown,
 		now: Date.now,
 		generate: rt.generator([]),
-		checkpoint: (state) => rt.locked(async () => jobs.checkpoint(job, state)),
+		current: () => jobs.current(job),
+		checkpoint: (state) => rt.locked(async () => jobs.checkpoint(job, state, Date.now())),
 		read: async (step) => {
 			if (!jobs.current(job)) throw Error("Stopped");
 			switch (step.kind) {

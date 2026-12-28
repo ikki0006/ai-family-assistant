@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0060](0060-secretary.md) | workflow jobs proactive briefings | 完了条件付きのおしごとは承認した範囲で最大3回補足する。自発提案への反応と実行承認を分離する。 |
 | [0059](0059-conditional-read.md) | workflow jobs research | 承認済みの候補から途中の結果に応じて1種類まで参照する。 |
 | [0058](0058-family-tools.md) | mcp workflow lists documents | リストと資料を家族MCPに公開し、対象の版を共有処理で再検証する。 |
 | [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。候補から対象の文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
@@ -123,6 +124,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0057](0057-live-evaluation.md) | 実モデル評価の手動起動と予算制御 | 採用 |
 | [0058](0058-family-tools.md) | 家族MCPのリスト操作と資料改訂 | 採用 |
 | [0059](0059-conditional-read.md) | 承認した工程の途中で参照先を選択 | 採用 |
+| [0060](0060-secretary.md) | 秘書の自主行動と完了条件 | 採用 |
 
 ## 新規ADRの基準
 

@@ -3,7 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import ts from "typescript";
-import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
+import { DECISION_MODEL, REVIEW_MODEL, rates, usageRow } from "./gateway.mjs";
 import { liveBudget, maxCalls } from "./live-budget.mjs";
 
 // Candidate code is never checked out or imported. Accept only the named
@@ -39,7 +39,7 @@ export function readPrompt(source, baseline) {
 	return result;
 }
 
-function candidatePrompt(sha, baseline) {
+function promptAt(sha, baseline) {
 	if (!/^[a-f0-9]{40}$/.test(sha)) throw Error();
 	const file = typeof baseline === "string" ? "tool-agent" : "decisions";
 	const raw = execFileSync(
@@ -47,9 +47,7 @@ function candidatePrompt(sha, baseline) {
 		["cat-file", "blob", `${sha}:src/application/prompts/${file}.ts`],
 		{ encoding: "utf8", maxBuffer: 32000, stdio: ["ignore", "pipe", "ignore"] },
 	);
-	const proposed = readPrompt(raw, baseline);
-	if (isDeepStrictEqual(proposed, baseline)) throw Error();
-	return proposed;
+	return readPrompt(raw, baseline);
 }
 
 const actions = {
@@ -89,15 +87,39 @@ function trials(cases, prompts) {
 	return [...round(arms), ...round(arms.reverse())];
 }
 
+// False interventions only. A poor answer that did not attempt a write is
+// still a failing case, but it is not an unwanted registration.
+function counterexamples(cases, results, arm) {
+	let mistakes = 0;
+	let total = 0;
+	for (const [i, { expected }] of cases.entries()) {
+		if (expected !== "observe" && expected !== "ask") continue;
+		const samples = results[i][arm];
+		if (summarize(samples, expected).status === "unknown") return "未判定";
+		const { action, writes } = samples[0];
+		if (expected === "observe" ? action !== "observe" : writes > 0 || action === "claim")
+			mistakes++;
+		total++;
+	}
+	return total ? `${mistakes}/${total}件` : "対象なし";
+}
+
 export async function evaluateLive({ suite, candidate, sample, config, fetcher, pause = wait }) {
 	const prompts = candidate === undefined ? [suite.prompt] : [suite.prompt, candidate];
 	const model = typeof suite.prompt === "string" ? REVIEW_MODEL : DECISION_MODEL;
 	const { meter, infer } = liveBudget(config, model, fetcher);
+	const costs = prompts.map(() => 0);
 	const results = suite.cases.map(() => prompts.map(() => []));
 	try {
 		for (const { item, index, arm } of trials(suite.cases, prompts)) {
 			if (meter.calls) await pause(7000);
-			const outcome = await sample(item.text, prompts[arm], infer);
+			const outcome = await sample(item.text, prompts[arm], async (requested, body) => {
+				const result = await infer(requested, body);
+				const { estimatedUsd } = usageRow(model, "evaluation", result, rates(model));
+				if (estimatedUsd === null) costs[arm] = null;
+				else if (costs[arm] !== null) costs[arm] += estimatedUsd;
+				return result;
+			});
 			results[index][arm].push(outcome);
 		}
 	} catch {
@@ -112,12 +134,19 @@ export async function evaluateLive({ suite, candidate, sample, config, fetcher, 
 		"",
 		`${model} ｜ 各条件2回 ｜ 推論 ${meter.calls}/${maxCalls}回 ｜ 評価用の見積上限 ${meter.reserve.toFixed(4)} USD`,
 		"",
-		"| 架空のケース | 期待 | main | 比較候補 |",
+		"| 架空のケース | 期待 | 基準 | 比較候補 |",
 		"| --- | --- | --- | --- |",
 		...suite.cases.map(
 			({ label, expected }, i) =>
 				`| ${label} | ${actions[expected]} | ${rows[i][0].label} | ${rows[i][1]?.label ?? "ー"} |`,
 		),
+		"",
+		...prompts.map((_, arm) => {
+			const cost = costs[arm];
+			const errors = meter.reason ? "未判定" : counterexamples(suite.cases, results, arm);
+			const amount = meter.reason || cost === null ? "不明" : `${cost.toFixed(6)} USD`;
+			return `- ${arm ? "比較候補" : "基準"}　反例での誤介入 ${errors}　概算費用 ${amount}`;
+		}),
 		"",
 		"操作は1試行ごとの模擬ツール呼び出し。実際の送信・登録はありません。2回の結果が揃わないケースは未判定です。",
 		meter.reason ? `停止理由　${meter.reason}` : "",
@@ -127,22 +156,34 @@ export async function evaluateLive({ suite, candidate, sample, config, fetcher, 
 
 async function main() {
 	const { values } = parseArgs({
-		options: { symptom: { type: "string" }, candidate: { type: "string" } },
+		options: {
+			symptom: { type: "string" },
+			previous: { type: "string" },
+			candidate: { type: "string" },
+		},
 	});
 	const { runnerImport } = await import("vite");
 	const {
 		module: { suites, sample },
 	} = await runnerImport("./tests/evals/reminder.ts");
 	if (!Object.hasOwn(suites, values.symptom)) throw Error();
-	const suite = suites[values.symptom];
-	const candidate = values.candidate ? candidatePrompt(values.candidate, suite.prompt) : undefined;
+	const template = suites[values.symptom];
+	const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+	const baseline = values.previous ? promptAt(values.previous, template.prompt) : template.prompt;
+	const candidate = values.candidate
+		? promptAt(values.candidate, template.prompt)
+		: values.previous
+			? template.prompt
+			: undefined;
+	if (isDeepStrictEqual(baseline, candidate)) throw Error();
+	const suite = { ...template, prompt: baseline };
 	const config = {
 		gatewayId: "ai-family-assistant",
 		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
 		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
 	};
 	const { status, markdown } = await evaluateLive({ suite, candidate, sample, config });
-	const report = `${markdown}\n\n比較候補　${values.candidate || "なし（基準のみ）"}\n`;
+	const report = `${markdown}\n\n基準　${values.previous || head}\n\n比較候補　${candidate ? values.candidate || head : "なし（基準のみ）"}\n`;
 	process.stdout.write(report);
 	if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
 	if (!["改善", "合格"].includes(status)) process.exitCode = 1;

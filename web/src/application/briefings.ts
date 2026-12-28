@@ -26,7 +26,29 @@ export type ReminderReviewStats = {
 	quoted: number;
 	registered: number;
 };
+export type ReleaseStats = {
+	release: string;
+	evaluated: number;
+	missed: number;
+	pending: number;
+	unknown: number;
+	confirmations: number;
+	dismissed: number;
+	calls: number;
+	priced: number;
+	nanoUsd: number;
+	unmetered: number;
+};
+
+export type ReleaseComparison = {
+	active: string;
+	minimum: number;
+	current: ReleaseStats | null;
+	previous: ReleaseStats | null;
+	status: "waiting" | "changed" | "overlap" | "small" | "incomplete" | "comparable";
+};
 export type BriefingStats = {
+	comparison: ReleaseComparison | null;
 	review: ReminderReviewStats | null;
 	scheduled: number;
 	extra: number;

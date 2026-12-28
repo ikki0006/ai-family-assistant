@@ -7,8 +7,12 @@ on:
         type: choice
         options: [silent, plain]
         required: true
+      previous:
+        description: "配備後の再評価用。前の版のコミットSHA（40桁）。空欄ならmainが基準"
+        type: string
+        required: false
       candidate:
-        description: "比較する同一リポジトリのコミットSHA（40桁）。空欄ならmainのみ"
+        description: "比較する同一リポジトリのコミットSHA（40桁）。空欄ならmain"
         type: string
         required: false
 permissions:
@@ -35,7 +39,8 @@ jobs:
       - name: 合成ケースで比較
         env:
           SYMPTOM: ${{ inputs.symptom }}
+          PREVIOUS: ${{ inputs.previous }}
           CANDIDATE: ${{ inputs.candidate }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
-        run: node scripts/improvement-agent/live-eval.mjs --symptom "$SYMPTOM" --candidate "$CANDIDATE"
+        run: node scripts/improvement-agent/live-eval.mjs --symptom "$SYMPTOM" --previous "$PREVIOUS" --candidate "$CANDIDATE"

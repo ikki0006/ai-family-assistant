@@ -142,7 +142,7 @@ export async function routeThread(
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
-		recordRoute(store, route, job, snapshot, log);
+		recordRoute(store, route, job, snapshot, log, env.CF_VERSION_METADATA?.id);
 		if (route.mode === "observe") {
 			if (route.start || route.thread) threads.link(latest.id, thread);
 			return;
@@ -175,6 +175,7 @@ function recordRoute(
 	job: GenerationJob,
 	snapshot: ConversationSnapshot,
 	log: ConversationLog,
+	release?: string,
 ) {
 	try {
 		const latest = snapshot.messages.at(-1);
@@ -190,6 +191,7 @@ function recordRoute(
 			mayRequestReminder(latest.text),
 			continuation ? pair.reply.id : undefined,
 			job.quotedMessageId,
+			release,
 		);
 	} catch {
 		log.failure("conversation_review_failed");

@@ -105,6 +105,7 @@ test("compares paired tool decisions with fixed inputs, no side effects and no r
 		return completion(candidate ? tool : { text: "非公開" });
 	});
 	assert.equal(r.status, "改善");
+	assert.match(r.markdown, /比較候補　反例での誤介入 0\/1件　概算費用 0.012750 USD/);
 	assert.equal(r.calls.length, 8);
 	assert.equal(r.checks, 8);
 	assert.equal(r.calls[0].generationConfig.maxOutputTokens, 512);
@@ -121,6 +122,7 @@ test("a reply to family chatter is a regression even when the missing reply impr
 		return decision(body.questions.directed_to_bot.instructions === "候補文");
 	});
 	assert.equal(r.status, "退行");
+	assert.match(r.markdown, /比較候補　反例での誤介入 1\/1件　概算費用 不明/);
 	assert.match(r.markdown, /静観（操作0回）/);
 });
 
@@ -130,6 +132,7 @@ test("disagreement, truncation, invalid usage and ambiguous writes never pass", 
 	);
 	assert.equal(unstable.status, "未判定");
 	assert.equal(unstable.calls.length, 4);
+	assert.match(unstable.markdown, /反例での誤介入 0\/1件/);
 	for (const response of [
 		{ candidates: [] },
 		{ usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 513 } },
@@ -247,4 +250,13 @@ test("unrelated questions and invalid one-off schedules cannot pass", async () =
 	assert.equal(r.status, "未達");
 	assert.match(r.markdown, /文章のみ/);
 	assert.match(r.markdown, /登録内容違い/);
+});
+
+test("time missing counts an attempted registration but not an unrelated text answer as an intervention", async () => {
+	const writes = await simulate(suites.plain, undefined, () => completion(tool));
+	assert.match(writes.markdown, /反例での誤介入 1\/1件/);
+	const unstable = await simulate(suites.plain, undefined, (_, i) =>
+		completion(i === 4 ? { text: "何時ですか？" } : tool),
+	);
+	assert.match(unstable.markdown, /反例での誤介入 未判定/);
 });

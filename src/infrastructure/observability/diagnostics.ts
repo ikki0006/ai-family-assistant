@@ -1,5 +1,7 @@
 import type { Diagnostics } from "../../application/ports/diagnostics";
 
+import { TurnUsage } from "../ai/turn-usage";
+
 export const diagnostics: Diagnostics = {
 	groupSetup(groupId) {
 		if (!/^C[0-9a-f]{32}$/.test(groupId)) return;
@@ -51,6 +53,6 @@ export function conversationLog() {
 	function context(rounds: number, matched: boolean) {
 		console.info(JSON.stringify({ event: "context_lookup", reference, rounds, matched }));
 	}
-	return { ...log, reference, routing, context };
+	return { ...log, reference, routing, context, usage: new TurnUsage() };
 }
 export type ConversationLog = ReturnType<typeof conversationLog>;

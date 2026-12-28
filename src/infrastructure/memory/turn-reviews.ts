@@ -2,14 +2,18 @@ import type {
 	ConversationMode,
 	ReminderExpectation,
 } from "../../application/conversation/conversation";
+import { type ReleaseSample, compareReleases } from "../../domain/proactive/release-review";
 import type { ReminderReviewStats } from "../../domain/proactive/schedule";
 import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
+import { type TurnUsage, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
 import { installOnce } from "./schema-steps";
 
 // Silence and a plain reply are reviewable. A pending operation or uncertain delivery never is.
 const missed = `expected='once' AND effect='none' AND address IN ('direct','continuation') AND
  ((route='observe' AND delivery='none') OR (route='respond' AND delivery='accepted'))`;
+
+const validRelease = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
 export class TurnReviews {
@@ -38,11 +42,24 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 				}
 				return undefined;
 			});
+			installOnce(sql, "review-releases", () => {
+				for (const column of ["release", "criteria", "calls", "priced", "nano_usd"]) {
+					if (
+						!sql
+							.exec("SELECT 1 FROM pragma_table_info('turn_reviews') WHERE name=?", column)
+							.toArray().length
+					) {
+						const type = column === "release" || column === "criteria" ? "TEXT" : "INTEGER";
+						sql.exec(`ALTER TABLE turn_reviews ADD COLUMN ${column} ${type}`);
+					}
+				}
+				return undefined;
+			});
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 		}
 	}
-	private write(statement: string, ...params: (string | null)[]) {
+	private write(statement: string, ...params: (string | number | null)[]) {
 		try {
 			this.sql.exec(statement, ...params);
 		} catch {
@@ -56,15 +73,18 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		review: boolean,
 		proof?: string,
 		quote?: string,
+		release?: string,
 	) {
 		this.write(
-			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof)
-SELECT id,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT LIKE 'postback:%'`,
+			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria)
+SELECT id,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT LIKE 'postback:%'`,
 			route,
 			address,
 			route === "observe" ? "none" : "pending",
 			review ? "pending" : "other",
 			proof ?? null,
+			review && release && validRelease.test(release) ? release : null,
+			review ? reviewCriteria : null,
 			source,
 		);
 		if (quote)
@@ -88,10 +108,61 @@ SELECT id,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT L
 	classify(items: ReminderExpectation[]) {
 		for (const { source, expected } of items) {
 			this.write(
-				"UPDATE turn_reviews SET expected=? WHERE source=? AND expected='pending'",
+				"UPDATE turn_reviews SET expected=?,criteria=CASE WHEN criteria=? THEN criteria END WHERE source=? AND expected='pending'",
 				expected,
+				reviewCriteria,
 				source,
 			);
+		}
+	}
+	usage(source: string, release: string, usage: TurnUsage) {
+		this.write(
+			"UPDATE turn_reviews SET calls=?,priced=?,nano_usd=? WHERE source=? AND release=? AND calls IS NULL",
+			usage.calls,
+			usage.priced,
+			usage.nanoUsd,
+			source,
+			release,
+		);
+	}
+
+	comparison(now: number, active?: string) {
+		if (!active || !validRelease.test(active)) return null;
+		try {
+			const rows = this.sql
+				.exec<ReleaseSample>(
+					`WITH recent AS (
+ SELECT r.*,m.at,
+ (expected='once' AND delivery!='unknown' AND (
+ (route='observe' AND effect='none' AND delivery='none') OR
+ (route='respond' AND delivery='accepted' AND effect IN ('none','question','registered')))) AS evaluated
+ FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ WHERE m.at BETWEEN ? AND ? AND release IS NOT NULL AND expected!='other'
+ AND (address='direct' OR (address='continuation' AND proof IS NOT NULL))
+), reactions AS (
+ SELECT q.review_source AS source, count(*) AS sent, count(*) FILTER(WHERE d.reaction='dismiss') AS dismissed
+ FROM proposal_questions q JOIN family_deliveries d ON d.slot=q.review_slot
+ JOIN recent r ON r.source=q.review_source
+ WHERE d.status='sent' AND d.at BETWEEN r.at AND ? GROUP BY q.review_source
+)
+SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable,
+ sum(evaluated) AS evaluated,count(*) FILTER (WHERE ${missed}) AS missed,
+ count(*) FILTER (WHERE expected='pending') AS pending,
+ count(*) FILTER (WHERE expected!='pending' AND NOT evaluated) AS unknown,
+ sum(coalesce(sent,0)) AS confirmations,sum(coalesce(dismissed,0)) AS dismissed,
+ sum(coalesce(calls,0)) AS calls,sum(coalesce(priced,0)) AS priced,sum(coalesce(nano_usd,0)) AS nanoUsd,
+ count(*) FILTER (WHERE calls IS NULL) AS unmetered
+ FROM recent LEFT JOIN reactions USING(source) GROUP BY release`,
+					now - rawLifetime,
+					now,
+					now,
+					reviewCriteria,
+				)
+				.toArray();
+			return compareReleases(active, rows);
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return null;
 		}
 	}
 	open(now: number) {

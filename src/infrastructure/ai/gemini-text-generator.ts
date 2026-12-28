@@ -13,7 +13,8 @@ class ModelFailure extends Error {
 		super(code);
 	}
 }
-export const GEMINI_MODEL = "gemini-helium";
+import { GEMINI_MODEL } from "./turn-usage";
+export { GEMINI_MODEL };
 
 const completion = z.object({
 	candidates: z
@@ -77,8 +78,9 @@ export function createGeminiToolAgent(
 						: []),
 				],
 			}));
-			const request = (turns: unknown[], declarations: CommandTool[]) =>
-				ai.gateway(gatewayId).run(
+			const request = (turns: unknown[], declarations: CommandTool[]) => {
+				if (diagnostics?.usage) diagnostics.usage.calls++;
+				return ai.gateway(gatewayId).run(
 					{
 						provider: "google-ai-studio",
 						endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
@@ -117,6 +119,7 @@ export function createGeminiToolAgent(
 						},
 					},
 				);
+			};
 			return await runTurns(request, history, tools, commands, diagnostics);
 		} catch (error) {
 			if (error instanceof AiUsageLimitError) throw error;
@@ -150,7 +153,9 @@ async function readResponse(
 		if ([402, 429].includes(response.status)) throw new AiUsageLimitError();
 		throw new Error("AI request rejected");
 	}
-	return response.json();
+	const result = await response.json<{ usageMetadata?: unknown }>();
+	diagnostics?.usage?.record(GEMINI_MODEL, result?.usageMetadata);
+	return result;
 }
 const truncated = z.object({
 	candidates: z.tuple([z.object({ finishReason: z.literal("MAX_TOKENS") })]),

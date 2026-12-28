@@ -1991,6 +1991,34 @@ it("does not equate an ambiguous storage failure with no action", async () => {
 	});
 });
 
+it("links first-turn inference usage to the Worker version and leaves unknown calls unpriced", async () => {
+	await withAgent(async (instance, run, send, _answers, _buttons, _click, sql) => {
+		const release = crypto.randomUUID();
+		Object.assign(Reflect.get(instance, "env"), { CF_VERSION_METADATA: { id: release } });
+		const response = await modelText("準備の予定ですね。").json<Record<string, unknown>>();
+		run.mockResolvedValueOnce(
+			Response.json({
+				...response,
+				usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 },
+			}),
+		);
+		await send("例示用に明日の12時に出発を通知して");
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const { source } = sql.exec<{ source: string }>("SELECT source FROM turn_reviews").one();
+		store.reviews.classify([{ source, expected: "once" }]);
+		const comparison = (await instance.briefingStats()).comparison;
+		expect(comparison?.current).toMatchObject({
+			release,
+			evaluated: 1,
+			missed: 1,
+			calls: 1,
+			priced: 1,
+			nanoUsd: 225000,
+		});
+		expect(comparison?.status).toBe("waiting");
+	});
+});
+
 it("corrects a fabricated success without a second generation or write", async () => {
 	await withAgent(async (_, run, send, answers, buttons, _click, sql) => {
 		const repo = createReminderRepository(db);

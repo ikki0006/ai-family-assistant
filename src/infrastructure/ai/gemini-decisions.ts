@@ -3,6 +3,8 @@ import type { DecisionEngine } from "../../application/ports/decision-engine";
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 
+import { DECISION_MODEL } from "./turn-usage";
+
 const probability = z.number().min(0).max(1);
 const binary = z.object({ noul: probability, confidence: probability });
 const result = z.object({
@@ -26,12 +28,13 @@ export function createDecisionEngine(
 		async decide(request) {
 			const signal = AbortSignal.timeout(5000);
 			try {
+				if (log?.usage) log.usage.calls++;
 				const response = await ai.gateway(gatewayId).run(
 					{
 						provider: "google-ai-studio",
 						endpoint: "v1beta/decisions",
 						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
-						query: { model: "gemini-decision-2", ...request },
+						query: { model: DECISION_MODEL, ...request },
 					},
 					{
 						signal,
@@ -42,7 +45,9 @@ export function createDecisionEngine(
 					},
 				);
 				checkResponse(response, log);
-				return result.parse(await response.json()).answers;
+				const raw = await response.json<{ usageMetadata?: unknown }>();
+				log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
+				return result.parse(raw).answers;
 			} catch (error) {
 				if (signal.aborted) log?.failure("llm_timeout");
 				if (error instanceof z.ZodError || error instanceof SyntaxError)

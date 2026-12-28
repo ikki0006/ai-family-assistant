@@ -39,10 +39,13 @@ const fields = [
 	["不要 / 再確認", (s: ReleaseStats) => `${s.dismissed} / ${s.confirmations}`],
 	["AI呼び出し", (s: ReleaseStats) => (s.unmetered ? `${s.calls}回以上` : `${s.calls}回`)],
 	["概算費用", cost],
-	["1件あたり", (s:ReleaseStats) =>
-		s.priced && s.priced === s.calls && !s.unmetered && !s.unknown && !s.pending && s.evaluated
-		? `$${(s.nanoUsd / 1e9 / s.evaluated).toFixed(5)}` : "—"],
-
+	[
+		"1件あたり",
+		(s: ReleaseStats) =>
+			s.priced && s.priced === s.calls && !s.unmetered && !s.unknown && !s.pending && s.evaluated
+				? `$${(s.nanoUsd / 1e9 / s.evaluated).toFixed(5)}`
+				: "—",
+	],
 ] as const;
 
 export function ReleaseReview({ comparison: c }: { comparison: ReleaseComparison | null }) {

@@ -751,3 +751,41 @@ it("targets a unique saved title in the same thread and revokes its quoted promp
 		expect(jobs.documents.quoted("line")).toBeUndefined();
 	});
 });
+it("reviews confirmed outcomes once and forgets them with their job", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const sql = state.storage.sql;
+		const repo = new ThreadRepository(sql);
+		const now = Date.now();
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const verified = {
+			...plan,
+			days: 1,
+			steps: [{ kind: "lists" as const }],
+			verify: { condition: "項目を確認", options: [] },
+		};
+		for (const source of ["reported", "insufficient"]) {
+			sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
+			repo.jobs.create("topic", source, verified, now);
+			const { id } = sql
+				.exec<{ id: string }>("SELECT id FROM research_jobs WHERE source=?", source)
+				.one();
+			const job = repo.jobs.claim(id, 1, now);
+			if (!job) throw Error();
+			if (source === "reported") {
+				repo.jobs.documents.stage(job);
+				repo.jobs.finish(job, "完了", now);
+			} else {
+				repo.jobs.stageNotice(job, "incomplete", "不足");
+				repo.jobs.finishNotice(job, "incomplete", "不足", now);
+			}
+		}
+		expect((await instance.briefingStats()).secretary).toMatchObject({
+			completed: 1,
+			verified: 1,
+			incomplete: 1,
+			failed: 0,
+		});
+		sql.exec("DELETE FROM thread_sources WHERE message_id='insufficient'");
+		expect((await instance.briefingStats()).secretary?.incomplete).toBe(0);
+	});
+});

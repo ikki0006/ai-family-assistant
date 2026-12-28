@@ -20,6 +20,54 @@ const jobLabels = {
 	completed: "完了",
 };
 const runLabels = { reported: "LINEに報告", quiet: "通知なし", retry: "再試行", failed: "失敗" };
+function JobStatus({ job }: { job: Research }) {
+	const incomplete = job.status === "failed" && job.progress?.incomplete;
+	return (
+		<>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<h2 className="font-bold">{job.goal}</h2>
+				<span className={badge}>{incomplete ? "条件未達" : jobLabels[job.status]}</span>
+			</div>
+			<JobMeta job={job} />
+			{incomplete && (
+				<p className={hint}>承認された範囲では完了条件を確認できず、資料は更新していません。</p>
+			)}
+			{job.origin && (
+				<p className={hint}>
+					{
+						{
+							assistant: "くろひつじからの提案",
+							family: "家族からの依頼",
+							recurring: "定期調査",
+						}[job.origin]
+					}
+				</p>
+			)}
+			{job.progress && !incomplete && (
+				<ol className={hint}>
+					{job.progress.steps.map((title, i) => (
+						<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
+							{i < (job.progress?.done ?? 0) || job.status === "completed"
+								? "✓"
+								: i === job.progress?.done
+									? "→"
+									: "・"}{" "}
+							{title}
+						</li>
+					))}
+				</ol>
+			)}
+			{job.next !== null && (
+				<p className="text-sm">
+					次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
+				</p>
+			)}
+			{job.status === "failed" && !incomplete && (
+				<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
+			)}
+		</>
+	);
+}
 export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
 	if (!jobs.length)
 		return (
@@ -35,44 +83,7 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 					key={job.ref ?? `${job.goal}-${index}`}
 					className={`${card} space-y-3 p-5 [overflow-wrap:anywhere]`}
 				>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h2 className="font-bold">{job.goal}</h2>
-						<span className={badge}>{jobLabels[job.status]}</span>
-					</div>
-					<JobMeta job={job} />
-					{job.origin && (
-						<p className={hint}>
-							{
-								{
-									assistant: "くろひつじからの提案",
-									family: "家族からの依頼",
-									recurring: "定期調査",
-								}[job.origin]
-							}
-						</p>
-					)}
-					{job.progress && (
-						<ol className={hint}>
-							{job.progress.steps.map((title, i) => (
-								<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
-									{i < (job.progress?.done ?? 0) || job.status === "completed"
-										? "✓"
-										: i === job.progress?.done
-											? "→"
-											: "・"}{" "}
-									{title}
-								</li>
-							))}
-						</ol>
-					)}
-					{job.next !== null && (
-						<p className="text-sm">
-							次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
-						</p>
-					)}
-					{job.status === "failed" && (
-						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
-					)}
+					<JobStatus job={job} />
 					{job.document ? (
 						<Report
 							goal={job.goal}

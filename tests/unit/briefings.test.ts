@@ -296,7 +296,7 @@ it("pairs a unique dated action with a shared occurrence and prior work without 
 	};
 	const slot = { key: "a", day: "2030-03-01", kind: "morning" } as const;
 	const proof = {
-		observe: vi.fn(() => true),
+		observe: vi.fn(() => ({ changed: true, sequence: 1 })),
 		recent: () => [{ id: "job-ref", goal: action }],
 		fingerprint: async () => "moment",
 	};
@@ -316,8 +316,9 @@ it("pairs a unique dated action with a shared occurrence and prior work without 
 	const item = linked.topics[0];
 	if (!item) throw Error();
 	expect(topicKey(item)).toContain("change:");
-	proof.observe.mockReturnValue(false);
+	proof.observe.mockReturnValue({ changed: false, sequence: 1 });
 	const normal = await link([event]);
+	expect(normal.topics.map(topicKey)).toEqual([topicKey(item)]);
 	expect(
 		candidates(
 			defaults,
@@ -375,4 +376,24 @@ it("only proposes an unambiguous shared revision in the originating thread and r
 	docs.revisionTargets.mockReturnValue([row.update, row.update]);
 	expect(revisionFor(t, docs)).toBeUndefined();
 	expect(sameRevision(row.update, { ...row.update, parent: "other" })).toBe(false);
+});
+
+it("reviews repeated outcomes only and keeps investigation distinct from approval", () => {
+	const stats = {
+		completed: 20,
+		verified: 12,
+		replanned: 5,
+		incomplete: 1,
+		failed: 1,
+		dismissed: 2,
+	};
+	expect(investigation(null, () => true, stats)).toBeUndefined();
+	for (const field of ["incomplete", "failed", "dismissed"] as const) {
+		const repeated = { ...stats, [field]: stats[field] + 1 };
+		const item = investigation(null, () => true, repeated);
+		expect(item?.key).toMatch(/^improvement:/);
+		expect(investigation(null, () => false, repeated)).toBeUndefined();
+		expect(investigationRequest("お願い", () => item?.key)).toContain("架空の例と反例");
+		expect(investigationRequest("役立った", () => item?.key)).toBeUndefined();
+	}
 });

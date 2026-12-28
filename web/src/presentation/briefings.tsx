@@ -201,6 +201,7 @@ export function Briefings({ api }: { api: BriefingApi }) {
 								}}
 							/>
 							{query.data.stats && <Results stats={query.data.stats} />}
+							<JobReview review={query.data.stats?.secretary} />
 							<ReminderReview review={query.data.stats?.review} />
 							{query.data.stats && <ReleaseReview comparison={query.data.stats.comparison} />}
 						</>
@@ -238,6 +239,32 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 	);
 }
 
+function JobReview({ review: r }: { review: BriefingStats["secretary"] | undefined }) {
+	return (
+		<section aria-label="おしごとの振り返り" className="mt-4 space-y-3 border-t pt-4 text-sm">
+			<h2 className="font-bold">おしごとの振り返り（過去30日）</h2>
+			{!r ? (
+				<p>振り返りを取得できませんでした。</p>
+			) : (
+				<>
+					<Counts
+						items={[
+							["完了", r.completed],
+							["条件未達", r.incomplete],
+							["その他の失敗", r.failed],
+						]}
+					/>
+					<p>
+						完了のうち検証済み {r.verified}件　再計画したおしごと {r.replanned}件
+					</p>
+					<p className="text-muted-foreground">
+						終了した複数工程のおしごとが対象です。再計画には未達・失敗も含みます。
+					</p>
+				</>
+			)}
+		</section>
+	);
+}
 function ReminderReview({ review: r }: { review: ReminderReviewStats | null | undefined }) {
 	return (
 		<section

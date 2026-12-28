@@ -10,6 +10,7 @@ export type Topic = OpenAction & {
 	revision?: import("../../domain/jobs/workflow").DocumentRef;
 	preparation?: {
 		moment: string;
+		sequence: number;
 		occurrence: string;
 		start: string;
 		changed: boolean;
@@ -17,8 +18,8 @@ export type Topic = OpenAction & {
 	};
 };
 export function topicKey(topic: Topic) {
-	return topic.preparation?.changed
-		? `change:${topic.source}:${topic.preparation.start}`
+	return topic.preparation?.sequence
+		? `change:${topic.source}:${topic.preparation.sequence}:${topic.preparation.moment}`
 		: `topic:${topic.source}`;
 }
 export type Candidate = { key: string; text: string } & (

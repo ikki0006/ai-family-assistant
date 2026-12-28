@@ -51,9 +51,10 @@ export function stepLabel(step: Step, update?: DocumentRef) {
 	}
 }
 export function progress(raw: string) {
-	const { steps, results, update, restore, verify } = workflow(raw);
+	const { steps, results, update, restore, verify, notice } = workflow(raw);
 	if (restore) return { steps: [`第${restore.version}版の本文を復元`], done: 0 };
 	return {
+		...(notice === "incomplete" ? { incomplete: true } : {}),
 		steps: [
 			...steps.map((s) => (s.kind === "search" ? "Web検索" : stepLabel(s, update))),
 			verify ? verificationLabel(verify) : "結果をまとめて報告",

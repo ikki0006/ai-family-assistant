@@ -87,7 +87,16 @@ export type ReminderReviewStats = {
 	quoted: number;
 	registered: number;
 };
+export type SecretaryReview = {
+	completed: number;
+	verified: number;
+	replanned: number;
+	incomplete: number;
+	failed: number;
+	dismissed: number;
+};
 export type BriefingStats = {
+	secretary: SecretaryReview | null;
 	comparison: import("./release-review").ReleaseComparison | null;
 	review: ReminderReviewStats | null;
 	scheduled: number;

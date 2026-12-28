@@ -894,6 +894,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return {
 			...this.deliveries.stats(now),
 			review: this.store.reviews.stats(now),
+			secretary: this.store.reviews.secretary(now),
 			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),
 		};
 	}

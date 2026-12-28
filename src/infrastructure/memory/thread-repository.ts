@@ -29,7 +29,7 @@ export class ThreadRepository {
 			"CREATE TABLE IF NOT EXISTS thread_actions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL REFERENCES thread_sources(message_id) ON DELETE CASCADE,action TEXT NOT NULL,owner TEXT,revisitAt INTEGER)",
 		);
 		sql.exec(`CREATE TABLE IF NOT EXISTS action_occurrences(thread TEXT PRIMARY KEY REFERENCES thread_actions(thread) ON DELETE CASCADE,
- source TEXT NOT NULL REFERENCES thread_sources(message_id) ON DELETE CASCADE, occurrence TEXT NOT NULL, moment TEXT NOT NULL)`);
+ source TEXT NOT NULL REFERENCES thread_sources(message_id) ON DELETE CASCADE, occurrence TEXT NOT NULL, moment TEXT NOT NULL, changes INTEGER NOT NULL DEFAULT 0)`);
 		this.webTopics = new WebTopics(sql);
 		this.jobs = new ResearchJobs(sql);
 		installSavedJobs(sql);
@@ -99,7 +99,7 @@ export class ThreadRepository {
 	}
 	observeAction(t: OpenAction, occurrence: string, moment: string) {
 		this.sql.exec(
-			`INSERT OR IGNORE INTO action_occurrences
+			`INSERT OR IGNORE INTO action_occurrences(thread,source,occurrence,moment)
  SELECT a.thread,a.source,?,? FROM thread_actions a JOIN threads t ON a.thread=t.id
  WHERE a.thread=? AND a.source=? AND t.version=?`,
 			occurrence,
@@ -109,14 +109,16 @@ export class ThreadRepository {
 			t.version,
 		);
 		const prior = this.sql
-			.exec<{ moment: string }>(
-				"SELECT moment FROM action_occurrences WHERE thread=? AND source=? AND occurrence=?",
+			.exec<{ moment: string; changes: number }>(
+				"SELECT moment,changes FROM action_occurrences WHERE thread=? AND source=? AND occurrence=?",
 				t.thread,
 				t.source,
 				occurrence,
 			)
 			.toArray()[0];
-		return prior && prior.moment !== moment;
+		if (!prior) return;
+		const changed = prior.moment !== moment;
+		return { changed, sequence: prior.changes + Number(changed) };
 	}
 	openActions(now: number) {
 		return this.sql

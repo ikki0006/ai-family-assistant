@@ -94,7 +94,7 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	stats(now: number) {
 		return this.sql
-			.exec<Omit<BriefingStats, "review" | "comparison">>(
+			.exec<Omit<BriefingStats, "review" | "comparison" | "secretary">>(
 				`SELECT
  count(*) FILTER(WHERE status='sent' AND kind!='extra') AS scheduled,
  count(*) FILTER(WHERE status='sent' AND kind='extra') AS extra,
@@ -142,7 +142,8 @@ export class FamilyDeliveries implements DeliveryLog {
 			this.sql.exec("INSERT INTO delivery_occurrences VALUES(?,?)", slot.key, subject.occurrence);
 			if (subject.thread && subject.moment)
 				this.sql.exec(
-					"UPDATE action_occurrences SET moment=? WHERE thread=? AND occurrence=?",
+					"UPDATE action_occurrences SET moment=?,changes=changes+(moment<>?) WHERE thread=? AND occurrence=?",
+					subject.moment,
 					subject.moment,
 					subject.thread,
 					subject.occurrence,

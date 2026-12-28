@@ -373,3 +373,39 @@ it("remembers dismissals for the same occurrence even if a topic is linked later
 		expect(log.allowed({ thread: "topic", occurrence: "other" }, now + 86400000)).toBe(true);
 	});
 });
+
+it("tracks a moved start and a return to the original time, then forgets the association", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const sql = state.storage.sql;
+		const log = new FamilyDeliveries(sql);
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const t = {
+			thread: "trip",
+			source: "m",
+			action: "発券",
+			at: 1,
+			version: 1,
+			owner: null,
+			revisitAt: null,
+		};
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES('trip',1,1)");
+		sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES ('m','trip')");
+		sql.exec("INSERT INTO thread_actions(thread,source,action) VALUES('trip','m','発券')");
+		expect(store.threads.observeAction(t, "occ", "A")).toEqual({ changed: false, sequence: 0 });
+		expect(store.threads.observeAction(t, "other", "B")).toBeUndefined();
+		expect(store.threads.observeAction(t, "occ", "B")).toEqual({ changed: true, sequence: 1 });
+		const slot = { key: "s", kind: "morning", day: "2031-04-01" } as const;
+		expect(
+			log.reserve(slot, Date.now(), "change", "selected", {
+				thread: "trip",
+				occurrence: "occ",
+				changed: true,
+				moment: "B",
+			}),
+		).toBe(true);
+		expect(store.threads.observeAction(t, "occ", "B")).toEqual({ changed: false, sequence: 1 });
+		expect(store.threads.observeAction(t, "occ", "A")).toEqual({ changed: true, sequence: 2 });
+		sql.exec("DELETE FROM thread_sources WHERE message_id='m'");
+		expect(store.threads.observeAction(t, "occ", "A")).toBeUndefined();
+	});
+});

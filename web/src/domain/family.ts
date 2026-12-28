@@ -63,7 +63,7 @@ export interface Research {
 	goal: string;
 	document?: undefined | { key: string; version: number; markdown: string };
 	origin?: "family" | "assistant" | "recurring";
-	progress?: undefined | { steps: string[]; done: number };
+	progress?: undefined | { steps: string[]; done: number; incomplete?: boolean };
 	status: "waiting" | "scheduled" | "running" | "completed" | "cancelled" | "failed";
 	next: number | null;
 	remaining: number;

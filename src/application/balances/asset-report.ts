@@ -66,6 +66,10 @@ export function assetAnswer(data: Data, view: View) {
 }
 export function monthlyReport(data: Data, day: string) {
 	if (!data.settings.report || !data.summary.count) return "";
+	if (day.endsWith("-25"))
+		return data.summary.pending.length
+			? `今月の残高が未確認の口座が${data.summary.pending.length}件あります。月末までに資産画面で更新しませんか？`
+			: "";
 	if (day.endsWith("-15")) return assetAnswer(data, "summary");
 	if (!day.endsWith("-01")) return "";
 	const [, previous, prior] = data.summary.trend;

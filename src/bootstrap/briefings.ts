@@ -2,6 +2,7 @@ import { investigation } from "../application/improvements/reminder-investigatio
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { linkPreparations } from "../application/proactive/preparations";
+import { revisionFor, sameRevision } from "../application/proactive/revisions";
 import { reactions } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { assetBriefing } from "./assets";
@@ -90,6 +91,10 @@ async function select(
 		recent: (thread) => store.threads.jobs.recentWork(thread, tick - 14 * 86400000),
 		fingerprint,
 	});
+	for (const topic of linked.topics) {
+		const revision = revisionFor(topic, store.threads.jobs.documents);
+		if (revision) topic.revision = revision;
+	}
 	const deferred = new Set<string>();
 	const keys = new Map<string, string>();
 	await Promise.all(
@@ -136,22 +141,32 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
-	const prep = choice.topic.preparation;
+	return topicCurrent(ctx, choice.topic, now, reviewed);
+}
+function topicCurrent(
+	ctx: Context,
+	topic: import("../application/proactive/suggest").Topic,
+	now: number,
+	reviewed: boolean,
+) {
+	if (
+		topic.revision &&
+		!sameRevision(topic.revision, revisionFor(topic, ctx.store.threads.jobs.documents))
+	)
+		return false;
+	const prep = topic.preparation;
 	if (
 		prep &&
 		(prep.start <= formatJst(now) ||
 			(prep.work &&
 				!ctx.store.threads.jobs
-					.recentWork(choice.topic.thread, now - 14 * 86400000)
+					.recentWork(topic.thread, now - 14 * 86400000)
 					.some((j) => j.id === prep.work)))
 	)
 		return false;
-	if (choice.topic.reminderAt) return reviewed && choice.topic.reminderAt > now;
+	if (topic.reminderAt) return reviewed && topic.reminderAt > now;
 	return openTopics(ctx.store, now).some(
-		(t) =>
-			t.thread === choice.topic.thread &&
-			t.version === choice.topic.version &&
-			t.source === choice.topic.source,
+		(t) => t.thread === topic.thread && t.version === topic.version && t.source === topic.source,
 	);
 }
 function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: Slot) {
@@ -195,6 +210,8 @@ async function send(
 			undefined,
 			!!choice,
 		);
+		if (choice?.kind === "topic" && choice.topic.revision)
+			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
 		if (choice?.kind === "improvement") store.reviews.confirmation(null, `push:${id}`, slot.key);
 		if (choice?.kind === "topic" && choice.topic.reminderAt)
 			store.reviews.confirmation(choice.topic.source, `push:${id}`, slot.key);
@@ -217,7 +234,12 @@ export function monthlyAssetNote(
 	report = "",
 ) {
 	const summary = report ? `\n\n${report}` : "";
-	if (!p.assetReminder || slot.kind !== "morning" || !slot.day.endsWith("-01") || quiet(p, tick))
+	if (
+		!p.assetReminder ||
+		slot.kind !== "morning" ||
+		!(slot.day.endsWith("-01") || (slot.day.endsWith("-25") && report)) ||
+		quiet(p, tick)
+	)
 		return summary;
 	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return summary;
 	const resource = env.MCP_RESOURCE;
@@ -267,7 +289,11 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 		}
 	}
 	const reportDay =
-		slot.kind === "morning" && !quiet(p, tick) && /-(01|15)$/.test(slot.day) ? slot.day : undefined;
+		slot.kind === "morning" &&
+		!quiet(p, tick) &&
+		(/-(01|15)$/.test(slot.day) || (p.assetReminder && slot.day.endsWith("-25")))
+			? slot.day
+			: undefined;
 	const finance = assetBriefing(db, group);
 	const snapshot = async () => {
 		const notes = await finance

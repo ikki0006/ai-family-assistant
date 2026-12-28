@@ -349,3 +349,30 @@ it("pairs a unique dated action with a shared occurrence and prior work without 
 		),
 	).not.toContain("架空列車");
 });
+
+import { revisionFor, sameRevision } from "../../src/application/proactive/revisions";
+it("only proposes an unambiguous shared revision in the originating thread and rechecks the parent", () => {
+	const t = {
+		source: "u",
+		thread: "trip",
+		at: morning - 7200000,
+		action: "資料「旅行の準備」を更新する",
+		version: 1,
+		revisitAt: null,
+		owner: null,
+	};
+	const row = {
+		title: "旅行の準備",
+		space: "旅行",
+		update: { key: "abc12345", parent: "parent", version: 1, space: "id" },
+	};
+	const docs = { revisionTargets: vi.fn().mockReturnValue([row.update]) };
+	expect(revisionFor(t, docs)).toEqual(row.update);
+	expect(docs.revisionTargets).toHaveBeenCalledWith("trip", "旅行の準備");
+	docs.revisionTargets.mockReturnValue([]);
+	expect(revisionFor({ ...t, action: "資料「旅行」を更新" }, docs)).toBeUndefined();
+	expect(revisionFor({ ...t, action: "資料「旅行の準備」を読む" }, docs)).toBeUndefined();
+	docs.revisionTargets.mockReturnValue([row.update, row.update]);
+	expect(revisionFor(t, docs)).toBeUndefined();
+	expect(sameRevision(row.update, { ...row.update, parent: "other" })).toBe(false);
+});

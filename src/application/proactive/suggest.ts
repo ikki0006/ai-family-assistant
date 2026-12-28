@@ -7,6 +7,7 @@ import { briefingPrompt, budgetHint, investigationHint } from "../prompts/briefi
 
 export type Topic = OpenAction & {
 	reminderAt?: number;
+	revision?: import("../../domain/jobs/workflow").DocumentRef;
 	preparation?: {
 		moment: string;
 		occurrence: string;
@@ -90,6 +91,10 @@ function topicMessage(item: Extract<Candidate, { kind: "topic" }>, hint: unknown
 			? `${formatJst(item.topic.reminderAt)}（日本時間）の通知はまだ必要ですか？ 必要ならこのメッセージに返信してください。`
 			: undefined;
 	}
+	if (item.topic.revision)
+		return hint === "discuss"
+			? `「${item.text}」の件で、スペースの資料（第${item.topic.revision.version}版）を見直しますか？ このメッセージに変更点を返信してください。更新前に内容を確認します。`
+			: undefined;
 	if (item.topic.preparation)
 		return hint === "discuss" ? preparationMessage(item.text, item.topic.preparation) : undefined;
 	if (hint === "budget" && budget) return budgetMessage(item.text);

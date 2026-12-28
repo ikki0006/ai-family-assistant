@@ -720,3 +720,34 @@ it.each(["revision", "restore", "watch"])(
 		});
 	},
 );
+
+it("targets a unique saved title in the same thread and revokes its quoted prompt on deletion", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const { jobs } = new ThreadRepository(sql);
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+		const doc = publish(new ThreadRepository(sql), sql, "first");
+		jobs.spaces.apply(
+			{ kind: "file", key: doc.key, source: doc.source, destination: { title: "資料" } },
+			jobs.spaces.stamp(),
+			due,
+		);
+		const refs = jobs.documents.revisionTargets("topic", plan.goal);
+		expect(refs).toHaveLength(1);
+		expect(jobs.documents.revisionTargets("topic", "架空")).toEqual([]);
+		expect(jobs.documents.revisionTargets("other", plan.goal)).toEqual([]);
+		const ref = refs[0];
+		if (!ref) throw Error();
+		sql.exec(
+			"INSERT INTO family_messages(id,event_id,day,at,role) VALUES('push:1','push:1','2030-01-01',1,'assistant')",
+		);
+		sql.exec(
+			"INSERT INTO thread_members(message_id,thread,line_id) VALUES('push:1','topic','line')",
+		);
+		sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES('push:1','topic')");
+		jobs.documents.linkPrompt("push:1", ref);
+		expect(jobs.documents.quoted("line")).toBe(doc.key);
+		jobs.spaces.apply({ kind: "deleteDocument", key: doc.key }, jobs.spaces.stamp(), due);
+		expect(jobs.documents.quoted("line")).toBeUndefined();
+	});
+});

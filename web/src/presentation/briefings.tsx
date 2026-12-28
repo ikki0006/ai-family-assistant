@@ -99,7 +99,10 @@ function Form({
 					<p className="text-sm text-muted-foreground">
 						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
 					</p>
-					{check("assetReminder", "毎月1日の朝の予定に資産更新の案内を追加")}
+					{check(
+						"assetReminder",
+						"毎月1日の朝に資産更新を案内。資産の定期報告もオンなら、25日に未確認分をお知らせ",
+					)}
 					<p className="text-sm text-muted-foreground">
 						この案内では資産画面へのリンクを送ります。金額を含む配信は「資産」画面で設定できます。
 					</p>

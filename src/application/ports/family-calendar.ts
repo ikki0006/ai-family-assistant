@@ -1,4 +1,5 @@
 export interface CalendarEvent {
+	occurrence?: string;
 	title: string;
 	start: string;
 	endExclusive: string;

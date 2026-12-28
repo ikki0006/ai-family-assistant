@@ -25,6 +25,7 @@ const raw = JSON.stringify({ steps: plan.steps, results: ["比較"] });
 function runtime(choice: string) {
 	return {
 		now: () => 0,
+		current: () => true,
 		read: vi.fn().mockResolvedValue(["候補"]),
 		checkpoint: vi.fn().mockResolvedValue(true),
 		generate: { generate: vi.fn().mockResolvedValueOnce(choice).mockResolvedValue("報告") },
@@ -74,4 +75,70 @@ it("leaves an interrupted decision for the existing retry policy", async () => {
 	await expect(runWorkflow(plan.goal, raw, tools)).rejects.toThrow("timeout");
 	expect(tools.read).not.toHaveBeenCalled();
 	expect(tools.checkpoint).not.toHaveBeenCalled();
+});
+
+const verify = { condition: "候補ごとに準備物を示す", options: ["tasks", "lists", "reminders"] };
+const verified = workflowPlan({ goal: plan.goal, steps: [ask], verify });
+const approved = JSON.stringify({ ...verified, results: ["比較"] });
+it("discloses all fallback sources and rejects mixed or excessive plans", () => {
+	expect(validPlan(verified, 0)).toBe(true);
+	expect(describePlan(verified)).toContain("準備物を示す");
+	expect(describePlan(verified)).toContain("家族のタスク・共有リスト・家族の通知予定");
+	for (const steps of [
+		[ask, decide],
+		[ask, { kind: "tasks" }],
+		[ask, ask, ask, ask],
+	])
+		expect(validPlan(workflowPlan({ goal: plan.goal, steps, verify }), 0)).toBe(false);
+});
+it("checks drafts and checkpoints a bounded plan before each supplemental read", async () => {
+	const tools = runtime("案");
+	const saved: string[] = [];
+	tools.checkpoint.mockImplementation(async (state) => {
+		saved.push(JSON.stringify(state));
+		return true;
+	});
+	for (const choice of ["tasks", "lists", "reminders"])
+		tools.generate.generate
+			.mockResolvedValueOnce(JSON.stringify({ choice }))
+			.mockResolvedValueOnce("更新案");
+	tools.generate.generate.mockResolvedValueOnce('{"choice":"complete"}');
+	expect(await runWorkflow(plan.goal, approved, tools)).toMatchObject({
+		kind: "report",
+		summary: "更新案",
+	});
+	expect(tools.read).toHaveBeenCalledTimes(3);
+	expect(saved).toHaveLength(6);
+	expect(JSON.parse(saved[4] ?? "")).toMatchObject({ replans: 3, results: expect.any(Array) });
+	const retry = runtime("最終案");
+	retry.generate.generate.mockResolvedValueOnce('{"choice":"complete"}');
+	await runWorkflow(plan.goal, saved[5] ?? "", retry);
+	expect(retry.read).not.toHaveBeenCalled();
+});
+it.each(["bad", '{"choice":"search"}', '{"choice":"complete","query":"x"}', '{"choice":"stop"}'])(
+	"stops without publishing for %s",
+	async (answer) => {
+		const tools = runtime("案");
+		tools.generate.generate.mockResolvedValueOnce(answer);
+		expect(await runWorkflow(plan.goal, approved, tools)).toEqual({
+			kind: "notice",
+			reason: "incomplete",
+		});
+		expect(tools.read).not.toHaveBeenCalled();
+	},
+);
+it("stops a new read after cancellation and rejects repeated sources", async () => {
+	const tools = runtime("案");
+	tools.generate.generate.mockResolvedValue('{"choice":"tasks"}');
+	tools.checkpoint.mockResolvedValueOnce(false);
+	expect(await runWorkflow(plan.goal, approved, tools)).toEqual({ kind: "stale" });
+	expect(tools.read).not.toHaveBeenCalled();
+	expect(await runWorkflow(plan.goal, approved, tools)).toMatchObject({ reason: "incomplete" });
+	expect(tools.read).toHaveBeenCalledOnce();
+});
+it("does not send the draft for review after cancellation", async () => {
+	const tools = runtime("案");
+	tools.current = () => false;
+	expect(await runWorkflow(plan.goal, approved, tools)).toEqual({ kind: "stale" });
+	expect(tools.generate.generate).toHaveBeenCalledOnce();
 });

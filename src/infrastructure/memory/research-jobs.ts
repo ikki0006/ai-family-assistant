@@ -21,6 +21,17 @@ export class ResearchJobs {
 	readonly library: WebLibrary;
 	readonly watches: DocumentWatches;
 	readonly spaces: SpaceStore;
+	recentWork(thread: string, since: number) {
+		return this.sql
+			.exec<{ id: string; goal: string; version: number }>(
+				`SELECT id,goal,version FROM research_jobs
+ WHERE thread=? AND status='completed' AND checked>=? AND workflow IS NOT NULL
+ AND json_extract(workflow,'$.notice') IS NULL ORDER BY checked DESC LIMIT 4`,
+				thread,
+				since,
+			)
+			.toArray();
+	}
 	history(id: string) {
 		return this.sql
 			.exec<{ at: number; outcome: "reported" | "quiet" | "retry" | "failed" }>(
@@ -94,6 +105,14 @@ export class ResearchJobs {
  status TEXT NOT NULL DEFAULT 'scheduled', version INTEGER NOT NULL DEFAULT 1,
  attempts INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL,
  last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT,extra_query TEXT,workflow TEXT)`);
+		installOnce(sql, "job-origin", () => {
+			if (
+				!sql.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='origin'").toArray()
+					.length
+			)
+				sql.exec("ALTER TABLE research_jobs ADD COLUMN origin TEXT");
+			return undefined;
+		});
 		this.documents = new JobDocuments(sql);
 		installOnce(sql, "job-columns", () => {
 			if (
@@ -169,7 +188,13 @@ END`);
 		const update = prior ? { ...plan.update, parent: prior.job } : undefined;
 		return {
 			raw: plan.steps
-				? JSON.stringify({ restore: plan.restore, update, steps: plan.steps, results: [] })
+				? JSON.stringify({
+						restore: plan.restore,
+						update,
+						verify: plan.verify,
+						steps: plan.steps,
+						results: [],
+					})
 				: null,
 		};
 	}
@@ -179,14 +204,15 @@ END`);
 		plan: ResearchPlan,
 		now: number,
 		destination?: Destination,
+		origin: "family" | "assistant" = "family",
 	) {
 		const prepared = this.prepare(thread, plan, now, destination);
 		if ("error" in prepared) return prepared.error;
 		const due = plan.steps ? now : Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const result = this.sql.exec(
-			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,workflow,due,remaining,available,status)
- SELECT ?,thread,message_id,?,?,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
+			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,workflow,due,remaining,available,status,origin)
+ SELECT ?,thread,message_id,?,?,?,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			id,
 			plan.goal,
@@ -197,6 +223,7 @@ END`);
 			plan.days,
 			due,
 			plan.steps ? "planned" : "scheduled",
+			plan.days > 1 ? "recurring" : origin,
 			thread,
 			source,
 		);
@@ -204,7 +231,7 @@ END`);
 		if (result.rowsWritten && destination) this.spaces.reserve(id, destination, now);
 		return result.rowsWritten
 			? plan.steps
-				? "引き受けました。進み具合は「お願い」で確認できます。"
+				? "引き受けました。進み具合は「おしごと」で確認できます。"
 				: "調査を予約しました。結果はこのグループにお送りします。"
 			: "登録できませんでした。元の発言と予約件数（上限10件）を確認してください。";
 	}
@@ -228,7 +255,13 @@ END`);
  AND (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			now,
 			now,
-			JSON.stringify({ round: retry.version, update: plan.update, steps: plan.steps, results: [] }),
+			JSON.stringify({
+				round: retry.version,
+				update: plan.update,
+				verify: plan.verify,
+				steps: plan.steps,
+				results: [],
+			}),
 			retry.id,
 			retry.version,
 			thread,
@@ -285,8 +318,8 @@ END`);
 		const due = plan.steps ? now : Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const created = this.sql.exec(
-			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,workflow,due,remaining,available,status)
- SELECT ?,id,?,?,?,?,?,?,?,? FROM threads WHERE id=? AND
+			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,workflow,due,remaining,available,status,origin)
+ SELECT ?,id,?,?,?,?,?,?,?,?,? FROM threads WHERE id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			id,
 			plan.goal,
@@ -297,6 +330,7 @@ END`);
 			plan.days,
 			due,
 			plan.steps ? "planned" : "scheduled",
+			plan.days > 1 ? "recurring" : "family",
 			topic,
 		);
 		if (!created.rowsWritten) throw new Error("Unavailable");
@@ -323,11 +357,12 @@ END`);
 			).rowsWritten > 0
 		);
 	}
-	checkpoint(job: ResearchJob, state: Workflow) {
+	checkpoint(job: ResearchJob, state: Workflow, now = Date.now()) {
 		return (
 			this.sql.exec(
-				"UPDATE research_jobs SET workflow=? WHERE id=? AND version=? AND status IN ('running','working')",
+				"UPDATE research_jobs SET workflow=?,available=? WHERE id=? AND version=? AND status IN ('running','working')",
 				JSON.stringify(state),
+				now + 300000,
 				job.id,
 				job.version,
 			).rowsWritten > 0
@@ -465,6 +500,7 @@ function registrationKey(thread: string | undefined, plan: ResearchPlan) {
 		plan.query,
 		plan.at,
 		plan.days,
+		...(plan.verify ? [plan.verify] : []),
 		...(plan.extraQuery ? [plan.extraQuery] : []),
 		...(plan.steps ? [plan.steps] : []),
 		...(plan.space || plan.update ? [{ space: plan.space, update: plan.update }] : []),

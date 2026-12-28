@@ -104,7 +104,14 @@ async function handleFailure(runtime: Runtime, job: ResearchJob) {
 		{
 			source: job.source,
 			retry: { id: job.id, version: job.version + 1 },
-			plan: { goal: job.goal, steps: state.steps, query: "", days: 1, at: "now" },
+			plan: {
+				goal: job.goal,
+				steps: state.steps.slice(0, state.steps.length - (state.replans ?? 0)),
+				...(state.verify ? { verify: state.verify } : {}),
+				query: "",
+				days: 1,
+				at: "now",
+			},
 		},
 		row,
 		true,
@@ -127,6 +134,8 @@ async function handleFailure(runtime: Runtime, job: ResearchJob) {
 	}
 }
 const notices: Record<Notice, string> = {
+	incomplete:
+		"承認された範囲では完了条件を確認できませんでした。資料は保存していません。条件や調査先を追加して、もう一度依頼してください。",
 	unchanged: "本文に変更がないため、新しい版は作りませんでした。",
 	ambiguous:
 		"変更する箇所を特定できなかったため、資料はそのままです。見出しや変更前の一文を添えて、もう一度依頼してください。",

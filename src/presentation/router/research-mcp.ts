@@ -61,7 +61,7 @@ export function registerResearch(server: McpServer, run: ResearchHandler) {
 		"plan_job",
 		{
 			...options(
-				"家族LINE向けに最大6工程を本人確認後に登録。askはLINEで質問、waitは指定時刻まで待機、searchのqueryは外部送信。2工程目以降のdecideは1回だけ。purposeと直前までの結果を基にoptions内の家族情報を最大1種類参照。最後に家族へ報告。spaceは保存先名。資料の改訂はupdateに資料のkeyと現在のversionを指定し、本人の了承後にconfirmedをtrueにする。",
+				"家族LINE向けに最大6工程を本人確認後に登録。askはLINEで質問、waitは指定時刻まで待機、searchのqueryは外部送信。2工程目以降のdecideは1回だけ。purposeと直前までの結果を基にoptions内の家族情報を最大1種類参照。比較・調査など完了条件がある仕事にはverifyを付ける。conditionに具体的な完了条件、optionsに不足時だけ調べるtasks、reminders、listsの未指定の候補を重複なく0〜3件。stepsと候補は計6件以内、decideとの併用不可。最後に家族へ報告。spaceは保存先名。資料の改訂はupdateに資料のkeyと現在のversionを指定し、本人の了承後にconfirmedをtrueにする。",
 				true,
 			),
 			inputSchema: z.strictObject({

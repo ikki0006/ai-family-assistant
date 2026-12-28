@@ -666,15 +666,25 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
+		const deliverAnswer = async (
+			text: string,
+			buttons: QuickReply[] | undefined,
+			proposalButtons: QuickReply[] | undefined,
+		) => {
+			const slot = this.reserveSuggestion(routed, proposalButtons);
+			if (slot === false) return false;
+			this.store.reviews.sending(messageId);
+			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
+			if (slot) this.deliveries.sent(slot);
+			return true;
+		};
+		const ready = async () =>
+			!this.suggestionBlocked(routed) &&
+			!(await this.suggestionLimited(routed.mode, job.groupId)) &&
+			planner.sourcesCurrent();
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
-			if (
-				!this.answerIsCurrent(snapshot, job.followupId) ||
-				this.suggestionBlocked(routed) ||
-				(await this.suggestionLimited(routed.mode, job.groupId)) ||
-				!(await planner.sourcesCurrent())
-			)
-				return;
+			if (!this.answerIsCurrent(snapshot, job.followupId) || !(await ready())) return;
 			this.quickReplies.clearConversation(owner);
 			if (job.followupId) this.closeQuestion(job.followupId);
 			let proposalButtons: QuickReply[] | undefined;
@@ -718,9 +728,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.storedAnswer(text),
 				`answer:${job.eventId}`,
 			);
-			this.store.reviews.sending(messageId);
-			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
-			this.recordSuggestion(routed, proposalButtons);
+			if (!(await deliverAnswer(text, buttons, proposalButtons))) return;
 			const questionId = this.trackQuestion(
 				owner,
 				planner.storedAnswer(text),
@@ -886,6 +894,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return {
 			...this.deliveries.stats(now),
 			review: this.store.reviews.stats(now),
+			secretary: this.store.reviews.secretary(now),
 			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),
 		};
 	}
@@ -1069,23 +1078,26 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		thread: string;
 	}) {
 		return (
-			(route.mode === "suggest" && !!route.photo) ||
+			(route.mode === "suggest" &&
+				(!!route.photo ||
+					!this.deliveries.topicAllowed(route.thread, Date.now()) ||
+					!this.store.threads.jobs.topicAvailable(route.thread, Date.now()))) ||
 			(route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now()))
 		);
 	}
-	private recordSuggestion(
+	private reserveSuggestion(
 		route: { mode: string; proposeJob: boolean; thread: string },
 		buttons?: QuickReply[],
 	) {
 		if (route.mode === "suggest") {
 			const now = Date.now();
 			const slot = inlineSlot(now);
-			this.deliveries.reserve(slot, now);
-			this.deliveries.sent(slot);
+			if (!this.deliveries.reserve(slot, now, undefined, undefined, { thread: route.thread }))
+				return false;
 			this.store.markSuggestion(now);
+			if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, now);
+			return slot;
 		}
-
-		if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, Date.now());
 	}
 	private async suggestionLimited(mode: string, group: string) {
 		return mode === "suggest" && !(await allowParticipation(this.env, this.deliveries, group));

@@ -1,6 +1,6 @@
 // Offsets refer to the same immutable parent, never to the result of a previous edit.
 type Change = { start: number; end: number; text: string };
-export type Notice = "unchanged" | "ambiguous" | "invalid" | "limit";
+export type Notice = "incomplete" | "unchanged" | "ambiguous" | "invalid" | "limit";
 export type DocumentResult =
 	| { kind: "report"; summary: string; notify: true }
 	| { kind: "notice"; reason: Notice };

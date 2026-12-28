@@ -47,7 +47,16 @@ export type ReleaseComparison = {
 	previous: ReleaseStats | null;
 	status: "waiting" | "changed" | "overlap" | "small" | "incomplete" | "comparable";
 };
+export type SecretaryReview = {
+	completed: number;
+	verified: number;
+	replanned: number;
+	incomplete: number;
+	failed: number;
+	dismissed: number;
+};
 export type BriefingStats = {
+	secretary: SecretaryReview | null;
 	comparison: ReleaseComparison | null;
 	review: ReminderReviewStats | null;
 	scheduled: number;

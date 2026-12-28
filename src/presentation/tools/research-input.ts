@@ -33,8 +33,14 @@ export const documentTarget = {
 	space: field.max(40).optional(),
 	update: z.strictObject({ key: z.uuid(), version: z.number().int().positive() }).optional(),
 };
-export const workflowInput = z.strictObject({ goal: field, steps: z.array(step).min(1).max(6) });
+export const workflowInput = z.strictObject({
+	goal: field,
+	verify: z
+		.strictObject({ condition: field, options: z.array(z.enum(conditionalReads)).max(3) })
+		.optional(),
+	steps: z.array(step).min(1).max(6),
+});
 export function workflowPlan(input: unknown) {
-	const { goal, steps } = workflowInput.parse(input);
-	return { goal, steps, query: "", days: 1, at: "now" };
+	const { goal, steps, verify } = workflowInput.parse(input);
+	return { goal, steps, ...(verify ? { verify } : {}), query: "", days: 1, at: "now" };
 }

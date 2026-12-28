@@ -4,6 +4,9 @@ import { type DocumentRef, workflow } from "../../domain/jobs/workflow";
 
 export class JobDocuments {
 	constructor(private sql: SqlStorage) {
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS revision_prompts(message TEXT PRIMARY KEY REFERENCES thread_sources(message_id) ON DELETE CASCADE,parent TEXT NOT NULL REFERENCES document_revisions(source_job) ON DELETE CASCADE)",
+		);
 		sql.exec(`CREATE TABLE IF NOT EXISTS job_documents(
  job TEXT PRIMARY KEY REFERENCES research_jobs(id) ON DELETE CASCADE,
  parent TEXT REFERENCES job_documents(job) ON DELETE CASCADE,
@@ -13,6 +16,20 @@ export class JobDocuments {
  WHEN NEW.status IN ('cancelled','failed') BEGIN DELETE FROM job_documents WHERE job=NEW.id; END`);
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS clear_derived_report AFTER DELETE ON job_documents
  BEGIN UPDATE research_jobs SET last='',pending=NULL WHERE id=OLD.job; END`);
+	}
+	revisionTargets(thread: string, title: string) {
+		return this.sql
+			.exec<{ key: string; parent: string; space: string; version: number }>(
+				`SELECT d.locator AS key,r.source_job AS parent,d.space,r.revision AS version
+ FROM documents d JOIN document_revisions r ON r.locator=d.locator
+ WHERE d.space IS NOT NULL AND r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=d.locator)
+ AND (SELECT goal FROM document_revisions WHERE locator=d.locator ORDER BY revision LIMIT 1)=?
+ AND EXISTS(SELECT 1 FROM revision_sources x JOIN document_revisions v ON x.job=v.source_job WHERE x.thread=? AND v.locator=d.locator)
+ LIMIT 2`,
+				title,
+				thread,
+			)
+			.toArray();
 	}
 	search(
 		term: string,
@@ -78,12 +95,24 @@ export class JobDocuments {
 			)
 			.toArray()[0];
 	}
+	linkPrompt(message: string, ref: DocumentRef) {
+		if (ref.parent)
+			this.sql.exec(
+				"INSERT OR IGNORE INTO revision_prompts SELECT ?,source_job FROM document_revisions WHERE locator=? AND revision=? AND source_job=?",
+				message,
+				ref.key,
+				ref.version,
+				ref.parent,
+			);
+	}
 	quoted(lineId: string) {
 		return this.sql
 			.exec<{ key: string }>(
 				`SELECT d.locator AS key FROM thread_members t JOIN research_jobs j ON t.message_id='research:'||j.id||':'||j.due
  JOIN document_revisions d ON d.source_job=j.id WHERE t.line_id=?
- UNION SELECT w.locator FROM thread_members t JOIN watch_publications p ON p.delivery=t.message_id JOIN document_watches w ON w.job=p.job WHERE t.line_id=?`,
+ UNION SELECT w.locator FROM thread_members t JOIN watch_publications p ON p.delivery=t.message_id JOIN document_watches w ON w.job=p.job WHERE t.line_id=?
+ UNION SELECT d.locator FROM thread_members t JOIN revision_prompts p ON p.message=t.message_id JOIN document_revisions d ON d.source_job=p.parent WHERE t.line_id=?`,
+				lineId,
 				lineId,
 				lineId,
 			)

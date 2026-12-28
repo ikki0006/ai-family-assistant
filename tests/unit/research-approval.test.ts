@@ -105,5 +105,12 @@ it.each(cases)("revalidates the parent and destination before committing a $mode
 	expect(jobs.create).not.toHaveBeenCalled();
 	expect(jobs.retryRevision).not.toHaveBeenCalled();
 	expect(resolve().text).toBe("登録");
-	expect(jobs.create).toHaveBeenCalledExactlyOnceWith("topic", "question", plan, 1, undefined);
+	expect(jobs.create).toHaveBeenCalledExactlyOnceWith(
+		"topic",
+		"question",
+		plan,
+		1,
+		undefined,
+		"family",
+	);
 });

@@ -25,6 +25,14 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 			json: {
 				settings,
 				stats: {
+					secretary: {
+						completed: 4,
+						verified: 2,
+						replanned: 1,
+						failed: 0,
+						incomplete: 2,
+						dismissed: 0,
+					},
 					scheduled: 4,
 					extra: 2,
 					proposals: 3,
@@ -94,6 +102,9 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByText("声かけ設定を保存").click();
 	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
 	await expect(panel.getByText("反応ボタン付きの提案 3件")).toBeVisible();
+	const jobs = panel.getByRole("region", { name: "おしごとの振り返り" });
+	await expect(jobs).toContainText("検証済み 2件");
+	await expect(jobs).toContainText("再計画したおしごと 1件");
 	const review = panel.getByRole("region", { name: "単発リマインダーの振り返り" });
 	await expect(review).toContainText("対応漏れの疑い 3件");
 	await expect(review.getByText("繰り返し")).toHaveCount(1);

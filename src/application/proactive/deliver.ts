@@ -2,6 +2,7 @@ import { type Preferences, type Slot, fresh, slots } from "../../domain/proactiv
 import type { BriefingSettings, Decision, DeliveryLog } from "../ports/briefings";
 
 export interface Delivery {
+	subject?: import("../ports/briefings").TopicDelivery | undefined;
 	decision?: Decision;
 	current: () => Promise<boolean>;
 	candidate?: () => string | undefined;
@@ -45,7 +46,7 @@ async function commit(slot: Slot, log: DeliveryLog, draft: Delivery | undefined,
 	const key = draft?.candidate?.();
 	if (!draft || (slot.kind === "extra" && !key)) return log.skip(slot, now, draft?.decision);
 	// After reserving, even an ambiguous LINE failure must not replace the payload on retry.
-	if (!log.reserve(slot, now, key, draft.decision)) return;
+	if (!log.reserve(slot, now, key, draft.decision, key ? draft.subject : undefined)) return;
 	await draft.send(slot.key, !!key);
 	log.sent(slot);
 }

@@ -1,11 +1,19 @@
 import { investigation } from "../application/improvements/reminder-investigation";
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
+import { linkPreparations } from "../application/proactive/preparations";
+import { revisionFor, sameRevision } from "../application/proactive/revisions";
 import { reactions } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { assetBriefing } from "./assets";
 
-import { type Suggestion, candidates, chooseSuggestion } from "../application/proactive/suggest";
+import {
+	type Candidate,
+	type Suggestion,
+	candidates,
+	chooseSuggestion,
+	topicKey,
+} from "../application/proactive/suggest";
 import { type Preferences, type Slot, quiet, slots } from "../domain/proactive/schedule";
 import { formatJst } from "../domain/reminders/recurrence";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
@@ -57,6 +65,7 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 		proposal: investigation(
 			ctx.store.reviews.stats(now),
 			(key) => ctx.log.disposition(key, now) === "new",
+			ctx.store.reviews.secretary(now),
 		),
 	};
 }
@@ -73,27 +82,43 @@ async function select(
 	const topics = p.conversations
 		? [
 				...reviews,
-				...openTopics(store, tick).filter((t) => !reviews.some((r) => r.source === t.source)),
+				...store.threads
+					.openActions(tick)
+					.filter((t) => !reviews.some((r) => r.source === t.source)),
 			]
 		: [];
+	const linked = await linkPreparations(topics, events, p, slot, tick, {
+		observe: (t, id, moment) => store.threads.observeAction(t, id, moment),
+		recent: (thread) => store.threads.jobs.recentWork(thread, tick - 14 * 86400000),
+		fingerprint,
+	});
+	for (const topic of linked.topics) {
+		const revision = revisionFor(topic, store.threads.jobs.documents);
+		if (revision) topic.revision = revision;
+	}
 	const deferred = new Set<string>();
 	const keys = new Map<string, string>();
 	await Promise.all(
-		topics.map(async (topic) => {
-			const key = `topic:${topic.source}`;
+		linked.topics.map(async (topic) => {
+			const key = topicKey(topic);
 			const digest = await fingerprint(key);
 			keys.set(key, digest);
 			if (log.disposition(digest, tick) === "later") deferred.add(topic.source);
 		}),
 	);
-	const options = candidates(p, slot, tick, topics, events, deferred);
+	const options = candidates(p, slot, tick, linked.topics, linked.events, deferred);
 	const hashed = await Promise.all(
 		options.map(async (item) => ({
 			...item,
 			key: keys.get(item.key) ?? (await fingerprint(item.key)),
 		})),
 	);
-	const remaining = hashed.filter((i) => log.eligible(i.key, tick));
+	const remaining = hashed.filter(
+		(i) =>
+			log.eligible(i.key, tick) &&
+			log.allowed(subjectOf(i), tick) &&
+			(i.kind !== "topic" || store.threads.jobs.topicAvailable(i.topic.thread, tick)),
+	);
 	const eligible = [
 		...remaining.filter((i) => i.kind === "topic").slice(0, 8),
 		...remaining.filter((i) => i.kind === "calendar").slice(0, 8),
@@ -114,16 +139,44 @@ async function select(
 function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
 	if (now - ctx.store.participation().last_suggestion < 1800000) return false;
-	if (!ctx.log.eligible(choice.key, now)) return false;
+	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
-	if (choice.topic.reminderAt) return reviewed && choice.topic.reminderAt > now;
+	return topicCurrent(ctx, choice.topic, now, reviewed);
+}
+function topicCurrent(
+	ctx: Context,
+	topic: import("../application/proactive/suggest").Topic,
+	now: number,
+	reviewed: boolean,
+) {
+	if (
+		topic.revision &&
+		!sameRevision(topic.revision, revisionFor(topic, ctx.store.threads.jobs.documents))
+	)
+		return false;
+	const prep = topic.preparation;
+	if (
+		prep &&
+		(prep.start <= formatJst(now) ||
+			(prep.work &&
+				!ctx.store.threads.jobs
+					.recentWork(topic.thread, now - 14 * 86400000)
+					.some((j) => j.id === prep.work)))
+	)
+		return false;
+	if (topic.reminderAt) return reviewed && topic.reminderAt > now;
 	return openTopics(ctx.store, now).some(
-		(t) =>
-			t.thread === choice.topic.thread &&
-			t.version === choice.topic.version &&
-			t.source === choice.topic.source,
+		(t) => t.thread === topic.thread && t.version === topic.version && t.source === topic.source,
 	);
+}
+function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: Slot) {
+	if (choice?.kind === "topic" && choice.topic.preparation)
+		return "共有予定に向けて、以前の相談の進み具合を確認しました。";
+	if (choice && choice.kind !== "calendar") return choice.message;
+	return agenda
+		? `${agendaDay(slot)}の家族の予定・通知・タスクを案内しました。`
+		: "共有予定の準備を提案しました。";
 }
 async function send(
 	ctx: Context,
@@ -148,12 +201,7 @@ async function send(
 		: undefined;
 	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
 		ctx.replies.link(buttons, `push:${id}`);
-		const history =
-			choice && choice.kind !== "calendar"
-				? choice.message
-				: agenda
-					? `${agendaDay(slot)}の家族の予定・通知・タスクを案内しました。`
-					: "共有予定の準備を提案しました。";
+		const history = briefingHistory(choice, agenda, slot);
 		await store.appendAssistant(
 			`push:${id}`,
 			history,
@@ -163,6 +211,8 @@ async function send(
 			undefined,
 			!!choice,
 		);
+		if (choice?.kind === "topic" && choice.topic.revision)
+			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
 		if (choice?.kind === "improvement") store.reviews.confirmation(null, `push:${id}`, slot.key);
 		if (choice?.kind === "topic" && choice.topic.reminderAt)
 			store.reviews.confirmation(choice.topic.source, `push:${id}`, slot.key);
@@ -185,7 +235,12 @@ export function monthlyAssetNote(
 	report = "",
 ) {
 	const summary = report ? `\n\n${report}` : "";
-	if (!p.assetReminder || slot.kind !== "morning" || !slot.day.endsWith("-01") || quiet(p, tick))
+	if (
+		!p.assetReminder ||
+		slot.kind !== "morning" ||
+		!(slot.day.endsWith("-01") || (slot.day.endsWith("-25") && report)) ||
+		quiet(p, tick)
+	)
 		return summary;
 	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return summary;
 	const resource = env.MCP_RESOURCE;
@@ -207,19 +262,39 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 			t.reminderAt === choice.topic.reminderAt,
 	);
 }
+function subjectOf(item?: Candidate) {
+	if (item?.kind === "calendar" && item.occurrence) return { occurrence: item.occurrence };
+	if (item?.kind !== "topic") return;
+	const prep = item.topic.preparation;
+	return {
+		thread: item.topic.thread,
+		...(prep ? { occurrence: prep.occurrence, changed: prep.changed, moment: prep.moment } : {}),
+	};
+}
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;
 	const day = agendaDay(slot);
 	const guards: (() => Promise<boolean>)[] = [];
 	const source =
 		slot.kind !== "extra" || p.preparation
-			? sharedCalendar(env, group, "", (fn) => guards.push(fn))
+			? sharedCalendar(env, group, "", (fn) => guards.push(fn), fingerprint)
 			: undefined;
-	const calendar = await readCalendar(source, day);
-	const result = await select(ctx, p, slot, calendar?.events ?? []);
-	const choice = result?.choice;
+	let calendar = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
+	const result = await select(ctx, p, slot, calendar?.truncated ? [] : (calendar?.events ?? []));
+	let choice = result?.choice;
+	if (subjectOf(choice)?.occurrence) {
+		const latest = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
+		if (JSON.stringify(latest) !== JSON.stringify(calendar)) {
+			choice = undefined;
+			calendar = latest;
+		}
+	}
 	const reportDay =
-		slot.kind === "morning" && !quiet(p, tick) && /-(01|15)$/.test(slot.day) ? slot.day : undefined;
+		slot.kind === "morning" &&
+		!quiet(p, tick) &&
+		(/-(01|15)$/.test(slot.day) || (p.assetReminder && slot.day.endsWith("-25")))
+			? slot.day
+			: undefined;
 	const finance = assetBriefing(db, group);
 	const snapshot = async () => {
 		const notes = await finance
@@ -240,6 +315,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { text, budget } = await snapshot();
 	let reviewed = false;
 	return {
+		subject: subjectOf(choice),
 		decision: result?.decision ?? ("none" as const),
 		candidate: () =>
 			choice && (!choice.budget || budget) && relevant(ctx, choice, reviewed)

@@ -331,3 +331,81 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 		}
 	});
 });
+
+it("shares a topic cooldown across chat and briefings and honors feedback", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const log = new FamilyDeliveries(sql);
+		const hour = 3600000;
+		const now = Date.now();
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES('travel',?,?)", now, now);
+		const slot = { kind: "extra", day: "2031-04-01", key: "chat/1" } as const;
+		expect(log.reserve(slot, now, undefined, undefined, { thread: "travel" })).toBe(true);
+		expect(log.topicAllowed("travel", now + hour)).toBe(false);
+		expect(log.topicAllowed("other", now + hour)).toBe(true);
+		expect(
+			log.reserve({ ...slot, key: "morning" }, now + hour, "key", "selected", { thread: "travel" }),
+		).toBe(false);
+		for (const [index, reaction] of (["later", "dismiss"] as const).entries()) {
+			const at = now + (24 + index * 2) * hour;
+			const current = { ...slot, key: reaction };
+			expect(log.reserve(current, at, "key", "selected", { thread: "travel" })).toBe(true);
+			log.sent(current);
+			expect(log.react(reaction, reaction, at)).toBe(true);
+			expect(log.topicAllowed("travel", at + hour - 1)).toBe(false);
+			expect(log.topicAllowed("travel", at + hour * 25)).toBe(reaction === "later");
+		}
+		log.prune(now + 32 * 24 * hour);
+		expect(log.topicAllowed("travel", now + 32 * 24 * hour)).toBe(true);
+	});
+});
+it("remembers dismissals for the same occurrence even if a topic is linked later", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const now = Date.now();
+		const slot = { key: "a", kind: "morning", day: "2031-04-01" } as const;
+		expect(log.reserve(slot, now, "calendar", "selected", { occurrence: "opaque" })).toBe(true);
+		log.sent(slot);
+		expect(log.react("a", "dismiss", now)).toBe(true);
+		expect(
+			log.allowed({ thread: "topic", occurrence: "opaque", changed: true }, now + 86400000),
+		).toBe(false);
+		expect(log.allowed({ thread: "topic", occurrence: "other" }, now + 86400000)).toBe(true);
+	});
+});
+
+it("tracks a moved start and a return to the original time, then forgets the association", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const sql = state.storage.sql;
+		const log = new FamilyDeliveries(sql);
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const t = {
+			thread: "trip",
+			source: "m",
+			action: "発券",
+			at: 1,
+			version: 1,
+			owner: null,
+			revisitAt: null,
+		};
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES('trip',1,1)");
+		sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES ('m','trip')");
+		sql.exec("INSERT INTO thread_actions(thread,source,action) VALUES('trip','m','発券')");
+		expect(store.threads.observeAction(t, "occ", "A")).toEqual({ changed: false, sequence: 0 });
+		expect(store.threads.observeAction(t, "other", "B")).toBeUndefined();
+		expect(store.threads.observeAction(t, "occ", "B")).toEqual({ changed: true, sequence: 1 });
+		const slot = { key: "s", kind: "morning", day: "2031-04-01" } as const;
+		expect(
+			log.reserve(slot, Date.now(), "change", "selected", {
+				thread: "trip",
+				occurrence: "occ",
+				changed: true,
+				moment: "B",
+			}),
+		).toBe(true);
+		expect(store.threads.observeAction(t, "occ", "B")).toEqual({ changed: false, sequence: 1 });
+		expect(store.threads.observeAction(t, "occ", "A")).toEqual({ changed: true, sequence: 2 });
+		sql.exec("DELETE FROM thread_sources WHERE message_id='m'");
+		expect(store.threads.observeAction(t, "occ", "A")).toBeUndefined();
+	});
+});

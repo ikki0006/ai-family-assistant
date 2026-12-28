@@ -72,11 +72,11 @@ export function Topics({ data, hash }: { data: TopicPage; hash: string }) {
 							</section>
 							{jobs.length > 0 && (
 								<section>
-									<h3 className="mb-2 font-bold">関連するお願い・資料</h3>
+									<h3 className="mb-2 font-bold">関連するおしごと・資料</h3>
 									<Related jobs={jobs.slice(0, 3)} />
 									{selected.count > 3 && (
 										<Jump view="topics" hash={`related-${selected.ref}`}>
-											関連するお願いをすべて見る（{selected.count}件）
+											関連するおしごとをすべて見る（{selected.count}件）
 										</Jump>
 									)}
 								</section>
@@ -107,7 +107,7 @@ export function Topics({ data, hash }: { data: TopicPage; hash: string }) {
 								<h2 className="line-clamp-2 font-semibold">{t.title}</h2>
 								<div className="mt-2 flex flex-wrap items-center gap-2">
 									<span className={hint}>{dateTime(t.updated)}</span>
-									{t.count > 0 && <span className={badge}>お願い {t.count}件</span>}
+									{t.count > 0 && <span className={badge}>おしごと {t.count}件</span>}
 								</div>
 							</div>
 							<ChevronRight className="shrink-0" size={17} aria-hidden />

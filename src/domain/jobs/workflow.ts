@@ -1,6 +1,11 @@
 export const conditionalReads = ["tasks", "reminders", "lists"] as const;
 export type ConditionalRead = (typeof conditionalReads)[number];
 export type DecisionStep = { kind: "decide"; purpose: string; options: ConditionalRead[] };
+export type Verification = { condition: string; options: ConditionalRead[] };
+export function verificationLabel(check: Verification) {
+	const sources = check.options.map((name) => labels[name]);
+	return `完了条件：${check.condition}${sources.length ? `（不足時のみ追加確認：${sources.join("・")}）` : ""}`;
+}
 const labels: Record<ConditionalRead, string> = {
 	tasks: "家族のタスク",
 	reminders: "家族の通知予定",
@@ -15,6 +20,8 @@ export type Step =
 export type DocumentRef = { key: string; version: number; parent?: string; space?: string };
 export type Restore = { version: number; source: string };
 export type Workflow = {
+	verify?: Verification;
+	replans?: number;
 	restore?: Restore;
 	notice?: import("./document-edit").Notice;
 	round?: number;
@@ -44,12 +51,13 @@ export function stepLabel(step: Step, update?: DocumentRef) {
 	}
 }
 export function progress(raw: string) {
-	const { steps, results, update, restore } = workflow(raw);
+	const { steps, results, update, restore, verify, notice } = workflow(raw);
 	if (restore) return { steps: [`第${restore.version}版の本文を復元`], done: 0 };
 	return {
+		...(notice === "incomplete" ? { incomplete: true } : {}),
 		steps: [
 			...steps.map((s) => (s.kind === "search" ? "Web検索" : stepLabel(s, update))),
-			"結果をまとめて報告",
+			verify ? verificationLabel(verify) : "結果をまとめて報告",
 		],
 		done: results.length,
 	};

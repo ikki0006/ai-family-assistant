@@ -20,48 +20,70 @@ const jobLabels = {
 	completed: "完了",
 };
 const runLabels = { reported: "LINEに報告", quiet: "通知なし", retry: "再試行", failed: "失敗" };
+function JobStatus({ job }: { job: Research }) {
+	const incomplete = job.status === "failed" && job.progress?.incomplete;
+	return (
+		<>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<h2 className="font-bold">{job.goal}</h2>
+				<span className={badge}>{incomplete ? "条件未達" : jobLabels[job.status]}</span>
+			</div>
+			<JobMeta job={job} />
+			{incomplete && (
+				<p className={hint}>承認された範囲では完了条件を確認できず、資料は更新していません。</p>
+			)}
+			{job.origin && (
+				<p className={hint}>
+					{
+						{
+							assistant: "くろひつじからの提案",
+							family: "家族からの依頼",
+							recurring: "定期調査",
+						}[job.origin]
+					}
+				</p>
+			)}
+			{job.progress && !incomplete && (
+				<ol className={hint}>
+					{job.progress.steps.map((title, i) => (
+						<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
+							{i < (job.progress?.done ?? 0) || job.status === "completed"
+								? "✓"
+								: i === job.progress?.done
+									? "→"
+									: "・"}{" "}
+							{title}
+						</li>
+					))}
+				</ol>
+			)}
+			{job.next !== null && (
+				<p className="text-sm">
+					次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
+				</p>
+			)}
+			{job.status === "failed" && !incomplete && (
+				<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
+			)}
+		</>
+	);
+}
 export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
 	if (!jobs.length)
 		return (
-			<Empty text="まだお願いはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
+			<Empty text="まだおしごとはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
 		);
 	return (
 		<div className="space-y-4">
 			<p className={hint}>
-				お願いの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
+				おしごとの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
 			</p>
 			{jobs.map((job, index) => (
 				<section
 					key={job.ref ?? `${job.goal}-${index}`}
 					className={`${card} space-y-3 p-5 [overflow-wrap:anywhere]`}
 				>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h2 className="font-bold">{job.goal}</h2>
-						<span className={badge}>{jobLabels[job.status]}</span>
-					</div>
-					<JobMeta job={job} />
-					{job.progress && (
-						<ol className={hint}>
-							{job.progress.steps.map((title, i) => (
-								<li key={`${title}-${job.progress?.steps.slice(0, i).join("|")}`}>
-									{i < (job.progress?.done ?? 0) || job.status === "completed"
-										? "✓"
-										: i === job.progress?.done
-											? "→"
-											: "・"}{" "}
-									{title}
-								</li>
-							))}
-						</ol>
-					)}
-					{job.next !== null && (
-						<p className="text-sm">
-							次回　{dateTime(job.next)}　<span className={hint}>残り{job.remaining}回</span>
-						</p>
-					)}
-					{job.status === "failed" && (
-						<p className={hint}>調査または配信に失敗しました。LINEで改めて依頼してください。</p>
-					)}
+					<JobStatus job={job} />
 					{job.document ? (
 						<Report
 							goal={job.goal}
@@ -147,7 +169,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					(data.jobs.length ? (
 						<ResearchJobs jobs={data.jobs} />
 					) : (
-						<Empty text="このスペースにはまだお願いがありません。" />
+						<Empty text="このスペースにはまだおしごとがありません。" />
 					))}
 				<Pages hash={hash} more={data.more} view="spaces" />
 			</div>
@@ -179,7 +201,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					<p className={hint}>
 						{all
 							? "保存先のない資料も含め、最新版を更新順に表示します。"
-							: "テーマごとに資料、お願い、関連する会話を確認できます。"}
+							: "テーマごとに資料、おしごと、関連する会話を確認できます。"}
 					</p>
 				</>
 			)}
@@ -397,7 +419,7 @@ export function JobLibrary({ data, hash }: { data: Jobs; hash: string }) {
 	return (
 		<>
 			{hash.startsWith("run-") ? (
-				<Jump>お願い一覧</Jump>
+				<Jump>おしごと一覧</Jump>
 			) : (
 				hash.startsWith("doc-") && (
 					<div className="mb-3 flex flex-wrap gap-x-5">

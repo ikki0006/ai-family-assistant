@@ -38,7 +38,14 @@ function confirm(
 		return "保存先が変わりました。確認し直してください。";
 	return retry
 		? jobs.retryRevision(thread, source, retry, plan, now)
-		: jobs.create(thread, source, plan, now, destination);
+		: jobs.create(
+				thread,
+				source,
+				plan,
+				now,
+				destination,
+				request.proactive ? "assistant" : "family",
+			);
 }
 
 // The caller runs the final check and write in a single transaction.

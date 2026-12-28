@@ -87,6 +87,7 @@ export async function personalEvents(
 	start: string,
 	end: string,
 	editable: boolean,
+	identify?: (id: string) => Promise<string>,
 ) {
 	const timeMin = `${start}T00:00:00+09:00`;
 	const timeMax = `${end}T00:00:00+09:00`;
@@ -107,7 +108,15 @@ export async function personalEvents(
 	const { items, nextPageToken } = z
 		.object({ items: z.array(record).max(20), nextPageToken: z.string().optional() })
 		.parse(data);
-	return { events: items.map((e) => normalize(e, editable)), truncated: !!nextPageToken };
+	const events = await Promise.all(
+		items.map(async (e) => {
+			const event = normalize(e, editable);
+			return identify && !event.allDay && event.title !== "非公開" && event.title !== "予定あり"
+				? { ...event, occurrence: await identify(e.id) }
+				: event;
+		}),
+	);
+	return { events, truncated: !!nextPageToken };
 }
 export async function writeEvent(
 	source: Source,

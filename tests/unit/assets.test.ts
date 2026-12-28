@@ -93,7 +93,11 @@ it("reports only confirmed comparisons and withholds progress until the whole fa
 	expect(monthlyReport(feb, "2026-02-15")).not.toContain("+10円");
 	expect(assetAnswer(feb, "updates")).toContain("架空");
 	expect(assetAnswer(feb, "liquidity")).not.toContain("180円");
+	expect(monthlyReport(feb, "2026-02-25")).toContain("未確認");
+	expect(monthlyReport(feb, "2026-02-25")).not.toMatch(/架空|円/);
+	expect(monthlyReport(data, "2026-01-25")).toBe("");
 	feb.settings.report = false;
+	expect(monthlyReport(feb, "2026-02-25")).toBe("");
 	expect(monthlyReport(feb, "2026-02-01")).toBe("");
 	expect(monthlyReport(feb, "2026-02-15")).toBe("");
 	a.profile.included = false;

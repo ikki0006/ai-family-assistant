@@ -31,6 +31,7 @@ type Detail = Parameters<typeof researchOverview>[0] & {
 	savedVersion: number | null;
 };
 type Listing = Parameters<typeof researchOverview>[0] & {
+	origin: NonNullable<JobCard["origin"]> | null;
 	ref: string;
 	topic: string | null;
 	at: number | null;
@@ -45,6 +46,7 @@ function summary(row: Listing): JobCard {
 	const { ref, topic, at, outcome, locator, revision, spaceRef, title } = row;
 	const history = at !== null && outcome ? [{ at, outcome }] : [];
 	return {
+		...(row.origin ? { origin: row.origin } : {}),
 		...researchOverview({ ...row, status: publicStatus(row.status) }, history),
 		ref,
 		...(topic ? { topic } : {}),
@@ -294,7 +296,7 @@ export class WebLibrary {
  WHERE (?1 IS NULL OR a.id IN (SELECT job FROM space_job_links WHERE space=(SELECT source FROM web_refs WHERE ref=?1)))
  ORDER BY active DESC,recent DESC,id LIMIT ? OFFSET ?)
  SELECT coalesce(j.goal,a.goal) AS goal,coalesce(j.status,a.status) AS status,j.available,j.remaining,
- coalesce(j.checked,a.checked) AS checked,j.workflow,
+ coalesce(j.checked,a.checked) AS checked,j.workflow,j.origin,
  CASE WHEN l.revision IS NULL AND a.id IS NULL THEN j.last ELSE '' END AS last,
  coalesce(w.ref,a.ref) AS ref,t.ref AS topic,p.at,p.outcome,
  l.locator,l.revision,s.title,sw.ref AS spaceRef

@@ -15,8 +15,12 @@ export interface Agenda {
 export function agendaDay(slot: Slot) {
 	return formatJst(dayStart(slot.day) + (slot.kind === "evening" ? 86400000 : 0)).slice(0, 10);
 }
-export async function readCalendar(calendar: FamilyCalendar | undefined, day: string) {
-	const end = formatJst(dayStart(day) + 86400000).slice(0, 10);
+export async function readCalendar(
+	calendar: FamilyCalendar | undefined,
+	day: string,
+	tomorrow = false,
+) {
+	const end = formatJst(dayStart(day) + (tomorrow ? 2 : 1) * 86400000).slice(0, 10);
 	return calendar ? calendar.list(day, end).catch(() => null) : null;
 }
 function reminders(rows: Reminder[], day: string): Item[] {
@@ -53,10 +57,12 @@ function taskItems({ tasks, day, now }: Agenda): Item[] {
 }
 export function renderAgenda(agenda: Agenda, evening: boolean) {
 	const { calendar, day } = agenda;
-	const items: Item[] = (calendar?.events ?? []).map((e) => ({
-		time: e.allDay ? "終日" : e.start.slice(0, 10) < day ? "継続中" : e.start.slice(11),
-		label: e.title,
-	}));
+	const items: Item[] = (calendar?.events ?? [])
+		.filter((e) => e.start.slice(0, 10) <= day)
+		.map((e) => ({
+			time: e.allDay ? "終日" : e.start.slice(0, 10) < day ? "継続中" : e.start.slice(11),
+			label: e.title,
+		}));
 	items.push(...reminders(agenda.notifications, day), ...taskItems(agenda));
 	const rank = (v: string) => (v === "未完了" ? "99" : v.includes(":") ? v : "");
 	items.sort((a, b) => rank(a.time).localeCompare(rank(b.time)));

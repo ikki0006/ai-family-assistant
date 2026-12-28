@@ -18,6 +18,7 @@ import { manageResearch } from "../application/jobs/manage-research";
 import { resolveSpaceChoice, spaceCommand } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import { memoryCommand } from "../application/memory/memory-commands";
+import { mayRequestReminder } from "../application/memory/review-requests";
 import { analyzePhoto } from "../application/photos/analyze-photo";
 import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
 import type { ReplyChoice } from "../application/ports/quick-reply";
@@ -604,8 +605,21 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return (await createGenerationClaims(this.env.DB).claim(job.eventId, now)) ? current : null;
 		});
 		if (!snapshot) return;
+		try {
+			await this.respondToText(job, snapshot, log, reference.messageId);
+		} finally {
+			if (this.env.CF_VERSION_METADATA && mayRequestReminder(snapshot.messages.at(-1)?.text ?? ""))
+				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
+		}
+	}
+	private async respondToText(
+		job: GenerationJob,
+		snapshot: ConversationSnapshot,
+		log: ReturnType<typeof conversationLog>,
+		messageId: string,
+	) {
 		const quoted = job.quotedMessageId && this.photos.quoted(job.quotedMessageId, Date.now());
-		if (quoted) return this.answerPhotoQuestion(job, snapshot, quoted);
+		if (quoted) return this.answerPhotoQuestion(job, snapshot, quoted, log);
 		const followup = await this.classifyFollowup(job, snapshot, log);
 		if (!followup) return;
 		const routed = await routeThread(
@@ -620,7 +634,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		if (routed && this.suggestionBlocked(routed)) return;
 		if (!routed || (await this.suggestionLimited(routed.mode, job.groupId))) return;
-		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo);
+		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo, log);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
 			this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
@@ -704,7 +718,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.storedAnswer(text),
 				`answer:${job.eventId}`,
 			);
-			this.store.reviews.sending(reference.messageId);
+			this.store.reviews.sending(messageId);
 			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
 			this.recordSuggestion(routed, proposalButtons);
 			const questionId = this.trackQuestion(
@@ -716,7 +730,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices,
 			);
 			this.store.reviews.accepted(
-				reference.messageId,
+				messageId,
 				Boolean(questionId ?? proposalButtons),
 				planner.isPlainAnswer(generated, prepared),
 			);
@@ -783,13 +797,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		id: string,
+		log: ReturnType<typeof conversationLog>,
 	) {
 		const latest = snapshot.messages.at(-1);
 		if (!latest || !this.photos.has(id, Date.now())) return;
 		const text = await analyzePhoto(
 			id,
 			createLineImageReader(this.env.LINE_CHANNEL_ACCESS_TOKEN ?? ""),
-			this.generator(),
+			this.generator(120_000, [], log),
 			latest.text,
 		);
 		await this.locked(async () => {
@@ -868,7 +883,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	}
 	async briefingStats() {
 		const now = Date.now();
-		return { ...this.deliveries.stats(now), review: this.store.reviews.stats(now) };
+		return {
+			...this.deliveries.stats(now),
+			review: this.store.reviews.stats(now),
+			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),
+		};
 	}
 	async scheduleBriefings(tick: number) {
 		await scheduleBriefings(this.env, this.deliveries, tick);

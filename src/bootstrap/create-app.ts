@@ -15,6 +15,7 @@ import { type McpBindings, createMcp } from "./mcp";
 import { type WebBindings, createWeb } from "./web";
 
 export interface Bindings extends McpBindings, WebBindings {
+	CF_VERSION_METADATA?: { id: string };
 	JOBS_QUEUE?: Queue;
 	CONVERSATIONS?: {
 		idFromName(name: string): DurableObjectId;

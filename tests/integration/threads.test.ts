@@ -709,3 +709,83 @@ it("attributes only sent confirmations and their quoted replies, including after
 		});
 	});
 });
+
+import { TurnUsage } from "../../src/infrastructure/ai/turn-usage";
+
+it("attributes one outcome per original request to the running release, including after snoozes and deletion", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const log = new FamilyDeliveries(sql);
+		const old = crypto.randomUUID();
+		const active = crypto.randomUUID();
+		for (const [id, version] of [
+			["legacy", undefined],
+			["first", old],
+			["plain", active],
+			["pending", active],
+			["unknown", active],
+			["passive", active],
+		] as const) {
+			await add(store, id, now - (version === old ? 2 : 1) * day, "架空の秘密を通知して", id);
+			store.reviews.start(
+				id,
+				id === "plain" || id === "unknown" ? "respond" : "observe",
+				id === "passive" ? "passive" : "direct",
+				true,
+				undefined,
+				undefined,
+				version,
+			);
+			if (id !== "pending") store.reviews.classify([{ source: id, expected: "once" }]);
+		}
+		store.reviews.sending("plain");
+		store.reviews.accepted("plain", false, true);
+		store.reviews.sending("unknown");
+		store.reviews.start("first", "respond", "direct", true, undefined, undefined, active);
+		const meter = new TurnUsage();
+		meter.calls = 2;
+		meter.record("gemini-helium", { promptTokenCount: 100, candidatesTokenCount: 10 });
+		store.reviews.usage("plain", active, meter);
+		store.reviews.usage("plain", active, new TurnUsage());
+		for (const [i, reaction] of (["later", "dismiss"] as const).entries()) {
+			const at = now - 7200000 + i * 3600001;
+			const slot = { key: reaction, day: "synthetic", kind: "extra" as const };
+			expect(log.reserve(slot, at, "same")).toBe(true);
+			await store.appendAssistant(reaction, "再確認", at, reaction, "first", undefined, true);
+			store.reviews.confirmation("first", reaction, slot.key);
+			log.sent(slot);
+			expect(log.react(slot.key, reaction, at)).toBe(true);
+		}
+		const reopened = new SessionConversationStore(sql, instance.sessions).reviews;
+		expect(reopened.comparison(now)).toBeNull();
+		expect(reopened.comparison(now, "unknown")).toBeNull();
+		const stats = reopened.comparison(now, active);
+		expect(stats).toMatchObject({
+			status: "small",
+			previous: { release: old, evaluated: 1, missed: 1, confirmations: 2, dismissed: 1 },
+			current: {
+				release: active,
+				evaluated: 1,
+				missed: 1,
+				pending: 1,
+				unknown: 1,
+				calls: 2,
+				priced: 1,
+				nanoUsd: 225000,
+				unmetered: 2,
+			},
+		});
+		expect(JSON.stringify(stats)).not.toMatch(/秘密|first|source|criteria/);
+		expect(reopened.comparison(now, crypto.randomUUID())?.current).toBeNull();
+		sql.exec("UPDATE turn_reviews SET criteria='old' WHERE source='first'");
+		expect(reopened.comparison(now, active)?.status).toBe("changed");
+		await store.forget("first", now);
+		expect(reopened.comparison(now, active)?.previous).toBeNull();
+		expect(reopened.comparison(now + 31 * day, active)).toMatchObject({
+			current: null,
+			previous: null,
+			status: "waiting",
+		});
+	});
+});

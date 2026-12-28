@@ -18,6 +18,11 @@ export function usageRow(model, phase, result, prices) {
 	const openai = model === EDIT_MODEL;
 	const u = openai ? result?.usage : result?.usageMetadata;
 	const input = openai ? u?.input_tokens : u?.promptTokenCount;
+	if (model === DECISION_MODEL) {
+		const estimatedUsd =
+			Number.isSafeInteger(input) && input >= 0 ? input * prices.per_token_in : null;
+		return { model, phase, estimatedUsd };
+	}
 	const output = openai ? u?.output_tokens : u?.candidatesTokenCount;
 	const thought = openai ? 0 : (u?.thoughtsTokenCount ?? 0);
 	const cached =

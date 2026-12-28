@@ -88,6 +88,7 @@ export type ReminderReviewStats = {
 	registered: number;
 };
 export type BriefingStats = {
+	comparison: import("./release-review").ReleaseComparison | null;
 	review: ReminderReviewStats | null;
 	scheduled: number;
 	extra: number;

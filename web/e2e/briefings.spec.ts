@@ -35,6 +35,37 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 					failed: 0,
 					declined: 2,
 					uncertain: 0,
+					comparison: {
+						active: "aa001122",
+						minimum: 10,
+						status: "small",
+						current: {
+							release: "aa001122",
+							evaluated: 3,
+							missed: 1,
+							pending: 1,
+							unknown: 0,
+							confirmations: 2,
+							dismissed: 1,
+							calls: 6,
+							priced: 5,
+							nanoUsd: 12300000,
+							unmetered: 0,
+						},
+						previous: {
+							release: "bb001122",
+							evaluated: 10,
+							missed: 4,
+							pending: 0,
+							unknown: 0,
+							confirmations: 4,
+							dismissed: 0,
+							calls: 18,
+							priced: 18,
+							nanoUsd: 29000000,
+							unmetered: 0,
+						},
+					},
 					review: {
 						requests: 8,
 						missed: 3,
@@ -68,6 +99,15 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await expect(review.getByText("繰り返し")).toHaveCount(1);
 	await expect(review.getByText("説明のみ").locator("..")).toContainText("繰り返し");
 	await expect(review.getByText("登録完了", { exact: true }).locator("..")).toContainText("1件");
+	const comparison = panel.getByRole("region", { name: "配備版の比較" });
+	await expect(comparison).toContainText("効果は未判定");
+	await expect(comparison).toContainText("各版10件");
+	await expect(comparison).toContainText("1 / 3");
+	await expect(comparison).toContainText("4 / 10");
+	await expect(comparison).toContainText("一部不明");
+	await expect(comparison).toContainText("$0.02900");
+	await comparison.scrollIntoViewIfNeeded();
+	await comparison.screenshot({ path: `test-results/releases-${info.project.name}.png` });
 	await review.scrollIntoViewIfNeeded();
 	await page.screenshot({ path: `test-results/review-${info.project.name}.png` });
 	expect(settings).toMatchObject({ level: "active", limit: 3, morningAt: "08:15" });

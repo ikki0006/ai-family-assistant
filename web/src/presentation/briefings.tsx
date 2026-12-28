@@ -7,6 +7,7 @@ import type {
 	Preferences,
 	ReminderReviewStats,
 } from "../application/briefings";
+import { ReleaseReview } from "./release-review";
 import { Button } from "./ui/button";
 const levels = [
 	["quiet", "控えめ", "朝・夜のまとめだけで提案します。"],
@@ -198,6 +199,7 @@ export function Briefings({ api }: { api: BriefingApi }) {
 							/>
 							{query.data.stats && <Results stats={query.data.stats} />}
 							<ReminderReview review={query.data.stats?.review} />
+							{query.data.stats && <ReleaseReview comparison={query.data.stats.comparison} />}
 						</>
 					) : query.isError ? (
 						"設定を取得できませんでした。"

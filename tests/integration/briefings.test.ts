@@ -340,16 +340,16 @@ it("shares a topic cooldown across chat and briefings and honors feedback", asyn
 		const now = Date.now();
 		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES('travel',?,?)", now, now);
 		const slot = { kind: "extra", day: "2031-04-01", key: "chat/1" } as const;
-		expect(log.reserve(slot, now, undefined, undefined, "travel")).toBe(true);
+		expect(log.reserve(slot, now, undefined, undefined, { thread: "travel" })).toBe(true);
 		expect(log.topicAllowed("travel", now + hour)).toBe(false);
 		expect(log.topicAllowed("other", now + hour)).toBe(true);
-		expect(log.reserve({ ...slot, key: "morning" }, now + hour, "key", "selected", "travel")).toBe(
-			false,
-		);
+		expect(
+			log.reserve({ ...slot, key: "morning" }, now + hour, "key", "selected", { thread: "travel" }),
+		).toBe(false);
 		for (const [index, reaction] of (["later", "dismiss"] as const).entries()) {
 			const at = now + (24 + index * 2) * hour;
 			const current = { ...slot, key: reaction };
-			expect(log.reserve(current, at, "key", "selected", "travel")).toBe(true);
+			expect(log.reserve(current, at, "key", "selected", { thread: "travel" })).toBe(true);
 			log.sent(current);
 			expect(log.react(reaction, reaction, at)).toBe(true);
 			expect(log.topicAllowed("travel", at + hour - 1)).toBe(false);
@@ -357,5 +357,19 @@ it("shares a topic cooldown across chat and briefings and honors feedback", asyn
 		}
 		log.prune(now + 32 * 24 * hour);
 		expect(log.topicAllowed("travel", now + 32 * 24 * hour)).toBe(true);
+	});
+});
+it("remembers dismissals for the same occurrence even if a topic is linked later", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const now = Date.now();
+		const slot = { key: "a", kind: "morning", day: "2031-04-01" } as const;
+		expect(log.reserve(slot, now, "calendar", "selected", { occurrence: "opaque" })).toBe(true);
+		log.sent(slot);
+		expect(log.react("a", "dismiss", now)).toBe(true);
+		expect(
+			log.allowed({ thread: "topic", occurrence: "opaque", changed: true }, now + 86400000),
+		).toBe(false);
+		expect(log.allowed({ thread: "topic", occurrence: "other" }, now + 86400000)).toBe(true);
 	});
 });

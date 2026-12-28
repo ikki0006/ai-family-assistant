@@ -21,6 +21,17 @@ export class ResearchJobs {
 	readonly library: WebLibrary;
 	readonly watches: DocumentWatches;
 	readonly spaces: SpaceStore;
+	recentWork(thread: string, since: number) {
+		return this.sql
+			.exec<{ id: string; goal: string; version: number }>(
+				`SELECT id,goal,version FROM research_jobs
+ WHERE thread=? AND status='completed' AND checked>=? AND workflow IS NOT NULL
+ AND json_extract(workflow,'$.notice') IS NULL ORDER BY checked DESC LIMIT 4`,
+				thread,
+				since,
+			)
+			.toArray();
+	}
 	history(id: string) {
 		return this.sql
 			.exec<{ at: number; outcome: "reported" | "quiet" | "retry" | "failed" }>(

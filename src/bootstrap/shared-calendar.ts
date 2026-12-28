@@ -10,6 +10,7 @@ export function sharedCalendar(
 	group: string,
 	speaker: string,
 	guard: (fn: () => Promise<boolean>) => void,
+	identify?: (id: string) => Promise<string>,
 ): FamilyCalendar | undefined {
 	if (!group || env.LINE_ALLOWED_GROUP_ID?.trim() !== group) return;
 	const db = env.DB;
@@ -30,7 +31,14 @@ export function sharedCalendar(
 					async list(a, b) {
 						const token = tokens.get(s.connection) ?? accessToken(env, s);
 						tokens.set(s.connection, token);
-						return personalEvents(s, await token, a, b, false);
+						return personalEvents(
+							s,
+							await token,
+							a,
+							b,
+							false,
+							identify ? (id) => identify(JSON.stringify([s.ref, s.version, id])) : undefined,
+						);
 					},
 				},
 			}));

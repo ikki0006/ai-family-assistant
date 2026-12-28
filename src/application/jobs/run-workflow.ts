@@ -58,6 +58,9 @@ async function advance(goal: string, state: Workflow, tools: Tools): Promise<Res
 		state.results.push(result);
 		if (!(await tools.checkpoint(state))) return { kind: "stale" as const };
 	}
+	return finish(goal, state, tools);
+}
+async function finish(goal: string, state: Workflow, tools: Tools): Promise<Result> {
 	const report = await generateReport(goal, state, tools);
 	if (!state.verify) return report;
 	if (!tools.current()) return { kind: "stale" };

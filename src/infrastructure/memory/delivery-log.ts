@@ -1,4 +1,4 @@
-import type { Decision, DeliveryLog } from "../../application/ports/briefings";
+import type { Decision, DeliveryLog, TopicDelivery } from "../../application/ports/briefings";
 import {
 	type BriefingStats,
 	type Preferences,
@@ -15,16 +15,33 @@ export class FamilyDeliveries implements DeliveryLog {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS delivery_topics(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE)",
 		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS delivery_occurrences(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, occurrence TEXT NOT NULL)",
+		);
 	}
-	topicAllowed(thread: string, now: number) {
+	allowed(subject: TopicDelivery | undefined, now: number) {
+		if (subject?.thread && !this.topicAllowed(subject.thread, now, subject.changed)) return false;
+		if (!subject?.occurrence) return true;
+		const row = this.sql
+			.exec<{ reaction: Reaction | null; reacted: number | null }>(
+				"SELECT reaction,reacted FROM delivery_occurrences JOIN family_deliveries USING(slot) WHERE occurrence=? ORDER BY at DESC LIMIT 1",
+				subject.occurrence,
+			)
+			.toArray()[0];
+		if (!row) return true;
+		if (row.reaction === "later") return row.reacted !== null && now - row.reacted >= 3600000;
+		return row.reaction !== "dismiss" && !!subject.changed;
+	}
+	topicAllowed(thread: string, now: number, changed = false) {
 		return !this.sql
 			.exec(
 				`SELECT 1 FROM delivery_topics JOIN family_deliveries USING(slot)
- WHERE thread=? AND (at>? OR reaction='dismiss' AND at>?)
+ WHERE thread=? AND (at>? OR reaction='dismiss' AND at>? OR reaction='later' AND reacted>?)
  AND (reaction IS NOT 'later' OR reacted>?) LIMIT 1`,
 				thread,
-				now - 86400000,
+				now - (changed ? 1800000 : 86400000),
 				now - 30 * 86400000,
+				now - 3600000,
 				now - 3600000,
 			)
 			.toArray().length;
@@ -94,9 +111,15 @@ export class FamilyDeliveries implements DeliveryLog {
 			)
 			.one();
 	}
-	reserve(slot: Slot, now: number, candidate?: string, decision?: Decision, thread?: string) {
+	reserve(
+		slot: Slot,
+		now: number,
+		candidate?: string,
+		decision?: Decision,
+		subject?: TopicDelivery,
+	) {
 		if (candidate && !this.eligible(candidate, now)) return false;
-		if (thread && !this.topicAllowed(thread, now)) return false;
+		if (!this.allowed(subject, now)) return false;
 		const reserved =
 			this.sql
 				.exec(
@@ -109,8 +132,22 @@ export class FamilyDeliveries implements DeliveryLog {
 					decision ?? null,
 				)
 				.toArray().length === 1;
-		if (reserved && thread)
-			this.sql.exec("INSERT INTO delivery_topics VALUES(?,?)", slot.key, thread);
+		if (reserved && subject?.thread)
+			this.sql.exec(
+				"INSERT INTO delivery_topics(slot,thread) VALUES(?,?)",
+				slot.key,
+				subject.thread,
+			);
+		if (reserved && subject?.occurrence) {
+			this.sql.exec("INSERT INTO delivery_occurrences VALUES(?,?)", slot.key, subject.occurrence);
+			if (subject.thread && subject.moment)
+				this.sql.exec(
+					"UPDATE action_occurrences SET moment=? WHERE thread=? AND occurrence=?",
+					subject.moment,
+					subject.thread,
+					subject.occurrence,
+				);
+		}
 		return reserved;
 	}
 	sent(slot: Slot) {

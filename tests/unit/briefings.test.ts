@@ -273,3 +273,79 @@ it("keeps symptoms independent and only accepts discussion of a known repeated s
 	generate.mockResolvedValueOnce('{"index":0,"hint":"discuss"}');
 	expect((await choose()).choice?.message).toContain("説明だけ");
 });
+
+import { linkPreparations } from "../../src/application/proactive/preparations";
+import { topicKey } from "../../src/application/proactive/suggest";
+it("pairs a unique dated action with a shared occurrence and prior work without disclosing ids", async () => {
+	const action = "2030-03-02「架空列車」の発券";
+	const t = {
+		source: "u",
+		thread: "trip",
+		at: morning - 7200000,
+		action,
+		version: 1,
+		revisitAt: null,
+		owner: null,
+	};
+	const event = {
+		title: "家族・架空列車",
+		occurrence: "private-ref",
+		start: "2030-03-02 10:00",
+		endExclusive: "2030-03-02 12:00",
+		allDay: false,
+	};
+	const slot = { key: "a", day: "2030-03-01", kind: "morning" } as const;
+	const proof = {
+		observe: vi.fn(() => true),
+		recent: () => [{ id: "job-ref", goal: action }],
+		fingerprint: async () => "moment",
+	};
+	const link = (events: (typeof event)[], p = defaults) =>
+		linkPreparations([t], events, p, slot, morning, proof);
+	for (const events of [
+		[event, event],
+		[{ ...event, title: "家族・別の列車" }],
+		[{ ...event, start: "2030-03-01 12:00" }],
+		[{ ...event, title: "家族・非公開" }],
+	])
+		expect((await link(events)).topics).toEqual([t]);
+	await link([event], { ...defaults, conversations: false });
+	expect(proof.observe).not.toHaveBeenCalled();
+	const linked = await link([event]);
+	expect(linked.events).toEqual([]);
+	const item = linked.topics[0];
+	if (!item) throw Error();
+	expect(topicKey(item)).toContain("change:");
+	proof.observe.mockReturnValue(false);
+	const normal = await link([event]);
+	expect(
+		candidates(
+			defaults,
+			{ ...slot, kind: "extra" },
+			morning + 25 * 3600000,
+			normal.topics,
+			normal.events,
+		),
+	).toHaveLength(1);
+	const generate = vi.fn().mockResolvedValue('{"index":0,"hint":"discuss"}');
+	const result = await chooseSuggestion(
+		candidates(defaults, slot, morning, linked.topics, linked.events),
+		defaults,
+		morning,
+		{ generate },
+	);
+	expect(result.choice?.message).toContain("前のおしごと");
+	expect(JSON.stringify(generate.mock.calls)).not.toMatch(/private-ref|job-ref/);
+	expect(
+		renderAgenda(
+			{
+				day: slot.day,
+				calendar: { events: [event], truncated: false },
+				tasks: [],
+				notifications: [],
+				now: morning,
+			},
+			false,
+		),
+	).not.toContain("架空列車");
+});

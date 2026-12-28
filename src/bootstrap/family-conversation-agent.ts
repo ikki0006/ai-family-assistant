@@ -1091,7 +1091,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (route.mode === "suggest") {
 			const now = Date.now();
 			const slot = inlineSlot(now);
-			if (!this.deliveries.reserve(slot, now, undefined, undefined, route.thread)) return false;
+			if (!this.deliveries.reserve(slot, now, undefined, undefined, { thread: route.thread }))
+				return false;
 			this.store.markSuggestion(now);
 			if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, now);
 			return slot;

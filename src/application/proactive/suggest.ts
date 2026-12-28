@@ -5,10 +5,24 @@ import type { CalendarEvent } from "../ports/family-calendar";
 import type { TextGenerator } from "../ports/text-generator";
 import { briefingPrompt, budgetHint, investigationHint } from "../prompts/briefings";
 
-export type Topic = OpenAction & { reminderAt?: number };
-type Candidate = { key: string; text: string } & (
+export type Topic = OpenAction & {
+	reminderAt?: number;
+	preparation?: {
+		moment: string;
+		occurrence: string;
+		start: string;
+		changed: boolean;
+		work?: string;
+	};
+};
+export function topicKey(topic: Topic) {
+	return topic.preparation?.changed
+		? `change:${topic.source}:${topic.preparation.start}`
+		: `topic:${topic.source}`;
+}
+export type Candidate = { key: string; text: string } & (
 	| { kind: "topic"; topic: Topic }
-	| { kind: "calendar"; start: string }
+	| { kind: "calendar"; start: string; occurrence?: string }
 	| { kind: "improvement"; symptom: string }
 );
 export type Suggestion = Candidate & { message: string; budget?: boolean };
@@ -23,13 +37,14 @@ export function candidates(
 	const result: Candidate[] = [];
 	for (const topic of p.conversations ? topics : []) {
 		if (!eligible(topic, now, p, slot, deferred.has(topic.source))) continue;
-		result.push({ kind: "topic", text: topic.action, topic, key: `topic:${topic.source}` });
+		result.push({ kind: "topic", text: topic.action, topic, key: topicKey(topic) });
 	}
 	for (const event of p.preparation ? events : []) {
 		if (!upcoming(event, now, p, slot)) continue;
 		result.push({
 			kind: "calendar",
 			start: event.start,
+			...(event.occurrence ? { occurrence: event.occurrence } : {}),
 			text: event.title,
 			key: `calendar:${event.start}:${event.title}`,
 		});
@@ -37,12 +52,15 @@ export function candidates(
 	return result;
 }
 const sensitive = /(?:円|ドル|[¥￥$]|https?:|www\.|パスワード|口座|暗証|秘密|クレジット)/iu;
-function eligible(topic: OpenAction, now: number, p: Preferences, slot: Slot, deferred: boolean) {
+function eligible(topic: Topic, now: number, p: Preferences, slot: Slot, deferred: boolean) {
 	if (sensitive.test(topic.action)) return false;
 	if (topic.revisitAt !== null) return topic.revisitAt <= now;
-	return (deferred || slot.kind !== "extra" || p.level === "active") && now - topic.at >= 3600000;
+	return (
+		(topic.preparation || deferred || slot.kind !== "extra" || p.level === "active") &&
+		now - topic.at >= 3600000
+	);
 }
-function upcoming(event: CalendarEvent, now: number, p: Preferences, slot: Slot) {
+export function upcoming(event: CalendarEvent, now: number, p: Preferences, slot: Slot) {
 	if (sensitive.test(event.title) || event.allDay || /(?:予定あり|非公開)$/.test(event.title))
 		return false;
 	const at = Date.parse(`${event.start.replace(" ", "T")}:00+09:00`);
@@ -59,23 +77,39 @@ function phrase(item: Candidate, hint: unknown, budget: boolean) {
 		return hint === "discuss"
 			? `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？\nよければこのメッセージに「お願い」と返信してください。`
 			: undefined;
-	if (item.kind === "topic" && item.topic.reminderAt) {
+	if (item.kind === "topic") return topicMessage(item, hint, budget);
+	if (hint === "budget" && budget) return budgetMessage(item.text);
+	return calendarMessage(item, hint);
+}
+function budgetMessage(text: string) {
+	return `「${text}」に向けて、必要な費用と支払いの時期を家族で確認しませんか？`;
+}
+function topicMessage(item: Extract<Candidate, { kind: "topic" }>, hint: unknown, budget: boolean) {
+	if (item.topic.reminderAt) {
 		return hint === "discuss"
 			? `${formatJst(item.topic.reminderAt)}（日本時間）の通知はまだ必要ですか？ 必要ならこのメッセージに返信してください。`
 			: undefined;
 	}
-	if (hint === "budget" && budget)
-		return `「${item.text}」に向けて、必要な費用と支払いの時期を家族で確認しませんか？`;
-	if (item.kind === "topic")
-		return hint === "discuss"
-			? `この前の「${item.text}」、そろそろ続きを相談しませんか？`
-			: undefined;
+	if (item.topic.preparation)
+		return hint === "discuss" ? preparationMessage(item.text, item.topic.preparation) : undefined;
+	if (hint === "budget" && budget) return budgetMessage(item.text);
+	return hint === "discuss"
+		? `この前の「${item.text}」、そろそろ続きを相談しませんか？`
+		: undefined;
+}
+function calendarMessage(item: Extract<Candidate, { kind: "calendar" }>, hint: unknown) {
 	if (hint !== "route" && hint !== "pack" && hint !== "prepare") return;
 	return `${item.start.slice(5).replace("-", "/")}の「${item.text}」に向けて、${hints[hint]}\n相談するときは、予定名も添えてくださいね。`;
 }
+function preparationMessage(text: string, prep: NonNullable<Topic["preparation"]>) {
+	const when = prep.start.slice(5).replace("-", "/");
+	if (prep.changed)
+		return `予定の開始時刻が${when}に変わっています。「${text}」について、${prep.work ? "前のおしごとの結果も含めて" : ""}見直しますか？`;
+	return `${when}の予定に向けて、「${text}」はもう済みましたか？${prep.work ? "前のおしごとの結果も見直せます。" : ""}`;
+}
 function candidateTime(item: Candidate) {
 	if (item.kind === "calendar") return item.start;
-	if (item.kind === "topic") return formatJst(item.topic.at);
+	if (item.kind === "topic") return item.topic.preparation?.start ?? formatJst(item.topic.at);
 }
 export async function chooseSuggestion(
 	items: Candidate[],
@@ -96,6 +130,7 @@ export async function chooseSuggestion(
 				kind: i.kind,
 				text: i.text,
 				at: candidateTime(i),
+				changed: i.kind === "topic" ? i.topic.preparation?.changed : undefined,
 			})),
 		});
 		const raw = await generator.generate({

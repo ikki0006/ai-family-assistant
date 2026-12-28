@@ -107,7 +107,7 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await expect(comparison).toContainText("一部不明");
 	await expect(comparison).toContainText("$0.02900");
 	await comparison.scrollIntoViewIfNeeded();
-	await page.screenshot({ path: `test-results/releases-${info.project.name}.png` });
+	await comparison.screenshot({ path: `test-results/releases-${info.project.name}.png` });
 	await review.scrollIntoViewIfNeeded();
 	await page.screenshot({ path: `test-results/review-${info.project.name}.png` });
 	expect(settings).toMatchObject({ level: "active", limit: 3, morningAt: "08:15" });

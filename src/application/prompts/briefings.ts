@@ -4,3 +4,6 @@ export const briefingPrompt = `家族LINEでくろひつじが今声をかける
 
 export const budgetHint =
 	"旅行や引っ越しなど、家族で費用の準備が必要な具体的な予定・会話なら、予算の相談(budget)も選べます。金額や金融情報を含む候補は引き続き見送ります。";
+
+export const investigationHint =
+	"improvement はくろひつじ自身の対応漏れが疑われるときの調査の提案です。急ぎの用件を優先し、調査を相談する価値があれば discuss を選べます。";

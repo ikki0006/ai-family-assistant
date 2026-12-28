@@ -8,7 +8,7 @@ import { diagnostics } from "../observability/diagnostics";
 import { installOnce } from "./schema-steps";
 
 // Silence and a plain reply are reviewable. A pending operation or uncertain delivery never is.
-const missed = `expected='once' AND effect='none' AND address IN ('direct','continuation') AND
+const missed = `expected='once' AND effect='none' AND (address='direct' OR (address='continuation' AND proof IS NOT NULL)) AND
  ((route='observe' AND delivery='none') OR (route='respond' AND delivery='accepted'))`;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
@@ -77,7 +77,23 @@ SELECT id,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT L
 				source,
 			);
 	}
-	confirmation(source: string, message: string, slot: string) {
+	investigationKey(lineId: string, now: number) {
+		try {
+			return this.sql
+				.exec<{ candidate: string }>(
+					`SELECT d.candidate FROM thread_members t JOIN proposal_questions q USING(message_id)
+ JOIN family_deliveries d ON d.slot=q.review_slot
+ WHERE t.line_id=? AND q.review_source IS NULL AND d.status='sent' AND d.at BETWEEN ? AND ?`,
+					lineId,
+					now - rawLifetime,
+					now,
+				)
+				.toArray()[0]?.candidate;
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+		}
+	}
+	confirmation(source: string | null, message: string, slot: string) {
 		this.write(
 			"UPDATE proposal_questions SET review_source=?,review_slot=? WHERE message_id=? AND review_slot IS NULL",
 			source,
@@ -108,7 +124,7 @@ SELECT id,?,?,?,?,? FROM family_messages WHERE id=? AND role='user' AND id NOT L
 				`SELECT m.id,m.event_id AS event,m.at,m.day,m.role,s.thread,t.version
  FROM turn_reviews r JOIN family_messages m ON m.id=r.source
  JOIN thread_sources s ON s.message_id=m.id JOIN threads t ON t.id=s.thread
- WHERE ${missed} AND (address!='continuation' OR proof IS NOT NULL)
+ WHERE ${missed}
  AND s.summarized=1 AND t.status IN ('active','waiting') AND m.at>? AND m.at<=?
  AND NOT EXISTS (SELECT 1 FROM family_messages f LEFT JOIN thread_sources n ON n.message_id=f.id
  WHERE f.role='user' AND f.id!=m.id AND f.at>=m.at AND (n.thread=s.thread OR n.thread IS NULL))

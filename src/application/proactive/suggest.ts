@@ -3,12 +3,13 @@ import { formatJst } from "../../domain/reminders/recurrence";
 import type { OpenAction } from "../../domain/threads/thread";
 import type { CalendarEvent } from "../ports/family-calendar";
 import type { TextGenerator } from "../ports/text-generator";
-import { briefingPrompt, budgetHint } from "../prompts/briefings";
+import { briefingPrompt, budgetHint, investigationHint } from "../prompts/briefings";
 
 export type Topic = OpenAction & { reminderAt?: number };
 type Candidate = { key: string; text: string } & (
 	| { kind: "topic"; topic: Topic }
 	| { kind: "calendar"; start: string }
+	| { kind: "improvement"; symptom: string }
 );
 export type Suggestion = Candidate & { message: string; budget?: boolean };
 export function candidates(
@@ -54,6 +55,10 @@ const hints = {
 	prepare: "集合場所や事前に済ませたいことを確認しておくと安心です。",
 };
 function phrase(item: Candidate, hint: unknown, budget: boolean) {
+	if (item.kind === "improvement")
+		return hint === "discuss"
+			? `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？\nよければこのメッセージに「お願い」と返信してください。`
+			: undefined;
 	if (item.kind === "topic" && item.topic.reminderAt) {
 		return hint === "discuss"
 			? `${formatJst(item.topic.reminderAt)}（日本時間）の通知はまだ必要ですか？ 必要ならこのメッセージに返信してください。`
@@ -67,6 +72,10 @@ function phrase(item: Candidate, hint: unknown, budget: boolean) {
 			: undefined;
 	if (hint !== "route" && hint !== "pack" && hint !== "prepare") return;
 	return `${item.start.slice(5).replace("-", "/")}の「${item.text}」に向けて、${hints[hint]}\n相談するときは、予定名も添えてくださいね。`;
+}
+function candidateTime(item: Candidate) {
+	if (item.kind === "calendar") return item.start;
+	if (item.kind === "topic") return formatJst(item.topic.at);
 }
 export async function chooseSuggestion(
 	items: Candidate[],
@@ -86,11 +95,17 @@ export async function chooseSuggestion(
 				index,
 				kind: i.kind,
 				text: i.text,
-				at: i.kind === "calendar" ? i.start : formatJst(i.topic.at),
+				at: candidateTime(i),
 			})),
 		});
 		const raw = await generator.generate({
-			system: budget ? [briefingPrompt, budgetHint].join("\n") : briefingPrompt,
+			system: [
+				briefingPrompt,
+				budget && budgetHint,
+				items.some((i) => i.kind === "improvement") && investigationHint,
+			]
+				.filter(Boolean)
+				.join("\n"),
 			messages: [{ role: "user", content }],
 		});
 		const { index, hint } = JSON.parse(

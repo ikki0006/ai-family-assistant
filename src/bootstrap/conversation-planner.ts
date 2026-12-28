@@ -18,6 +18,7 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
+import { investigationRequest } from "../application/improvements/reminder-investigation";
 import { familyAssetQuery } from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink } from "./document-link";
@@ -178,8 +179,9 @@ export class ConversationPlanner {
 		let stage: FailureCode = "conversation_context_failed";
 		try {
 			const deadline = Date.now() + 120_000;
-			if (this.directImprovement(job, latest.text)) {
-				const operation = await this.consult(job, snapshot, deadline, true);
+			const request = this.directImprovement(job, latest.text);
+			if (request) {
+				const operation = await this.consult(job, snapshot, deadline, true, request.investigation);
 				return preparedTurn({ operation }, owner);
 			}
 			if (
@@ -261,7 +263,14 @@ export class ConversationPlanner {
 	}
 
 	private directImprovement(job: GenerationJob, text: string) {
-		return this.env.DB && !job.passive && requestsImprovementProposal(text, this.quoted(job));
+		if (!this.env.DB || job.passive) return;
+		const lineId = job.quotedMessageId;
+		const investigation =
+			lineId && this.env.GH_IMPROVEMENT_TOKEN
+				? investigationRequest(text, () => this.store.reviews.investigationKey(lineId, Date.now()))
+				: undefined;
+		if (investigation || requestsImprovementProposal(text, this.quoted(job)))
+			return { investigation };
 	}
 
 	private async readConversationLink(
@@ -447,13 +456,14 @@ export class ConversationPlanner {
 		snapshot: ConversationSnapshot,
 		deadline: number,
 		propose: boolean,
+		investigation?: string,
 	) {
 		const quote =
 			this.quoted(job) ??
 			(job.followupId ? this.questions.get(job.followupId, Date.now())?.text : undefined);
 		return consultSource(
-			snapshot.messages.at(-1)?.text ?? "",
-			recentContext(snapshot, quote),
+			investigation ?? snapshot.messages.at(-1)?.text ?? "",
+			investigation ? "" : recentContext(snapshot, quote),
 			propose,
 			createSourceRepository(),
 			{

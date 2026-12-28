@@ -165,7 +165,7 @@ test("family views keep schedules, assignments, lists and collections separate",
 	for (const [label, key, expected] of [
 		["定期通知", "recurring", "朝の散歩"],
 		["タスク", "tasks", "未完了 1件"],
-		["お願い", "jobs", "架空の展示の開催情報"],
+		["おしごと", "jobs", "架空の展示の開催情報"],
 		["リスト", "lists", "1リットル"],
 		["ごみ", "collections", "収集なし"],
 	] as const) {
@@ -546,7 +546,7 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 		"href",
 		new RegExp(`doc-${doc.key}\\.1\\.a{32}$`),
 	);
-	await expect(page.getByText("進行中のお願い")).toBeVisible();
+	await expect(page.getByText("進行中のおしごと")).toBeVisible();
 	await page.screenshot({ path: info.outputPath("space-overview.png"), fullPage: true });
 	expect(
 		(await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
@@ -578,7 +578,7 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 		new RegExp(`run-${run.ref}`),
 	);
 	const tabs = page.getByRole("navigation", { name: "スペース内" });
-	await tabs.getByRole("link", { name: "お願い" }).click();
+	await tabs.getByRole("link", { name: "おしごと" }).click();
 	await expect(page.getByRole("heading", { name: run.goal })).toBeVisible();
 	await expect(page.getByRole("link", { name: "元の会話" })).toHaveAttribute(
 		"href",
@@ -586,7 +586,7 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 	);
 	await tabs.getByRole("link", { name: "会話" }).click();
 	await page.reload();
-	await expect(page.getByText(/関連するお願い 1件/)).toBeVisible();
+	await expect(page.getByText(/関連するおしごと 1件/)).toBeVisible();
 	await expect(tabs.locator('[aria-current="page"]')).toHaveCount(1);
 	await page.screenshot({ path: info.outputPath("space.png"), fullPage: true });
 	await page.getByRole("link", { name: /京都の旅行/ }).click();

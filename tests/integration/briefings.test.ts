@@ -331,3 +331,31 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 		}
 	});
 });
+
+it("shares a topic cooldown across chat and briefings and honors feedback", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const sql = state.storage.sql;
+		const log = new FamilyDeliveries(sql);
+		const hour = 3600000;
+		const now = Date.now();
+		sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES('travel',?,?)", now, now);
+		const slot = { kind: "extra", day: "2031-04-01", key: "chat/1" } as const;
+		expect(log.reserve(slot, now, undefined, undefined, "travel")).toBe(true);
+		expect(log.topicAllowed("travel", now + hour)).toBe(false);
+		expect(log.topicAllowed("other", now + hour)).toBe(true);
+		expect(log.reserve({ ...slot, key: "morning" }, now + hour, "key", "selected", "travel")).toBe(
+			false,
+		);
+		for (const [index, reaction] of (["later", "dismiss"] as const).entries()) {
+			const at = now + (24 + index * 2) * hour;
+			const current = { ...slot, key: reaction };
+			expect(log.reserve(current, at, "key", "selected", "travel")).toBe(true);
+			log.sent(current);
+			expect(log.react(reaction, reaction, at)).toBe(true);
+			expect(log.topicAllowed("travel", at + hour - 1)).toBe(false);
+			expect(log.topicAllowed("travel", at + hour * 25)).toBe(reaction === "later");
+		}
+		log.prune(now + 32 * 24 * hour);
+		expect(log.topicAllowed("travel", now + 32 * 24 * hour)).toBe(true);
+	});
+});

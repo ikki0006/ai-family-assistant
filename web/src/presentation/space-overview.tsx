@@ -19,13 +19,13 @@ export function SpaceSummary({ space, overview }: { space: SpaceLink; overview: 
 			<div className="flex flex-wrap items-center justify-between gap-x-2">
 				<h3 className="flex items-center gap-2 font-bold">
 					<CalendarClock size={18} aria-hidden />
-					進行中のお願い
+					進行中のおしごと
 				</h3>
 				<Jump view="spaces" hash={`space-${space.ref}.jobs`}>
-					すべてのお願い
+					すべてのおしごと
 				</Jump>
 			</div>
-			{!overview.active.length && <p className={hint}>現在、進行中のお願いはありません。</p>}
+			{!overview.active.length && <p className={hint}>現在、進行中のおしごとはありません。</p>}
 			{overview.active.map((job) => (
 				<div key={job.ref} className="border-t py-2">
 					<Jump hash={`run-${job.ref}`}>{job.goal}</Jump>

@@ -24,6 +24,7 @@ export interface ResearchApprovalStore extends ResearchCatalog {
 		plan: ResearchPlan,
 		now: number,
 		destination?: Destination,
+		origin?: "family" | "assistant",
 	): string;
 	retryRevision(
 		thread: string,

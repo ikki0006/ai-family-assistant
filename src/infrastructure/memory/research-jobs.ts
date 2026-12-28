@@ -94,6 +94,14 @@ export class ResearchJobs {
  status TEXT NOT NULL DEFAULT 'scheduled', version INTEGER NOT NULL DEFAULT 1,
  attempts INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL,
  last TEXT NOT NULL DEFAULT '', checked INTEGER, pending TEXT,extra_query TEXT,workflow TEXT)`);
+		installOnce(sql, "job-origin", () => {
+			if (
+				!sql.exec("SELECT 1 FROM pragma_table_info('research_jobs') WHERE name='origin'").toArray()
+					.length
+			)
+				sql.exec("ALTER TABLE research_jobs ADD COLUMN origin TEXT");
+			return undefined;
+		});
 		this.documents = new JobDocuments(sql);
 		installOnce(sql, "job-columns", () => {
 			if (
@@ -179,14 +187,15 @@ END`);
 		plan: ResearchPlan,
 		now: number,
 		destination?: Destination,
+		origin: "family" | "assistant" = "family",
 	) {
 		const prepared = this.prepare(thread, plan, now, destination);
 		if ("error" in prepared) return prepared.error;
 		const due = plan.steps ? now : Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const result = this.sql.exec(
-			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,workflow,due,remaining,available,status)
- SELECT ?,thread,message_id,?,?,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
+			`INSERT OR IGNORE INTO research_jobs(id,thread,source,goal,query,extra_query,workflow,due,remaining,available,status,origin)
+ SELECT ?,thread,message_id,?,?,?,?,?,?,?,?,? FROM thread_sources WHERE thread=? AND message_id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			id,
 			plan.goal,
@@ -197,6 +206,7 @@ END`);
 			plan.days,
 			due,
 			plan.steps ? "planned" : "scheduled",
+			plan.days > 1 ? "recurring" : origin,
 			thread,
 			source,
 		);
@@ -204,7 +214,7 @@ END`);
 		if (result.rowsWritten && destination) this.spaces.reserve(id, destination, now);
 		return result.rowsWritten
 			? plan.steps
-				? "引き受けました。進み具合は「お願い」で確認できます。"
+				? "引き受けました。進み具合は「おしごと」で確認できます。"
 				: "調査を予約しました。結果はこのグループにお送りします。"
 			: "登録できませんでした。元の発言と予約件数（上限10件）を確認してください。";
 	}
@@ -285,8 +295,8 @@ END`);
 		const due = plan.steps ? now : Date.parse(plan.at);
 		const id = crypto.randomUUID();
 		const created = this.sql.exec(
-			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,workflow,due,remaining,available,status)
- SELECT ?,id,?,?,?,?,?,?,?,? FROM threads WHERE id=? AND
+			`INSERT INTO research_jobs(id,thread,goal,query,extra_query,workflow,due,remaining,available,status,origin)
+ SELECT ?,id,?,?,?,?,?,?,?,?,? FROM threads WHERE id=? AND
  (SELECT count(*) FROM research_jobs WHERE status IN ('scheduled','running','waiting','planned','working'))<10`,
 			id,
 			plan.goal,
@@ -297,6 +307,7 @@ END`);
 			plan.days,
 			due,
 			plan.steps ? "planned" : "scheduled",
+			plan.days > 1 ? "recurring" : "family",
 			topic,
 		);
 		if (!created.rowsWritten) throw new Error("Unavailable");

@@ -23,12 +23,12 @@ const runLabels = { reported: "LINEに報告", quiet: "通知なし", retry: "�
 export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
 	if (!jobs.length)
 		return (
-			<Empty text="まだお願いはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
+			<Empty text="まだおしごとはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />
 		);
 	return (
 		<div className="space-y-4">
 			<p className={hint}>
-				お願いの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
+				おしごとの進み具合と資料を確認できます。質問への回答や資料の修正はLINEからどうぞ。
 			</p>
 			{jobs.map((job, index) => (
 				<section
@@ -40,6 +40,17 @@ export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Resear
 						<span className={badge}>{jobLabels[job.status]}</span>
 					</div>
 					<JobMeta job={job} />
+					{job.origin && (
+						<p className={hint}>
+							{
+								{
+									assistant: "くろひつじからの提案",
+									family: "家族からの依頼",
+									recurring: "定期調査",
+								}[job.origin]
+							}
+						</p>
+					)}
 					{job.progress && (
 						<ol className={hint}>
 							{job.progress.steps.map((title, i) => (
@@ -147,7 +158,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					(data.jobs.length ? (
 						<ResearchJobs jobs={data.jobs} />
 					) : (
-						<Empty text="このスペースにはまだお願いがありません。" />
+						<Empty text="このスペースにはまだおしごとがありません。" />
 					))}
 				<Pages hash={hash} more={data.more} view="spaces" />
 			</div>
@@ -179,7 +190,7 @@ export function Spaces({ data, hash }: { data: SpacePage; hash: string }) {
 					<p className={hint}>
 						{all
 							? "保存先のない資料も含め、最新版を更新順に表示します。"
-							: "テーマごとに資料、お願い、関連する会話を確認できます。"}
+							: "テーマごとに資料、おしごと、関連する会話を確認できます。"}
 					</p>
 				</>
 			)}
@@ -397,7 +408,7 @@ export function JobLibrary({ data, hash }: { data: Jobs; hash: string }) {
 	return (
 		<>
 			{hash.startsWith("run-") ? (
-				<Jump>お願い一覧</Jump>
+				<Jump>おしごと一覧</Jump>
 			) : (
 				hash.startsWith("doc-") && (
 					<div className="mb-3 flex flex-wrap gap-x-5">

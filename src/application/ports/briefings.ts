@@ -6,7 +6,13 @@ export interface BriefingSettings {
 export type Decision = "selected" | "failed" | "declined" | "none";
 export interface DeliveryLog {
 	available(slot: Slot, p: Preferences, now: number): boolean;
-	reserve(slot: Slot, now: number, candidate?: string, decision?: Decision): boolean;
+	reserve(
+		slot: Slot,
+		now: number,
+		candidate?: string,
+		decision?: Decision,
+		thread?: string,
+	): boolean;
 	sent(slot: Slot): void;
 	skip(slot: Slot, now: number, decision?: Decision): void;
 }

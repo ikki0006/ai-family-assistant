@@ -28,7 +28,7 @@ const sections = {
 	recurring: { title: "定期通知", label: "定期通知" },
 	tasks: { title: "タスク", label: "タスク" },
 	topics: { title: "会話", label: "会話" },
-	jobs: { title: "お願い", label: "お願い" },
+	jobs: { title: "おしごと", label: "おしごと" },
 	spaces: { title: "スペース", label: "スペース" },
 	lists: { title: "共有リスト", label: "リスト" },
 	collections: { title: "ごみ・資源", label: "ごみ" },

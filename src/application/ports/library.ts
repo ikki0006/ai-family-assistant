@@ -30,6 +30,7 @@ export type Edition = {
 	goal: string;
 };
 export type JobCard = ResearchOverview & {
+	origin?: "family" | "assistant" | "recurring";
 	published?: undefined | { key: string; version: number; ref: string };
 	topic?: string;
 	ref?: string;

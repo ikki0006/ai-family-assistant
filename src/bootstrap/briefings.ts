@@ -93,7 +93,10 @@ async function select(
 			key: keys.get(item.key) ?? (await fingerprint(item.key)),
 		})),
 	);
-	const remaining = hashed.filter((i) => log.eligible(i.key, tick));
+	const remaining = hashed.filter(
+		(i) =>
+			log.eligible(i.key, tick) && (i.kind !== "topic" || log.topicAllowed(i.topic.thread, tick)),
+	);
 	const eligible = [
 		...remaining.filter((i) => i.kind === "topic").slice(0, 8),
 		...remaining.filter((i) => i.kind === "calendar").slice(0, 8),
@@ -117,6 +120,7 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	if (!ctx.log.eligible(choice.key, now)) return false;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
+	if (!ctx.log.topicAllowed(choice.topic.thread, now)) return false;
 	if (choice.topic.reminderAt) return reviewed && choice.topic.reminderAt > now;
 	return openTopics(ctx.store, now).some(
 		(t) =>
@@ -240,6 +244,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { text, budget } = await snapshot();
 	let reviewed = false;
 	return {
+		thread: choice?.kind === "topic" ? choice.topic.thread : undefined,
 		decision: result?.decision ?? ("none" as const),
 		candidate: () =>
 			choice && (!choice.budget || budget) && relevant(ctx, choice, reviewed)

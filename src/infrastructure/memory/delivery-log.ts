@@ -12,6 +12,22 @@ export class FamilyDeliveries implements DeliveryLog {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT,reaction TEXT,reacted INTEGER,decision TEXT)",
 		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS delivery_topics(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE)",
+		);
+	}
+	topicAllowed(thread: string, now: number) {
+		return !this.sql
+			.exec(
+				`SELECT 1 FROM delivery_topics JOIN family_deliveries USING(slot)
+ WHERE thread=? AND (at>? OR reaction='dismiss' AND at>?)
+ AND (reaction IS NOT 'later' OR reacted>?) LIMIT 1`,
+				thread,
+				now - 86400000,
+				now - 30 * 86400000,
+				now - 3600000,
+			)
+			.toArray().length;
 	}
 	prune(now: number) {
 		this.sql.exec("DELETE FROM family_deliveries WHERE at<?", now - 30 * 86400000);
@@ -78,9 +94,10 @@ export class FamilyDeliveries implements DeliveryLog {
 			)
 			.one();
 	}
-	reserve(slot: Slot, now: number, candidate?: string, decision?: Decision) {
+	reserve(slot: Slot, now: number, candidate?: string, decision?: Decision, thread?: string) {
 		if (candidate && !this.eligible(candidate, now)) return false;
-		return (
+		if (thread && !this.topicAllowed(thread, now)) return false;
+		const reserved =
 			this.sql
 				.exec(
 					"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'reserved',?,NULL,NULL,?) RETURNING slot",
@@ -91,8 +108,10 @@ export class FamilyDeliveries implements DeliveryLog {
 					candidate ?? null,
 					decision ?? null,
 				)
-				.toArray().length === 1
-		);
+				.toArray().length === 1;
+		if (reserved && thread)
+			this.sql.exec("INSERT INTO delivery_topics VALUES(?,?)", slot.key, thread);
+		return reserved;
 	}
 	sent(slot: Slot) {
 		this.sql.exec("UPDATE family_deliveries SET status='sent' WHERE slot=?", slot.key);

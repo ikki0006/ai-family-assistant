@@ -15,7 +15,7 @@ export function SpaceSections({ space, hash }: { space: SpaceLink; hash: string 
 				{[
 					{ label: "概要", target: `${root}.overview` },
 					{ label: "資料", target: root },
-					{ label: "お願い", target: `${root}.jobs` },
+					{ label: "おしごと", target: `${root}.jobs` },
 					{ label: "会話", target: `${root}.topics` },
 				].map(({ label, target }) => (
 					<Link
@@ -39,7 +39,7 @@ export function SpaceTopics({ topics }: { topics: Topic[] }) {
 	if (!topics.length) return <Empty text="このスペースに関連する会話はありません。" />;
 	return (
 		<>
-			<p className={hint}>お願いのきっかけになった会話です。開くとその話題全体が表示されます。</p>
+			<p className={hint}>おしごとのきっかけになった会話です。開くとその話題全体が表示されます。</p>
 			{topics.map((topic) => (
 				<Link
 					key={topic.ref}
@@ -52,7 +52,7 @@ export function SpaceTopics({ topics }: { topics: Topic[] }) {
 					<div>
 						<h3 className="font-semibold">{topic.title}</h3>
 						<p className={hint}>
-							{dateTime(topic.updated)} · 関連するお願い {topic.count}件
+							{dateTime(topic.updated)} · 関連するおしごと {topic.count}件
 						</p>
 					</div>
 				</Link>

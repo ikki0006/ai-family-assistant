@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, expect, it } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import reminderMigration from "../../migrations/0003_reminders.sql?raw";
 import migration from "../../migrations/0004_improvements.sql?raw";
 import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
@@ -7,7 +7,9 @@ import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw"
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
+import notificationMigration from "../../migrations/0018_improvement_notifications.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
+import { notifyImprovementPulls } from "../../src/bootstrap/notify-improvement-pulls";
 import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
 import { decision, modelText } from "./gemini-fixtures";
 
@@ -21,6 +23,7 @@ beforeAll(async () => {
 	await db.exec(calendarMigration.replace(/\n/g, " "));
 	await db.exec(eventTimeMigration.replace(/\n/g, " "));
 	await db.exec(migration.replace(/\n/g, " "));
+	await db.exec(notificationMigration.replace(/\n/g, " "));
 });
 beforeEach(async () => {
 	await db.exec("DELETE FROM improvements;");
@@ -224,4 +227,128 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 			globalThis.fetch = original;
 		}
 	});
+});
+
+const group = `C${"1".repeat(32)}`;
+const bindings = { DB: db, LINE_ALLOWED_GROUP_ID: group, LINE_CHANNEL_ACCESS_TOKEN: "fake-token" };
+function publishedPull(id: string) {
+	const repo = { full_name: "ikki0006/ai-family-assistant" };
+	return {
+		number: 101,
+		html_url: "https://untrusted.example/",
+		title: "untrusted title",
+		user: { login: "github-actions[bot]" },
+		base: { ref: "main", repo },
+		head: { ref: `improvement/${id}-v1`, repo },
+	};
+}
+async function nextCheck(id: string) {
+	await db
+		.prepare(
+			"UPDATE improvements SET pr_check_at=unixepoch() WHERE id=? AND pr_check_at IS NOT NULL",
+		)
+		.bind(id)
+		.run();
+}
+it("notifies the approving group once for the published PR and records the visible LINE reply", async () => {
+	const { runInDurableObject } = await import("cloudflare:test");
+	const ns = (
+		env as unknown as {
+			CONVERSATIONS: DurableObjectNamespace<
+				import("../../src/bootstrap/family-conversation-agent").FamilyConversationAgent
+			>;
+		}
+	).CONVERSATIONS;
+	const config = { ...bindings, CONVERSATIONS: ns };
+	const row = await repository.create(
+		group,
+		"event",
+		"架空の表示順を変更\n\n調査コミット: synthetic",
+	);
+	const other = await repository.create("other", "event", "別グループ");
+	await repository.claim("other", other.id, 1);
+	const fetcher = vi.fn<typeof fetch>();
+	await notifyImprovementPulls(config, fetcher);
+	expect(fetcher).not.toHaveBeenCalled();
+	expect(await repository.claim(group, row.id, 1)).toBe(true);
+	await repository.finish(group, row.id, "dispatched");
+	fetcher
+		.mockResolvedValueOnce(Response.json([publishedPull(row.id)]))
+		.mockResolvedValueOnce(Response.json({ sentMessages: [{ id: "notice-101" }] }));
+	await Promise.all([
+		notifyImprovementPulls(config, fetcher),
+		notifyImprovementPulls(config, fetcher),
+	]);
+	await nextCheck(row.id);
+	await notifyImprovementPulls(config, fetcher);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	const [lookup, push] = fetcher.mock.calls;
+	const url = new URL(String(lookup?.[0]));
+	expect(url.origin + url.pathname).toBe(
+		"https://api.github.com/repos/ikki0006/ai-family-assistant/pulls",
+	);
+	expect(url.searchParams.get("head")).toBe(`ikki0006:improvement/${row.id}-v1`);
+	expect(lookup?.[1]?.method).toBe("GET");
+	expect(JSON.stringify(lookup)).not.toMatch(/fake-token|架空|authorization/i);
+	expect(push?.[0]).toBe("https://api.line.me/v2/bot/message/push");
+	const body = JSON.parse(String(push?.[1]?.body));
+	expect(body.to).toBe(group);
+	const text = body.messages[0].text;
+	expect(text).toContain("架空の表示順を変更");
+	expect(text).toContain("https://github.com/ikki0006/ai-family-assistant/pull/101");
+	expect(text).not.toMatch(/untrusted|synthetic/);
+	await runInDurableObject(ns.get(ns.idFromName(group)), async (_instance, state) => {
+		expect(
+			state.storage.sql.exec("SELECT text FROM family_outgoing WHERE id='notice-101'").one().text,
+		).toBe(text);
+	});
+});
+it("waits for a matching bot PR and retries transport failures with the same LINE key, without dispatch", async () => {
+	const row = await repository.create(group, "event", "架空の改善");
+	await repository.claim(group, row.id, 1);
+	await repository.finish(group, row.id, "uncertain");
+	const pr = publishedPull(row.id);
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(
+			Response.json([
+				publishedPull("different"),
+				{ ...pr, user: { login: "someone" } },
+				{ ...pr, head: { ...pr.head, repo: { full_name: "fork/ai-family-assistant" } } },
+				{ ...pr, base: { ...pr.base, ref: "other" } },
+				{ ...pr, number: -1 },
+			]),
+		)
+		.mockResolvedValueOnce(new Response(null, { status: 429 }))
+		.mockResolvedValueOnce(Response.json([pr]))
+		.mockRejectedValueOnce(new Error("timeout"))
+		.mockResolvedValueOnce(Response.json([pr]))
+		.mockResolvedValueOnce(
+			new Response(null, { status: 409, headers: { "x-line-accepted-request-id": "accepted" } }),
+		);
+	for (let i = 0; i < 6; i++) {
+		await nextCheck(row.id);
+		await notifyImprovementPulls(bindings, fetcher);
+	}
+	expect(fetcher).toHaveBeenCalledTimes(7);
+	const posts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+	expect(posts.map(([url]) => url)).toEqual(
+		Array(2).fill("https://api.line.me/v2/bot/message/push"),
+	);
+	const keys = posts.map(([, init]) => new Headers(init?.headers).get("x-line-retry-key"));
+	expect(keys[0]).toBeTruthy();
+	expect(keys[1]).toBe(keys[0]);
+	expect((await repository.get(group, row.id))?.status).toBe("uncertain");
+});
+it("stops looking up failed runs after the notification window", async () => {
+	const row = await repository.create(group, "event", "架空の改善");
+	await repository.claim(group, row.id, 1);
+	await db
+		.prepare("UPDATE improvements SET approved_at=unixepoch()-86401 WHERE id=?")
+		.bind(row.id)
+		.run();
+	const fetcher = vi.fn<typeof fetch>();
+	await notifyImprovementPulls(bindings, fetcher);
+	expect(fetcher).not.toHaveBeenCalled();
 });

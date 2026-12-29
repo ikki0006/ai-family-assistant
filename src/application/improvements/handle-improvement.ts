@@ -69,7 +69,7 @@ export async function handleImprovement(
 	try {
 		await dependencies.dispatcher.dispatch(request);
 		await dependencies.repository.finish(input.groupId, id, "dispatched");
-		return "確認した内容の実装を依頼しました。GitHub Actionsで検証後、Draft PRを作成します。失敗時はPRを作りません。";
+		return "確認した内容の実装を依頼しました。GitHub Actionsで検証し、改善PRができたらこのトークにリンクをお送りします。失敗時はPRを作りません。";
 	} catch {
 		await dependencies.repository.finish(input.groupId, id, "uncertain");
 		return "実行受付を確認できませんでした。重複実行を避けるため自動再送しません。GitHub Actionsの実行履歴を確認してください。";

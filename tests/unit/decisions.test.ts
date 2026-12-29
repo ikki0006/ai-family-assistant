@@ -48,6 +48,7 @@ it("scores independent questions once via Gateway without sending internal ident
 			questions: {
 				thread: { type: "choice", criteria: { t0: expect.any(String) } },
 				directed_to_bot: { type: "noul" },
+				improvement_request: { type: "noul" },
 			},
 		},
 	});
@@ -225,4 +226,34 @@ it("discards a tentative thread when the originals show a new topic", async () =
 	);
 	expect(resolved.thread).toBeUndefined();
 	expect(resolved.rounds).toBe(1);
+});
+
+it("routes feedback only when the recipient is clear and preserves intent across lookup", async () => {
+	const decide = vi.fn();
+	const feedback = { ...result, directed_to_bot: yes, improvement_request: yes };
+	decide.mockResolvedValue(feedback);
+	expect(await routeConversation(input, { decide })).toMatchObject({
+		mode: "respond",
+		improvement: "consult",
+	});
+	const resolved = await resolveContext(
+		input,
+		{ mode: "respond", lookup: true },
+		{ decide },
+		{ generate: async () => "表示" },
+		async () => input.candidates,
+	);
+	expect(resolved.improvement).toBeUndefined();
+	decide.mockResolvedValue({ ...feedback, improvement_request: { noul: 0.75, confidence: 0.9 } });
+	expect(await routeConversation(input, { decide })).toMatchObject({ improvement: "ask" });
+	for (const other of [
+		{ directed_to_bot: no },
+		{ directed_to_bot: { noul: 0.8, confidence: 1 } },
+		{ should_participate: yes },
+		{ schedule_read: yes },
+		{ improvement_request: { noul: 1, confidence: 0.1 } },
+	]) {
+		decide.mockResolvedValue({ ...feedback, ...other });
+		expect((await routeConversation(input, { decide })).improvement).toBeUndefined();
+	}
 });

@@ -39,7 +39,14 @@ export async function resolveContext(
 		if (!next.lookup || next.thread) best = next;
 		if (!next.lookup) break;
 	}
-	return { ...best, mode: initial.mode, rounds: tried.length };
+	// A lookup can refine the topic, never the authority or intent of the turn.
+	const { improvement: _ignored, ...resolved } = best;
+	return {
+		...resolved,
+		mode: initial.mode,
+		...(initial.improvement ? { improvement: initial.improvement } : {}),
+		rounds: tried.length,
+	};
 }
 
 export function originalCandidates(

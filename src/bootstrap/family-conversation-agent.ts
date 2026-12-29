@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Lifecycle } from "agents/lifecycle";
 import { Sessions } from "agents/sessions";
-import type { ConversationOperation } from "../application/agent/run-agent";
 import { confirmOptions, eraseRequest } from "../application/conversation/confirmation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { isBareUrl } from "../application/conversation/message-url";
@@ -56,11 +55,9 @@ import { reserveSearch } from "../infrastructure/search/search-quota";
 import { ConversationPlanner } from "./conversation-planner";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
-import { routeThread } from "./route-thread";
+import { type Routed, routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
 import { pendingChoices } from "./workflow";
-
-type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
 
 export class FamilyConversationAgent extends DurableObject<Bindings> {
 	readonly sessions = new Sessions();
@@ -324,15 +321,17 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 	}
 	private async respondToText(
-		job: GenerationJob,
+		incoming: GenerationJob,
 		snapshot: ConversationSnapshot,
 		log: ReturnType<typeof conversationLog>,
 		messageId: string,
 	) {
-		const quoted = job.quotedMessageId && this.photos.quoted(job.quotedMessageId, Date.now());
-		if (quoted) return this.answerPhotoQuestion(job, snapshot, quoted, log);
-		const followup = await this.classifyFollowup(job, snapshot, log);
+		const quoted =
+			incoming.quotedMessageId && this.photos.quoted(incoming.quotedMessageId, Date.now());
+		if (quoted) return this.answerPhotoQuestion(incoming, snapshot, quoted, log);
+		const followup = await this.classifyFollowup(incoming, snapshot, log);
 		if (!followup) return;
+		const { job } = followup;
 		const routed = await routeThread(
 			this.env,
 			this.store,
@@ -341,9 +340,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			(fn) => this.locked(fn),
 			log,
 			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
-			followup === "history",
+			followup.kind === "history",
 		);
-		if (!routed || !(await this.canReply(routed, job.groupId))) return;
+		if (!routed || (followup.kind === "improvement" && !routed.improvement)) return;
+		if (!(await this.canReply(routed, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo, log);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
@@ -364,18 +364,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			(timeout, tools) => this.generator(timeout, tools, log),
 			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
 		);
-		const prepared = await planner.prepareAnswer(
-			job,
-			routed.snapshot,
-			routed.mode,
-			routed.requireApproval,
-			routed.proposeJob,
-			routed.clarification,
-		);
+		const prepared = await planner.prepareAnswer(job, routed);
 		if (!prepared) return;
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
+		const improvement = operation?.action === "clarify" && !!operation.resumeImprovement;
 		const deliverAnswer = async (
 			text: string,
 			buttons: QuickReply[] | undefined,
@@ -433,6 +427,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const buttons = this.conversationButtons(
 				choices,
 				speaker,
+				improvement,
 				planner.storedAnswer(text),
 				`answer:${job.eventId}`,
 			);
@@ -442,7 +437,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.storedAnswer(text),
 				generated,
 				proposalButtons,
-				operation,
+				improvement,
 				choices,
 			);
 			this.store.reviews.accepted(
@@ -487,18 +482,32 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (meta.epoch !== snapshot.epoch || meta.revision !== snapshot.revision) return false;
 		return !followupId || Boolean(this.questions.get(followupId, Date.now()));
 	}
+	private improvementCandidate(job: GenerationJob, snapshot: ConversationSnapshot) {
+		const latest = snapshot.messages.at(-1);
+		if (
+			!latest ||
+			job.quotedMessageId ||
+			latest.speaker === "unknown" ||
+			isBareUrl(latest.text) ||
+			requestsImprovementProposal(latest.text)
+		)
+			return;
+		// Mentions and reminder examples bypass ordinary pending questions.
+		if (job.passive && !explicitReminderRequest(latest.text)) return;
+		return this.questions.candidate(latest.occurredAt, Date.now(), true);
+	}
 	private async classifyFollowup(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		log: typeof diagnostics,
-	) {
-		if (!job.followupId) return true;
-		const message = snapshot.messages.at(-1);
-		const followup = this.questions.get(job.followupId, Date.now());
-		const latest = message?.text ?? "";
-		if (!followup) return false;
-		if (job.quotedMessageId) return true;
-		return isQuestionReply(
+	): Promise<{ job: GenerationJob; kind?: "improvement" | "history" } | undefined> {
+		const followup = job.followupId
+			? this.questions.get(job.followupId, Date.now())
+			: this.improvementCandidate(job, snapshot);
+		if (!followup) return job.followupId ? undefined : { job };
+		if (job.quotedMessageId) return { job };
+		const latest = snapshot.messages.at(-1)?.text ?? "";
+		const kind = await isQuestionReply(
 			followup.text,
 			latest,
 			this.generator(10_000, [], log),
@@ -509,7 +518,17 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					.slice(-6)
 					.map((m) => ({ role: m.role, speaker: m.speaker, text: m.text.slice(0, 500) })),
 			),
+			!!followup.improvement,
 		);
+		if (kind === "unavailable") return;
+		if (kind === true) return { job: { ...job, followupId: followup.id, passive: false } };
+		if (!job.followupId) return { job };
+		if (kind === "improvement") {
+			// An independent request must pass ordinary recipient and intent checks.
+			const { followupId: _ignored, ...rest } = job;
+			return { job: { ...rest, passive: true }, kind };
+		}
+		if (kind === "history") return { job, kind };
 	}
 	private async answerPhotoQuestion(
 		job: GenerationJob,
@@ -740,6 +759,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private conversationButtons(
 		choices: string[],
 		speaker: string | undefined,
+		improvement: boolean,
 		text: string,
 		anchor?: string,
 	) {
@@ -756,6 +776,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					})),
 					speaker,
 					Date.now(),
+					improvement ? PendingQuestions.ttl : undefined,
 				)
 			: undefined;
 	}
@@ -765,7 +786,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		text: string,
 		generated: boolean,
 		proposalButtons: QuickReply[] | undefined,
-		operation: ConversationOperation | undefined,
+		improvement: boolean,
 		choices: string[],
 	) {
 		this.questions.remove(owner);
@@ -773,13 +794,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			generated &&
 			!proposalButtons &&
 			owner !== "unknown" &&
-			(operation?.action === "clarify" ||
+			(improvement ||
 				choices.length ||
 				/[？?]|教えて(?:ください|もらえ|ね)|選んでください/.test(
 					text.replace(/https?:\/\/[^\s]+/g, ""),
 				))
 		)
-			return this.questions.set(owner, text, Date.now());
+			return this.questions.set(owner, text, Date.now(), improvement);
 	}
 
 	private async canReply(route: Routed, group: string) {

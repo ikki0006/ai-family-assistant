@@ -1,4 +1,7 @@
+import { installOnce } from "./schema-steps";
+
 type Question = {
+	improvement: number;
 	id: string;
 	owner: string;
 	text: string;
@@ -7,21 +10,32 @@ type Question = {
 	attempts: number;
 };
 export class PendingQuestions {
+	static readonly ttl = 10 * 60000;
 	constructor(private readonly sql: SqlStorage) {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS pending_questions (owner TEXT PRIMARY KEY,id TEXT NOT NULL,text TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,attempts INTEGER NOT NULL)",
 		);
+		installOnce(sql, "pending-improvement", () => {
+			if (
+				!sql
+					.exec("SELECT 1 FROM pragma_table_info('pending_questions') WHERE name='improvement'")
+					.toArray().length
+			)
+				sql.exec("ALTER TABLE pending_questions ADD COLUMN improvement INTEGER NOT NULL DEFAULT 0");
+			return undefined;
+		});
 	}
-	set(owner: string, text: string, now: number) {
+	set(owner: string, text: string, now: number, improvement = false) {
 		this.prune(now);
 		const id = crypto.randomUUID();
 		this.sql.exec(
-			"INSERT OR REPLACE INTO pending_questions VALUES (?,?,?,?,?,0)",
+			"INSERT OR REPLACE INTO pending_questions (owner,id,text,created,expires,attempts,improvement) VALUES (?,?,?,?,?,0,?)",
 			owner,
 			id,
 			text.slice(0, 2000),
 			now,
-			now + 10 * 60000,
+			now + PendingQuestions.ttl,
+			Number(improvement),
 		);
 		return id;
 	}
@@ -30,12 +44,13 @@ export class PendingQuestions {
 			.exec<Question>("SELECT * FROM pending_questions WHERE id=? AND expires>?", id, now)
 			.toArray()[0];
 	}
-	candidate(occurredAt: number, now: number): Question | undefined {
+	candidate(occurredAt: number, now: number, improvementOnly = false): Question | undefined {
 		this.prune(now);
 		return this.sql
 			.exec<Question>(
-				"UPDATE pending_questions SET attempts=attempts+1 WHERE created<=? AND attempts<5 AND (SELECT COUNT(*) FROM pending_questions)=1 RETURNING *",
+				"UPDATE pending_questions SET attempts=attempts+1 WHERE created<=? AND attempts<5 AND (?=0 OR improvement=1) AND (SELECT COUNT(*) FROM pending_questions)=1 RETURNING *",
 				occurredAt,
+				Number(improvementOnly),
 			)
 			.toArray()[0];
 	}

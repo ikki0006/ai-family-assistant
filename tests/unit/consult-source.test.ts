@@ -48,3 +48,22 @@ it("fails closed on repository failure and malformed LLM output", async () => {
 	expect(JSON.stringify(result)).not.toContain("private details");
 	expect(result.action).toBe("clarify");
 });
+
+it("asks before selecting source when the target is missing, and never accepts an early proposal", async () => {
+	const repository = repo();
+	const question = { action: "clarify", question: "どの画面ですか？" };
+	expect(
+		await consultSource("表示を変えたい", "", true, repository, generator(question)),
+	).toMatchObject({ ...question, resumeImprovement: true });
+	const early = { action: "improve", specification: "調査前の仮の提案" };
+	const rejected = await consultSource("変更して", "", true, repository, generator(early));
+	expect(rejected).toMatchObject({
+		action: "clarify",
+		question: expect.stringContaining("source_consult_failed"),
+	});
+	expect(rejected).not.toHaveProperty("resumeImprovement");
+	expect(repository.read).not.toHaveBeenCalled();
+	expect(
+		await consultSource("調べて", "", false, repository, generator([path], question)),
+	).not.toHaveProperty("resumeImprovement");
+});

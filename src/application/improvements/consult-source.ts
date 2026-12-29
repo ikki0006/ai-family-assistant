@@ -5,15 +5,14 @@ import { identityPrompt } from "../prompts/identity";
 import { sourceConsultationPrompt, sourceSelectionPrompt } from "../prompts/improvements";
 
 export type SourceConsultation =
-	| { action: "clarify"; question: string; choices: string[] }
+	| { action: "clarify"; question: string; choices: string[]; resumeImprovement?: true }
 	| { action: "improve"; specification: string };
 
 function json(raw: string): unknown {
 	return JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
 }
 
-function selectedPaths(raw: string, manifest: string[]): string[] {
-	const paths = json(raw);
+function selectedPaths(paths: unknown, manifest: string[]): string[] {
 	if (
 		!Array.isArray(paths) ||
 		paths.length < 1 ||
@@ -26,12 +25,14 @@ function selectedPaths(raw: string, manifest: string[]): string[] {
 }
 
 function consultation(
-	raw: string,
+	raw: unknown,
 	revision: string,
 	paths: string[],
 	propose: boolean,
 ): SourceConsultation {
-	const value = json(raw) as Record<string, unknown> | null;
+	const value = raw as Record<string, unknown> | null;
+	if (propose && value?.action === "cancel")
+		return { action: "clarify", question: "今回の改善相談はここで終了します。", choices: [] };
 	if (
 		value?.action === "clarify" &&
 		typeof value.question === "string" &&
@@ -41,11 +42,13 @@ function consultation(
 		return {
 			action: "clarify",
 			question: value.question,
+			...(propose ? { resumeImprovement: true } : {}),
 			choices: validChoices(value.choices) ? value.choices : [],
 		};
 	}
 	if (
 		propose &&
+		paths.length > 0 &&
 		value?.action === "improve" &&
 		typeof value.specification === "string" &&
 		value.specification.trim().length >= 5 &&
@@ -67,15 +70,20 @@ export async function consultSource(
 ): Promise<SourceConsultation> {
 	try {
 		const manifest = await repository.manifest();
-		const selected = selectedPaths(
+		const selection = json(
 			await generator.generate({
 				system: sourceSelectionPrompt,
 				messages: [
-					{ role: "user", content: JSON.stringify({ request, history, paths: manifest.paths }) },
+					{
+						role: "user",
+						content: JSON.stringify({ request, history, propose, paths: manifest.paths }),
+					},
 				],
 			}),
-			manifest.paths,
 		);
+		if (propose && !Array.isArray(selection))
+			return consultation(selection, manifest.revision, [], true);
+		const selected = selectedPaths(selection, manifest.paths);
 		const files = await repository.read(manifest.revision, selected);
 		const raw = await generator.generate({
 			system: `${identityPrompt}\n${sourceConsultationPrompt}`,
@@ -92,7 +100,7 @@ export async function consultSource(
 				},
 			],
 		});
-		return consultation(raw, manifest.revision, selected, propose);
+		return consultation(json(raw), manifest.revision, selected, propose);
 	} catch {
 		return {
 			action: "clarify",

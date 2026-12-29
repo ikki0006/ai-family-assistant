@@ -13,6 +13,7 @@ const result = z.object({
 		should_participate: binary,
 		schedule_read: binary,
 		should_propose_job: binary.optional(),
+		improvement_request: binary.optional(),
 		needs_history: binary.optional(),
 		thread: z.object({ choice: z.string(), confidence: probability }),
 	}),

@@ -34,6 +34,7 @@ type BuildInput = (instructions: string[], spaces?: string[]) => GenerationInput
 import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
+import { assistantNames } from "../application/prompts/identity";
 import { readToolsPrompt } from "../application/prompts/read-tools";
 import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
@@ -52,6 +53,7 @@ import { createTavilyPageReader } from "../infrastructure/search/tavily-page-rea
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
+import type { Routed } from "./route-thread";
 
 import { suggestionPrompt } from "../application/prompts/workflow";
 import { validPlan } from "../domain/jobs/research";
@@ -149,18 +151,12 @@ export class ConversationPlanner {
 			return;
 		}
 	}
-	async prepareAnswer(
-		job: GenerationJob,
-		snapshot: ConversationSnapshot,
-		mode: "respond" | "read" | "suggest",
-		requireApproval = false,
-		proposeJob = false,
-		clarification?: string,
-	) {
+	async prepareAnswer(job: GenerationJob, route: Routed) {
+		const { snapshot, mode, proposeJob, clarification } = route;
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
-		const reply = await this.prepareReply(job, snapshot, mode, requireApproval);
+		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
 		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
@@ -186,12 +182,8 @@ export class ConversationPlanner {
 			? "今回はWeb検索を実行していません。調べたい対象や条件を教えてください。"
 			: "Web検索の接続設定がないため、検索できません。";
 	}
-	private async prepareReply(
-		job: GenerationJob,
-		snapshot: ConversationSnapshot,
-		mode: "respond" | "read" | "suggest",
-		requireApproval: boolean,
-	) {
+	private async prepareReply(job: GenerationJob, route: Routed) {
+		const { snapshot, mode, requireApproval } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		const owner = latest.speaker;
@@ -200,12 +192,14 @@ export class ConversationPlanner {
 		let stage: FailureCode = "conversation_context_failed";
 		try {
 			const deadline = Date.now() + 120_000;
-			const request = this.directImprovement(job, snapshot, mode === "respond");
-			if (request) {
-				this.log.tool("propose_improvement");
-				const operation = await this.consult(job, snapshot, deadline, true, request.investigation);
-				return preparedTurn({ operation }, owner);
-			}
+			const improvement = await this.prepareImprovement(
+				job,
+				route,
+				deadline,
+				latest,
+				!!followup?.improvement,
+			);
+			if (improvement) return improvement;
 			if (
 				mode === "respond" &&
 				messageUrls(latest.text).length &&
@@ -285,20 +279,47 @@ export class ConversationPlanner {
 		);
 	}
 
-	private directImprovement(
+	private async prepareImprovement(
 		job: GenerationJob,
-		snapshot: ConversationSnapshot,
-		responding: boolean,
+		route: Routed,
+		deadline: number,
+		latest: ConversationSnapshot["messages"][number],
+		resume: boolean,
 	) {
-		const text = snapshot.messages.at(-1)?.text;
-		if (!this.env.DB || !text) return;
+		if (!this.env.DB || route.mode !== "respond") return;
+		const { snapshot, improvement } = route;
+		const request = this.directImprovement(job, snapshot);
+		if (!request && !resume && !improvement) return;
 		if (
-			responding &&
-			improvementFollowup(text) &&
-			(this.quoted(job) || precedingExchange(snapshot.messages))
+			resume &&
+			/^(?:選択した回答:\s*)?(?:やっぱり)?(?:やめて|やめる|キャンセル|取り消し|今回は不要|結構です)[。！!\s]*$/u.test(
+				latest.text.trim(),
+			)
 		)
+			return preparedTurn({ answer: "今回の改善相談はここで終了します。" }, latest.speaker);
+		if (improvement === "ask" && !request && !resume)
+			return preparedTurn(
+				{
+					operation: {
+						action: "clarify",
+						resumeImprovement: true,
+						question: `${assistantNames.name}の動作を変えたいですか？ どんな場面でどう動くとよいか教えてください。`,
+						choices: ["改善を相談する", "今回は不要"],
+					},
+				},
+				latest.speaker,
+			);
+		this.log.tool("propose_improvement");
+		const operation = await this.consult(job, snapshot, deadline, true, request?.investigation);
+		return preparedTurn({ operation }, latest.speaker);
+	}
+
+	private directImprovement(job: GenerationJob, snapshot: ConversationSnapshot) {
+		const text = snapshot.messages.at(-1)?.text;
+		if (!text) return;
+		if (improvementFollowup(text) && (this.quoted(job) || precedingExchange(snapshot.messages)))
 			return {};
-		if (job.passive && (!responding || !/^「?(改善|改良|改修)[:：]/u.test(text.trim()))) return;
+		if (job.passive && !/^「?(改善|改良|改修)[:：]/u.test(text.trim())) return;
 		const lineId = job.quotedMessageId;
 		const investigation =
 			lineId && this.env.GH_IMPROVEMENT_TOKEN

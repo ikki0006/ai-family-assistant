@@ -72,6 +72,7 @@ export class ConversationPlanner {
 	) {}
 	private usedHistory = false;
 	private searched = false;
+	correctedSearch = false;
 	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
 		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
 	}
@@ -180,6 +181,7 @@ export class ConversationPlanner {
 	}
 	private searchCorrection(text: string) {
 		if (this.searched || !unsupportedSearchStatus(text)) return;
+		this.correctedSearch = true;
 		return this.env.TAVILY_API_KEY?.trim()
 			? "今回はWeb検索を実行していません。調べたい対象や条件を教えてください。"
 			: "Web検索の接続設定がないため、検索できません。";
@@ -200,6 +202,7 @@ export class ConversationPlanner {
 			const deadline = Date.now() + 120_000;
 			const request = this.directImprovement(job, snapshot, mode === "respond");
 			if (request) {
+				this.log.tool("propose_improvement");
 				const operation = await this.consult(job, snapshot, deadline, true, request.investigation);
 				return preparedTurn({ operation }, owner);
 			}
@@ -209,6 +212,7 @@ export class ConversationPlanner {
 				documentLink(latest.text, this.env.MCP_RESOURCE) === undefined
 			) {
 				stage = "conversation_link_failed";
+
 				const result = await this.readConversationLink(
 					latest.text,
 					followup?.text ?? this.quoted(job),
@@ -316,7 +320,11 @@ export class ConversationPlanner {
 				? createTavilyPageReader(this.env.TAVILY_API_KEY.trim())
 				: undefined,
 			this.generator(30_000),
-			this.reserve,
+			async () => {
+				if (!(await this.reserve())) return false;
+				this.log.tool("read_link");
+				return true;
+			},
 			this.log,
 		);
 	}
@@ -571,16 +579,25 @@ export class ConversationPlanner {
 			generate: (request: typeof input) =>
 				this.generator(Math.max(1, deadline - Date.now())).generate(request),
 		};
-		return this.env.TAVILY_API_KEY?.trim()
-			? await answerWithSearch(
-					input,
-					generator,
-					createTavilyWebSearch(this.env.TAVILY_API_KEY.trim()),
-					this.reserve,
-					Date.now(),
-					{ previous, latest: latest.text },
-				)
-			: parseReplyChoices(await generator.generate(input));
+		const key = this.env.TAVILY_API_KEY?.trim();
+		if (!key) throw Error("Missing search configuration");
+		return answerWithSearch(
+			input,
+			generator,
+			{
+				search: (query) => {
+					this.log.tool("search_web");
+					return createTavilyWebSearch(key).search(query);
+				},
+			},
+			async () => {
+				const reserved = await this.reserve();
+				if (!reserved) this.log.unavailable("search");
+				return reserved;
+			},
+			Date.now(),
+			{ previous, latest: latest.text },
+		);
 	}
 }
 function unsupportedSearchStatus(text: string) {

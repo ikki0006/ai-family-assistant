@@ -56,6 +56,7 @@ function promptAt(sha, suite) {
 }
 
 const actions = {
+	search: "検索を選択",
 	observe: "静観",
 	respond: "応答",
 	read: "参照",

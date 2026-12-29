@@ -25,6 +25,7 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 			json: {
 				settings,
 				stats: {
+					areas: [{ area: "search", label: "Web検索", handled: 4, silent: 1, unused: 2 }],
 					secretary: {
 						completed: 4,
 						verified: 2,
@@ -117,6 +118,12 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByText("提案を見送った理由").click();
 	await expect(panel).toContainText("重複・間隔などの制限 2回");
 	await expect(panel).toContainText("予定と話題を照合した3回のうち、関連付けできたのは1回");
+	const features = panel.getByRole("region", { name: "機能別の振り返り" });
+	await expect(features.getByRole("row", { name: /Web検索/ }).getByRole("cell")).toHaveText([
+		"4",
+		"1",
+		"2",
+	]);
 	const jobs = panel.getByRole("region", { name: "おしごとの振り返り" });
 	await expect(jobs).toContainText("検証済み 2件");
 	await expect(jobs).toContainText("根拠不足 1件");

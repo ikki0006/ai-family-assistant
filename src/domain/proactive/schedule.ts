@@ -100,6 +100,7 @@ export type SecretaryReview = {
 	dismissed: number;
 };
 export type BriefingStats = {
+	areas: import("./turn-review").AreaReview[] | null;
 	secretary: SecretaryReview | null;
 	comparison: import("./release-review").ReleaseComparison | null;
 	review: ReminderReviewStats | null;

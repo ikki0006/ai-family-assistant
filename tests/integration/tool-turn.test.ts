@@ -130,7 +130,7 @@ async function withAgent(
 			await instance.receive({
 				groupId: group,
 				chatType: "group",
-				messageId: id,
+				messageId: postback ? `postback:${id}` : id,
 				eventId: id,
 				occurredAt: Date.now(),
 				speaker,
@@ -2288,7 +2288,7 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 );
 it("searches with the original public request after selecting a conversation option", async () => {
 	await withAgent(
-		async (instance, run, send, answers, buttons, click) => {
+		async (instance, run, send, answers, buttons, click, sql) => {
 			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
 			const queries: string[] = [];
 			const original = globalThis.fetch;
@@ -2316,6 +2316,12 @@ it("searches with the original public request after selecting a conversation opt
 			expect(queryInput).not.toContain("無関係な話題の秘密");
 			expect(queryInput).not.toContain(speaker);
 			expect(queries).toEqual(["架空駅 夕食 洋食"]);
+			const row = sql
+				.exec("SELECT address,observed,proof FROM turn_reviews WHERE source LIKE 'postback:%'")
+				.one();
+			expect(row.address).toBe("continuation");
+			expect(row.proof).toBeTruthy();
+			expect(JSON.parse(String(row.observed))).toMatchObject({ search: 1 });
 			expect(answers.at(-1)).toContain("https://example.test/menu");
 		},
 		1,
@@ -2323,11 +2329,12 @@ it("searches with the original public request after selecting a conversation opt
 	);
 });
 it("does not report an invented outage when no search took place", async () => {
-	await withAgent(async (instance, run, send, answers) => {
+	await withAgent(async (instance, run, send, answers, _buttons, _click, sql) => {
 		Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
 		run.mockResolvedValueOnce(modelText("Web検索が一時的に使えません。"));
 		await send("駅前のお店を調べて");
 		expect(answers[0]).toContain("実行していません");
+		expect(sql.exec("SELECT effect FROM turn_reviews").one().effect).toBe("unsearched");
 	});
 });
 it("takes a short unmentioned correction about the last bot reply to a proposal, never dispatch", async () => {
@@ -2363,5 +2370,27 @@ it("takes a short unmentioned correction about the last bot reply to a proposal,
 			.bind(group)
 			.first();
 		expect(row?.specification).toContain("検索の対象を引き継ぐ");
+	});
+});
+it("does not count an unavailable or quota-blocked search as a missed tool", async () => {
+	await withAgent(async (instance, run, send, answers, _buttons, _click, sql) => {
+		run.mockResolvedValueOnce(modelText("Web検索が使えません。"));
+		await send("架空の公園を調べて");
+		Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS search_usage (month TEXT PRIMARY KEY, count INTEGER NOT NULL)",
+		);
+		sql.exec(
+			"INSERT OR REPLACE INTO search_usage VALUES (?,900)",
+			new Date().toISOString().slice(0, 7),
+		);
+		run
+			.mockResolvedValueOnce(response("search_web"))
+			.mockResolvedValueOnce(modelText('{"query":"架空の公園"}'));
+		await send("架空の公園を調べて");
+		expect(answers[1]).toContain("上限");
+		const rows = sql.exec<{ observed: string }>("SELECT observed FROM turn_reviews").toArray();
+		expect(rows).toHaveLength(2);
+		for (const row of rows) expect(JSON.parse(row.observed)).not.toHaveProperty("search");
 	});
 });

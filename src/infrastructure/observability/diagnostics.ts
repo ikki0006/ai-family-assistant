@@ -1,4 +1,5 @@
 import type { Diagnostics } from "../../application/ports/diagnostics";
+import { type Area, type ObservedTools, toolArea } from "../../domain/proactive/turn-review";
 
 import { TurnUsage } from "../ai/turn-usage";
 
@@ -53,6 +54,22 @@ export function conversationLog() {
 	function context(rounds: number, matched: boolean) {
 		console.info(JSON.stringify({ event: "context_lookup", reference, rounds, matched }));
 	}
-	return { ...log, reference, routing, context, usage: new TurnUsage() };
+	const observed: ObservedTools = {};
+	function tool(name: string, offeredOnly = false) {
+		const area = toolArea(name);
+		if (area) observed[area] = offeredOnly ? (observed[area] ?? 0) : 1;
+	}
+	return {
+		...log,
+		reference,
+		routing,
+		context,
+		usage: new TurnUsage(),
+		tool,
+		unavailable: (area: Area) => {
+			delete observed[area];
+		},
+		observations: (generated: boolean) => (generated ? observed : null),
+	};
 }
 export type ConversationLog = ReturnType<typeof conversationLog>;

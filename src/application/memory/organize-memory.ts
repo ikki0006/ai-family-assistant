@@ -15,9 +15,7 @@ export async function organizeMemory(
 	now: number,
 	profiles: FamilyProfile[] = [],
 ) {
-	const users = batch.messages.filter((m) => m.role === "user" && !m.id.startsWith("postback:"));
-	const summaryOnly = Boolean(batch.summaryOnly) || !users.length;
-	const sourcesToReview = summaryOnly ? [] : reviewSources(users);
+	const { users, summaryOnly, sourcesToReview } = memoryInputs(batch);
 	const raw = await generator.generate({
 		system:
 			ORGANIZE_MEMORY_PROMPT +
@@ -59,12 +57,14 @@ export async function organizeMemory(
 		value.retire.length > 8
 	)
 		throw new Error("Invalid memory proposal");
+	const reviews = classifications(value.reviews, sourcesToReview);
 	if (summaryOnly) {
 		const topic = batch.thread ? threadProposal(value) : undefined;
 		if (batch.previousAction && !users.length && topic?.status === "resolved")
 			topic.status = "waiting";
 		return {
 			summary: value.summary,
+			...reviews,
 			topic,
 			updates: [],
 			retire: [],
@@ -121,19 +121,25 @@ export async function organizeMemory(
 			throw new Error("Unknown memory");
 		return v.id;
 	});
-	const reviews = expectations(value.reviews, sourcesToReview);
+
 	return {
 		summary: value.summary,
 		topic: batch.thread
-			? { ...threadProposal(value), nextAction: topicAction(value.nextAction, users, reviews) }
+			? {
+					...threadProposal(value),
+					nextAction: topicAction(value.nextAction, users, reviews.reviews ?? []),
+				}
 			: undefined,
 		updates,
 		retire,
 		profiles: parseProfileProposals(value.profiles, users),
-		reviews,
+		...reviews,
 	};
 }
 
+function classifications(raw: unknown, sources: string[]) {
+	return sources.length ? { reviews: expectations(raw, sources) } : {};
+}
 // Never turn a missed or already handled request into a second, unguarded topic suggestion.
 function topicAction(
 	input: unknown,
@@ -147,4 +153,11 @@ function topicAction(
 		(reviews.some((r) => r.source === next.source && r.expected === "once") ||
 			users.some((m) => m.id === next.source && reminderRequest(m.text)));
 	return reserved ? ("keep" as const) : next;
+}
+
+function memoryInputs(batch: MemoryBatch) {
+	const users = batch.messages.filter((m) => m.role === "user" && !m.id.startsWith("postback:"));
+	const summaryOnly = Boolean(batch.summaryOnly) || !users.length;
+	const sourcesToReview = batch.summaryOnly ? [] : reviewSources(batch.messages);
+	return { users, summaryOnly, sourcesToReview };
 }

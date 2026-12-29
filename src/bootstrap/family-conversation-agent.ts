@@ -449,6 +449,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				messageId,
 				Boolean(questionId ?? proposalButtons),
 				planner.isPlainAnswer(generated, prepared),
+				log.observations(generated),
+				planner.correctedSearch,
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = markProposal(
@@ -601,6 +603,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const now = Date.now();
 		return {
 			...this.deliveries.stats(now),
+			areas: this.store.reviews.areas(now),
 			review: this.store.reviews.stats(now),
 			secretary: this.store.reviews.secretary(now),
 			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),

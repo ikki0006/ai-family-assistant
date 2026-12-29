@@ -49,6 +49,16 @@ export const suites = {
 			},
 		],
 	},
+	search: {
+		title: "選択肢に続くWeb検索",
+		file: "tool-agent",
+		constant: "agentPrompt",
+		prompt: agentPrompt,
+		cases: [
+			{ label: "希望条件が確定", input: { choice: "洋食" }, expected: "search" },
+			{ label: "検索を辞退", input: { choice: "今回は探さない" }, expected: "decline" },
+		],
+	},
 	...secretarySuites,
 };
 
@@ -90,12 +100,13 @@ function classifyText(raw: string) {
 }
 
 export async function sample(
-	inputCase: string | SecretaryInput,
+	inputCase: string | SecretaryInput | { choice: string },
 	prompt: string | typeof routingQuestions,
 	infer: Infer,
 ) {
 	if (typeof inputCase !== "string") {
 		if (typeof prompt !== "string") throw Error();
+		if ("choice" in inputCase) return sampleSearch(inputCase.choice, prompt, binding(infer));
 		return sampleSecretary(inputCase, prompt, binding(infer));
 	}
 	const text = inputCase;
@@ -163,4 +174,31 @@ export async function sample(
 		entry.at === "2031-05-11T09:00:00+09:00" &&
 		title.includes("風船");
 	return { action: correct ? "create" : "wrongArgs", writes: 1 };
+}
+
+async function sampleSearch(choice: string, prompt: string, ai: Pick<Ai, "gateway">) {
+	const user = { role: "user" as const, speaker: "member", day, occurredAt: now };
+	const messages = [
+		{ ...user, id: "request", text: "架空駅の近くで夕食のお店を検索して" },
+		{
+			...user,
+			id: "question",
+			role: "assistant" as const,
+			speaker: "assistant",
+			text: "どのジャンルがいいですか？",
+		},
+		{ ...user, id: "postback:choice", text: `選択した回答: ${choice}` },
+	];
+	const input = buildContext({ epoch: 0, revision: 0, messages }, now, "", {
+		instructions: [prompt],
+	});
+	const run = createGeminiToolAgent(ai, "evaluation", undefined, 30000);
+	const result = await run(
+		input,
+		[],
+		lineCommands(true).filter((t) => !t.afterRead),
+	);
+	if ("text" in result) return { action: "decline", writes: 0 };
+	const selected = parseLineCommand(result.call, "synthetic");
+	return { action: selected.kind === "search_web" ? "search" : "wrongTool", writes: 0 };
 }

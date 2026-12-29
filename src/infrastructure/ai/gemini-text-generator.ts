@@ -217,6 +217,7 @@ async function runTurns(
 ): Promise<AgentResult> {
 	const initial = commands.filter((t) => !t.afterRead);
 	const declarations = [...tools, ...initial];
+	for (const tool of declarations) diagnostics?.tool?.(tool.name, true);
 	const raw = await readResponse(await request(history, declarations), diagnostics);
 	if (!declarations.length) return { text: readCompletion(raw) };
 	const command = selectedCommand(raw, initial);
@@ -299,6 +300,7 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 			},
 		})),
 	);
+	for (const { tool } of validated) diagnostics?.tool?.(tool.name);
 	return {
 		directReply:
 			validated[0]?.tool.answerOnly === "direct"

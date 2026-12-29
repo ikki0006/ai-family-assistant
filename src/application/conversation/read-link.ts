@@ -56,12 +56,16 @@ export async function isQuestionReply(
 	reply: string,
 	generator: TextGenerator,
 	interveningConversation = "",
-): Promise<boolean | "history"> {
+	improvement = false,
+): Promise<boolean | "history" | "improvement" | "unavailable"> {
 	try {
 		const raw = await generator.generate({
 			system: followupPrompt,
 			messages: [
-				{ role: "user", content: JSON.stringify({ question, reply, interveningConversation }) },
+				{
+					role: "user",
+					content: JSON.stringify({ question, reply, interveningConversation, improvement }),
+				},
 			],
 		});
 		const result = JSON.parse(
@@ -70,9 +74,13 @@ export async function isQuestionReply(
 				.replace(/^```(?:json)?\s*/, "")
 				.replace(/\s*```$/, ""),
 		);
-		return result?.reply === "history" ? "history" : result?.reply === true;
+		if (result?.reply === "improvement") return "improvement";
+		if (result?.reply === "history") return "history";
+		if (typeof result?.reply === "boolean") return result.reply;
+		throw new Error("Invalid followup classification");
 	} catch {
-		return false;
+		// An example given during improvement consultation must not become a live command.
+		return improvement ? "unavailable" : false;
 	}
 }
 

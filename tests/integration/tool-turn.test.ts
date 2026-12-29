@@ -83,6 +83,7 @@ async function withAgent(
 	directed = 1,
 	threadChoices: string[] = [],
 	propose = false,
+	improvement = 0,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -100,6 +101,7 @@ async function withAgent(
 									directed_to_bot: { noul: directed, confidence: 1 },
 									schedule_read: { noul: 0, confidence: 1 },
 									should_propose_job: { noul: Number(propose), confidence: 1 },
+									improvement_request: { noul: improvement, confidence: 1 },
 									should_participate: { noul: 0, confidence: 1 },
 								},
 							})
@@ -2337,21 +2339,25 @@ it("does not report an invented outage when no search took place", async () => {
 		expect(sql.exec("SELECT effect FROM turn_reviews").one().effect).toBe("unsearched");
 	});
 });
+function mockImprovementSource(instance: FamilyConversationAgent) {
+	Object.assign(Reflect.get(instance, "env"), { GH_IMPROVEMENT_TOKEN: "synthetic" });
+	const original = globalThis.fetch;
+	const dispatch = vi.fn();
+	globalThis.fetch = async (url, init) => {
+		if (!String(url).startsWith("https://api.github.com/")) return original(url, init);
+		if (init?.method !== "GET") dispatch();
+		if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+		if (String(url).includes("git/trees/"))
+			return Response.json({
+				tree: [{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" }],
+			});
+		return new Response("source");
+	};
+	return dispatch;
+}
 it("takes a short unmentioned correction about the last bot reply to a proposal, never dispatch", async () => {
 	await withAgent(async (instance, run, send, answers) => {
-		Object.assign(Reflect.get(instance, "env"), { GH_IMPROVEMENT_TOKEN: "synthetic" });
-		const original = globalThis.fetch;
-		const dispatch = vi.fn();
-		globalThis.fetch = async (url, init) => {
-			if (!String(url).startsWith("https://api.github.com/")) return original(url, init);
-			if (init?.method !== "GET") dispatch();
-			if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
-			if (String(url).includes("git/trees/"))
-				return Response.json({
-					tree: [{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" }],
-				});
-			return new Response("source");
-		};
+		const dispatch = mockImprovementSource(instance);
 		run
 			.mockResolvedValueOnce(modelText("検索の対象を教えてください。"))
 			.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
@@ -2392,5 +2398,99 @@ it("does not count an unavailable or quota-blocked search as a missed tool", asy
 		const rows = sql.exec<{ observed: string }>("SELECT observed FROM turn_reviews").toArray();
 		expect(rows).toHaveLength(2);
 		for (const row of rows) expect(JSON.parse(row.observed)).not.toHaveProperty("search");
+	});
+});
+
+it("routes an independent feature request while another question is open and consults across answers", async () => {
+	await withAgent(
+		async (instance, run, send, answers, buttons, click, sql) => {
+			const dispatch = mockImprovementSource(instance);
+			run
+				.mockResolvedValueOnce(modelText("架空の旅行先はどこですか？"))
+				.mockResolvedValueOnce(modelText('{"reply":"improvement"}'))
+				.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの一覧ですか？"}'))
+				.mockResolvedValueOnce(modelText('{"reply":true}'))
+				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+				.mockResolvedValueOnce(
+					modelText(
+						'{"action":"clarify","question":"どの順番ですか？","choices":["古い順","新しい順"]}',
+					),
+				)
+				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+				.mockResolvedValueOnce(
+					modelText('{"action":"improve","specification":"一覧を新しい順に表示する"}'),
+				);
+			await send("架空の旅行を計画したい");
+			await send("このbotの一覧を並べ替えられるようにしてほしい", false);
+			expect(answers[1]).toBe("どの一覧ですか？");
+			await send("タスクをLINEで見たとき", false);
+			expect(answers[2]).toBe("どの順番ですか？");
+			expect(buttons[2]).toHaveLength(2);
+			await click(buttons[2]?.[1] ?? "");
+			const context = JSON.stringify(run.mock.calls.at(-1)?.[0]);
+			expect(context).toContain("並べ替えられる");
+			expect(context).toContain("タスクをLINEで見たとき");
+			expect(context).toContain("選択した回答: 新しい順");
+			expect(context).not.toContain("架空の旅行");
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+			const row = await db
+				.prepare(
+					"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
+				)
+				.bind(group)
+				.first();
+			expect(row?.specification).toContain("一覧を新しい順に表示する");
+			expect(dispatch).not.toHaveBeenCalled();
+		},
+		1,
+		[],
+		false,
+		1,
+	);
+});
+it("asks about uncertain feedback before source access and stops when declined", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, buttons, click, sql) => {
+			await send("このbotの表示が少し不便かも", false);
+			expect(answers[0]).toContain("どんな場面");
+			await click(buttons[0]?.[1] ?? "");
+			expect(answers[1]).toContain("終了");
+			expect(run).not.toHaveBeenCalled();
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+		},
+		1,
+		[],
+		false,
+		0.75,
+	);
+});
+
+it("resumes mentioned answers and reminder examples but releases unrelated direct requests", async () => {
+	await withAgent(async (instance, run, send, answers) => {
+		const dispatch = mockImprovementSource(instance);
+		run
+			.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの機能ですか？"}'))
+			.mockResolvedValueOnce(modelText('{"reply":true}'))
+			.mockResolvedValueOnce(
+				modelText('{"action":"clarify","question":"どんな文で依頼しますか？"}'),
+			)
+			.mockRejectedValueOnce(new Error("timeout"))
+			.mockResolvedValueOnce(modelText('{"reply":true}'))
+			.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの部分を変えますか？"}'))
+			.mockResolvedValueOnce(modelText('{"reply":false}'))
+			.mockResolvedValueOnce(modelText("架空の草花です。"));
+		await send("改善: 依頼の解釈を変えてほしい");
+		await send(`${assistantConfig.name}、出発前の通知`, false);
+		expect(answers[1]).toBe("どんな文で依頼しますか？");
+		expect(JSON.stringify(run.mock.calls[2])).toContain("依頼の解釈");
+		await send("出発の10分前に通知して", false);
+		expect(answers).toHaveLength(2);
+		expect(run).toHaveBeenCalledTimes(4);
+		await send("出発の20分前に通知して", false);
+		expect(answers[2]).toBe("どの部分を変えますか？");
+		expect(JSON.stringify(run.mock.calls[5])).toContain("依頼の解釈");
+		await send("別件で架空の花について教えて");
+		expect(answers[3]).toBe("架空の草花です。");
+		expect(dispatch).not.toHaveBeenCalled();
 	});
 });

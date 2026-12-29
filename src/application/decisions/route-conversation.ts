@@ -23,6 +23,7 @@ export type Route = {
 	thread?: string;
 	start?: boolean;
 	proposeJob?: boolean;
+	improvement?: "ask" | "consult";
 	lookup?: boolean;
 	approval?: boolean;
 	photo?: string;
@@ -74,6 +75,7 @@ export function decisionRequest({
 		questions: {
 			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
+			improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
 			should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
 			schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
 			needs_history: { type: "noul", instructions: routingQuestions.needs_history },
@@ -102,18 +104,28 @@ export async function routeConversation(
 		should_participate: suggest,
 		schedule_read: read,
 		should_propose_job: propose,
+		improvement_request: improvement,
 		needs_history,
 		thread,
 	} = await engine.decide(decisionRequest(input));
 	const match = matchThread(input, thread, needs_history);
 	if (!input.passive || (certain(direct) && !certain(suggest)))
-		return { mode: certain(read) ? "read" : "respond", ...match };
+		return { ...responseRoute(read, improvement), ...match };
 	if (certain(direct, 0.6, 0.6))
 		return { mode: certain(read) ? "read" : "respond", approval: true, ...match };
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
 	return { ...fallback, ...match };
+}
+
+function responseRoute(
+	read: { noul: number; confidence: number },
+	improvement?: { noul: number; confidence: number },
+): Route {
+	if (certain(read)) return { mode: "read" };
+	if (!improvement || !certain(improvement, 0.6, 0.6)) return { mode: "respond" };
+	return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
 }
 
 function matchThread(

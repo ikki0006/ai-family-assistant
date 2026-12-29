@@ -11,6 +11,8 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import type { Bindings } from "./create-app";
 
+export type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
+
 type DecisionRoute = Route & { unavailable?: boolean };
 async function decide(
 	env: Bindings,
@@ -156,6 +158,7 @@ export async function routeThread(
 			thread,
 			mode: route.mode,
 			clarification: input.continuation?.clarification,
+			improvement: route.improvement,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,

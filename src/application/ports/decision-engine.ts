@@ -6,12 +6,13 @@ export interface DecisionRequest {
 	questions: Record<
 		"directed_to_bot" | "should_participate" | "schedule_read" | "needs_history" | "thread",
 		DecisionQuestion
-	> & { should_propose_job?: DecisionQuestion };
+	> & { should_propose_job?: DecisionQuestion; improvement_request?: DecisionQuestion };
 }
 export interface DecisionEngine {
 	decide(request: DecisionRequest): Promise<{
 		directed_to_bot: { noul: number; confidence: number };
 		should_participate: { noul: number; confidence: number };
+		improvement_request?: undefined | { noul: number; confidence: number };
 		should_propose_job?: undefined | { noul: number; confidence: number };
 		needs_history?: undefined | { noul: number; confidence: number };
 		schedule_read: { noul: number; confidence: number };

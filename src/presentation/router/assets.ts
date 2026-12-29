@@ -51,6 +51,8 @@ const command = z.discriminatedUnion("type", [
 		details,
 	}),
 ]);
+export type AssetInput = z.output<typeof command>;
+
 export function assetRouter(panel?: AssetPanel) {
 	return new Hono<WebContext>()
 		.get("/api/assets", async (c) => {

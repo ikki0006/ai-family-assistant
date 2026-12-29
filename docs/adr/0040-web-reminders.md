@@ -6,6 +6,8 @@ Accepted (2026-12-24)
 
 個人の連携とWebからの予定操作は[ADR-0051](0051-personal-calendar.md)で拡張。
 
+公開データ型の参照方法は[ADR-0061](0061-web-data.md)で補足。
+
 ## Context
 
 スマホからLINEと同じリマインダーを確認したい。家族の閲覧権限は[本人専用のMCP](0031-private-balance-mcp.md)とは異なる。

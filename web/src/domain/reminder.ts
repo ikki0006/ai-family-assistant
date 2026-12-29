@@ -1,12 +1,6 @@
-export type Status = "active" | "paused" | "done";
-export interface Reminder {
-	title: string;
-	status: Status;
-	notificationAt: number;
-	eventAt: number | null;
-	recurrence: string;
-	recurring: boolean;
-}
+import type { Payload } from "./api";
+export type Reminder = Payload["reminders"]["reminders"][number];
+export type Status = Reminder["status"];
 
 const date = new Intl.DateTimeFormat("ja-JP", {
 	timeZone: "Asia/Tokyo",

@@ -191,10 +191,7 @@ it("keeps a topic summary and latest question under context pressure", () => {
 		role: "user" as const,
 		text: "あ".repeat(600) + i,
 	}));
-	const input = buildContext(
-		{ messages, threadSummary: "旅行の条件", revision: 0, epoch: 0 },
-		now,
-	);
+	const input = buildContext({ messages, threadSummary: "旅行の条件", revision: 0, epoch: 0 }, now);
 	expect(input.messages[0]?.content).toContain("旅行の条件");
 	expect(input.messages.at(-1)?.content).toContain("あ23");
 	expect(input.messages.length).toBeLessThan(24);
@@ -372,9 +369,9 @@ it("retains both speakers beyond 24 short turns and includes them in the summary
 		const batch = await store.memoryBatch(token ?? "", now);
 		expect(batch?.messages.map((m) => m.role)).toEqual(history.map((m) => m.role));
 		expect(batch?.thread).toBe(thread);
-		expect(
-			buildContext({ messages: history, epoch: 0, revision: 0 }, now).messages,
-		).toHaveLength(30);
+		expect(buildContext({ messages: history, epoch: 0, revision: 0 }, now).messages).toHaveLength(
+			30,
+		);
 	});
 });
 it("an unsend removes later replies from the affected topic and keeps other bot replies through pruning", async () => {

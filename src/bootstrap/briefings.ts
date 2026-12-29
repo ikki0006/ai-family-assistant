@@ -51,11 +51,6 @@ async function fingerprint(key: string) {
 	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
 	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
 }
-function openTopics(store: SessionConversationStore, now: number) {
-	return store.threads
-		.openActions(now)
-		.filter((t) => store.threads.jobs.topicAvailable(t.thread, now));
-}
 async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: number) {
 	if (!p.conversations || quiet(p, now)) return { reviews: [] };
 	const reviews = await reminderReviews(ctx.store, ctx.db, ctx.group, now);
@@ -91,7 +86,7 @@ async function select(
 	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
 	if (!p.conversations && !p.preparation) return { decision: "disabled" };
 	if (!env.AI || !env.AI_GATEWAY_ID) return { decision: "unavailable" };
-	if (tick - store.participation().last_suggestion < 1800000) return { decision: "suppressed" };
+	if (log.recentSuggestion(tick)) return { decision: "suppressed" };
 	const { reviews, proposal } = await reviewOptions(ctx, p, slot, tick);
 	const topics = p.conversations
 		? [
@@ -111,13 +106,16 @@ async function select(
 		if (revision) topic.revision = revision;
 	}
 	const deferred = new Set<string>();
+	const blocked = new Set<string>();
 	const keys = new Map<string, string>();
 	await Promise.all(
 		linked.topics.map(async (topic) => {
 			const key = topicKey(topic);
 			const digest = await fingerprint(key);
 			keys.set(key, digest);
-			if (log.disposition(digest, tick) === "later") deferred.add(topic.source);
+			const status = log.disposition(digest, tick);
+			if (status === "later") deferred.add(topic.source);
+			if (status === "blocked") blocked.add(digest);
 		}),
 	);
 	const options = candidates(p, slot, tick, linked.topics, linked.events, deferred);
@@ -129,7 +127,7 @@ async function select(
 	);
 	const remaining = hashed.filter(
 		(i) =>
-			log.eligible(i.key, tick) &&
+			(i.kind === "topic" ? !blocked.has(i.key) : log.eligible(i.key, tick)) &&
 			log.allowed(subjectOf(i), tick) &&
 			(i.kind !== "topic" || store.threads.jobs.topicAvailable(i.topic.thread, tick)),
 	);
@@ -157,7 +155,7 @@ async function select(
 }
 function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
-	if (now - ctx.store.participation().last_suggestion < 1800000) return false;
+	if (ctx.log.recentSuggestion(now)) return false;
 	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
@@ -180,8 +178,14 @@ function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean
 	)
 		return false;
 	if (topic.reminderAt) return reviewed && topic.reminderAt > now;
-	return openTopics(ctx.store, now).some(
-		(t) => t.thread === topic.thread && t.version === topic.version && t.source === topic.source,
+	return (
+		ctx.store.threads.jobs.topicAvailable(topic.thread, now) &&
+		ctx.store.threads
+			.openActions(now)
+			.some(
+				(t) =>
+					t.thread === topic.thread && t.version === topic.version && t.source === topic.source,
+			)
 	);
 }
 function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: Slot) {
@@ -239,7 +243,6 @@ async function send(
 		`briefing:${group}:${slot.key}`,
 		buttons,
 	);
-	if (choice) store.markSuggestion(Date.now());
 }
 export function monthlyAssetNote(
 	env: Bindings,

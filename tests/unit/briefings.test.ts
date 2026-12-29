@@ -411,3 +411,15 @@ it("reviews repeated outcomes only and keeps investigation distinct from approva
 		expect(investigationRequest("役立った", () => item?.key)).toBeUndefined();
 	}
 });
+it("opens a category-specific investigation only for repeated gaps, without passing private data", () => {
+	const row = { area: "search" as const, label: "private", silent: 1, unused: 1, handled: 20 };
+	expect(investigation(null, () => true, null, [{ ...row, unused: 0 }])).toBeUndefined();
+	const proposal = investigation(null, () => true, null, [row]);
+	expect(proposal?.key).toBe("improvement:area:search");
+	expect(proposal?.text).toContain("Web検索");
+	expect(investigation(null, () => false, null, [row])).toBeUndefined();
+	const spec = investigationRequest("お願い", () => proposal?.key);
+	expect(spec).toContain("Web検索");
+	expect(spec).not.toContain("private");
+	expect(investigationRequest("お願い", () => "improvement:area:private")).toBeUndefined();
+});

@@ -11,13 +11,17 @@ import {
 	recentContext,
 } from "../application/conversation/build-context";
 
+import { precedingExchange } from "../application/conversation/continuation";
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { messageUrls } from "../application/conversation/message-url";
 import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
-import { requestsImprovementProposal } from "../application/improvements/handle-improvement";
+import {
+	improvementFollowup,
+	requestsImprovementProposal,
+} from "../application/improvements/handle-improvement";
 import { investigationRequest } from "../application/improvements/reminder-investigation";
 import { familyAssetQuery } from "./assets";
 import { calendarChanges } from "./calendar-changes";
@@ -67,6 +71,8 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private usedHistory = false;
+	private searched = false;
+	correctedSearch = false;
 	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
 		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
 	}
@@ -159,11 +165,26 @@ export class ConversationPlanner {
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
 		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
-		if (mode === "respond" && reply && latest && this.isPlainAnswer(reply.generated, reply)) {
-			const correction = correctReminderClaim(latest.text, reply.answer, Date.now());
-			if (correction) return preparedTurn({ answer: correction }, latest.speaker, true);
-		}
+		if (mode === "respond" && reply && latest && this.isPlainAnswer(reply.generated, reply))
+			return this.correctPlain(reply, latest);
 		return reply;
+	}
+	private correctPlain(
+		reply: ReturnType<typeof preparedTurn>,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		const correction = this.searchCorrection(reply.answer);
+		if (correction) return preparedTurn({ answer: correction }, latest.speaker);
+		const reminder = correctReminderClaim(latest.text, reply.answer, Date.now());
+		if (reminder) return preparedTurn({ answer: reminder }, latest.speaker, true);
+		return reply;
+	}
+	private searchCorrection(text: string) {
+		if (this.searched || !unsupportedSearchStatus(text)) return;
+		this.correctedSearch = true;
+		return this.env.TAVILY_API_KEY?.trim()
+			? "今回はWeb検索を実行していません。調べたい対象や条件を教えてください。"
+			: "Web検索の接続設定がないため、検索できません。";
 	}
 	private async prepareReply(
 		job: GenerationJob,
@@ -179,8 +200,9 @@ export class ConversationPlanner {
 		let stage: FailureCode = "conversation_context_failed";
 		try {
 			const deadline = Date.now() + 120_000;
-			const request = this.directImprovement(job, latest.text);
+			const request = this.directImprovement(job, snapshot, mode === "respond");
 			if (request) {
+				this.log.tool("propose_improvement");
 				const operation = await this.consult(job, snapshot, deadline, true, request.investigation);
 				return preparedTurn({ operation }, owner);
 			}
@@ -190,6 +212,7 @@ export class ConversationPlanner {
 				documentLink(latest.text, this.env.MCP_RESOURCE) === undefined
 			) {
 				stage = "conversation_link_failed";
+
 				const result = await this.readConversationLink(
 					latest.text,
 					followup?.text ?? this.quoted(job),
@@ -262,8 +285,20 @@ export class ConversationPlanner {
 		);
 	}
 
-	private directImprovement(job: GenerationJob, text: string) {
-		if (!this.env.DB || job.passive) return;
+	private directImprovement(
+		job: GenerationJob,
+		snapshot: ConversationSnapshot,
+		responding: boolean,
+	) {
+		const text = snapshot.messages.at(-1)?.text;
+		if (!this.env.DB || !text) return;
+		if (
+			responding &&
+			improvementFollowup(text) &&
+			(this.quoted(job) || precedingExchange(snapshot.messages))
+		)
+			return {};
+		if (job.passive && (!responding || !/^「?(改善|改良|改修)[:：]/u.test(text.trim()))) return;
 		const lineId = job.quotedMessageId;
 		const investigation =
 			lineId && this.env.GH_IMPROVEMENT_TOKEN
@@ -285,7 +320,11 @@ export class ConversationPlanner {
 				? createTavilyPageReader(this.env.TAVILY_API_KEY.trim())
 				: undefined,
 			this.generator(30_000),
-			this.reserve,
+			async () => {
+				if (!(await this.reserve())) return false;
+				this.log.tool("read_link");
+				return true;
+			},
 			this.log,
 		);
 	}
@@ -430,7 +469,7 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			...(this.env.TAVILY_API_KEY?.trim()
-				? { search: () => this.searchAnswer(context(instructions), deadline) }
+				? { search: () => this.searchAnswer(context(instructions), deadline, snapshot, job) }
 				: {}),
 			allowImprovement:
 				!job.passive && (!requireApproval || !job.followupId || Boolean(this.quoted(job))),
@@ -502,21 +541,69 @@ export class ConversationPlanner {
 				{ jobs, spaces, instructions },
 			);
 	}
-	private async searchAnswer(input: GenerationInput, deadline: number) {
+	private searchConditions(
+		snapshot: ConversationSnapshot,
+		job: GenerationJob,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		if (!this.topic || latest.speaker === "unknown") return [];
+		const messages = snapshot.messages;
+		const quote = job.quotedMessageId ?? precedingExchange(messages)?.reply.id;
+		if (!quote && !job.followupId) return [];
+		const source = this.store.threads.requestForReply(this.topic, quote, job.followupId);
+		const previous: string[] = [];
+		let index = messages.findIndex((m) => m.id === source);
+		while (index >= 0 && previous.length < 4) {
+			const m = messages[index];
+			if (!m || m.speaker !== latest.speaker) break;
+			previous.unshift(m.text.slice(0, 600));
+			if (!m.id.startsWith("postback:")) break;
+			const pair = precedingExchange(messages.slice(index - 2, index + 1));
+			if (!pair || this.store.threads.replyThread(pair.user.id, pair.reply.id) !== this.topic)
+				break;
+			index -= 2;
+		}
+		return previous;
+	}
+	private async searchAnswer(
+		input: GenerationInput,
+		deadline: number,
+		snapshot: ConversationSnapshot,
+		job: GenerationJob,
+	) {
+		this.searched = true;
+		const latest = snapshot.messages.at(-1);
+		if (!latest) throw Error("Missing search request");
+		const previous = this.searchConditions(snapshot, job, latest);
 		const generator = {
 			generate: (request: typeof input) =>
 				this.generator(Math.max(1, deadline - Date.now())).generate(request),
 		};
-		return this.env.TAVILY_API_KEY?.trim()
-			? await answerWithSearch(
-					input,
-					generator,
-					createTavilyWebSearch(this.env.TAVILY_API_KEY.trim()),
-					this.reserve,
-					Date.now(),
-				)
-			: parseReplyChoices(await generator.generate(input));
+		const key = this.env.TAVILY_API_KEY?.trim();
+		if (!key) throw Error("Missing search configuration");
+		return answerWithSearch(
+			input,
+			generator,
+			{
+				search: (query) => {
+					this.log.tool("search_web");
+					return createTavilyWebSearch(key).search(query);
+				},
+			},
+			async () => {
+				const reserved = await this.reserve();
+				if (!reserved) this.log.unavailable("search");
+				return reserved;
+			},
+			Date.now(),
+			{ previous, latest: latest.text },
+		);
 	}
+}
+function unsupportedSearchStatus(text: string) {
+	return /(?:Web検索|ウェブ検索|新しい検索|検索機能|検索サービス)(?:が|は|を)?(?:今は|現在|一時的に|今なら|今であれば|利用|使用|実行|使え|使える|復旧|でき|出来|停止|障害|不具合|不可能|可能){1,6}(?:ません|ない|なかった|ます|しました|です|中)/iu.test(
+		text,
+	);
 }
 function generationFailure(error: unknown, reference: string) {
 	if (error instanceof MessageTooLongError)

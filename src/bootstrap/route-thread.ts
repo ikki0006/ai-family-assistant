@@ -179,20 +179,43 @@ function recordRoute(
 	try {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
-		const passive = job.passive || (job.followupId && !job.quotedMessageId);
-		const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
-		const continuation =
-			pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
+		const { address, proof } = reviewAddress(store, route, job, snapshot, latest.id);
 		store.reviews.start(
 			latest.id,
 			route.unavailable ? "unavailable" : route.mode,
-			continuation ? "continuation" : passive ? "passive" : "direct",
+			address,
 			mayRequestReminder(latest.text),
-			continuation ? pair.reply.id : undefined,
+			proof,
 			job.quotedMessageId,
 			release,
 		);
 	} catch {
 		log.failure("conversation_review_failed");
 	}
+}
+
+function reviewAddress(
+	store: SessionConversationStore,
+	route: DecisionRoute,
+	job: GenerationJob,
+	snapshot: ConversationSnapshot,
+	id: string,
+) {
+	const passive = job.passive || (job.followupId && !job.quotedMessageId);
+	const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
+	const button =
+		id.startsWith("postback:") && route.thread
+			? store.threads.requestForReply(route.thread, job.quotedMessageId)
+			: undefined;
+	const continuation =
+		pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
+	return {
+		address:
+			continuation || button
+				? "continuation"
+				: passive || id.startsWith("postback:")
+					? "passive"
+					: "direct",
+		proof: continuation ? pair.reply.id : button,
+	} as const;
 }

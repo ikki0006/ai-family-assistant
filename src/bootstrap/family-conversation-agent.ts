@@ -12,6 +12,10 @@ import {
 	type IncomingText,
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
+import {
+	improvementFollowup,
+	requestsImprovementProposal,
+} from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
 import { spaceCommand } from "../application/jobs/spaces";
 import { memoryCommand } from "../application/memory/memory-commands";
@@ -445,6 +449,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				messageId,
 				Boolean(questionId ?? proposalButtons),
 				planner.isPlainAnswer(generated, prepared),
+				log.observations(generated),
+				planner.correctedSearch,
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = markProposal(
@@ -597,6 +603,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const now = Date.now();
 		return {
 			...this.deliveries.stats(now),
+			areas: this.store.reviews.areas(now),
 			review: this.store.reviews.stats(now),
 			secretary: this.store.reviews.secretary(now),
 			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),
@@ -803,6 +810,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			!message.mentioned &&
 			!message.postback &&
 			!explicitReminderRequest(message.text) &&
+			!improvementFollowup(message.text) &&
+			!requestsImprovementProposal(message.text) &&
 			message.speaker &&
 			message.speaker !== "unknown" &&
 			message.text.length <= 2000

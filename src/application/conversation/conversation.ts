@@ -35,4 +35,7 @@ export interface MemoryBatch {
 }
 
 export type ConversationMode = "respond" | "observe" | "suggest" | "read";
-export type ReminderExpectation = { source: string; expected: "once" | "other" | "uncertain" };
+export type TurnExpectation = {
+	source: string;
+	expected: import("../../domain/proactive/turn-review").Area | "once" | "other" | "uncertain";
+};

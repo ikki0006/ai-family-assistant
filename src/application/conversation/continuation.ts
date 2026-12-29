@@ -1,11 +1,14 @@
 import type { ConversationMessage } from "./conversation";
 
+import { improvementFollowup } from "../improvements/handle-improvement";
+
 const relativeReminder =
 	/^(家を?出る|出発(?:する)?|その|それの)?([0-9]{1,3}分|[0-9]{1,2}時間)前に(?:リマインド|通知)(?:して(?:ください|ね)?|お願い(?:します)?)$/u;
 const timeRange =
 	/[0-9]{1,2}(?:時(?:[0-9]{1,2}分)?|:[0-9]{2})(?:〜|~|から|[-–—])(?:午前|午後)?[0-9]{1,2}(?:時|:)/u;
 
 function continuationIntent(text: string, answer: string) {
+	if (improvementFollowup(text)) return {};
 	const request = text
 		.normalize("NFKC")
 		.replace(/\s+/gu, "")

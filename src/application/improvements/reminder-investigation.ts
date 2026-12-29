@@ -1,5 +1,6 @@
 import type { ReminderReviewStats, SecretaryReview } from "../../domain/proactive/schedule";
 
+import { type AreaReview, areas } from "../../domain/proactive/turn-review";
 const symptoms = [
 	{ field: "silent", key: "improvement:silent", text: "通知の依頼に返信しなかった" },
 	{ field: "plain", key: "improvement:plain", text: "通知の依頼に説明だけで答えた" },
@@ -46,16 +47,33 @@ function secretaryInvestigation(
 			symptom: issue.text,
 		};
 }
+function areaInvestigation(rows: AreaReview[] | null, available: (key: string) => boolean) {
+	for (const { area, silent, unused } of rows ?? []) {
+		const key = `improvement:area:${area}`;
+		if (silent + unused < 2 || !available(key)) continue;
+		const subject = areas[area];
+		return {
+			kind: "improvement" as const,
+			key,
+			text: `${subject}についての改善相談`,
+			symptom: `${subject}の依頼に対応できなかった`,
+		};
+	}
+}
+
 export function investigation(
 	stats: ReminderReviewStats | null,
 	available: (key: string) => boolean,
 	secretary: SecretaryReview | null = null,
+	rows: AreaReview[] | null = null,
 ) {
-	if (!stats) return secretaryInvestigation(secretary, available);
+	const next = () =>
+		areaInvestigation(rows, available) ?? secretaryInvestigation(secretary, available);
+	if (!stats) return next();
 	const symptom = symptoms
 		.filter((s) => stats[s.field] >= 2 && available(s.key))
 		.sort((a, b) => stats[b.field] - stats[a.field])[0];
-	if (!symptom) return secretaryInvestigation(secretary, available);
+	if (!symptom) return next();
 	const { key, text } = symptom;
 	return {
 		kind: "improvement" as const,
@@ -73,6 +91,9 @@ export function investigationRequest(text: string, quotedKey: () => string | und
 	)
 		return;
 	const key = quotedKey();
+	const area = Object.entries(areas).find(([id]) => key === `improvement:area:${id}`);
+	if (area)
+		return `${area[1]}の依頼への対応漏れを調査し、改善案を提示してください。実データを使わず、明示依頼と質問への短い回答・選択を架空の例で再現し、適切な返信と必要なツール利用を検証すること。家族同士の会話、撤回、情報不足、承認待ち、結果不明では勝手に実行・再送しないこと。`;
 	const issue = secretaryIssues.find((i) => i.key === key);
 	if (issue)
 		return `${issue.subject}を調査して改善案を提示してください。家族の実データを使わず、架空の例と反例で次の点を検証してください。${issue.test}。`;

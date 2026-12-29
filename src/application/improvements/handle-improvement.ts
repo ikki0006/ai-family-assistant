@@ -6,7 +6,7 @@ import type {
 
 export function improvementSpecification(text: string): string | null {
 	const t = text.trim();
-	const command = /^(?:改善|改良|改修)[:：]\s*([\s\S]+)$/.exec(t);
+	const command = /^(?:改善|改良|改修)[:：]\s*([\s\S]+)$/.exec(t.replace(/^「(.+)」$/su, "$1"));
 	if (command) return command[1]?.trim() ?? null;
 	// Proposals never dispatch. Ambiguous requests still get a confirmation first.
 	if (
@@ -15,6 +15,12 @@ export function improvementSpecification(text: string): string | null {
 	)
 		return t;
 	return null;
+}
+// A short correction needs a specific bot reply. Never treat this as approval.
+export function improvementFollowup(text: string) {
+	return /^(?:(?:あれ[？?、\s]*)?(?:なんで|なぜ|どうして)[^、,。！？!?\n]{0,35}[？?\n]\s*)?(?:それを?|そこを?|この動作を?)?(?:改善|改修)して(?:ください|ほしい)?[。！!\s]*$/u.test(
+		text.trim(),
+	);
 }
 // Only starts read-only consultation. The reply itself never authorizes dispatch.
 export function requestsImprovementProposal(text: string, quotedBotText?: string): boolean {

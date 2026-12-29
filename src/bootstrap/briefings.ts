@@ -62,6 +62,7 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 			ctx.store.reviews.stats(now),
 			(key) => ctx.log.disposition(key, now) === "new",
 			ctx.store.reviews.secretary(now),
+			ctx.store.reviews.areas(now),
 		),
 	};
 }

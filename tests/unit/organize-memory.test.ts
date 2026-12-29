@@ -192,3 +192,43 @@ it("reviews only new family requests and keeps valid summaries when the addition
 		expect(await evaluate(invalid)).toEqual([{ source: "u1", expected: "uncertain" }]);
 	}
 });
+it("reviews a choice without turning it into family memory or permission", async () => {
+	const source = "postback:synthetic";
+	const messages = batch.messages
+		.filter((m) => m.role === "user")
+		.map((m) => ({ ...m, id: source, text: "選択した回答: 洋食" }));
+	const generate = async () =>
+		JSON.stringify({
+			summary: "条件",
+			updates: [],
+			retire: [],
+			profiles: [],
+			reviews: [{ source, expected: "search" }],
+		});
+	const result = await organizeMemory({ ...batch, messages }, [], { generate }, now);
+	expect(result.reviews).toEqual([{ source, expected: "search" }]);
+	expect(result.updates).toEqual([]);
+	expect(result.profiles).toEqual([]);
+	expect(
+		(await organizeMemory({ ...batch, messages, summaryOnly: true }, [], { generate }, now))
+			.reviews,
+	).toBeUndefined();
+});
+
+it("gives time-sensitive family requests priority over button labels in the bounded review", async () => {
+	const user = batch.messages.find((m) => m.role === "user");
+	if (!user) throw Error("missing user");
+	const messages = [
+		{ ...user, text: "明日知らせて" },
+		...Array.from({ length: 9 }, (_, i) => ({ ...user, id: `postback:${i}`, text: "通知" })),
+	];
+	const reviews = [{ source: user.id, expected: "once" }];
+	const result = await organizeMemory(
+		{ ...batch, messages },
+		[],
+		{ generate: async () => JSON.stringify({ summary: "要約", updates: [], retire: [], reviews }) },
+		now,
+	);
+	expect(result.reviews).toContainEqual(reviews[0]);
+	expect(result.reviews).toHaveLength(8);
+});

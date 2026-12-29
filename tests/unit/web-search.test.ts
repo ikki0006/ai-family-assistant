@@ -9,7 +9,10 @@ it("skips search and quota for ordinary conversation", async () => {
 	const generate = vi.fn().mockResolvedValueOnce('{"query":null}').mockResolvedValueOnce("回答");
 	const search = vi.fn();
 	const reserve = vi.fn();
-	expect((await answerWithSearch(input, { generate }, { search }, reserve, 0)).text).toBe("回答");
+	expect((await answerWithSearch(input, { generate }, { search }, reserve, 0)).text).toContain(
+		"条件を教えて",
+	);
+	expect(generate).toHaveBeenCalledOnce();
 	expect(search).not.toHaveBeenCalled();
 	expect(reserve).not.toHaveBeenCalled();
 });
@@ -105,4 +108,21 @@ it("prefers the quoted question and preceding answer over a second oversized sou
 	);
 	expect(generate.mock.calls[1]?.[0].messages[0]).toEqual(messages[0]);
 	expect(result.text).not.toContain("https://example.test/2");
+});
+it("rejects personal identifiers before reserving quota or contacting search", async () => {
+	const reserve = vi.fn();
+	const search = vi.fn();
+	for (const query of [
+		"test@example.test",
+		"０９０－００００－００００",
+		"架空町1丁目",
+		"https://example.test/token",
+	]) {
+		const generate = vi.fn().mockResolvedValue(JSON.stringify({ query }));
+		expect((await answerWithSearch(input, { generate }, { search }, reserve, 0)).text).toContain(
+			"個人情報",
+		);
+	}
+	expect(search).not.toHaveBeenCalled();
+	expect(reserve).not.toHaveBeenCalled();
 });

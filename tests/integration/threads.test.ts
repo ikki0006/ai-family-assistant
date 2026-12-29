@@ -786,3 +786,78 @@ it("attributes one outcome per original request to the running release, includin
 		});
 	});
 });
+
+it("compares requested capabilities with observed calls without reusing uncertain or revoked turns", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		const reviews = store.reviews;
+		for (const id of [
+			"plain",
+			"read",
+			"question",
+			"misrouted",
+			"uncertain",
+			"failed",
+			"called",
+			"silent",
+			"chat",
+			"proof",
+			"postback:choice",
+			"postback:unsafe",
+			"no-proof",
+			"corrected",
+		]) {
+			await add(store, id, now - 200, "架空の条件", "topic");
+			const observing = ["silent", "chat", "no-proof"].includes(id);
+			reviews.start(
+				id,
+				observing ? "observe" : id === "read" ? "read" : "respond",
+				id === "chat"
+					? "passive"
+					: id === "no-proof" || id === "postback:choice"
+						? "continuation"
+						: "direct",
+				false,
+				id === "postback:choice" ? "proof" : undefined,
+			);
+			if (id === "proof") continue;
+			reviews.classify([
+				{
+					source: id,
+					expected: id === "read" ? "calendar" : id === "postback:unsafe" ? "once" : "search",
+				},
+			]);
+			if (observing) continue;
+			reviews.sending(id);
+			if (id !== "uncertain")
+				reviews.accepted(
+					id,
+					id === "question" || id === "corrected",
+					id !== "misrouted",
+					id === "failed"
+						? null
+						: id === "called"
+							? { search: 1 }
+							: id === "misrouted"
+								? { history: 1, search: 0 }
+								: id === "read"
+									? { calendar: 1 }
+									: { search: 0 },
+					id === "corrected",
+				);
+		}
+		const reopened = new SessionConversationStore(state.storage.sql, instance.sessions).reviews;
+		expect(reopened.areas(now)).toEqual([
+			{ area: "search", label: "Web検索", handled: 1, unused: 4, silent: 1 },
+			{ area: "calendar", label: "Googleカレンダー", handled: 1, unused: 0, silent: 0 },
+		]);
+		expect(reopened.stats(now)).toMatchObject({ requests: 0, missed: 0, pending: 0, uncertain: 0 });
+		expect(await store.missedReminders(now)).toEqual([]);
+		expect(JSON.stringify(reopened.areas(now))).not.toMatch(/架空|postback|topic/);
+		await store.forget("proof", now);
+		expect(reopened.areas(now)?.[0]?.unused).toBe(3);
+		await store.forget("plain", now);
+		expect(reopened.areas(now)?.[0]?.unused).toBe(2);
+		expect(reopened.areas(now + 31 * day)).toEqual([]);
+	});
+});

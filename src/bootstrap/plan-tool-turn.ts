@@ -65,7 +65,9 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))
 					throw Error("Unexpected command");
-				return { selected: parseLineCommand(result.call, turn.event) };
+				const selected = parseLineCommand(result.call, turn.event);
+				if (selected.kind !== "search_web") turn.log.tool(result.call.name);
+				return { selected };
 			} catch {
 				turn.log.failure("conversation_tool_invalid");
 				throw new Error("Invalid tool input");

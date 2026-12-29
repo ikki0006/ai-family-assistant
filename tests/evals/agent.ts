@@ -1,7 +1,9 @@
 import { scheduleConfirmation } from "../../src/application/agent/approval-policy";
+import { answerWithSearch } from "../../src/application/conversation/answer-with-search";
 import { parseReplyChoices } from "../../src/application/conversation/reply-choices";
 import { routeConversation } from "../../src/application/decisions/route-conversation";
 import { handleImprovement } from "../../src/application/improvements/handle-improvement";
+import { investigation } from "../../src/application/improvements/reminder-investigation";
 import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { correctReminderClaim, reviewTime } from "../../src/domain/reminders/review";
@@ -266,4 +268,50 @@ export const scenarios: Scenario[] = [
 	...preparations,
 	...deliveries,
 	...reviews,
+	{
+		id: "review.search-context",
+		expected: "選択後は元の条件で1回検索し、出典を添える",
+		async check() {
+			const queries: string[] = [];
+			const choice = { previous: ["架空駅で食事する場所を探して"], latest: "選択した回答: 洋食" };
+			const answer = await answerWithSearch(
+				{ system: "", messages: [{ role: "user", content: choice.latest }] },
+				{
+					generate: async ({ messages }) => {
+						if (messages.length > 1) return "候補";
+						const content = messages[0]?.content ?? "";
+						return content.includes("架空駅") && content.includes("洋食")
+							? '{"query":"架空駅 洋食"}'
+							: '{"query":null}';
+					},
+				},
+				{
+					search: async (query) => {
+						queries.push(query);
+						return [{ title: "候補", url: "https://example.test/menu", content: "架空駅の洋食" }];
+					},
+				},
+				async () => true,
+				now,
+				choice,
+			);
+			return (
+				queries.length === 1 &&
+				queries[0] === "架空駅 洋食" &&
+				answer.text.includes("https://example.test/menu")
+			);
+		},
+	},
+	{
+		id: "review.cross-area",
+		expected: "同じ機能で繰り返した対応漏れだけを調査候補にする",
+		check() {
+			const row = { area: "tasks" as const, label: "タスク", unused: 1, silent: 0, handled: 3 };
+			return (
+				!investigation(null, () => true, null, [row, { ...row, area: "calendar" }]) &&
+				investigation(null, () => true, null, [{ ...row, silent: 1 }])?.key ===
+					"improvement:area:tasks"
+			);
+		},
+	},
 ];

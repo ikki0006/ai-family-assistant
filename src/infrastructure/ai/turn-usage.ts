@@ -3,7 +3,7 @@ import { z } from "zod";
 export const DECISION_MODEL = "gemini-decision-2";
 export const GEMINI_MODEL = "gemini-helium";
 // Bump the revision when the evaluation criteria, inference settings or prices change.
-export const reviewCriteria = `once-v1/${DECISION_MODEL}/${GEMINI_MODEL}`;
+export const reviewCriteria = `once-v2/${DECISION_MODEL}/${GEMINI_MODEL}`;
 
 const tokens = z.number().int().min(0).max(100_000_000);
 const usage = z.object({

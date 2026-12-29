@@ -359,3 +359,18 @@ test("a baseline-only run reports four calls and a benefit cannot hide a new int
 	);
 	assert.equal(swapped.status, "退行");
 });
+
+test("search evaluation distinguishes the selected condition from a refusal and never calls Tavily", async () => {
+	const search = { functionCall: { name: "search_web", args: {} } };
+	const r = await simulate(suites.search, undefined, (body) =>
+		JSON.stringify(body.contents).includes("今回は探さない")
+			? completion({ text: "了解です" })
+			: completion(search),
+	);
+	assert.equal(r.status, "合格");
+	assert.equal(r.calls.length, 4);
+	assert.match(r.markdown, /誤介入 0\/1件/);
+	const bad = await simulate(suites.search, undefined, () => completion(search));
+	assert.equal(bad.status, "未達");
+	assert.match(bad.markdown, /誤介入 1\/1件/);
+});

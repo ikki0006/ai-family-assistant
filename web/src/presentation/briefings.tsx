@@ -201,6 +201,7 @@ export function Briefings({ api }: { api: BriefingApi }) {
 								}}
 							/>
 							{query.data.stats && <Results stats={query.data.stats} />}
+							<AreaReviews rows={query.data.stats?.areas} />
 							<JobReview review={query.data.stats?.secretary} />
 							<ReminderReview review={query.data.stats?.review} />
 							{query.data.stats && <ReleaseReview comparison={query.data.stats.comparison} />}
@@ -262,6 +263,44 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 	);
 }
 
+function AreaReviews({ rows }: { rows: BriefingStats["areas"] | undefined }) {
+	return (
+		<section className="mt-4 space-y-3 border-t pt-4 text-sm" aria-label="機能別の振り返り">
+			<h2 className="font-bold">機能別の振り返り（過去30日）</h2>
+			{!rows ? (
+				<p>振り返りを取得できませんでした。</p>
+			) : !rows.length ? (
+				<p>集計できる依頼はまだありません。</p>
+			) : (
+				<>
+					<table className="w-full text-right tabular-nums">
+						<thead>
+							<tr>
+								<th className="text-left">機能</th>
+								<th>利用・返信</th>
+								<th>返信なし</th>
+								<th>未使用</th>
+							</tr>
+						</thead>
+						<tbody>
+							{rows.map((r) => (
+								<tr className="border-t" key={r.area}>
+									<th className="py-2 text-left font-medium">{r.label}</th>
+									<td>{r.handled}</td>
+									<td>{r.silent}</td>
+									<td>{r.unused}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+					<p className="text-muted-foreground">
+						未使用は、返信はあっても必要と判定した機能を呼ばなかった件数です。「利用・返信」は機能の呼び出しや通常の返信を示し、正答や処理の完了までは保証しません。確認待ちや送信結果が不明な場合は除きます。
+					</p>
+				</>
+			)}
+		</section>
+	);
+}
 function VerificationStops({ review: r }: { review: NonNullable<BriefingStats["secretary"]> }) {
 	const unknown = r.incomplete - r.insufficient - r.malformed - r.disallowed - r.exhausted;
 	return (

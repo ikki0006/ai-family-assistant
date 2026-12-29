@@ -5,7 +5,7 @@ import type {
 	ConversationSnapshot,
 	MemoryBatch,
 	MemoryReference,
-	ReminderExpectation,
+	TurnExpectation,
 } from "../../application/conversation/conversation";
 import type { ConversationStore } from "../../application/ports/conversation-store";
 import type { SpaceChange } from "../../application/ports/spaces";
@@ -188,7 +188,7 @@ export class SessionConversationStore implements ConversationStore {
 			status: OpenStatus;
 			nextAction?: import("../../domain/threads/thread").NextAction | null | "keep";
 		},
-		reviews?: ReminderExpectation[],
+		reviews?: TurnExpectation[],
 	) {
 		if (batch.revision !== this.meta().revision || batch.epoch !== this.meta().epoch) return;
 		if (batch.thread) {

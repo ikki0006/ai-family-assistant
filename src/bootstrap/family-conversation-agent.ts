@@ -12,16 +12,12 @@ import {
 	type IncomingText,
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
-import { handleImprovement } from "../application/improvements/handle-improvement";
-import { type ResearchChoice, resolveResearchChoice } from "../application/jobs/approve-research";
 import { manageResearch } from "../application/jobs/manage-research";
-import { resolveSpaceChoice, spaceCommand } from "../application/jobs/spaces";
-import { manageLists } from "../application/lists/manage-lists";
+import { spaceCommand } from "../application/jobs/spaces";
 import { memoryCommand } from "../application/memory/memory-commands";
 import { mayRequestReminder } from "../application/memory/review-requests";
 import { analyzePhoto } from "../application/photos/analyze-photo";
 import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
-import type { ReplyChoice } from "../application/ports/quick-reply";
 import type { QuickReply } from "../application/ports/quick-reply";
 import type { ReadTool } from "../application/ports/read-tools";
 import type { ReminderJob } from "../application/ports/reminder-repository";
@@ -29,22 +25,19 @@ import type { ReplySender } from "../application/ports/reply-sender";
 import type { ScheduleCommand } from "../application/ports/schedule-command";
 import { parseProfileCommand } from "../application/profiles/manage-profile";
 import { isAssistantCall } from "../application/prompts/identity";
-import { executeSchedule, manageSchedule } from "../application/schedules/manage-schedule";
-import { manageTasks } from "../application/tasks/manage-tasks";
+import { executeSchedule } from "../application/schedules/manage-schedule";
 import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
-import { reactions } from "../domain/proactive/schedule";
 import { providers } from "../infrastructure/google-calendar/oauth";
 import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
-import { calendarChanges } from "./calendar-changes";
 import { ConversationMemory } from "./conversation-memory";
 import { FamilyNotifications } from "./family-notifications";
 import { LineOperations } from "./line-operations";
+import { LinePostbacks } from "./line-postbacks";
 import { receiveLinkCode } from "./profile-links";
 
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
-import { createImprovementDispatcher } from "../infrastructure/github/improvement-dispatcher";
 import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
 import { createLineImageReader } from "../infrastructure/line/image-content";
 import { createLineReplySender } from "../infrastructure/line/reply-sender";
@@ -53,10 +46,7 @@ import { PhotoReferences } from "../infrastructure/memory/photo-references";
 import { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import { conversationLog, diagnostics } from "../infrastructure/observability/diagnostics";
-import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
-import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
-import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
 import { ConversationPlanner } from "./conversation-planner";
@@ -84,6 +74,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		(timeout) => this.generator(timeout),
 	);
 	private readonly operations = new LineOperations(() => this.env, this.store, this.quickReplies);
+	private readonly postbacks = new LinePostbacks(
+		() => this.env,
+		this.store,
+		this.quickReplies,
+		this.deliveries,
+		this.memory,
+		this.ctx.storage,
+		(fn) => this.locked(fn),
+		(message) => this.immediateSender(message),
+	);
 	private readonly notifications = new FamilyNotifications(
 		() => this.env,
 		this.store,
@@ -125,12 +125,14 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		}
 
 		if (message.postback) {
-			const resolved = await this.resolvePostback(message, group);
+			const resolved = await this.postbacks.resolve(message, group);
 			if (!resolved) return;
 			message = resolved;
 		}
 		if (message.mentioned && !message.unsend && /^改善承認(?:\s|$)/.test(message.text.trim())) {
-			await this.approveImprovement(message, group);
+			await this.ctx.storage.setAlarm(Date.now() + 3600000);
+			const { text, buttons } = await this.operations.approveImprovement(message, group);
+			await this.immediateSender(message).reply(message.replyToken, text, buttons);
 			return;
 		}
 		await this.locked(async () => {
@@ -185,48 +187,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				receivedAt: now,
 			});
 		});
-	}
-	private async completeTaskChoice(
-		message: IncomingText,
-		group: string,
-		choice: Extract<ReplyChoice, { kind: "task_complete" }>,
-	) {
-		const text = await this.locked(async () => {
-			if (choice.owner !== message.speaker)
-				return "この完了ボタンは別の担当者の分です。自分のボタンを選んでください。";
-			if (!this.env.DB || !(await familyTasksReady(this.env.DB))) return "タスク機能は準備中です。";
-			return manageTasks(
-				createFamilyTasks(this.env.DB),
-				group,
-				message.eventId ?? "",
-				{ op: "complete", id: choice.taskId, occurrenceId: choice.occurrenceId },
-				choice.owner,
-				[],
-				Date.now(),
-			);
-		});
-		await this.immediateSender(message).reply(message.replyToken, text);
-	}
-	private async deleteCollectionChoice(
-		message: IncomingText,
-		group: string,
-		choice: Extract<ReplyChoice, { kind: "collection_delete" }>,
-	) {
-		const response = await this.locked(async () =>
-			choice.approve && this.env.DB
-				? (
-						await manageLists(
-							createFamilyLists(this.env.DB),
-							group,
-							message.eventId ?? "",
-							{ op: "delete", listId: choice.listId },
-							choice.version,
-							true,
-						)
-					).text
-				: "リストの削除をキャンセルしました。",
-		);
-		await this.immediateSender(message).reply(message.replyToken, response);
 	}
 	private async handleThreadCommand(message: IncomingText, now: number, sender: ReplySender) {
 		if (
@@ -319,261 +279,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		)
 			return "全スペース・全資料・実行結果も削除されます。";
 		return "削除対象の依頼から作った資料と派生版も削除されます。";
-	}
-	private async confirmErase(
-		message: IncomingText,
-		group: string,
-		text: string,
-		sender: ReplySender,
-	) {
-		const incoming = {
-			...message,
-			mentioned: true,
-			text: text === "履歴リセット" ? "記憶全消去" : text,
-		};
-		if (!eraseRequest(incoming.text)) return;
-		const now = Date.now();
-		if (!(await this.memory.handleProfileCommand(incoming, group, now, sender)))
-			await this.memory.handleMemoryCommand(incoming, group, now, sender);
-	}
-	private async confirmPostback(
-		message: IncomingText,
-		group: string,
-		choice: Extract<ReplyChoice, { kind: "change" | "erase" }>,
-	) {
-		const sender = this.immediateSender(message);
-		await this.locked(async () => {
-			if (!choice.approve) {
-				await sender.reply(message.replyToken, "キャンセルしました。");
-				return;
-			}
-
-			const db = this.env.DB;
-			if (!db || !message.eventId || !message.speaker) {
-				await sender.reply(message.replyToken, "操作に必要な情報を確認できませんでした。");
-				return;
-			}
-			const now = Date.now();
-			if (choice.kind === "erase" && choice.stamp !== this.store.threads.jobs.spaces.stamp())
-				return sender.reply(message.replyToken, "資料が変更されました。もう一度確認してください。");
-			if (choice.kind === "erase") return this.confirmErase(message, group, choice.text, sender);
-			await sender.reply(
-				message.replyToken,
-				await this.applyChange(db, group, message.speaker, message.eventId, choice.change, now),
-			);
-		});
-	}
-	private async applyChange(
-		db: D1Database,
-		group: string,
-		actor: string,
-		eventId: string,
-		change: Extract<ReplyChoice, { kind: "change" }>["change"],
-		now: number,
-	) {
-		if (change.type === "calendar") {
-			const service = calendarChanges(this.env, group, actor);
-			if (!service) return "編集に必要な設定を確認できませんでした。";
-			return service.apply(change, () => this.store.hasUserMessage(change.source));
-		}
-		return change.type === "schedule"
-			? await manageSchedule(
-					{
-						...scheduleRepositories(db),
-						group,
-						actor,
-						now,
-						channel: "line",
-						onRegistration: (event, result) => this.store.reviews.registration(event, result),
-					},
-					change.command,
-				)
-			: (
-					await manageLists(
-						createFamilyLists(db),
-						group,
-						eventId,
-						change.collection,
-						change.version,
-					)
-				).text;
-	}
-	private async replyDeleteTopic(
-		group: string,
-		choice: Extract<ReplyChoice, { kind: "delete_thread" }>,
-		message: IncomingText,
-	) {
-		await this.locked(async () => {
-			const result = await this.deleteTopic(group, choice);
-			await this.immediateSender(message).reply(message.replyToken, result);
-		});
-	}
-	private async deleteTopic(
-		group: string,
-		choice: Extract<ReplyChoice, { kind: "delete_thread" }>,
-	) {
-		if (!choice.approve) return "キャンセルしました。";
-		if (!this.env.DB) return "記憶の保存先を確認できませんでした。";
-		if (choice.stamp !== this.store.threads.jobs.spaces.stamp())
-			return "資料が変更されました。もう一度確認してください。";
-		if (!(await this.store.deleteThread(choice.id, choice.version, Date.now())))
-			return "話題が更新または削除されました。一覧から選び直してください。";
-		await this.memory.flushMemoryDeletions(group);
-		return "話題を削除しました。";
-	}
-	private unavailable(choice: ReplyChoice) {
-		return choice.kind === "improvement" && !this.env.DB;
-	}
-	private async resolvePostback(
-		incoming: IncomingText,
-		group: string,
-	): Promise<IncomingText | null> {
-		let message = incoming;
-		const choice = await this.locked(async () =>
-			this.quickReplies.consume(message.postback ?? "", message.speaker, Date.now()),
-		);
-		if (!choice || this.unavailable(choice)) {
-			message = { ...message, text: "期限切れまたは無効なボタンの選択" };
-			await this.immediateSender(message).reply(
-				message.replyToken,
-				"この選択は期限切れ・処理済み、または別の人への質問です。もう一度話しかけてください。",
-			);
-			return null;
-		}
-		if (choice.origin)
-			message = { ...message, quotedMessageId: choice.origin, text: choice.label ?? "" };
-		if (choice.kind === "briefing") {
-			await this.locked(async () => {
-				const ok =
-					choice.origin &&
-					this.store.threads.anchor(choice.origin) &&
-					this.deliveries.react(choice.slot, choice.reaction, Date.now());
-				const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
-				await this.immediateSender(message).reply(
-					message.replyToken,
-					reply || "この声かけの受付は終了しました。",
-				);
-			});
-			return null;
-		}
-		if (choice.kind === "job_answer") {
-			await this.locked(async () => {
-				const ok = this.store.threads.jobs.resume(
-					choice.id,
-					choice.index,
-					choice.choice,
-					Date.now(),
-					choice.round,
-				);
-				await this.immediateSender(message).reply(
-					message.replyToken,
-					ok ? "ありがとうございます。続きを進めます。" : "この質問は終了しています。",
-				);
-			});
-			return null;
-		}
-		if (isResearchChoice(choice)) {
-			await this.locked(() => this.researchChoice(message, choice));
-			return null;
-		}
-		if (choice.kind === "delete_thread") {
-			await this.replyDeleteTopic(group, choice, message);
-			return null;
-		}
-		if (isConfirmation(choice)) {
-			await this.confirmPostback(message, group, choice);
-			return null;
-		}
-		if (choice.kind === "task_complete") {
-			await this.completeTaskChoice(message, group, choice);
-			return null;
-		}
-		if (choice.kind === "improvement" && !choice.approve && this.env.DB) {
-			const cancelled = await createImprovementRepository(this.env.DB).cancel(
-				group,
-				choice.id,
-				choice.version,
-			);
-			await this.immediateSender(message).reply(
-				message.replyToken,
-				cancelled ? "改善依頼をキャンセルしました。" : "この依頼はすでに処理されています。",
-			);
-			return null;
-		}
-		if (choice.kind === "collection_delete") {
-			await this.deleteCollectionChoice(message, group, choice);
-			return null;
-		}
-		return this.choiceMessage(message, choice);
-	}
-	private async researchChoice(
-		message: IncomingText,
-		choice: ResearchChoice & {
-			origin?: string;
-		},
-	) {
-		await this.store.prune(Date.now());
-		const sender = this.immediateSender(message);
-		const thread = choice.origin && this.store.threads.anchor(choice.origin);
-		const jobs = this.store.threads.jobs;
-		if (!thread || !message.speaker)
-			return sender.reply(message.replyToken, "この確認は無効です。もう一度依頼してください。");
-		const menu = this.ctx.storage.transactionSync(() =>
-			choice.kind === "space"
-				? resolveSpaceChoice(this.store, choice, Date.now())
-				: resolveResearchChoice(jobs, choice, thread, Date.now()),
-		);
-		await sender.reply(
-			message.replyToken,
-			menu.text,
-			menu.options ? this.quickReplies.issue(menu.options, message.speaker, Date.now()) : undefined,
-		);
-	}
-
-	private choiceMessage(
-		message: IncomingText,
-		choice: Extract<ReplyChoice, { kind: "conversation" | "improvement" }>,
-	): IncomingText {
-		return {
-			...message,
-			...(choice.kind === "conversation" && choice.anchor
-				? { quotedMessageId: choice.anchor }
-				: {}),
-			mentioned: true,
-			text:
-				choice.kind === "improvement"
-					? `改善承認 ${choice.id} ${choice.version}`
-					: choice.anchor
-						? `選択した回答: ${choice.text}`
-						: `「${choice.question}」への回答: ${choice.text}`,
-		};
-	}
-	private async approveImprovement(message: IncomingText, group: string) {
-		await this.ctx.storage.setAlarm(Date.now() + 3600000);
-		let response = "自動改善の設定がまだ完了していません。";
-		let buttons: QuickReply[] | undefined;
-		if (this.env.DB && this.env.GH_IMPROVEMENT_TOKEN && message.eventId) {
-			try {
-				response =
-					(await handleImprovement(
-						{
-							text: message.text,
-							groupId: group,
-							eventId: message.eventId,
-						},
-						{
-							repository: createImprovementRepository(this.env.DB),
-							onProposal: (request) => {
-								buttons = this.operations.improvementButtons(request);
-							},
-							dispatcher: createImprovementDispatcher(this.env.GH_IMPROVEMENT_TOKEN),
-						},
-					)) ?? "改善内容をもう一度送って、確認ボタンを選んでください。";
-			} catch {
-				response = "改善依頼の処理に失敗しました。GitHubの実行状況を確認してください。";
-			}
-		}
-		await this.immediateSender(message).reply(message.replyToken, response, buttons);
 	}
 	// Dedicated RPC so a previous Worker cannot silently ignore the new claim protocol.
 	async answerQueuedText(job: GenerationJob): Promise<void> {
@@ -1161,21 +866,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await this.locked(() => this.store.prune(Date.now()));
 		await this.ctx.storage.setAlarm(Date.now() + 3600000);
 	}
-}
-
-function isResearchChoice(choice: ReplyChoice): choice is ResearchChoice {
-	return (
-		choice.kind === "revision" ||
-		choice.kind === "research" ||
-		choice.kind === "space" ||
-		choice.kind === "destinations"
-	);
-}
-
-function isConfirmation(
-	choice: ReplyChoice,
-): choice is Extract<ReplyChoice, { kind: "change" | "erase" }> {
-	return choice.kind === "change" || choice.kind === "erase";
 }
 
 async function researchKey(input: import("../application/ports/research").ResearchCommand) {

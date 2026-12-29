@@ -29,9 +29,7 @@ function JobStatus({ job }: { job: Research }) {
 				<span className={badge}>{incomplete ? "条件未達" : jobLabels[job.status]}</span>
 			</div>
 			<JobMeta job={job} />
-			{incomplete && (
-				<p className={hint}>承認された範囲では完了条件を確認できず、資料は更新していません。</p>
-			)}
+			{incomplete && <p className={hint}>{job.progress?.stopReason}資料は更新していません。</p>}
 			{job.origin && (
 				<p className={hint}>
 					{

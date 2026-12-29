@@ -79,7 +79,7 @@ async function verifyReport(
 	report: import("../../domain/jobs/document-edit").DocumentResult,
 	summary: string,
 	tools: Tools,
-) {
+): Promise<Result> {
 	const options =
 		state.verify?.options.filter((name) => !state.steps.some((s) => s.kind === name)) ?? [];
 	const answer = await tools.generate.generate({
@@ -100,9 +100,13 @@ async function verifyReport(
 	});
 	const choice = parseChoice(answer);
 	if (choice === "complete") return report;
+	const exhausted = state.steps.length >= 6 || (state.replans ?? 0) >= 3;
+	if (choice === "stop")
+		return { kind: "notice", reason: exhausted ? "exhausted" : "insufficient" };
 	const next = conditionalReads.find((name) => choice === name && options.includes(name));
-	if (!next || state.steps.length >= 6 || (state.replans ?? 0) >= 3)
-		return { kind: "notice" as const, reason: "incomplete" as const };
+	if (typeof choice !== "string" || !choice.trim()) return { kind: "notice", reason: "malformed" };
+	if (!next) return { kind: "notice", reason: "disallowed" };
+	if (exhausted) return { kind: "notice", reason: "exhausted" };
 	state.steps.push({ kind: next });
 	state.replans = (state.replans ?? 0) + 1;
 	if (!(await tools.checkpoint(state))) return { kind: "stale" as const };

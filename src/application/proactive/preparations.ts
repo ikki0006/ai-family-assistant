@@ -30,7 +30,7 @@ export async function linkPreparations(
 	now: number,
 	proof: Evidence,
 ) {
-	if (!p.preparation || !p.conversations) return { topics, events };
+	if (!p.preparation || !p.conversations) return { topics, events, matched: undefined };
 	const paired = new Set<CalendarEvent>();
 	const linked = await Promise.all(
 		topics.map(async (topic) => {
@@ -57,5 +57,13 @@ export async function linkPreparations(
 			};
 		}),
 	);
-	return { topics: linked, events: events.filter((e) => !paired.has(e)) };
+	// Count slots, not possible pairs. Unrelated events and topics need not match.
+	const comparable =
+		topics.some((t) => !t.reminderAt) &&
+		events.some((e) => e.occurrence && upcoming(e, now, p, slot));
+	return {
+		topics: linked,
+		events: events.filter((e) => !paired.has(e)),
+		matched: comparable ? linked.some((t) => !!t.preparation) : undefined,
+	};
 }

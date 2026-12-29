@@ -12,7 +12,7 @@ export function researchOverview(
 ) {
 	return {
 		...(document ? { document } : {}),
-		...(job.workflow ? { progress: progress(job.workflow) } : {}),
+		...(job.workflow ? { progress: progress(job.workflow, job.checked) } : {}),
 		goal: job.goal,
 		status: job.status,
 		next: job.status === "scheduled" ? job.available : null,

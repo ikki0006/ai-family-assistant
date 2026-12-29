@@ -10,6 +10,7 @@ import { assetBriefing } from "./assets";
 import {
 	type Candidate,
 	type Suggestion,
+	type Topic,
 	candidates,
 	chooseSuggestion,
 	topicKey,
@@ -69,15 +70,28 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 		),
 	};
 }
+type CalendarInput = Awaited<ReturnType<typeof readCalendar>> | undefined;
+function noSelection(options: Candidate[], topics: Topic[], calendar: CalendarInput) {
+	if (options.length) return "suppressed";
+	if (calendar === null || calendar?.truncated) return "calendarMissing";
+	return topics.length || calendar?.events.length ? "filtered" : "empty";
+}
+type Selection = {
+	decision: import("../application/ports/briefings").Decision;
+	choice?: Suggestion | undefined;
+	linked?: boolean | undefined;
+};
 async function select(
 	ctx: Context,
 	p: Preferences,
 	slot: Slot,
-	events: import("../application/ports/family-calendar").CalendarEvent[],
-) {
+	calendar: CalendarInput,
+): Promise<Selection> {
 	const { env, store, log, tick } = ctx;
-	if (!env.AI || !env.AI_GATEWAY_ID || tick - store.participation().last_suggestion < 1800000)
-		return;
+	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
+	if (!p.conversations && !p.preparation) return { decision: "disabled" };
+	if (!env.AI || !env.AI_GATEWAY_ID) return { decision: "unavailable" };
+	if (tick - store.participation().last_suggestion < 1800000) return { decision: "suppressed" };
 	const { reviews, proposal } = await reviewOptions(ctx, p, slot, tick);
 	const topics = p.conversations
 		? [
@@ -124,8 +138,12 @@ async function select(
 		...remaining.filter((i) => i.kind === "calendar").slice(0, 8),
 		...(proposal ? [proposal] : []),
 	];
-	if (!eligible.length) return;
-	return chooseSuggestion(
+	if (!eligible.length)
+		return {
+			decision: noSelection(options, topics, calendar),
+			linked: linked.matched,
+		};
+	const selected = await chooseSuggestion(
 		eligible,
 		p,
 		tick,
@@ -135,6 +153,7 @@ async function select(
 				.enabled()
 				.catch(() => false)),
 	);
+	return { ...selected, linked: linked.matched };
 }
 function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
@@ -144,12 +163,7 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
 	return topicCurrent(ctx, choice.topic, now, reviewed);
 }
-function topicCurrent(
-	ctx: Context,
-	topic: import("../application/proactive/suggest").Topic,
-	now: number,
-	reviewed: boolean,
-) {
+function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean) {
 	if (
 		topic.revision &&
 		!sameRevision(topic.revision, revisionFor(topic, ctx.store.threads.jobs.documents))
@@ -280,8 +294,8 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			? sharedCalendar(env, group, "", (fn) => guards.push(fn), fingerprint)
 			: undefined;
 	let calendar = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
-	const result = await select(ctx, p, slot, calendar?.truncated ? [] : (calendar?.events ?? []));
-	let choice = result?.choice;
+	const result = await select(ctx, p, slot, p.preparation && source ? calendar : undefined);
+	let choice = result.choice;
 	if (subjectOf(choice)?.occurrence) {
 		const latest = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
 		if (JSON.stringify(latest) !== JSON.stringify(calendar)) {
@@ -316,7 +330,8 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	let reviewed = false;
 	return {
 		subject: subjectOf(choice),
-		decision: result?.decision ?? ("none" as const),
+		decision: result.decision,
+		linked: result.linked,
 		candidate: () =>
 			choice && (!choice.budget || budget) && relevant(ctx, choice, reviewed)
 				? choice.key

@@ -30,7 +30,11 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 						verified: 2,
 						replanned: 1,
 						failed: 0,
-						incomplete: 2,
+						incomplete: 4,
+						insufficient: 1,
+						malformed: 1,
+						disallowed: 1,
+						exhausted: 0,
 						dismissed: 0,
 					},
 					scheduled: 4,
@@ -40,6 +44,14 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 					later: 0,
 					dismiss: 0,
 					skipped: 5,
+					empty: 1,
+					calendarMissing: 1,
+					filtered: 1,
+					suppressed: 2,
+					unavailable: 0,
+					stale: 1,
+					matched: 1,
+					unmatched: 2,
 					failed: 0,
 					declined: 2,
 					uncertain: 0,
@@ -102,8 +114,14 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByText("声かけ設定を保存").click();
 	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
 	await expect(panel.getByText("反応ボタン付きの提案 3件")).toBeVisible();
+	await panel.getByText("提案を見送った理由").click();
+	await expect(panel).toContainText("重複・間隔などの制限 2回");
+	await expect(panel).toContainText("予定と話題を照合した3回のうち、関連付けできたのは1回");
 	const jobs = panel.getByRole("region", { name: "おしごとの振り返り" });
 	await expect(jobs).toContainText("検証済み 2件");
+	await expect(jobs).toContainText("根拠不足 1件");
+	await expect(jobs).toContainText("参照先の誤り 1件");
+	await expect(jobs).toContainText("理由の記録なし 1件");
 	await expect(jobs).toContainText("再計画したおしごと 1件");
 	const review = panel.getByRole("region", { name: "単発リマインダーの振り返り" });
 	await expect(review).toContainText("対応漏れの疑い 3件");

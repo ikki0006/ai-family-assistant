@@ -213,20 +213,26 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
 			return this.sql
 				.exec<import("../../domain/proactive/schedule").SecretaryReview>(
 					`WITH concluded AS (
- SELECT j.status,json_extract(j.workflow,'$.notice') AS notice,
+ SELECT j.status,CASE WHEN j.checked IS NOT NULL THEN json_extract(j.workflow,'$.notice') END AS notice,
  json_type(j.workflow,'$.verify') AS verification,
  json_extract(j.workflow,'$.replans') AS replans
  FROM research_jobs j JOIN research_runs r ON r.job=j.id AND r.version=j.version
  WHERE r.at BETWEEN ?1 AND ?2 AND j.status IN ('completed','failed') AND j.workflow IS NOT NULL
+ ), classified AS (
+ SELECT *, coalesce(notice,'') IN ('incomplete','insufficient','malformed','disallowed','exhausted') AS stopped FROM concluded
  )
  SELECT count(*) FILTER (WHERE status='completed') AS completed,
  count(*) FILTER (WHERE status='completed' AND verification='object') AS verified,
  count(*) FILTER (WHERE replans>0) AS replanned,
- count(*) FILTER (WHERE status='failed' AND notice='incomplete') AS incomplete,
- count(*) FILTER (WHERE status='failed' AND notice IS NOT 'incomplete') AS failed,
+ count(*) FILTER (WHERE status='failed' AND stopped) AS incomplete,
+ count(*) FILTER (WHERE notice='insufficient') AS insufficient,
+ count(*) FILTER (WHERE notice='malformed') AS malformed,
+ count(*) FILTER (WHERE notice='disallowed') AS disallowed,
+ count(*) FILTER (WHERE notice='exhausted') AS exhausted,
+ count(*) FILTER (WHERE status='failed' AND NOT stopped) AS failed,
  (SELECT count(DISTINCT candidate) FROM family_deliveries WHERE status='sent'
  AND at BETWEEN ?1 AND ?2 AND reaction='dismiss' AND candidate NOT LIKE 'improvement:%') AS dismissed
- FROM concluded`,
+ FROM classified`,
 					now - rawLifetime,
 					now,
 				)

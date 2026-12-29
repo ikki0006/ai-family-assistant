@@ -13,6 +13,9 @@ export class FamilyDeliveries implements DeliveryLog {
 			"CREATE TABLE IF NOT EXISTS family_deliveries(slot TEXT PRIMARY KEY,day TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL,status TEXT NOT NULL,candidate TEXT,reaction TEXT,reacted INTEGER,decision TEXT)",
 		);
 		sql.exec(
+			"CREATE TABLE IF NOT EXISTS delivery_preparations(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, matched INTEGER NOT NULL)",
+		);
+		sql.exec(
 			"CREATE TABLE IF NOT EXISTS delivery_topics(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE)",
 		);
 		sql.exec(
@@ -103,10 +106,18 @@ export class FamilyDeliveries implements DeliveryLog {
  count(*) FILTER(WHERE reaction='later') AS later,
  count(*) FILTER(WHERE reaction='dismiss') AS dismiss,
  count(*) FILTER(WHERE status='skipped' AND decision NOT IN ('declined','failed')) AS skipped,
+ count(*) FILTER(WHERE decision='empty') AS empty,
+ count(*) FILTER(WHERE decision='calendarMissing') AS calendarMissing,
+ count(*) FILTER(WHERE decision='filtered') AS filtered,
+ count(*) FILTER(WHERE decision='suppressed') AS suppressed,
+ count(*) FILTER(WHERE decision='unavailable') AS unavailable,
+ count(*) FILTER(WHERE decision='stale') AS stale,
+ count(*) FILTER(WHERE matched=1) AS matched,
+ count(*) FILTER(WHERE matched=0) AS unmatched,
  count(*) FILTER(WHERE decision='declined') AS declined,
  count(*) FILTER(WHERE decision='failed') AS failed,
  count(*) FILTER(WHERE status='reserved') AS uncertain
- FROM family_deliveries WHERE at>=?`,
+ FROM family_deliveries LEFT JOIN delivery_preparations USING(slot) WHERE at>=?`,
 				now - 30 * 86400000,
 			)
 			.one();
@@ -117,6 +128,7 @@ export class FamilyDeliveries implements DeliveryLog {
 		candidate?: string,
 		decision?: Decision,
 		subject?: TopicDelivery,
+		linked?: boolean,
 	) {
 		if (candidate && !this.eligible(candidate, now)) return false;
 		if (!this.allowed(subject, now)) return false;
@@ -132,6 +144,7 @@ export class FamilyDeliveries implements DeliveryLog {
 					decision ?? null,
 				)
 				.toArray().length === 1;
+		if (reserved) this.recordLink(slot, linked);
 		if (reserved && subject?.thread)
 			this.sql.exec(
 				"INSERT INTO delivery_topics(slot,thread) VALUES(?,?)",
@@ -154,8 +167,16 @@ export class FamilyDeliveries implements DeliveryLog {
 	sent(slot: Slot) {
 		this.sql.exec("UPDATE family_deliveries SET status='sent' WHERE slot=?", slot.key);
 	}
-	skip(slot: Slot, now: number, decision?: Decision) {
-		this.sql.exec(
+	private recordLink(slot: Slot, linked?: boolean) {
+		if (linked !== undefined)
+			this.sql.exec(
+				"INSERT INTO delivery_preparations(slot,matched) VALUES(?,?)",
+				slot.key,
+				Number(linked),
+			);
+	}
+	skip(slot: Slot, now: number, decision?: Decision, linked?: boolean) {
+		const result = this.sql.exec(
 			"INSERT OR IGNORE INTO family_deliveries VALUES(?,?,?,?,'skipped',NULL,NULL,NULL,?)",
 			slot.key,
 			slot.day,
@@ -163,5 +184,6 @@ export class FamilyDeliveries implements DeliveryLog {
 			now,
 			decision ?? null,
 		);
+		if (result.rowsWritten) this.recordLink(slot, linked);
 	}
 }

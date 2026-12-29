@@ -1,6 +1,6 @@
 import { investigate } from "../application/jobs/research";
 import { revisionApproval } from "../application/jobs/revisions";
-import type { Notice } from "../domain/jobs/document-edit";
+import { type Notice, isVerificationStop, verificationStops } from "../domain/jobs/document-edit";
 import { type ResearchJob, nextRun } from "../domain/jobs/research";
 import { workflow } from "../domain/jobs/workflow";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
@@ -134,8 +134,7 @@ async function handleFailure(runtime: Runtime, job: ResearchJob) {
 	}
 }
 const notices: Record<Notice, string> = {
-	incomplete:
-		"承認された範囲では完了条件を確認できませんでした。資料は保存していません。条件や調査先を追加して、もう一度依頼してください。",
+	...verificationStops,
 	unchanged: "本文に変更がないため、新しい版は作りませんでした。",
 	ambiguous:
 		"変更する箇所を特定できなかったため、資料はそのままです。見出しや変更前の一文を添えて、もう一度依頼してください。",
@@ -146,7 +145,9 @@ async function sendNotice(runtime: Runtime, job: ResearchJob, reason: Notice) {
 	const repo = runtime.store.threads.jobs;
 	if (!repo.current(job)) return;
 	repo.documents.prior(job);
-	const text = job.pending ?? notices[reason];
+	const text =
+		job.pending ??
+		(isVerificationStop(reason) ? `${notices[reason]}資料は保存していません。` : notices[reason]);
 	if (!repo.stageNotice(job, reason, text)) return;
 	await deliver(runtime, job, text);
 	repo.finishNotice(job, reason, text, Date.now());

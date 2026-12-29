@@ -6,14 +6,15 @@ import {
 } from "../../src/application/conversation/build-context";
 import type { ConversationSnapshot } from "../../src/application/conversation/conversation";
 import { receiveConversation } from "../../src/application/conversation/receive-conversation";
-import { compactConversation } from "../../src/application/memory/compact-conversation";
+import { createRespondToMention } from "../../src/application/conversation/respond-to-mention";
+import { organizeMemory } from "../../src/application/memory/organize-memory";
 import type { ConversationStore } from "../../src/application/ports/conversation-store";
+import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 const now = Date.parse("2026-10-04T02:00:00Z");
 function snapshot(): ConversationSnapshot {
 	return {
 		epoch: 0,
 		revision: 0,
-		summaries: [],
 		messages: Array.from({ length: 8 }, (_, i) => ({
 			id: String(i),
 			role: "user",
@@ -28,7 +29,6 @@ function store(): ConversationStore {
 	return {
 		append: vi.fn().mockResolvedValue({ messageId: "m", epoch: 0 }),
 		snapshot: vi.fn(),
-		saveSummary: vi.fn().mockResolvedValue(true),
 		forget: vi.fn(),
 		reset: vi.fn(),
 		prune: vi.fn(),
@@ -91,34 +91,76 @@ it("bounds Japanese input and keeps the latest question with a separate trusted 
 	expect(input.system).toContain("家族");
 	expect(input.system).not.toContain("予定0");
 });
+// The batch precedes three newer messages. Production batches are bounded by size, not a fixed tail.
+function olderBatch(original: ConversationSnapshot) {
+	return {
+		...original,
+		day: "2026-10-04",
+		previousSummary: "",
+		messages: original.messages.slice(0, -3),
+	};
+}
 it("summarizes only older messages and preserves the recent tail", async () => {
-	const memory = store();
-	const generate = vi.fn().mockResolvedValue("予定を相談している。");
 	const original = snapshot();
-	const result = await compactConversation(original, memory, { generate });
+	const generate = vi
+		.fn()
+		.mockResolvedValue(
+			JSON.stringify({ summary: "予定を相談している。", updates: [], retire: [] }),
+		);
+	const batch = olderBatch(original);
+	const { summary } = await organizeMemory(batch, [], { generate }, now);
 	expect(generate).toHaveBeenCalledOnce();
-	expect(memory.saveSummary).toHaveBeenCalledOnce();
-	expect(result.messages.slice(-3)).toEqual(original.messages.slice(-3));
-	expect(result.summaries).toHaveLength(1);
+	expect(JSON.parse(generate.mock.calls[0]?.[0].messages[0].content).messages).toEqual(
+		batch.messages,
+	);
+	const tail = original.messages.slice(-3);
+	const input = buildContext({ ...original, messages: tail, threadSummary: summary }, now);
+	expect(input.messages.map((m) => JSON.parse(m.content).text).slice(-3)).toEqual(
+		tail.map((m) => m.text),
+	);
+	expect(input.messages.filter((m) => m.content.includes("予定を相談している。"))).toHaveLength(1);
 });
 it("does not overwrite a summary when deletion changes its revision, or when inference fails", async () => {
-	const memory = store();
-	vi.mocked(memory.saveSummary).mockResolvedValue(false);
-	const original = snapshot();
-	expect(
-		await compactConversation(original, memory, { generate: vi.fn().mockResolvedValue("old") }),
-	).toBe(original);
-	expect(
-		await compactConversation(original, memory, {
-			generate: vi.fn().mockRejectedValue(new Error("budget")),
-		}),
-	).toBe(original);
+	const batch = olderBatch(snapshot());
+	const saveSummary = vi.fn();
+	const memory: SessionConversationStore = Object.assign(
+		Object.create(SessionConversationStore.prototype),
+		{
+			meta: () => ({ revision: batch.revision + 1, epoch: batch.epoch }),
+			saveSummary,
+		},
+	);
+	await memory.completeMemory(batch, "old");
+	expect(saveSummary).not.toHaveBeenCalled();
+	await expect(
+		organizeMemory(batch, [], { generate: vi.fn().mockRejectedValue(new Error("budget")) }, now),
+	).rejects.toThrow("budget");
+	expect(batch.previousSummary).toBe("");
 });
 it("does not call the model for small histories", async () => {
-	const original = snapshot();
-	original.messages = original.messages.slice(-1);
 	const generate = vi.fn();
-	expect(await compactConversation(original, store(), { generate })).toBe(original);
+	const enqueue = vi.fn();
+	const sender = { reply: vi.fn() };
+	const respond = createRespondToMention(sender, "family", { generate }, undefined, { enqueue });
+	await receiveConversation(
+		store(),
+		"family",
+		respond,
+		sender,
+		() => now,
+	)({
+		groupId: "family",
+		chatType: "group",
+		mentioned: true,
+		text: "予定は？",
+		eventId: "e",
+		messageId: "m",
+		occurredAt: now,
+		replyToken: "token",
+	});
+	expect(enqueue).toHaveBeenCalledWith(
+		expect.objectContaining({ memory: { messageId: "m", epoch: 0 }, text: "" }),
+	);
 	expect(generate).not.toHaveBeenCalled();
 });
 

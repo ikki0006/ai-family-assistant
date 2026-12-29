@@ -192,7 +192,7 @@ it("keeps a topic summary and latest question under context pressure", () => {
 		text: "あ".repeat(600) + i,
 	}));
 	const input = buildContext(
-		{ messages, threadSummary: "旅行の条件", summaries: [], revision: 0, epoch: 0 },
+		{ messages, threadSummary: "旅行の条件", revision: 0, epoch: 0 },
 		now,
 	);
 	expect(input.messages[0]?.content).toContain("旅行の条件");
@@ -373,7 +373,7 @@ it("retains both speakers beyond 24 short turns and includes them in the summary
 		expect(batch?.messages.map((m) => m.role)).toEqual(history.map((m) => m.role));
 		expect(batch?.thread).toBe(thread);
 		expect(
-			buildContext({ messages: history, epoch: 0, revision: 0, summaries: [] }, now).messages,
+			buildContext({ messages: history, epoch: 0, revision: 0 }, now).messages,
 		).toHaveLength(30);
 	});
 });

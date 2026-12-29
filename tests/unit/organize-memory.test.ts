@@ -93,7 +93,7 @@ it("handles inventory and explicit memory commands without model interpretation"
 });
 it("keeps long-term facts inside the bounded answer context", () => {
 	const context = buildContext(
-		{ epoch: 0, revision: 0, messages: batch.messages, summaries: [] },
+		{ epoch: 0, revision: 0, messages: batch.messages },
 		now,
 		JSON.stringify({ facts: [update.text] }),
 	);

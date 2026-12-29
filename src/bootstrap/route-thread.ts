@@ -161,7 +161,6 @@ export async function routeThread(
 			photo: route.photo,
 			snapshot: {
 				...snapshot,
-				summaries: [],
 				...(summary ? { threadSummary: summary } : {}),
 				messages: combine(history, route, latest),
 			},

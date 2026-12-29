@@ -283,7 +283,7 @@ function secretaryReply(body) {
 		return completion({ text: JSON.stringify(answer) });
 	}
 	const evidence = JSON.parse(input.results[0]);
-	const choice = evidence.length ? "complete" : (input.options[0] ?? "stop");
+	const choice = evidence[0]?.last.includes("北門") ? "complete" : (input.options[0] ?? "stop");
 	return completion({ text: JSON.stringify({ choice }) });
 }
 

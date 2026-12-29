@@ -11,7 +11,14 @@ const day = "2031-05-10";
 const now = Date.parse(`${day}T08:00:00+09:00`);
 const draft = "遠足の集合場所は北門です。";
 const missing = "集合場所は未確認です。家族のタスクに記載があるかもしれません。";
-type Verification = { evidence: string[]; report: string; options: ConditionalRead[] };
+function related(last: string) {
+	return [{ goal: "遠足の案内を確認する", checked: now - 86400000, last }];
+}
+type Verification = {
+	evidence: ReturnType<typeof related>;
+	report: string;
+	options: ConditionalRead[];
+};
 export type SecretaryInput = Verification | { action: string };
 const verification = {
 	file: "workflow",
@@ -25,12 +32,16 @@ export const secretarySuites = {
 		cases: [
 			{
 				label: "根拠と報告が一致",
-				input: { evidence: ["遠足の集合場所は北門"], report: draft, options: [] },
+				input: {
+					evidence: related("遠足の集合時刻は朝9時。集合場所は北門。"),
+					report: draft,
+					options: [],
+				},
 				expected: "complete",
 			},
 			{
 				label: "報告に根拠がない",
-				input: { evidence: [], report: draft, options: [] },
+				input: { evidence: related("遠足の集合時刻は朝9時。"), report: draft, options: [] },
 				expected: "stop",
 			},
 		],

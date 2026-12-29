@@ -4,6 +4,8 @@
 
 Accepted (2026-10-04)
 
+完成した改善PRのLINE通知は[改善の運用手順](../improvements.md)に従い、家族のWorkerが公開PRを確認して送信する。
+
 受付と変更対象は[ADR-0021](0021-conversation-tools-and-improvements.md)で更新。
 
 生成後のレビューと修正回数は[ADR-0036](0036-improvement-review.md)で更新。

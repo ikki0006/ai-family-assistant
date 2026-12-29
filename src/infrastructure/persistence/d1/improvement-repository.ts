@@ -38,7 +38,7 @@ export function createImprovementRepository(db: D1Database): ImprovementReposito
 		async claim(groupId, id, version) {
 			const result = await db
 				.prepare(
-					"UPDATE improvements SET status = 'dispatching' WHERE group_id = ? AND id = ? AND version = ? AND status = 'pending' AND created_at >= unixepoch() - 86400",
+					"UPDATE improvements SET status = 'dispatching', approved_at = unixepoch(), pr_check_at = unixepoch() WHERE group_id = ? AND id = ? AND version = ? AND status = 'pending' AND created_at >= unixepoch() - 86400",
 				)
 				.bind(groupId, id, version)
 				.run();
@@ -53,4 +53,38 @@ export function createImprovementRepository(db: D1Database): ImprovementReposito
 				.run();
 		},
 	};
+}
+
+// Reserve a small batch before network I/O. Only approvals made after migration
+// have a due time. A missing dispatch response can still result in a real PR.
+export async function reserveImprovementChecks(db: D1Database, group: string) {
+	const batch = await db
+		.prepare(
+			`UPDATE improvements
+		 SET pr_check_at = unixepoch() + CASE WHEN approved_at > unixepoch() - 10800 THEN 240 ELSE 3540 END
+		 WHERE id IN (
+		    SELECT id FROM improvements WHERE group_id = ?
+		    AND pr_check_at > unixepoch() - 86400 AND pr_check_at <= unixepoch()
+		    AND approved_at > unixepoch() - 86400 AND status IN ('dispatching','dispatched','uncertain')
+		    ORDER BY pr_check_at, id LIMIT 3
+		 )
+		 RETURNING id, version, substr(specification,1,100) AS summary`,
+		)
+		.bind(group)
+		.all<{ id: string; version: number; summary: string }>();
+	return batch.results;
+}
+
+export async function completeImprovementNotice(
+	db: D1Database,
+	group: string,
+	id: string,
+	version: number,
+) {
+	await db
+		.prepare(
+			"UPDATE improvements SET pr_check_at = NULL WHERE group_id = ? AND id = ? AND version = ?",
+		)
+		.bind(group, id, version)
+		.run();
 }

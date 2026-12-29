@@ -525,6 +525,8 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 	).CONVERSATIONS;
 	const improvementMigration = await import("../../migrations/0004_improvements.sql?raw");
 	await db.exec(improvementMigration.default.replace(/\n/g, " "));
+	const notices = await import("../../migrations/0018_improvement_notifications.sql?raw");
+	await db.exec(notices.default.replace(/\n/g, " "));
 	for (const passive of [false, true])
 		await runInDurableObject(
 			ns.get(ns.idFromName(crypto.randomUUID())),

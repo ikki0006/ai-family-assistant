@@ -22,9 +22,17 @@
 
 未認証APIのレート制限、サイズ超過、取得・生成失敗では `source_consult_failed` を表示し、承認提案へ進まない。調査したmainと本番配備済みバージョンは別。詳細は[ADR-0029](adr/0029-read-only-source-consultation.md)。
 
+## 改善PRのLINE通知
+
+承認した改善PRができたら、家族LINEにPR番号・承認した仕様の先頭行（最大100文字）・GitHubのリンクを送る。LINEからメッセージIDが返ったら、通常の通知と同じく会話履歴に記録する。初回の応答が届かず、再送時に受付済みとだけ判明した場合、履歴には残らないことがある。PRが作成されなかった場合や、手動で作成した別のPRには通知しない。マージや本番配備の通知は行わない。
+
+既存の5分ごとのCronが、承認後3時間は毎回、その後は約1時間ごと、最長24時間まで確認する。1回で確認する依頼は最大3件。公開リポジトリのPR一覧を依頼IDと版のブランチで絞り、作成者がGitHub Actionsで、同じリポジトリのmain宛てであることを確認する。受付結果が不明でも確認を続ける。GitHubのレート制限やLINEの送信失敗時には次の確認まで待ち、同じLINE再送キーを使う。Actionsは再起動しない。
+
+GitHubへの照会は公開APIを使い、追加のSecretや権限は不要。リポジトリを非公開にすると照会できない。通知は新しいWorkerで承認した依頼から有効になる。過去の承認分は遡って送信しない。
+
 ## 設定
 
-1. `migrations/0004_improvements.sql`を含むD1 migrationを配備する。
+1. `migrations/0018_improvement_notifications.sql`までのD1 migrationを配備する。
 2. GitHubのSettings → Developer settings → Personal access tokens → Fine-grained tokensで対象リポジトリだけを選び、ActionsをRead and writeにする。
 3. Worker Secret `GH_IMPROVEMENT_TOKEN`にそのトークンを登録する。個人IDによる承認者制限は行わず、既存の許可済み家族グループに限定する。ローカルでは同名の`.dev.vars`を使う。
 4. Cloudflareで対象アカウントの `AI Gateway → Run` と `Account Analytics → Read` を持つ自己改善用のAPIトークンを1つ発行する。GitHubリポジトリのSettings → Secrets and variables → Actions → Secretsへ`CF_IMPROVEMENT_GATEWAY_TOKEN`として登録する。同画面のVariablesへ`CLOUDFLARE_ACCOUNT_ID`を登録する。下記の既存Gatewayで両社のキーを確認する。Terraform管理トークンはActionsに渡さない。

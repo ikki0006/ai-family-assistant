@@ -37,8 +37,10 @@ import improvements from "../../migrations/0004_improvements.sql?raw";
 import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
 import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
+import improvementNotifications from "../../migrations/0018_improvement_notifications.sql?raw";
 beforeAll(async () => {
 	await db.exec(improvements.replaceAll("\n", " "));
+	await db.exec(improvementNotifications.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	for (const sql of [balanceSchema, assetSchema])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));

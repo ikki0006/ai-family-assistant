@@ -3,6 +3,7 @@ export type FailureCode =
 	| "thread_migration_mismatch"
 	| "llm_rate_or_budget_limited"
 	| "garbage_reminder_failed"
+	| "improvement_notification_failed"
 	| "conversation_snapshot_failed"
 	| "conversation_context_failed"
 	| "conversation_link_failed"

@@ -12,6 +12,10 @@ import {
 	type IncomingText,
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
+import {
+	improvementFollowup,
+	requestsImprovementProposal,
+} from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
 import { spaceCommand } from "../application/jobs/spaces";
 import { memoryCommand } from "../application/memory/memory-commands";
@@ -803,6 +807,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			!message.mentioned &&
 			!message.postback &&
 			!explicitReminderRequest(message.text) &&
+			!improvementFollowup(message.text) &&
+			!requestsImprovementProposal(message.text) &&
 			message.speaker &&
 			message.speaker !== "unknown" &&
 			message.text.length <= 2000

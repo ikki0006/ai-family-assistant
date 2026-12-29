@@ -2286,3 +2286,82 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 		});
 	},
 );
+it("searches with the original public request after selecting a conversation option", async () => {
+	await withAgent(
+		async (instance, run, send, answers, buttons, click) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+			const queries: string[] = [];
+			const original = globalThis.fetch;
+			globalThis.fetch = async (url, init) => {
+				if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+				queries.push(JSON.parse(String(init?.body)).query);
+				return Response.json({
+					results: [{ title: "資料", content: "候補", url: "https://example.test/menu" }],
+				});
+			};
+			run.mockResolvedValueOnce(modelText("別件の回答"));
+			await send("無関係な話題の秘密");
+			run.mockResolvedValueOnce(
+				modelText(JSON.stringify({ text: "ジャンルは？", choices: ["洋食", "和食"] })),
+			);
+			await send("架空駅の近くで夕食のお店を検索して");
+			run
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"query":"架空駅 夕食 洋食"}'))
+				.mockResolvedValueOnce(modelText("候補です"));
+			await click(buttons.at(-1)?.[0] ?? "");
+			const queryInput = JSON.stringify(run.mock.calls[3]?.[0]);
+			expect(queryInput).toContain("架空駅");
+			expect(queryInput).toContain("洋食");
+			expect(queryInput).not.toContain("無関係な話題の秘密");
+			expect(queryInput).not.toContain(speaker);
+			expect(queries).toEqual(["架空駅 夕食 洋食"]);
+			expect(answers.at(-1)).toContain("https://example.test/menu");
+		},
+		1,
+		["t0"],
+	);
+});
+it("does not report an invented outage when no search took place", async () => {
+	await withAgent(async (instance, run, send, answers) => {
+		Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+		run.mockResolvedValueOnce(modelText("Web検索が一時的に使えません。"));
+		await send("駅前のお店を調べて");
+		expect(answers[0]).toContain("実行していません");
+	});
+});
+it("takes a short unmentioned correction about the last bot reply to a proposal, never dispatch", async () => {
+	await withAgent(async (instance, run, send, answers) => {
+		Object.assign(Reflect.get(instance, "env"), { GH_IMPROVEMENT_TOKEN: "synthetic" });
+		const original = globalThis.fetch;
+		const dispatch = vi.fn();
+		globalThis.fetch = async (url, init) => {
+			if (!String(url).startsWith("https://api.github.com/")) return original(url, init);
+			if (init?.method !== "GET") dispatch();
+			if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+			if (String(url).includes("git/trees/"))
+				return Response.json({
+					tree: [{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" }],
+				});
+			return new Response("source");
+		};
+		run
+			.mockResolvedValueOnce(modelText("検索の対象を教えてください。"))
+			.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+			.mockResolvedValueOnce(
+				modelText('{"action":"improve","specification":"検索の対象を引き継ぐ"}'),
+			);
+		await send("架空のお店を探して");
+		await send("なぜ調べてくれないの？ 改善して", false);
+		expect(JSON.stringify(run.mock.calls[1]?.[0])).toContain("架空のお店");
+		expect(answers).toHaveLength(2);
+		expect(dispatch).not.toHaveBeenCalled();
+		const row = await db
+			.prepare(
+				"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
+			)
+			.bind(group)
+			.first();
+		expect(row?.specification).toContain("検索の対象を引き継ぐ");
+	});
+});

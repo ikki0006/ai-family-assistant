@@ -1,7 +1,7 @@
 import type { TextGenerator } from "../ports/text-generator";
 import type { SearchResult } from "../ports/web-search";
 import type { WebSearch } from "../ports/web-search";
-import { SEARCH_DECISION_PROMPT } from "../prompts/search";
+import { SEARCH_QUERY_PROMPT } from "../prompts/search";
 import { fitEvidence } from "./build-context";
 
 import type { GenerationInput } from "./conversation";
@@ -13,23 +13,29 @@ export async function answerWithSearch(
 	search: WebSearch,
 	reserve: () => Promise<boolean>,
 	now: number,
+	request?: { previous: string[]; latest: string },
 ): Promise<ConversationReply> {
-	const decision = await generator.generate({
-		system: SEARCH_DECISION_PROMPT,
-		messages: input.messages.slice(-1),
+	const raw = await generator.generate({
+		system: SEARCH_QUERY_PROMPT,
+		messages: request
+			? [{ role: "user", content: JSON.stringify(request) }]
+			: input.messages.slice(-1),
 	});
 	let query: unknown;
 	try {
-		query = (JSON.parse(decision.replace(/^```(?:json)?\s*|\s*```$/g, "")) as { query?: unknown })
-			.query;
+		query = (JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as { query?: unknown }).query;
 	} catch {
 		query = undefined;
 	}
-	if (query === null) return parseReplyChoices(await generator.generate(input));
-	if (typeof query !== "string" || !query.trim() || query.length > 300)
+	if (
+		typeof query !== "string" ||
+		!query.trim() ||
+		query.length > 300 ||
+		/@|https?:|[\r\n]|(?:\d[\s-]*){9}|\d+丁目|\d+番地|\d+-\d+-\d+/iu.test(query.normalize("NFKC"))
+	)
 		return {
 			choices: [],
-			text: "検索が必要か判断できませんでした。調べたい内容をもう少し具体的に教えてください。",
+			text: "検索語を絞れませんでした。個人情報を含めずに、調べたい場所や条件を教えてください。",
 		};
 	if (!(await reserve()))
 		return { choices: [], text: "今月の検索回数の上限に達しました。最新情報を確認できません。" };

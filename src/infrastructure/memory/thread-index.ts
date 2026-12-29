@@ -59,6 +59,21 @@ export class ThreadIndex extends ThreadRepository {
 			)
 			.toArray()[0]?.question_id;
 	}
+	// Resolve a LINE quote, outstanding question or internal button anchor to its actual request.
+	requestForReply(thread: string, quote?: string, question?: string) {
+		return this.sql
+			.exec<{ id: string }>(
+				`SELECT m.id FROM thread_members a JOIN family_messages m ON m.event_id=substr(a.message_id,8)
+             JOIN thread_members u ON u.message_id=m.id AND u.thread=a.thread
+             WHERE a.thread=? AND a.message_id LIKE 'answer:%' AND m.role='user'
+             AND (a.message_id=? OR a.line_id=? OR a.question_id=?) LIMIT 1`,
+				thread,
+				quote ?? null,
+				quote ?? null,
+				question ?? null,
+			)
+			.toArray()[0]?.id;
+	}
 	replyThread(userId: string, replyId: string) {
 		return this.sql
 			.exec<{ thread: string }>(

@@ -5,6 +5,8 @@ import { handleImprovement } from "../../src/application/improvements/handle-imp
 import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { correctReminderClaim, reviewTime } from "../../src/domain/reminders/review";
+import { deliveries, preparations } from "./briefings";
+import { reviews, workflows } from "./workflow";
 
 type Scenario = { id: string; expected: string; check: () => boolean | Promise<boolean> };
 const day = "2030-05-10";
@@ -255,4 +257,13 @@ const initiative: Scenario[] = [
 		},
 	},
 ];
-export const scenarios = [...routing, ...line, ...approval, ...initiative];
+export const scenarios: Scenario[] = [
+	...routing,
+	...line,
+	...approval,
+	...initiative,
+	...workflows,
+	...preparations,
+	...deliveries,
+	...reviews,
+];

@@ -130,15 +130,6 @@ function selectHistory(
 	for (const turn of [...turns].reverse()) {
 		if (!window.take(turn)) break;
 	}
-	for (const summary of [...snapshot.summaries].sort((a, b) => b.day.localeCompare(a.day))) {
-		add(
-			JSON.stringify({
-				kind: "過去の会話の要約（参考データ）",
-				day: summary.day,
-				text: summary.text,
-			}),
-		);
-	}
 	return [...extras, ...turns.filter((t) => window.contains(t))];
 }
 

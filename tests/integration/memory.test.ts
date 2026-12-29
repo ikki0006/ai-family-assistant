@@ -277,7 +277,9 @@ it("keeps interleaved topics isolated through compaction and cascades removal of
 		await store.saveSummary(message("a").day, "mixed", now + 1, store.meta().revision);
 		const ref = await store.append(message("c", now + 2, "明日は？"), "c", now + 2);
 		if (!ref) throw Error();
-		expect((await store.snapshot(ref, now + 2))?.summaries).toEqual([]);
+		const current = await store.snapshot(ref, now + 2);
+		expect(current).not.toBeNull();
+		expect(JSON.stringify(current)).not.toContain("mixed");
 		expect(index.anchor("quote-a")).toBe("dinner");
 		expect(index.anchor(undefined, "question-a")).toBe("dinner");
 		expect((await store.threadHistory("dinner", now + 2)).map((m) => m.id)).toEqual(["a"]);

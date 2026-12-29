@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0061](0061-web-data.md) | web-data web-contract | WebApiは通信アダプター、WebDataはWebのdomain/api.tsだけで型として参照する。公開JSONと入力スキーマを型検査する。 |
 | [0060](0060-secretary.md) | workflow jobs proactive briefings | 完了条件付きのおしごとは承認した範囲で最大3回補足する。自発提案への反応と実行承認を分離する。 |
 | [0059](0059-conditional-read.md) | workflow jobs research | 承認済みの候補から途中の結果に応じて1種類まで参照する。 |
 | [0058](0058-family-tools.md) | mcp workflow lists documents | リストと資料を家族MCPに公開し、対象の版を共有処理で再検証する。 |
@@ -104,7 +105,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0037](0037-thread-retention.md) | 話題の要約・保存期間・会話検索 | 事前検索は0038で追加 |
 | [0038](0038-context-and-approval.md) | 原文を使った話題の再判定と提案の承認 | 採用 |
 | [0039](0039-terraform-dispatch.md) | Terraformの手動実行 | 採用 |
-| [0040](0040-web-reminders.md) | 家族用Webと認証境界 | 採用 |
+| [0040](0040-web-reminders.md) | 家族用Webと認証境界 | 採用。公開型の参照は0061で補足 |
 | [0041](0041-access-sync.md) | AccessとWorkerの認証設定同期 | 採用 |
 | [0042](0042-research-jobs.md) | 話題に紐づく予約調査の実行と保持 | 採用 |
 | [0043](0043-family-agent.md) | 話題別の計画実行と家族MCP | 採用 |
@@ -125,6 +126,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0058](0058-family-tools.md) | 家族MCPのリスト操作と資料改訂 | 採用 |
 | [0059](0059-conditional-read.md) | 承認した工程の途中で参照先を選択 | 採用 |
 | [0060](0060-secretary.md) | 秘書の自主行動と完了条件 | 採用 |
+| [0061](0061-web-data.md) | 家族Webの公開データ型 | 採用 |
 
 ## 新規ADRの基準
 

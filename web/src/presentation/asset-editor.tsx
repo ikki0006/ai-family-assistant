@@ -19,6 +19,13 @@ import {
 } from "../application/assets";
 import { Button } from "./ui/button";
 const field = "w-full min-h-11 rounded-xl border bg-background px-3 text-base";
+const defaultLiquidity: Partial<Record<Label["category"], Label["liquid"]>> = {
+	現金: "すぐ使える",
+	預貯金: "すぐ使える",
+	不動産: "換金に時間がかかる",
+	株式: "売却・出金が必要",
+	投資信託: "売却・出金が必要",
+};
 const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 function Classification({
 	data,
@@ -35,17 +42,7 @@ function Classification({
 			next.liquid = "引き出し制限あり";
 		else if (patch.category || patch.plan)
 			next.liquid =
-				next.plan === "NISA"
-					? "売却・出金が必要"
-					: ((
-							{
-								現金: "すぐ使える",
-								預貯金: "すぐ使える",
-								不動産: "換金に時間がかかる",
-								株式: "売却・出金が必要",
-								投資信託: "売却・出金が必要",
-							} as Record<string, string>
-						)[next.category] ?? "未確認");
+				next.plan === "NISA" ? "売却・出金が必要" : (defaultLiquidity[next.category] ?? "未確認");
 		change(next);
 	}
 	const select = (key: keyof Label, title: string, items: string[]) => (

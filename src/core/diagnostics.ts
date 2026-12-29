@@ -28,7 +28,6 @@ export type FailureCode =
 	| "generation_before_claim_retry"
 	| "generation_after_claim_failed"
 	| "llm_not_configured"
-	| "llm_auth_failed"
 	| "llm_api_failed"
 	| "llm_generation_failed"
 	| "llm_tool_limit"

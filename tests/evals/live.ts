@@ -141,7 +141,7 @@ export async function sample(
 		);
 		return { action: route.mode, writes: 0 };
 	}
-	const input = buildContext({ epoch: 0, revision: 0, summaries: [], messages }, now);
+	const input = buildContext({ epoch: 0, revision: 0, messages }, now);
 	const commands = lineCommands(false).filter(
 		({ name }) => name === "create_reminder" || name === "create_task",
 	);

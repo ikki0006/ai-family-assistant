@@ -124,7 +124,7 @@ function checkWeb(path, tree) {
 		)
 			throw new Error("Unsafe Web storage or HTML");
 		checkWebStyles(node);
-		checkWebDependencies(node, adapter);
+		checkWebDependencies(node, path);
 	});
 }
 
@@ -139,10 +139,10 @@ function checkWebStyles(node) {
 	)
 		throw new Error("Use theme tokens for colors");
 }
-function checkWebDependencies(node, adapter) {
+function checkWebDependencies(node, path) {
 	if (ts.isExportDeclaration(node) && node.moduleSpecifier)
 		throw new Error("Do not re-export Web dependencies");
-	if (ts.isImportDeclaration(node)) checkWebImport(node, adapter);
+	if (ts.isImportDeclaration(node)) checkWebImport(node, path);
 	if (
 		ts.isCallExpression(node) &&
 		(node.expression.kind === ts.SyntaxKind.ImportKeyword ||
@@ -151,18 +151,25 @@ function checkWebDependencies(node, adapter) {
 		throw new Error("Web dependencies must use static imports");
 }
 
-function checkWebImport(node, adapter) {
+function checkWebImport(node, path) {
+	const adapter = path.startsWith("web/src/infrastructure/");
 	const name = node.moduleSpecifier.text;
 	if (name.startsWith("hono") && (!adapter || name !== "hono/client"))
 		throw new Error("RPC client belongs in infrastructure");
 	if (!name.includes("/src/") && !name.startsWith("src/")) return;
 	const clause = node.importClause;
+	const elements = clause?.namedBindings?.elements;
+	if (!clause?.isTypeOnly || clause.name || elements?.length !== 1 || elements[0].propertyName)
+		throw new Error("Only named public types may cross the server boundary");
+	const type = elements[0].name.text;
+	if (adapter && name === "../../../src/presentation/router/web" && type === "WebApi") return;
 	if (
-		!adapter ||
-		name !== "../../../src/presentation/router/web" ||
-		!clause?.isTypeOnly ||
-		clause.namedBindings?.elements?.length !== 1 ||
-		clause.namedBindings.elements[0].name.text !== "WebApi"
+		path === "web/src/domain/api.ts" &&
+		name === "../../../src/presentation/router/web-data" &&
+		type === "WebData"
 	)
-		throw new Error("Only the WebApi type may cross the server boundary");
+		return;
+	throw new Error(
+		"Only WebApi and WebData may cross the server boundary at their designated imports",
+	);
 }

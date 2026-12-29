@@ -21,7 +21,6 @@ export interface ConversationSnapshot {
 	revision: number;
 	epoch: number;
 	messages: ConversationMessage[];
-	summaries: { day: string; text: string; through: number }[];
 }
 
 export interface MemoryBatch {

@@ -20,6 +20,8 @@ const preferences = z
 	})
 	.refine((p) => !p.morning || !p.evening || p.morningAt !== p.eveningAt);
 
+export type BriefingInput = z.output<typeof preferences>;
+
 export function briefingRouter(service?: BriefingPanel) {
 	return new Hono<WebContext>()
 		.get("/api/briefings", async (c) => {

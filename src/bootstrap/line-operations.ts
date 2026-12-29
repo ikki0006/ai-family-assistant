@@ -1,5 +1,6 @@
 import type { ConversationOperation } from "../application/agent/run-agent";
 import { confirmOptions } from "../application/conversation/confirmation";
+import type { IncomingText } from "../application/conversation/respond-to-mention";
 import { handleImprovement } from "../application/improvements/handle-improvement";
 import { invalidResearch, proposeResearch } from "../application/jobs/propose-research";
 import { manageLists } from "../application/lists/manage-lists";
@@ -33,7 +34,7 @@ export class LineOperations {
 	private get env() {
 		return this.bindings();
 	}
-	improvementButtons(request: Improvement): QuickReply[] {
+	private improvementButtons(request: Improvement): QuickReply[] {
 		return this.quickReplies
 			.issue(
 				[true, false].map((approve) => ({
@@ -100,7 +101,12 @@ export class LineOperations {
 		if (operation.action === "collection")
 			return this.applyCollection(db, operation.collection, context, choices);
 		if (operation.action === "improve")
-			return this.proposeImprovement(db, operation, context.job, choices);
+			return this.improvement(
+				`改善: ${operation.specification}`,
+				context.job.groupId,
+				context.job.eventId,
+				choices,
+			);
 		return { text: operation.question, choices: operation.choices, buttons: undefined };
 	}
 
@@ -132,23 +138,39 @@ export class LineOperations {
 		return { text: result.text, choices, buttons };
 	}
 
-	private async proposeImprovement(
-		db: D1Database,
-		operation: Extract<ConversationOperation, { action: "improve" }>,
-		job: GenerationJob,
+	async approveImprovement(message: IncomingText, group: string) {
+		try {
+			const result = await this.improvement(message.text, group, message.eventId, []);
+			return {
+				...result,
+				text: result.text || "改善内容をもう一度送って、確認ボタンを選んでください。",
+			};
+		} catch {
+			return {
+				text: "改善依頼の処理に失敗しました。GitHubの実行状況を確認してください。",
+				buttons: undefined,
+			};
+		}
+	}
+
+	private async improvement(
+		request: string,
+		groupId: string,
+		eventId: string | undefined,
 		choices: string[],
 	): Promise<OperationOutcome> {
 		let buttons: QuickReply[] | undefined;
-		if (!this.env.GH_IMPROVEMENT_TOKEN)
+		const { DB, GH_IMPROVEMENT_TOKEN } = this.env;
+		if (!DB || !GH_IMPROVEMENT_TOKEN || !eventId)
 			return { text: "自動改善の設定がまだ完了していません。", choices, buttons };
 		const text =
 			(await handleImprovement(
-				{ text: `改善: ${operation.specification}`, groupId: job.groupId, eventId: job.eventId },
+				{ text: request, groupId, eventId },
 				{
-					repository: createImprovementRepository(db),
-					dispatcher: createImprovementDispatcher(this.env.GH_IMPROVEMENT_TOKEN),
-					onProposal: (request) => {
-						buttons = this.improvementButtons(request);
+					repository: createImprovementRepository(DB),
+					dispatcher: createImprovementDispatcher(GH_IMPROVEMENT_TOKEN),
+					onProposal: (proposal) => {
+						buttons = this.improvementButtons(proposal);
 					},
 				},
 			)) ?? "";

@@ -1,65 +1,16 @@
-export type Label = { category: string; plan: string; liquid: string };
-export type Profile = Label & { bank: string; holder: string; included: boolean };
-export type Part = Label & { yen: number };
-export type Quote = { usd: string; rate: string; at: string };
-export type Details = { parts: Part[]; fx: Quote | null };
-export type Snapshot = { seq: number; yen: number; at: string; details: Details | null };
-export type Target = { id: string; version: number; head: number };
-export type Account = Target & {
-	name: string;
-	profile: Profile;
-	history: Snapshot[];
-};
-export type Bucket = { name: string; yen: string }[];
-export type Period = {
-	month: string;
-	net: string | null;
-	complete: boolean;
-	confirmed: number;
-	category: Bucket;
-	balances: { id: string; yen: string; confirmed: boolean }[];
-};
-export type Summary = {
-	invalid: string[];
-	count: number;
-	total: string;
-	liability: string;
-	ready: string | null;
-	delta: string | null;
-	trend: Period[];
-	annual: Period[];
-	category: Bucket;
-	plan: Bucket;
-	liquid: Bucket;
-	holder: Bucket;
-};
-export type AssetSettings = {
-	version: number;
-	goal: { month: string; yen: number } | null;
-	report: boolean;
-};
-export type Portfolio = {
-	settings: AssetSettings;
-	progress: { percent: string; remaining: string } | null;
-	viewer: string;
-	summary: Summary;
-	accounts: Account[];
-	categories: string[];
-	plans: string[];
-	liquidity: string[];
-};
-export type Entry = Target & {
-	type: "record";
-	key: string;
-	at: string;
-	yen: number;
-	details: Details;
-};
-export type Change =
-	| ({ type: "settings" } & AssetSettings)
-	| Entry
-	| { type: "create"; name: string; id: string; profile: Profile }
-	| ({ type: "profile"; profile: Profile } & Target);
+import type { Command, Payload } from "../domain/api";
+export type Portfolio = Payload["assets"];
+export type AssetSettings = Portfolio["settings"];
+export type Account = Portfolio["accounts"][number];
+export type Profile = Account["profile"];
+export type Label = Pick<Profile, "category" | "plan" | "liquid">;
+export type Target = Pick<Account, "id" | "version" | "head">;
+export type Snapshot = Account["history"][number];
+export type Summary = Portfolio["summary"];
+export type Bucket = Summary["category"];
+export type Period = Summary["trend"][number];
+export type Change = Command["assets"];
+export type Entry = Extract<Change, { type: "record" }>;
 export interface AssetApi {
 	load(): Promise<Portfolio>;
 	change(value: Change): Promise<void>;

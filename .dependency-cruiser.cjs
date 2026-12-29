@@ -11,13 +11,31 @@ module.exports = {
 			name: "web-contract-only",
 			severity: "error",
 			from: { path: "^web/src/" },
-			to: { path: "^src/", pathNot: "^src/presentation/router/web\\.ts$" },
+			to: { path: "^src/", pathNot: "^src/presentation/router/web(-data)?\\.ts$" },
+		},
+		{
+			name: "web-contract-imports-are-type-only",
+			severity: "error",
+			from: { path: "^web/src/" },
+			to: { path: "^src/", dependencyTypesNot: ["type-only"] },
+		},
+		{
+			name: "web-data-is-types-only",
+			severity: "error",
+			from: { path: "^src/presentation/router/web-data\\.ts$" },
+			to: { dependencyTypesNot: ["type-only"] },
+		},
+		{
+			name: "web-data-only-at-contract",
+			severity: "error",
+			from: { path: "^web/src/", pathNot: "^web/src/domain/api\\.ts$" },
+			to: { path: "^src/presentation/router/web-data\\.ts$" },
 		},
 		{
 			name: "web-domain-is-independent",
 			severity: "error",
 			from: { path: "^web/src/domain/" },
-			to: { pathNot: "^web/src/domain/" },
+			to: { pathNot: "^(web/src/domain/|src/presentation/router/web-data\\.ts$)" },
 		},
 		{
 			name: "web-application-is-pure",
@@ -66,7 +84,7 @@ module.exports = {
 			severity: "error",
 			from: {
 				pathNot:
-					"^src/(application/balances/|infrastructure/persistence/d1/assets\\.ts$|presentation/router/(assets|web)\\.ts$|bootstrap/assets\\.ts$)",
+					"^src/(application/balances/|infrastructure/persistence/d1/assets\\.ts$|presentation/router/(assets|web|web-data)\\.ts$|bootstrap/assets\\.ts$)",
 			},
 			to: { path: "^src/application/ports/assets\\.ts$" },
 		},

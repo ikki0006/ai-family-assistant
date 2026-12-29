@@ -446,7 +446,6 @@ export class SessionConversationStore implements ConversationStore {
 		return {
 			revision: meta.revision,
 			epoch: meta.epoch,
-			summaries: [],
 			messages: [...messages.filter((m) => m.id !== current.id), question],
 		};
 	}

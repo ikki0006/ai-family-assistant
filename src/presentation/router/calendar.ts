@@ -1,35 +1,11 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { z } from "zod";
 import {
 	CalendarLinkError,
 	type CalendarSettings,
 } from "../../application/ports/calendar-accounts";
+import { calendarAction } from "./calendar-input";
 
-const ref = z.uuid();
-const action = z.discriminatedUnion("type", [
-	z.strictObject({ type: z.literal("link"), ref: z.string().regex(/^[a-f0-9]{64}$/) }),
-	z.strictObject({
-		type: z.literal("issueCode"),
-		name: z
-			.string()
-			.trim()
-			.min(1)
-			.max(20)
-			.regex(/^[^\r\n]+$/),
-	}),
-	z.strictObject({ type: z.literal("begin") }),
-	z.strictObject({
-		type: z.literal("share"),
-		ref,
-		sharing: z.enum(["off", "busy", "details"]),
-		editors: z.enum(["none", "owner", "family"]),
-		version: z.int().positive(),
-	}),
-	z.strictObject({ type: z.literal("check"), ref }),
-	z.strictObject({ type: z.literal("remove"), ref }),
-	z.strictObject({ type: z.literal("unlink") }),
-]);
 const cookie = "__Host-calendar-proof";
 export type WebContext = { Variables: { owner: string } };
 const redirect = (url: string) => new URL("/app/calendar/callback", url).href;
@@ -55,7 +31,7 @@ export function calendarRouter(service?: CalendarSettings) {
 				c.req.header("X-Calendar-Request") !== "1"
 			)
 				return c.json({ error: "forbidden" }, 403);
-			const parsed = action.safeParse(await c.req.json().catch(() => null));
+			const parsed = calendarAction.safeParse(await c.req.json().catch(() => null));
 			if (!parsed.success) return c.json({ error: "invalid" }, 400);
 			const a = parsed.data;
 			try {

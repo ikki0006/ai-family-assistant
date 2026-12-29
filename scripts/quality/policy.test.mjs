@@ -50,6 +50,27 @@ test("web boundaries reject direct network, server values, persistent storage an
 	);
 });
 
+test("permits only the public data type at the Web contract boundary", () => {
+	const path = "web/src/domain/api.ts";
+	const declaration = 'import type { WebData } from "../../../src/presentation/router/web-data"';
+	checkPolicy(path, declaration);
+	for (const invalid of [
+		declaration.replace("import type", "import"),
+		declaration.replace("WebData", "Internal as WebData"),
+		declaration.replace("WebData", "WebData, Internal"),
+		declaration.replace("WebData", "WebApi").replace("web-data", "web"),
+		declaration.replace("presentation/router/web-data", "application/ports/calendar-accounts"),
+	])
+		assert.throws(() => checkPolicy(path, invalid));
+	for (const other of [
+		"domain/family",
+		"application/briefings",
+		"infrastructure/api",
+		"presentation/view",
+	])
+		assert.throws(() => checkPolicy(`web/src/${other}.ts`, declaration));
+});
+
 test("static assets must pass through the authenticated Worker, including navigation requests", () => {
 	const { config, error } = ts.readConfigFile("wrangler.jsonc", ts.sys.readFile);
 	assert.equal(error, undefined);

@@ -80,7 +80,16 @@ export async function evaluate(cases, baseline) {
 	};
 }
 
-const labels = { route: "宛先と話題", line: "LINE表示", approval: "操作承認", suggest: "自発提案" };
+const labels = {
+	route: "宛先と話題",
+	line: "LINE表示",
+	approval: "操作承認",
+	suggest: "自発提案",
+	work: "おしごとの完了判定",
+	prepare: "予定と話題の照合",
+	delivery: "提案の配信",
+	review: "改善相談",
+};
 function format({ groups, total, failures, improvements, regressions, before }) {
 	const lines = [
 		"## 家族エージェントの合成評価",

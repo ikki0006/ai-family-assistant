@@ -66,6 +66,8 @@ import { routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
 import { pendingChoices } from "./workflow";
 
+type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
+
 export class FamilyConversationAgent extends DurableObject<Bindings> {
 	readonly sessions = new Sessions();
 	readonly lifecycle = Lifecycle.install(this).use(this.sessions);
@@ -632,8 +634,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
 			followup === "history",
 		);
-		if (routed && this.suggestionBlocked(routed)) return;
-		if (!routed || (await this.suggestionLimited(routed.mode, job.groupId))) return;
+		if (!routed || !(await this.canReply(routed, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo, log);
 		let sentId: string | undefined;
 		const sender = createLineAnswerSender(
@@ -679,9 +680,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return true;
 		};
 		const ready = async () =>
-			!this.suggestionBlocked(routed) &&
-			!(await this.suggestionLimited(routed.mode, job.groupId)) &&
-			planner.sourcesCurrent();
+			(await this.canReply(routed, job.groupId)) && planner.sourcesCurrent();
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
 			if (!this.answerIsCurrent(snapshot, job.followupId) || !(await ready())) return;
@@ -1071,36 +1070,24 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now());
 	}
 
-	private suggestionBlocked(route: {
-		mode: string;
-		photo: string | undefined;
-		proposeJob: boolean;
-		thread: string;
-	}) {
-		return (
-			(route.mode === "suggest" &&
-				(!!route.photo ||
-					!this.deliveries.topicAllowed(route.thread, Date.now()) ||
-					!this.store.threads.jobs.topicAvailable(route.thread, Date.now()))) ||
-			(route.proposeJob && !this.store.threads.jobs.canSuggest(route.thread, Date.now()))
-		);
+	private async canReply(route: Routed, group: string) {
+		if (route.mode !== "suggest") return true;
+		const now = Date.now();
+		if (route.photo || !this.deliveries.topicAllowed(route.thread, now)) return false;
+		const jobs = this.store.threads.jobs;
+		const available = route.proposeJob
+			? jobs.canSuggest(route.thread, now)
+			: jobs.topicAvailable(route.thread, now);
+		return available && allowParticipation(this.env, this.deliveries, group);
 	}
-	private reserveSuggestion(
-		route: { mode: string; proposeJob: boolean; thread: string },
-		buttons?: QuickReply[],
-	) {
-		if (route.mode === "suggest") {
-			const now = Date.now();
-			const slot = inlineSlot(now);
-			if (!this.deliveries.reserve(slot, now, undefined, undefined, { thread: route.thread }))
-				return false;
-			this.store.markSuggestion(now);
-			if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, now);
-			return slot;
-		}
-	}
-	private async suggestionLimited(mode: string, group: string) {
-		return mode === "suggest" && !(await allowParticipation(this.env, this.deliveries, group));
+	private reserveSuggestion(route: Routed, buttons?: QuickReply[]) {
+		if (route.mode !== "suggest") return;
+		const now = Date.now();
+		const slot = inlineSlot(now);
+		if (!this.deliveries.reserve(slot, now, undefined, undefined, { thread: route.thread }))
+			return false;
+		if (route.proposeJob && buttons) this.store.threads.jobs.suggested(route.thread, now);
+		return slot;
 	}
 	private followupCandidate(message: IncomingText, now: number) {
 		if (message.quotedMessageId) {

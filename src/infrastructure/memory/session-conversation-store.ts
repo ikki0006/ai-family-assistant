@@ -50,10 +50,6 @@ export class SessionConversationStore implements ConversationStore {
 			"CREATE TABLE IF NOT EXISTS family_outgoing (id TEXT PRIMARY KEY,text TEXT NOT NULL,at INTEGER NOT NULL)",
 		);
 		sql.exec(
-			"CREATE TABLE IF NOT EXISTS family_participation (id INTEGER PRIMARY KEY,last_scan INTEGER NOT NULL,last_suggestion INTEGER NOT NULL)",
-		);
-		sql.exec("INSERT OR IGNORE INTO family_participation VALUES (1,0,0)");
-		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_messages (id TEXT PRIMARY KEY,event_id TEXT UNIQUE NOT NULL,day TEXT NOT NULL,at INTEGER NOT NULL,role TEXT NOT NULL)",
 		);
 		sql.exec(
@@ -261,16 +257,6 @@ export class SessionConversationStore implements ConversationStore {
 				now - RETENTION_MS,
 			)
 			.toArray()[0]?.text;
-	}
-	participation() {
-		return this.sql
-			.exec<{ last_scan: number; last_suggestion: number }>(
-				"SELECT * FROM family_participation WHERE id=1",
-			)
-			.one();
-	}
-	markSuggestion(now: number) {
-		this.sql.exec("UPDATE family_participation SET last_suggestion=? WHERE id=1", now);
 	}
 	meta() {
 		return this.sql

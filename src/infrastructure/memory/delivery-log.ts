@@ -7,6 +7,8 @@ import {
 	canSuggest,
 } from "../../domain/proactive/schedule";
 
+const suggestionInterval = 30 * 60000;
+
 export class FamilyDeliveries implements DeliveryLog {
 	constructor(private readonly sql: SqlStorage) {
 		sql.exec(
@@ -42,7 +44,7 @@ export class FamilyDeliveries implements DeliveryLog {
  WHERE thread=? AND (at>? OR reaction='dismiss' AND at>? OR reaction='later' AND reacted>?)
  AND (reaction IS NOT 'later' OR reacted>?) LIMIT 1`,
 				thread,
-				now - (changed ? 1800000 : 86400000),
+				now - (changed ? suggestionInterval : 86400000),
 				now - 30 * 86400000,
 				now - 3600000,
 				now - 3600000,
@@ -58,6 +60,17 @@ export class FamilyDeliveries implements DeliveryLog {
 		if (slot.kind !== "extra") return true;
 		return canSuggest(p, now) && this.remaining(slot.day, p.limit, now);
 	}
+	// Scheduled agendas can still go out. Only a recent suggestion suppresses their optional prompt.
+	recentSuggestion(now: number) {
+		return (
+			this.sql
+				.exec(
+					"SELECT 1 FROM family_deliveries WHERE at>? AND status!='skipped' AND (kind='extra' OR candidate IS NOT NULL) LIMIT 1",
+					now - suggestionInterval,
+				)
+				.toArray().length > 0
+		);
+	}
 	private remaining(day: string, limit: number, now: number) {
 		const row = this.sql
 			.exec<{ used: number; last: number | null }>(
@@ -65,7 +78,7 @@ export class FamilyDeliveries implements DeliveryLog {
 				day,
 			)
 			.one();
-		return row.used < limit && (row.last === null || now - row.last >= 30 * 60000);
+		return row.used < limit && (row.last === null || now - row.last >= suggestionInterval);
 	}
 	eligible(key: string, now: number) {
 		return this.disposition(key, now) !== "blocked";

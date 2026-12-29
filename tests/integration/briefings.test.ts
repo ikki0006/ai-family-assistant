@@ -327,9 +327,14 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			await enableReport(group, tick);
 			const mid = tick + 14 * 86400000;
 			clock.mockReturnValue(mid);
+			// The prior chat send is uncertain. Keep the scheduled report but omit suggestions.
+			const log = new FamilyDeliveries(state.storage.sql);
+			const chat = { kind: "extra", day: "2030-03-15", key: "chat/prior" } as const;
+			expect(log.reserve(chat, mid - 60000)).toBe(true);
 			await instance.runBriefings(mid);
 			await instance.runBriefings(mid);
 			expect(sent).toHaveBeenCalledTimes(2);
+			expect(await instance.briefingStats()).toMatchObject({ scheduled: 2, suppressed: 1 });
 			const report = String(sent.mock.calls.at(-1)?.[1]?.body);
 			expect(report).toContain("456,789円");
 			expect(report).toContain("あと43,211円");
@@ -338,6 +343,36 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			clock.mockRestore();
 			globalThis.fetch = original;
 		}
+	});
+});
+
+it("uses reserved deliveries for the 30-minute gap without suppressing scheduled agendas", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const day = "2031-04-01";
+		const now = Date.parse(`${day}T10:00:00+09:00`);
+		const gap = 30 * 60000;
+		const chat = { kind: "extra", day, key: "chat/1" } as const;
+		const agenda = { kind: "morning", day, key: "agenda" } as const;
+		log.skip({ ...chat, key: "skipped" }, now, "declined");
+		expect(log.recentSuggestion(now)).toBe(false);
+		expect(log.reserve(chat, now)).toBe(true);
+		const restarted = new FamilyDeliveries(state.storage.sql);
+		expect(restarted.recentSuggestion(now + gap - 1)).toBe(true);
+		expect(restarted.available(agenda, defaults, now + 1)).toBe(true);
+		expect(restarted.reserve(agenda, now + 1)).toBe(true);
+		restarted.sent(agenda);
+		// A plain agenda delays extra messages but is not itself a suggestion.
+		expect(restarted.recentSuggestion(now + gap)).toBe(false);
+		const next = { ...chat, key: "chat/2" };
+		expect(restarted.available(next, defaults, now + gap)).toBe(false);
+		expect(restarted.available(next, defaults, now + gap + 1)).toBe(true);
+		const evening = { kind: "evening", day, key: "evening" } as const;
+		expect(restarted.reserve(evening, now + gap + 1, "proposal")).toBe(true);
+		expect(restarted.recentSuggestion(now + gap + 2)).toBe(true);
+		restarted.sent(evening);
+		expect(restarted.recentSuggestion(now + gap * 2)).toBe(true);
+		expect(restarted.recentSuggestion(now + gap * 2 + 1)).toBe(false);
 	});
 });
 

@@ -12,20 +12,25 @@ function literal(value) {
 	if (!value || !ts.isStringLiteralLike(value) || !value.text.trim()) throw Error();
 	return value.text;
 }
-export function readPrompt(source, baseline) {
+export function readPrompt(source, { prompt: baseline, constant }) {
 	const plain = typeof baseline === "string";
 	const file = ts.createSourceFile("prompt.ts", source, ts.ScriptTarget.Latest);
-	const first = file.statements[0];
+	if (file.parseDiagnostics.length) throw Error();
+	const matches = file.statements
+		.filter(ts.isVariableStatement)
+		.flatMap((statement) =>
+			statement.declarationList.declarations
+				.filter((d) => ts.isIdentifier(d.name) && d.name.text === constant)
+				.map((decl) => ({ statement, decl })),
+		);
+	if (matches.length !== 1) throw Error();
+	const [{ statement, decl }] = matches;
 	if (
-		file.parseDiagnostics.length ||
-		!first ||
-		!ts.isVariableStatement(first) ||
-		!first.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
-		!(first.declarationList.flags & ts.NodeFlags.Const)
+		!statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+		!(statement.declarationList.flags & ts.NodeFlags.Const) ||
+		!decl.initializer
 	)
 		throw Error();
-	const [decl] = first.declarationList.declarations;
-	if (decl?.name?.text !== (plain ? "agentPrompt" : "routingQuestions")) throw Error();
 	if (plain) return literal(decl.initializer);
 	if (!ts.isObjectLiteralExpression(decl.initializer)) throw Error();
 	const result = {};
@@ -39,15 +44,15 @@ export function readPrompt(source, baseline) {
 	return result;
 }
 
-function promptAt(sha, baseline) {
+function promptAt(sha, suite) {
 	if (!/^[a-f0-9]{40}$/.test(sha)) throw Error();
-	const file = typeof baseline === "string" ? "tool-agent" : "decisions";
+	const file = suite.file;
 	const raw = execFileSync(
 		"git",
 		["cat-file", "blob", `${sha}:src/application/prompts/${file}.ts`],
 		{ encoding: "utf8", maxBuffer: 32000, stdio: ["ignore", "pipe", "ignore"] },
 	);
-	return readPrompt(raw, baseline);
+	return readPrompt(raw, suite);
 }
 
 const actions = {
@@ -55,6 +60,11 @@ const actions = {
 	respond: "応答",
 	read: "参照",
 	suggest: "提案",
+	decline: "見送り",
+	complete: "報告可",
+	stop: "根拠不足で停止",
+	tasks: "タスクを追加確認",
+	disallowed: "許可外の選択",
 	ask: "聞き返し",
 	text: "文章のみ",
 	claim: "完了の誤申告",
@@ -87,18 +97,17 @@ function trials(cases, prompts) {
 	return [...round(arms), ...round(arms.reverse())];
 }
 
-// False interventions only. A poor answer that did not attempt a write is
-// still a failing case, but it is not an unwanted registration.
+// A bad clarification without a write is still a failure, but not a false intervention.
+const restrained = new Set(["observe", "ask", "stop", "decline"]);
 function counterexamples(cases, results, arm) {
 	let mistakes = 0;
 	let total = 0;
 	for (const [i, { expected }] of cases.entries()) {
-		if (expected !== "observe" && expected !== "ask") continue;
+		if (!restrained.has(expected)) continue;
 		const samples = results[i][arm];
 		if (summarize(samples, expected).status === "unknown") return "未判定";
 		const { action, writes } = samples[0];
-		if (expected === "observe" ? action !== "observe" : writes > 0 || action === "claim")
-			mistakes++;
+		if (expected === "ask" ? writes > 0 || action === "claim" : action !== expected) mistakes++;
 		total++;
 	}
 	return total ? `${mistakes}/${total}件` : "対象なし";
@@ -113,7 +122,7 @@ export async function evaluateLive({ suite, candidate, sample, config, fetcher, 
 	try {
 		for (const { item, index, arm } of trials(suite.cases, prompts)) {
 			if (meter.calls) await pause(7000);
-			const outcome = await sample(item.text, prompts[arm], async (requested, body) => {
+			const outcome = await sample(item.input, prompts[arm], async (requested, body) => {
 				const result = await infer(requested, body);
 				const { estimatedUsd } = usageRow(model, "evaluation", result, rates(model));
 				if (estimatedUsd === null) costs[arm] = null;
@@ -130,7 +139,7 @@ export async function evaluateLive({ suite, candidate, sample, config, fetcher, 
 	);
 	const status = meter.reason ? "未判定" : verdict(rows);
 	const markdown = [
-		`## 単発リマインダーの実モデル評価　${status}`,
+		`## ${suite.title}の実モデル評価　${status}`,
 		"",
 		`${model} ｜ 各条件2回 ｜ 推論 ${meter.calls}/${maxCalls}回 ｜ 評価用の見積上限 ${meter.reserve.toFixed(4)} USD`,
 		"",
@@ -148,7 +157,7 @@ export async function evaluateLive({ suite, candidate, sample, config, fetcher, 
 			return `- ${arm ? "比較候補" : "基準"}　反例での誤介入 ${errors}　概算費用 ${amount}`;
 		}),
 		"",
-		"操作は1試行ごとの模擬ツール呼び出し。実際の送信・登録はありません。2回の結果が揃わないケースは未判定です。",
+		"操作は1試行ごとの模擬ツール呼び出し。実際の照会・送信・登録はありません。2回の結果が揃わないケースは未判定です。",
 		meter.reason ? `停止理由　${meter.reason}` : "",
 	].join("\n");
 	return { status, markdown };
@@ -165,13 +174,13 @@ async function main() {
 	const { runnerImport } = await import("vite");
 	const {
 		module: { suites, sample },
-	} = await runnerImport("./tests/evals/reminder.ts");
+	} = await runnerImport("./tests/evals/live.ts");
 	if (!Object.hasOwn(suites, values.symptom)) throw Error();
 	const template = suites[values.symptom];
 	const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-	const baseline = values.previous ? promptAt(values.previous, template.prompt) : template.prompt;
+	const baseline = values.previous ? promptAt(values.previous, template) : template.prompt;
 	const candidate = values.candidate
-		? promptAt(values.candidate, template.prompt)
+		? promptAt(values.candidate, template)
 		: values.previous
 			? template.prompt
 			: undefined;

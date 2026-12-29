@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       symptom:
-        description: "Webの振り返りで見つけた症状（silent は返信なし、plain は説明のみ）"
+        description: "評価対象（silent 返信なし、plain 説明のみ、verify 完了判定、supplement 追加確認、briefing 声かけ）"
         type: choice
-        options: [silent, plain]
+        options: [silent, plain, verify, supplement, briefing]
         required: true
       previous:
         description: "配備後の再評価用。前の版のコミットSHA（40桁）。空欄ならmainが基準"

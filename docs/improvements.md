@@ -122,7 +122,7 @@ pnpm eval:agent --compare "$baseline"
 2. [評価ケース一覧](../tests/evals/agent.ts)またはそこから読み込む分野別ファイルに一意の `分野.id`、期待動作、アプリの公開関数の結果を検査する `check` を追加する。期待動作を変更する場合はIDも変える。改修Actionsは `tests/evals/` を編集できない。
 3. ケースを増減したら、比較する両方の版に同じ評価ケースを用意し、基準を取り直す。修正前の実装で失敗することを `--capture` で確認する。その後アプリを直し、同じケースで `--compare` を実行して改善と他のケースへの影響を確認する。個別の不具合に対応する回帰テストも残す。
 
-## 単発リマインダーの実モデル評価
+## 秘書の実モデル評価
 
 家族Webの「設定 → くろひつじの声かけ」で繰り返しを確認したら、GitHub Actions → [秘書の実モデル評価](../.github/workflows/live-eval.yml) → Run workflow で `main` を選ぶ。通常のPR、配備、LINEからの改修では起動しない。
 
@@ -130,8 +130,13 @@ pnpm eval:agent --compare "$baseline"
 | --- | --- | --- |
 | `silent` 返信なし | gemini-decision-2、`decisions.ts` の `routingQuestions` | 会話の続きの通知依頼に応答し、家族同士の会話では静観する |
 | `plain` 説明のみ | gemini-helium、`tool-agent.ts` の `agentPrompt` | 明確な日時なら単発通知を1件選び、時刻未定なら操作せず時間を聞き返す |
+| `verify` 完了判定 | gemini-helium、`workflow.ts` の `verificationPrompt` | 報告案を裏付ける根拠があれば完了し、根拠がなければ同じ報告案でも止める |
+| `supplement` 追加確認 | gemini-helium、同じ `verificationPrompt` | 不足を補うために承認済みのタスクを選び、未承認なら止める |
+| `briefing` 自主的な声かけ | gemini-helium、`briefings.ts` の `briefingPrompt` | 準備の分担が必要なら相談を提案し、準備済みなら見送る |
 
-初回は `candidate` を空にしてmainだけを測る。比較時は対象のプロンプトを変更した同一リポジトリのブランチにあるコミットSHA（小文字40桁）を指定する。候補の文字列自体はモデルに送られるため、機密情報や実際の会話を含まない差分であることを先に確認する。評価器は[mainの固定ケース](../tests/evals/reminder.ts)を使い、候補をcheckout・importしない。指定の定数に変更がない場合や式を含む場合は比較せず終了する。
+1回の実行で選ぶ対象は1つ。`verificationPrompt` を変更した場合は `verify` と `supplement` をそれぞれ実行する。おしごとは架空の資料と固定した報告案を使って完了判定だけを測り、追加参照は実行直前で止める。声かけは朝の相談候補を1つ渡し、提案の要否を測る。反例で根拠なく完了したり、未承認の参照を選んだり、準備済みの家族に声をかけたりすると誤介入に数える。参照の選択や提案だけでは模擬ツールの操作数は増えない。
+
+初回は `previous` と `candidate` を空にしてmainだけを測る。比較時は対象のプロンプトを変更した同一リポジトリのブランチにあるコミットSHA（小文字40桁）を指定する。候補の文字列自体はモデルに送られるため、機密情報や実際の会話を含まない差分であることを先に確認する。評価器は[mainの固定ケース](../tests/evals/live.ts)を使い、候補をcheckout・importしない。指定の定数に変更がない場合や式を含む場合は比較せず終了する。
 
 配備後の比較ではCloudflareのデプロイ履歴で[Webの版ID](assistant-review.md#配備版の比較)に対応するコミットを確認し、`previous` に前の版、`candidate` に現在の版のコミットSHAを入れる。現在の版がmainの先頭なら `candidate` は省略できる。Summaryに両コミットと条件別の概算費用、反例での誤介入数を表示する。家族同士の会話で静観しない場合や、時刻未定で書き込みを試みたり完了を誤申告したりした場合を誤介入と数える。比較するのは固定ケースと現在のモデルを使ったプロンプトの差で、過去の配備環境全体は再現しない。版IDやコミットが不明な場合は効果を判断しない。
 
@@ -141,7 +146,7 @@ pnpm eval:agent --compare "$baseline"
 
 - 既存のActions変数 `CLOUDFLARE_ACCOUNT_ID` とSecret `CF_IMPROVEMENT_GATEWAY_TOKEN` を使う。予算確認と推論に同じトークンを使う。コード生成側でもアカウントの分析情報を読み取れるため、対象はこのアカウントに限定する。Worker・Buildには追加しない。
 - 推論前に毎回[Cloudflare GraphQL Analytics](https://developers.cloudflare.com/ai-gateway/observability/analytics/)で共有Gatewayの24時間・31日分の費用を取得する。[Terraformの設定](../infra/ai.tf)の2 USD・40 USDから各費用を引き、どちらも評価8回分の見積もりと0.10 USDの余裕がある場合だけ進む。結果が空・不明なら停止。Analyticsはサンプリングと遅延があるため、同時利用を含む厳密な請求上限ではない。
-- 1実行はmainのみ4回、比較時8回まで。リトライなし。入力はリクエスト全体で20,000バイト以内、見積もりは1バイト1トークンに1,024トークンを加算。Heliumは出力512トークンまで。リポジトリ設定の単価で8回分を見積もると返信なし約0.017 USD、説明のみ約0.283 USD。Gatewayの制限も適用される。
+- 1実行はmainのみ4回、比較時8回まで。リトライなし。入力はリクエスト全体で20,000バイト以内、見積もりは1バイト1トークンに1,024トークンを加算。Heliumは出力512トークンまで。リポジトリ設定の単価で8回分を見積もると返信なし約0.017 USD、Heliumを使う各評価は約0.283 USD。Gatewayの制限も適用される。
 - ローカルでは信頼済みのmainで同じ2つの環境変数を用意し、`pnpm eval:live --symptom plain` または `pnpm eval:live --symptom silent --candidate <SHA>` を明示的に実行する。候補のコミットは事前にfetchする。通常の `pnpm verify` はモックだけを使う。
 
 [ADR-0057](adr/0057-live-evaluation.md)に評価対象を限定する理由を記載した。

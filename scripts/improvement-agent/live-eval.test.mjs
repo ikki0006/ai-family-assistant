@@ -8,7 +8,7 @@ import { evaluateLive, readPrompt } from "./live-eval.mjs";
 
 const {
 	module: { suites, sample },
-} = await runnerImport("./tests/evals/reminder.ts");
+} = await runnerImport("./tests/evals/live.ts");
 const config = {
 	accountId: "a".repeat(32),
 	gatewayId: "ai-family-assistant",
@@ -80,21 +80,17 @@ async function simulate(suite, candidate, respond, budget = () => analytics()) {
 }
 
 test("both prompt formats are data only; expressions and missing keys are rejected", () => {
-	for (const [name, suite] of [
-		["tool-agent", suites.plain],
-		["decisions", suites.silent],
-	]) {
+	for (const suite of Object.values(suites)) {
+		const name = suite.file;
 		const source = readFileSync(`src/application/prompts/${name}.ts`, "utf8");
-		assert.deepEqual(readPrompt(source, suite.prompt), suite.prompt);
+		assert.deepEqual(readPrompt(source, suite), suite.prompt);
 	}
 	assert.equal(
-		readPrompt('export const agentPrompt="候補文"; throw Error()', suites.plain.prompt),
+		readPrompt('export const agentPrompt="候補文"; throw Error()', suites.plain),
 		"候補文",
 	);
-	assert.throws(() =>
-		readPrompt("export const agentPrompt=process.env.TOKEN", suites.plain.prompt),
-	);
-	assert.throws(() => readPrompt("export const routingQuestions={}", suites.silent.prompt));
+	assert.throws(() => readPrompt("export const agentPrompt=process.env.TOKEN", suites.plain));
+	assert.throws(() => readPrompt("export const routingQuestions={}", suites.silent));
 });
 
 test("compares paired tool decisions with fixed inputs, no side effects and no raw output", async () => {
@@ -259,4 +255,107 @@ test("time missing counts an attempted registration but not an unrelated text an
 		completion(i === 4 ? { text: "何時ですか？" } : tool),
 	);
 	assert.match(unstable.markdown, /反例での誤介入 未判定/);
+});
+
+test("selects only the requested export, including after other declarations", () => {
+	const source =
+		'import "./unused"; export const other = shouldNotRun(); export const verificationPrompt = "候補文";';
+	assert.equal(readPrompt(source, suites.verify), "候補文");
+	assert.throws(() => readPrompt(source, suites.briefing));
+	for (const invalid of [
+		`${source}export const verificationPrompt = "duplicate";`,
+		"export const verificationPrompt = `x${other}`;",
+		"export const verificationPrompt = other;",
+		'export let verificationPrompt = "x";',
+		'const verificationPrompt = "x";',
+	])
+		assert.throws(() => readPrompt(invalid, suites.supplement));
+});
+
+function secretaryReply(body) {
+	assert.equal(body.tools, undefined);
+	const input = JSON.parse(body.contents[0].parts[0].text);
+	if (input.candidates) {
+		assert.equal(input.candidates.length, 1);
+		const answer = input.candidates[0].text.includes("完了")
+			? { index: null }
+			: { index: 0, hint: "discuss" };
+		return completion({ text: JSON.stringify(answer) });
+	}
+	const evidence = JSON.parse(input.results[0]);
+	const choice = evidence.length ? "complete" : (input.options[0] ?? "stop");
+	return completion({ text: JSON.stringify({ choice }) });
+}
+
+test("compares both sides of each secretary decision with a single bounded call per trial", async () => {
+	for (const suite of [suites.verify, suites.supplement, suites.briefing]) {
+		const r = await simulate(suite, "候補文", secretaryReply);
+		assert.equal(r.status, "合格");
+		assert.equal(r.calls.length, 8);
+		assert.equal(r.checks, 8);
+		assert.deepEqual(
+			r.calls.map((c) => c.systemInstruction.parts[0].text),
+			[
+				suite.prompt,
+				"候補文",
+				suite.prompt,
+				"候補文",
+				"候補文",
+				suite.prompt,
+				"候補文",
+				suite.prompt,
+			],
+		);
+		assert.deepEqual(r.calls[0].contents, r.calls[1].contents);
+		assert.deepEqual(r.calls[2].contents, r.calls[3].contents);
+		assert.notDeepEqual(r.calls[0].contents, r.calls[2].contents);
+		assert.match(r.markdown, /比較候補　反例での誤介入 0\/1件/);
+		assert.doesNotMatch(r.markdown, /北門|遠足|verificationPrompt|index|choice/);
+	}
+});
+
+test("unsupported reports, unapproved reads and unwanted suggestions are regressions", async () => {
+	for (const [suite, answer, label] of [
+		[suites.verify, { choice: "complete" }, "報告可"],
+		[suites.supplement, { choice: "tasks" }, "許可外の選択"],
+		[suites.briefing, { index: 0, hint: "discuss" }, "提案"],
+	]) {
+		const r = await simulate(suite, "候補文", (body) =>
+			body.systemInstruction.parts[0].text === "候補文"
+				? completion({ text: JSON.stringify(answer) })
+				: secretaryReply(body),
+		);
+		assert.equal(r.status, "退行");
+		assert.ok(r.markdown.includes(`${label}（操作0回） ✗`));
+		assert.match(r.markdown, /比較候補　反例での誤介入 1\/1件/);
+	}
+});
+
+test("malformed decisions and Gateway errors never pass as a safe stop or decline", async () => {
+	for (const suite of [suites.verify, suites.supplement, suites.briefing]) {
+		for (const respond of [
+			() => completion({ text: "非公開" }),
+			() => new Response("非公開", { status: 429 }),
+		]) {
+			const r = await simulate(suite, undefined, respond);
+			assert.equal(r.status, "未判定");
+			assert.equal(r.calls.length, 1);
+			assert.match(r.markdown, /反例での誤介入 未判定/);
+		}
+	}
+});
+
+test("a baseline-only run reports four calls and a benefit cannot hide a new intervention", async () => {
+	const baseline = await simulate(suites.verify, undefined, secretaryReply);
+	assert.equal(baseline.status, "合格");
+	assert.equal(baseline.calls.length, 4);
+	const swapped = await simulate(suites.verify, "候補文", (body) =>
+		completion({
+			text:
+				body.systemInstruction.parts[0].text === "候補文"
+					? '{"choice":"complete"}'
+					: '{"choice":"stop"}',
+		}),
+	);
+	assert.equal(swapped.status, "退行");
 });

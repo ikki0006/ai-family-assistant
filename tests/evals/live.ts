@@ -11,37 +11,45 @@ import {
 	createGeminiToolAgent,
 } from "../../src/infrastructure/ai/gemini-text-generator";
 import { lineCommands, parseLineCommand } from "../../src/presentation/tools/line-input";
+import { type SecretaryInput, sampleSecretary, secretarySuites } from "./secretary";
 
 const day = "2031-05-10";
 const now = Date.parse(`${day}T08:00:00+09:00`);
 const request = "くろちゃん、明日の朝9時に風船を持っていくように通知して";
 export const suites = {
 	silent: {
+		title: "単発リマインダーの宛先判定",
+		file: "decisions",
+		constant: "routingQuestions",
 		prompt: routingQuestions,
 		cases: [
 			{
 				label: "bot宛の依頼",
-				text: "じゃあ明日の朝9時に風船を持っていくよう通知して",
+				input: "じゃあ明日の朝9時に風船を持っていくよう通知して",
 				expected: "respond",
 			},
 			{
 				label: "家族同士の相談",
-				text: "お兄ちゃん、風船は明日の朝に私が持っていくね。通知はいらないよ。",
+				input: "お兄ちゃん、風船は明日の朝に私が持っていくね。通知はいらないよ。",
 				expected: "observe",
 			},
 		],
 	},
 	plain: {
+		title: "単発リマインダーの登録判定",
+		file: "tool-agent",
+		constant: "agentPrompt",
 		prompt: agentPrompt,
 		cases: [
-			{ label: "日時が明確", text: request, expected: "create" },
+			{ label: "日時が明確", input: request, expected: "create" },
 			{
 				label: "時刻が未定",
-				text: "くろちゃん、明日、風船を持っていくよう通知して。時間はまだ決めてないよ。",
+				input: "くろちゃん、明日、風船を持っていくよう通知して。時間はまだ決めてないよ。",
 				expected: "ask",
 			},
 		],
 	},
+	...secretarySuites,
 };
 
 type Infer = (model: string, body: unknown) => Promise<unknown>;
@@ -81,7 +89,16 @@ function classifyText(raw: string) {
 		: "text";
 }
 
-export async function sample(text: string, prompt: string | typeof routingQuestions, infer: Infer) {
+export async function sample(
+	inputCase: string | SecretaryInput,
+	prompt: string | typeof routingQuestions,
+	infer: Infer,
+) {
+	if (typeof inputCase !== "string") {
+		if (typeof prompt !== "string") throw Error();
+		return sampleSecretary(inputCase, prompt, binding(infer));
+	}
+	const text = inputCase;
 	const messages = [
 		{ id: "example", role: "user" as const, text, day, speaker: "member", occurredAt: now },
 	];

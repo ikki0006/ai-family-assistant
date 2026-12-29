@@ -7,12 +7,12 @@ const symptoms = [
 
 const secretaryIssues = [
 	{
-		field: "incomplete",
+		field: "verificationErrors",
 		key: "improvement:incomplete",
 		minimum: 2,
-		text: "おしごとの完了条件を確認できなかった",
+		text: "おしごとの完了判定で応答の形式や参照先に問題があった",
 		subject: "おしごとの完了条件",
-		test: "承認した参照だけで補える場合、根拠不足で止まる場合、取消後に再開しない場合",
+		test: "判定の形式不正と許可外の参照を拒み、承認済みの参照だけで補い、根拠不足や取消時は安全に止まること",
 	},
 	{
 		field: "failed",
@@ -36,7 +36,8 @@ function secretaryInvestigation(
 	available: (key: string) => boolean,
 ) {
 	if (!stats) return;
-	const issue = secretaryIssues.find((i) => stats[i.field] >= i.minimum && available(i.key));
+	const counts = { ...stats, verificationErrors: stats.malformed + stats.disallowed };
+	const issue = secretaryIssues.find((i) => counts[i.field] >= i.minimum && available(i.key));
 	if (issue)
 		return {
 			kind: "improvement" as const,

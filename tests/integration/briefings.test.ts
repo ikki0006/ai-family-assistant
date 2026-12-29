@@ -202,6 +202,8 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 				later: 1,
 				extra: 1,
 				skipped: 1,
+				suppressed: 1,
+				filtered: 0,
 			});
 			expect(run).toHaveBeenCalledOnce();
 			await enableReport(group, tick);
@@ -294,6 +296,8 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 				DB: db,
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "fixture",
+				AI: { gateway: () => ({ run: vi.fn() }) },
+				AI_GATEWAY_ID: "test",
 				GOOGLE_CALENDAR_CLIENT_ID: "fixture",
 				GOOGLE_CALENDAR_CLIENT_SECRET: "fixture",
 				CALENDAR_TOKEN_KEY: "fixture",
@@ -313,7 +317,12 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			expect(message.messages[0].text).not.toContain("別の家族");
 			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
 			expect(store.outgoing("morning", tick)).not.toContain("架空の荷物");
-			expect(await instance.briefingStats()).toMatchObject({ scheduled: 1, proposals: 0 });
+			expect(await instance.briefingStats()).toMatchObject({
+				scheduled: 1,
+				proposals: 0,
+				calendarMissing: 1,
+				empty: 0,
+			});
 			expect(message.messages[0].text).not.toContain("純資産");
 			await enableReport(group, tick);
 			const mid = tick + 14 * 86400000;
@@ -407,5 +416,42 @@ it("tracks a moved start and a return to the original time, then forgets the ass
 		expect(store.threads.observeAction(t, "occ", "A")).toEqual({ changed: true, sequence: 2 });
 		sql.exec("DELETE FROM thread_sources WHERE message_id='m'");
 		expect(store.threads.observeAction(t, "occ", "A")).toBeUndefined();
+	});
+});
+
+it("counts preparation matching separately from selection, once per slot until expiry", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const tick = Date.parse("2030-03-01T08:00:00+09:00");
+		const send = vi.fn();
+		const run = (at: number, linked: boolean) =>
+			deliverBriefings(
+				at,
+				{ load: async () => defaults, save: vi.fn() },
+				log,
+				(fn) => fn(),
+				async () => ({
+					current: async () => true,
+					decision: "declined",
+					linked,
+					send,
+				}),
+				() => at,
+			);
+		await run(tick, true);
+		await run(tick + 3600000, false);
+		await run(tick + 3600000, true);
+		expect(send).toHaveBeenCalledExactlyOnceWith("2030-03-01/morning", false);
+		expect(log.stats(tick + 3600000)).toMatchObject({
+			scheduled: 1,
+			extra: 0,
+			proposals: 0,
+			declined: 2,
+			matched: 1,
+			unmatched: 1,
+			stale: 0,
+		});
+		log.prune(tick + 31 * 86400000);
+		expect(state.storage.sql.exec("SELECT * FROM delivery_preparations").toArray()).toEqual([]);
 	});
 });

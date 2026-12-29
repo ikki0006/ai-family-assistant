@@ -182,12 +182,19 @@ it("drops a stale proposal without suppressing its regular agenda", async () => 
 			{ load: async () => defaults, save: vi.fn() },
 			log,
 			(fn) => fn(),
-			async () => ({ current: async () => true, candidate: () => undefined, send }),
+			async () => ({
+				current: async () => true,
+				decision: "selected",
+				candidate: () => undefined,
+				send,
+			}),
 			() => tick,
 		);
 	}
 	expect(send).toHaveBeenCalledExactlyOnceWith("2030-03-01/morning", false);
 	expect(log.skip).toHaveBeenCalledOnce();
+	expect(log.skip.mock.calls[0]?.[2]).toBe("stale");
+	expect(log.reserve.mock.calls[0]).toContain("stale");
 });
 
 import { monthlyAssetNote } from "../../src/bootstrap/briefings";
@@ -309,10 +316,13 @@ it("pairs a unique dated action with a shared occurrence and prior work without 
 		[{ ...event, title: "家族・非公開" }],
 	])
 		expect((await link(events)).topics).toEqual([t]);
-	await link([event], { ...defaults, conversations: false });
+	expect((await link([event, event])).matched).toBe(false);
+	expect((await link([{ ...event, title: "家族・非公開" }])).matched).toBeUndefined();
+	expect((await link([event], { ...defaults, conversations: false })).matched).toBeUndefined();
 	expect(proof.observe).not.toHaveBeenCalled();
 	const linked = await link([event]);
 	expect(linked.events).toEqual([]);
+	expect(linked.matched).toBe(true);
 	const item = linked.topics[0];
 	if (!item) throw Error();
 	expect(topicKey(item)).toContain("change:");
@@ -383,12 +393,16 @@ it("reviews repeated outcomes only and keeps investigation distinct from approva
 		completed: 20,
 		verified: 12,
 		replanned: 5,
-		incomplete: 1,
+		incomplete: 9,
+		insufficient: 4,
+		exhausted: 2,
+		malformed: 1,
+		disallowed: 0,
 		failed: 1,
 		dismissed: 2,
 	};
 	expect(investigation(null, () => true, stats)).toBeUndefined();
-	for (const field of ["incomplete", "failed", "dismissed"] as const) {
+	for (const field of ["malformed", "disallowed", "failed", "dismissed"] as const) {
 		const repeated = { ...stats, [field]: stats[field] + 1 };
 		const item = investigation(null, () => true, repeated);
 		expect(item?.key).toMatch(/^improvement:/);

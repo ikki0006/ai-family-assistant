@@ -224,6 +224,7 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 				朝・夜のまとめ {s.scheduled}通　追加の提案 {s.extra}通
 			</p>
 			<p>反応ボタン付きの提案 {s.proposals}件</p>
+			{s.skipped > 0 && <p>追加提案の対象なし・失効など {s.skipped}回</p>}
 			<Counts
 				items={[
 					["役立った", s.helpful],
@@ -231,14 +232,52 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 					["今回は不要", s.dismiss],
 				]}
 			/>
-			<p className="text-muted-foreground">
-				AIの見送り {s.declined}回　判定失敗 {s.failed}回<br />
-				追加の対象なし・失効 {s.skipped}回　送信結果不明 {s.uncertain}通
-			</p>
+			<details className="text-muted-foreground">
+				<summary className="cursor-pointer font-bold">提案を見送った理由</summary>
+				<div className="mt-2 space-y-1">
+					<p>
+						候補なし {s.empty}回　条件外 {s.filtered}回
+					</p>
+					<p>予定をすべて取得できなかった回数 {s.calendarMissing}回</p>
+					<p>重複・間隔などの制限 {s.suppressed}回</p>
+					<p>
+						AIの見送り {s.declined}回　判定失敗 {s.failed}回
+					</p>
+					<p>
+						AI未設定 {s.unavailable}回　送信前に対象外 {s.stale}回
+					</p>
+					<p>
+						朝・夜のまとめだけを送った場合も含め、理由が分かる分を表示します。1日の上限などで判定しなかった分は含みません。
+					</p>
+				</div>
+			</details>
+			{s.matched + s.unmatched > 0 && (
+				<p>
+					予定と話題を照合した{s.matched + s.unmatched}回のうち、関連付けできたのは{s.matched}
+					回です。
+				</p>
+			)}
+			{s.uncertain > 0 && <p>送信結果不明 {s.uncertain}通</p>}
 		</section>
 	);
 }
 
+function VerificationStops({ review: r }: { review: NonNullable<BriefingStats["secretary"]> }) {
+	const unknown = r.incomplete - r.insufficient - r.malformed - r.disallowed - r.exhausted;
+	return (
+		<div className="space-y-1 text-muted-foreground">
+			<h3 className="font-bold">条件未達の内訳</h3>
+			<p>
+				根拠不足 {r.insufficient}件　追加確認の上限 {r.exhausted}件
+			</p>
+			<p>
+				判定の形式不正 {r.malformed}件　参照先の誤り {r.disallowed}件
+			</p>
+			{unknown > 0 && <p>理由の記録なし {unknown}件</p>}
+			<p>根拠不足や上限での停止は改善相談の対象にしません。</p>
+		</div>
+	);
+}
 function JobReview({ review: r }: { review: BriefingStats["secretary"] | undefined }) {
 	return (
 		<section aria-label="おしごとの振り返り" className="mt-4 space-y-3 border-t pt-4 text-sm">
@@ -254,6 +293,7 @@ function JobReview({ review: r }: { review: BriefingStats["secretary"] | undefin
 							["その他の失敗", r.failed],
 						]}
 					/>
+					{r.incomplete > 0 && <VerificationStops review={r} />}
 					<p>
 						完了のうち検証済み {r.verified}件　再計画したおしごと {r.replanned}件
 					</p>

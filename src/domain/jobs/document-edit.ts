@@ -1,6 +1,22 @@
 // Offsets refer to the same immutable parent, never to the result of a previous edit.
 type Change = { start: number; end: number; text: string };
-export type Notice = "incomplete" | "unchanged" | "ambiguous" | "invalid" | "limit";
+// Older jobs only recorded "incomplete". Never infer why they stopped.
+export const verificationStops = {
+	incomplete: "完了条件を確認できませんでした。停止理由は記録されていません。",
+	insufficient: "承認された範囲では完了条件を確認する根拠が足りませんでした。",
+	malformed: "完了判定の応答を読み取れませんでした。",
+	disallowed: "追加確認の対象にできない参照先が選ばれたため、処理を止めました。",
+	exhausted: "追加確認の上限に達しました。",
+};
+export type Notice =
+	| keyof typeof verificationStops
+	| "unchanged"
+	| "ambiguous"
+	| "invalid"
+	| "limit";
+export function isVerificationStop(reason: Notice): reason is keyof typeof verificationStops {
+	return Object.hasOwn(verificationStops, reason);
+}
 export type DocumentResult =
 	| { kind: "report"; summary: string; notify: true }
 	| { kind: "notice"; reason: Notice };

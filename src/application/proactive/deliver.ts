@@ -4,6 +4,7 @@ import type { BriefingSettings, Decision, DeliveryLog } from "../ports/briefings
 export interface Delivery {
 	subject?: import("../ports/briefings").TopicDelivery | undefined;
 	decision?: Decision;
+	linked?: boolean | undefined;
 	current: () => Promise<boolean>;
 	candidate?: () => string | undefined;
 	send: (key: string, selected: boolean) => Promise<void>;
@@ -44,9 +45,11 @@ async function valid(settings: BriefingSettings, p: Preferences, draft: Delivery
 
 async function commit(slot: Slot, log: DeliveryLog, draft: Delivery | undefined, now: number) {
 	const key = draft?.candidate?.();
-	if (!draft || (slot.kind === "extra" && !key)) return log.skip(slot, now, draft?.decision);
+	const decision = draft?.decision === "selected" && !key ? "stale" : draft?.decision;
+	if (!draft || (slot.kind === "extra" && !key))
+		return log.skip(slot, now, decision, draft?.linked);
 	// After reserving, even an ambiguous LINE failure must not replace the payload on retry.
-	if (!log.reserve(slot, now, key, draft.decision, key ? draft.subject : undefined)) return;
+	if (!log.reserve(slot, now, key, decision, key ? draft.subject : undefined, draft.linked)) return;
 	await draft.send(slot.key, !!key);
 	log.sent(slot);
 }

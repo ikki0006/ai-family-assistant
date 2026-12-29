@@ -52,6 +52,10 @@ export type SecretaryReview = {
 	verified: number;
 	replanned: number;
 	incomplete: number;
+	insufficient: number;
+	malformed: number;
+	disallowed: number;
+	exhausted: number;
 	failed: number;
 	dismissed: number;
 };
@@ -66,6 +70,14 @@ export type BriefingStats = {
 	later: number;
 	dismiss: number;
 	skipped: number;
+	empty: number;
+	calendarMissing: number;
+	filtered: number;
+	suppressed: number;
+	unavailable: number;
+	stale: number;
+	matched: number;
+	unmatched: number;
 	declined: number;
 	failed: number;
 	uncertain: number;

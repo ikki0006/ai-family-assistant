@@ -114,26 +114,36 @@ it("checks drafts and checkpoints a bounded plan before each supplemental read",
 	retry.generate.generate.mockResolvedValueOnce('{"choice":"complete"}');
 	await runWorkflow(plan.goal, saved[5] ?? "", retry);
 	expect(retry.read).not.toHaveBeenCalled();
+	const exhausted = runtime("未確認");
+	exhausted.generate.generate.mockResolvedValueOnce('{"choice":"stop"}');
+	expect(await runWorkflow(plan.goal, saved[5] ?? "", exhausted)).toEqual({
+		kind: "notice",
+		reason: "exhausted",
+	});
+	expect(exhausted.read).not.toHaveBeenCalled();
 });
-it.each(["bad", '{"choice":"search"}', '{"choice":"complete","query":"x"}', '{"choice":"stop"}'])(
-	"stops without publishing for %s",
-	async (answer) => {
-		const tools = runtime("案");
-		tools.generate.generate.mockResolvedValueOnce(answer);
-		expect(await runWorkflow(plan.goal, approved, tools)).toEqual({
-			kind: "notice",
-			reason: "incomplete",
-		});
-		expect(tools.read).not.toHaveBeenCalled();
-	},
-);
+it.each([
+	["bad", "malformed"],
+	['{"choice":"search"}', "disallowed"],
+	['{"choice":"complete","query":"x"}', "malformed"],
+	['{"choice":null}', "malformed"],
+	['{"choice":"stop"}', "insufficient"],
+])("stops without publishing for %s", async (answer, reason) => {
+	const tools = runtime("案");
+	tools.generate.generate.mockResolvedValueOnce(answer);
+	expect(await runWorkflow(plan.goal, approved, tools)).toEqual({
+		kind: "notice",
+		reason,
+	});
+	expect(tools.read).not.toHaveBeenCalled();
+});
 it("stops a new read after cancellation and rejects repeated sources", async () => {
 	const tools = runtime("案");
 	tools.generate.generate.mockResolvedValue('{"choice":"tasks"}');
 	tools.checkpoint.mockResolvedValueOnce(false);
 	expect(await runWorkflow(plan.goal, approved, tools)).toEqual({ kind: "stale" });
 	expect(tools.read).not.toHaveBeenCalled();
-	expect(await runWorkflow(plan.goal, approved, tools)).toMatchObject({ reason: "incomplete" });
+	expect(await runWorkflow(plan.goal, approved, tools)).toMatchObject({ reason: "disallowed" });
 	expect(tools.read).toHaveBeenCalledOnce();
 });
 it("does not send the draft for review after cancellation", async () => {

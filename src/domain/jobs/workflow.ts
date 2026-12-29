@@ -1,3 +1,5 @@
+import { isVerificationStop, verificationStops } from "./document-edit";
+
 export const conditionalReads = ["tasks", "reminders", "lists"] as const;
 export type ConditionalRead = (typeof conditionalReads)[number];
 export type DecisionStep = { kind: "decide"; purpose: string; options: ConditionalRead[] };
@@ -50,11 +52,17 @@ export function stepLabel(step: Step, update?: DocumentRef) {
 			return update ? "元の資料を確認" : "同じ話題の調査結果と比較";
 	}
 }
-export function progress(raw: string) {
+// A notice is staged before sending. Only a confirmed delivery sets checked.
+export function progress(raw: string, checked: number | null) {
 	const { steps, results, update, restore, verify, notice } = workflow(raw);
 	if (restore) return { steps: [`第${restore.version}版の本文を復元`], done: 0 };
 	return {
-		...(notice === "incomplete" ? { incomplete: true } : {}),
+		...(checked !== null && notice && isVerificationStop(notice)
+			? {
+					incomplete: true,
+					stopReason: verificationStops[notice],
+				}
+			: {}),
 		steps: [
 			...steps.map((s) => (s.kind === "search" ? "Web検索" : stepLabel(s, update))),
 			verify ? verificationLabel(verify) : "結果をまとめて報告",

@@ -763,7 +763,14 @@ it("reviews confirmed outcomes once and forgets them with their job", async () =
 			steps: [{ kind: "lists" as const }],
 			verify: { condition: "項目を確認", options: [] },
 		};
-		for (const source of ["reported", "insufficient"]) {
+		for (const source of [
+			"reported",
+			"incomplete",
+			"insufficient",
+			"malformed",
+			"disallowed",
+			"exhausted",
+		] as const) {
 			sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES (?,'topic')", source);
 			repo.jobs.create("topic", source, verified, now);
 			const { id } = sql
@@ -775,17 +782,78 @@ it("reviews confirmed outcomes once and forgets them with their job", async () =
 				repo.jobs.documents.stage(job);
 				repo.jobs.finish(job, "完了", now);
 			} else {
-				repo.jobs.stageNotice(job, "incomplete", "不足");
-				repo.jobs.finishNotice(job, "incomplete", "不足", now);
+				expect(repo.jobs.stageNotice(job, source, "不足")).toBe(true);
+				repo.jobs.finishNotice(job, source, "不足", now);
+				repo.jobs.finishNotice(job, source, "不足", now);
 			}
 		}
 		expect((await instance.briefingStats()).secretary).toMatchObject({
 			completed: 1,
 			verified: 1,
-			incomplete: 1,
+			incomplete: 5,
+			insufficient: 1,
+			malformed: 1,
+			disallowed: 1,
+			exhausted: 1,
 			failed: 0,
 		});
 		sql.exec("DELETE FROM thread_sources WHERE message_id='insufficient'");
+		expect((await instance.briefingStats()).secretary).toMatchObject({
+			incomplete: 4,
+			insufficient: 0,
+			failed: 0,
+		});
+		sql.exec("DELETE FROM thread_sources WHERE message_id!='reported'");
 		expect((await instance.briefingStats()).secretary?.incomplete).toBe(0);
 	});
 });
+
+it.each([true, false])(
+	"counts only confirmed verification notices after delivery retries (delivered=%s)",
+	async (delivered) => {
+		await runInDurableObject(
+			ns.get(ns.idFromName(crypto.randomUUID())),
+			async (instance, state) => {
+				const sql = state.storage.sql;
+				const { jobs } = new ThreadRepository(sql);
+				const now = Date.now();
+				sql.exec("INSERT INTO threads(id,created_at,last_message_at) VALUES ('topic',1,1)");
+				sql.exec("INSERT INTO thread_sources(message_id,thread) VALUES ('source','topic')");
+				jobs.create(
+					"topic",
+					"source",
+					{
+						...plan,
+						days: 1,
+						steps: [{ kind: "lists" }],
+						verify: { condition: "項目を確認", options: [] },
+					},
+					now - 600000,
+				);
+				const row = jobs.list()[0];
+				if (!row) throw Error();
+				let version = row.version;
+				for (let i = 0; i < 3; i++) {
+					const at = now - (2 - i) * 300000;
+					const job = jobs.claim(row.id, version, at);
+					if (!job) throw Error();
+					if (i > 0) expect(job.pending).toBe("根拠不足");
+					expect(jobs.stageNotice(job, "insufficient", "根拠不足")).toBe(true);
+					expect(jobs.library.jobs({ page: 1 }).jobs[0]?.progress).not.toHaveProperty("incomplete");
+					if (i === 2 && delivered) jobs.finishNotice(job, "insufficient", "根拠不足", now);
+					else jobs.fail(job, at);
+					version = job.version + 1;
+				}
+				expect((await instance.briefingStats()).secretary).toMatchObject({
+					failed: delivered ? 0 : 1,
+					incomplete: delivered ? 1 : 0,
+					insufficient: delivered ? 1 : 0,
+				});
+				const item = jobs.library.jobs({ page: 1 }).jobs[0];
+				expect(item?.status).toBe("failed");
+				expect(!!item?.progress?.incomplete).toBe(delivered);
+				if (delivered) expect(item?.progress?.stopReason).toContain("根拠");
+			},
+		);
+	},
+);

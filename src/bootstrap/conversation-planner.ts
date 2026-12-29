@@ -240,7 +240,7 @@ export class ConversationPlanner {
 				version,
 				document: this.store.threads.jobs.documents.reference(id),
 				next: status === "scheduled" ? new Date(available).toISOString() : null,
-				...(workflow ? { progress: progress(workflow) } : {}),
+				...(workflow ? { progress: progress(workflow, checked) } : {}),
 				checked,
 				last: last.slice(0, 180),
 			}));

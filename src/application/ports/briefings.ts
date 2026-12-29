@@ -3,7 +3,17 @@ export interface BriefingSettings {
 	load(): Promise<Preferences>;
 	save(settings: Preferences): Promise<boolean>;
 }
-export type Decision = "selected" | "failed" | "declined" | "none";
+export type Decision =
+	| "selected"
+	| "failed"
+	| "declined"
+	| "disabled"
+	| "empty"
+	| "calendarMissing"
+	| "filtered"
+	| "suppressed"
+	| "unavailable"
+	| "stale";
 export type TopicDelivery = {
 	thread?: string;
 	occurrence?: string;
@@ -18,9 +28,10 @@ export interface DeliveryLog {
 		candidate?: string,
 		decision?: Decision,
 		subject?: TopicDelivery,
+		linked?: boolean,
 	): boolean;
 	sent(slot: Slot): void;
-	skip(slot: Slot, now: number, decision?: Decision): void;
+	skip(slot: Slot, now: number, decision?: Decision, linked?: boolean): void;
 }
 
 export type BriefingPanel = BriefingSettings & {

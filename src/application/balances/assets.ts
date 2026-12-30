@@ -1,6 +1,6 @@
 import { fundView } from "../../domain/assets/funds";
 import { householdView } from "../../domain/assets/household";
-import { monthlyReview } from "../../domain/assets/review";
+import { planReview, spendingReview } from "../../domain/assets/review";
 import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import { type Account, type Entry, validEntry, validLabel } from "../../domain/assets/value";
@@ -42,21 +42,24 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 		},
 		async web() {
 			const now = clock();
-			const accounts = await store.accounts(new Date(now).toISOString());
-			const data = summaryFor(accounts, now, await store.settings());
-			const funds = fundView(
-				await store.funds(),
-				data.accounts,
-				data.summary.trend[0]?.month ?? "",
+			const [accounts, settings, plans, rows] = await Promise.all([
+				store.accounts(new Date(now).toISOString()),
+				store.settings(),
+				store.funds(),
+				store.household(),
+			]);
+			const data = summaryFor(accounts, now, settings);
+			const funds = fundView(plans, data.accounts, data.summary.trend[0]?.month ?? "");
+			const household = householdView(rows, funds, accounts);
+			let review: ReturnType<typeof planReview | typeof spendingReview> = planReview(
+				funds,
+				household,
 			);
-			const household = householdView(await store.household(), funds, accounts);
-			const month = shiftMonth(funds.month, -1);
-			const spending = spendingView(
-				await store.spending(shiftMonth(month, -3), month),
-				month,
-				funds.month,
-			);
-			const review = monthlyReview(funds, household, spending);
+			if (!review) {
+				const month = shiftMonth(funds.month, -1);
+				const totals = await store.spendingSummary(shiftMonth(month, -3), month);
+				if (totals.length) review = spendingReview(month, spendingView(totals, month, funds.month));
+			}
 			return { ...data, funds, household, review };
 		},
 		async load() {

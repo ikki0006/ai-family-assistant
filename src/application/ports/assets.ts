@@ -1,7 +1,7 @@
 import type { FundEdit, Funds, fundView } from "../../domain/assets/funds";
 import type { Household, householdView } from "../../domain/assets/household";
-import type { monthlyReview } from "../../domain/assets/review";
-import type { Spending, spendingView } from "../../domain/assets/spending";
+import type { planReview, spendingReview } from "../../domain/assets/review";
+import type { Spending, SpendingSummary, spendingView } from "../../domain/assets/spending";
 import type { AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import type { Account, Entry, Profile, Target } from "../../domain/assets/value";
 export type AssetChange =
@@ -14,6 +14,7 @@ export type AssetChange =
 export interface AssetStore {
 	household(): Promise<Household[]>;
 	saveHousehold(row: Household): Promise<boolean>;
+	spendingSummary(from: string, to: string): Promise<SpendingSummary[]>;
 	spending(from: string, to: string): Promise<Spending[]>;
 	saveSpending(value: Spending): Promise<boolean>;
 	funds(): Promise<Funds>;
@@ -27,13 +28,13 @@ export interface AssetStore {
 	save(entry: Entry, now: string): Promise<boolean>;
 }
 export interface AssetPanel {
-	spending(month: string): Promise<ReturnType<typeof spendingView>>;
+	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;
 	web(): Promise<
 		Awaited<ReturnType<AssetPanel["load"]>> & {
 			funds: ReturnType<typeof fundView>;
 			household: ReturnType<typeof householdView>;
-			review: ReturnType<typeof monthlyReview>;
+			review: ReturnType<typeof planReview | typeof spendingReview>;
 		}
 	>;
 	load(): Promise<{

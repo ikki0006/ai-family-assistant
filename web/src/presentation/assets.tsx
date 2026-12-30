@@ -17,6 +17,7 @@ const date = new Intl.DateTimeFormat("ja-JP", {
 });
 function History({ account }: { account: Portfolio["accounts"][number] }) {
 	const latest = account.history[0];
+	const [open, show] = useState(false);
 	return (
 		<article>
 			<h2 className="break-all font-bold">{account.name}</h2>
@@ -35,19 +36,20 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 				.map((p) => `${p.category}・${p.plan} ${p.yen.toLocaleString("ja-JP")}円`)
 				.join(" / ")}
 			{latest && (
-				<details className="mt-2 text-sm">
+				<details className="mt-2 text-sm" onToggle={(e) => show(e.currentTarget.open)}>
 					<summary className="cursor-pointer text-primary">履歴（直近100件まで）</summary>
-					{account.history.map((row) => (
-						<p key={row.seq} className="mt-2 flex flex-wrap justify-between gap-2">
-							<time>{date.format(new Date(row.at))}</time>
-							<span>{row.yen.toLocaleString("ja-JP")}円</span>
-							{row.details?.fx && (
-								<span className="basis-full text-xs">
-									米ドル {row.details.fx.usd} × {row.details.fx.rate}円
-								</span>
-							)}
-						</p>
-					))}
+					{open &&
+						account.history.map((row) => (
+							<p key={row.seq} className="mt-2 flex flex-wrap justify-between gap-2">
+								<time>{date.format(new Date(row.at))}</time>
+								<span>{row.yen.toLocaleString("ja-JP")}円</span>
+								{row.details?.fx && (
+									<span className="basis-full text-xs">
+										米ドル {row.details.fx.usd} × {row.details.fx.rate}円
+									</span>
+								)}
+							</p>
+						))}
 				</details>
 			)}
 		</article>

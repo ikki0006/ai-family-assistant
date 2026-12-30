@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { fundView } from "../../src/domain/assets/funds";
 import { householdView } from "../../src/domain/assets/household";
-import { monthlyReview } from "../../src/domain/assets/review";
+import { planReview, spendingReview } from "../../src/domain/assets/review";
 import { shiftMonth, spendingView } from "../../src/domain/assets/spending";
 
 const now = "2026-03";
@@ -36,7 +36,10 @@ const card = [1, 2, 3, 4].map((i) => ({
 }));
 function check(goals: (typeof goal)[], data = rows, purchases = card) {
 	const funds = fundView({ goals, version: 1 }, [], now);
-	return monthlyReview(funds, householdView(data, funds), spendingView(purchases, "2026-02", now));
+	return (
+		planReview(funds, householdView(data, funds)) ??
+		spendingReview("2026-02", spendingView(purchases, "2026-02", now))
+	);
 }
 it("prioritizes the nearest confirmed delayed goal over a shortfall and higher spending", () => {
 	expect(check([goal])?.reason).toContain("20,000円");

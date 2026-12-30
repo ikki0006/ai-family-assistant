@@ -11,6 +11,7 @@ import tasks from "../../migrations/0009_family_tasks.sql?raw";
 import accounts from "../../migrations/0010_private_balances.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import assets from "../../migrations/0016_assets.sql?raw";
+import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import { getHealth } from "../../src/application/health/get-health";
 import { manageReminders } from "../../src/application/reminders/manage-reminders";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
@@ -47,6 +48,7 @@ beforeAll(async () => {
 		tasks,
 		accounts,
 		assets,
+		moneytreeMigration,
 	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });

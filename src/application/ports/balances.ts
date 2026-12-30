@@ -1,7 +1,27 @@
+import type { Profile } from "../../domain/assets/value";
+
+export interface MoneytreeLink {
+	institution_entity_key: string;
+	account_nickname: string;
+}
+export interface MoneytreeEntry {
+	account_id: string;
+	moneytree: MoneytreeLink;
+	balance_yen: number;
+	source_updated_at?: string | undefined;
+}
+export interface SyncResult {
+	account_id: string;
+	status: "saved" | "already_saved" | "conflict" | "unmatched" | "invalid_amount" | "stale";
+	record?: BalanceRecord;
+}
 export interface BalanceAccount {
 	id: string;
 	display_name: string;
 	currency: "JPY";
+	profile: Profile;
+	version: number;
+	moneytree: MoneytreeLink | null;
 }
 export interface BalanceRecord {
 	sequence: number;
@@ -9,6 +29,9 @@ export interface BalanceRecord {
 	balance_yen: number;
 	as_of: string;
 	recorded_at: string;
+	source: "user_reported" | "moneytree";
+	observed_at: string | null;
+	source_updated_at: string | null;
 }
 export interface BalanceInput {
 	account_id: string;
@@ -17,7 +40,14 @@ export interface BalanceInput {
 	idempotency_key: string;
 }
 export interface BalanceRepository {
-	create(owner: string, name: string): Promise<BalanceAccount>;
+	create(
+		owner: string,
+		name: string,
+		profile?: Profile,
+		moneytree?: MoneytreeLink,
+	): Promise<BalanceAccount>;
+	link(id: string, version: number, moneytree: MoneytreeLink | null): Promise<BalanceAccount>;
+	sync(observed: string, entries: MoneytreeEntry[]): Promise<SyncResult[]>;
 	accounts(): Promise<BalanceAccount[]>;
 	record(owner: string, input: BalanceInput): Promise<BalanceRecord>;
 	history(account: string, from: string, to: string, limit: number): Promise<BalanceRecord[]>;

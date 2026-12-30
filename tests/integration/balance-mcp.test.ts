@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import claimsMigration from "../../migrations/0001_generation_claims.sql?raw";
 import migration from "../../migrations/0010_private_balances.sql?raw";
 import assetsMigration from "../../migrations/0016_assets.sql?raw";
+import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { getHealth } from "../../src/application/health/get-health";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -44,6 +45,7 @@ beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await db.exec(assetsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+	await db.exec(moneytreeMigration.replaceAll("\n", " "));
 	await db.exec(claimsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	keys = await generateKeyPair("RS256", { extractable: true });
 	jwks = createLocalJWKSet({
@@ -108,6 +110,8 @@ it("initializes the official client, lists five tools and completes registration
 			"record_balance",
 			"list_balance_history",
 			"get_balance_summary",
+			"set_moneytree_link",
+			"sync_moneytree_balances",
 		]);
 		const account = data(
 			await client.callTool({
@@ -203,6 +207,8 @@ it("disables write tools in read-only mode and rejects owner_id as an argument",
 		expect(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name)).toEqual([
 			"create_account",
 			"record_balance",
+			"set_moneytree_link",
+			"sync_moneytree_balances",
 		]);
 		expect(
 			(
@@ -615,6 +621,170 @@ it("combines read-only family assets and schedules, refusing the retired route a
 			]),
 		);
 		expect(tools).not.toContain("complete_task");
+	} finally {
+		await client.close();
+	}
+});
+
+const moneytree = { institution_entity_key: "test_bank", account_nickname: "生活費" };
+const profile = {
+	category: "預貯金",
+	bank: "架空銀行",
+	holder: "テスト",
+	liquid: "すぐ使える",
+	plan: "通常",
+	included: true,
+} as const;
+
+it("links new and existing accounts through MCP and persists daily observations across sessions", async () => {
+	const client = await connect();
+	const existing = await service.createAccount("予備");
+	const second = { ...moneytree, account_nickname: "予備" };
+	try {
+		const add = { name: "create_account", arguments: { display_name: "生活", profile, moneytree } };
+		const account = data(await client.callTool(add));
+		expect(account).toMatchObject({ profile, moneytree, version: 0 });
+		expect((await client.callTool(add)).isError).toBe(true);
+		const link = (value: typeof second | null, version = 0) =>
+			client.callTool({
+				name: "set_moneytree_link",
+				arguments: { account_id: existing.id, version, moneytree: value },
+			});
+		expect((await link(moneytree)).isError).toBe(true);
+		expect(data(await link(second))).toMatchObject({ version: 1, moneytree: second });
+		expect((await link(null)).isError).toBe(true);
+		const entries = [
+			{
+				account_id: account.id,
+				moneytree,
+				account_currency: "JPY",
+				balance_yen: 530,
+				source_updated_at: "2026-11-02T18:00:00+09:00",
+			},
+			{ account_id: existing.id, moneytree: second, account_currency: "JPY", balance_yen: 0 },
+		];
+		const sync = (observed_at: string) =>
+			client.callTool({ name: "sync_moneytree_balances", arguments: { observed_at, entries } });
+		const at = "2026-11-02T14:58:00Z";
+		const foreign = await client.callTool({
+			name: "sync_moneytree_balances",
+			arguments: { observed_at: at, entries: [{ ...entries[0], account_currency: "USD" }] },
+		});
+		expect(foreign.isError).toBe(true);
+		const results = data(await sync(at));
+		expect(results).toMatchObject([
+			{
+				status: "saved",
+				record: {
+					source: "moneytree",
+					as_of: "2026-11-02T09:00:00.000Z",
+					source_updated_at: "2026-11-02T09:00:00.000Z",
+					observed_at: "2026-11-02T14:58:00.000Z",
+				},
+			},
+			{
+				status: "saved",
+				record: { balance_yen: 0, as_of: "2026-11-02T14:58:00.000Z", source_updated_at: null },
+			},
+		]);
+		expect(data(await sync("2026-11-02T14:59:00Z"))).toMatchObject([
+			{ status: "already_saved" },
+			{ status: "already_saved" },
+		]);
+		expect(data(await sync("2026-11-02T15:00:00Z"))).toMatchObject([
+			{ status: "stale" },
+			{ status: "saved" },
+		]);
+		expect(data(await link(null, 1))).toMatchObject({ moneytree: null, version: 2 });
+		expect(data(await sync("2026-11-03T07:00:00+09:00"))).toMatchObject([
+			{ status: "stale" },
+			{ status: "unmatched" },
+		]);
+	} finally {
+		await client.close();
+	}
+	const next = await connect();
+	try {
+		expect(data(await next.callTool({ name: "list_accounts", arguments: {} }))).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ moneytree, profile }),
+				expect.objectContaining({ id: existing.id, moneytree: null }),
+			]),
+		);
+		expect(data(await next.callTool({ name: "get_balance_summary", arguments: {} }))).toMatchObject(
+			{ total_yen: "530", source: "moneytree", bank_verified: false },
+		);
+		expect(
+			await service.history(existing.id, "2026-11-01T00:00:00Z", input.as_of, 10),
+		).toHaveLength(2);
+		await service.recordBalance({ ...input, account_id: existing.id });
+		expect((await service.summary()).source).toBe("mixed");
+	} finally {
+		await next.close();
+	}
+});
+
+it("guards family links, stale observations, sign and concurrent daily retries", async () => {
+	const a = await service.createAccount("生活", profile, moneytree);
+	const other = manageBalances(createBalanceRepository(db, "other"), owner);
+	const row = { account_id: a.id, moneytree, balance_yen: 10 };
+	const sync = (balance_yen: number) =>
+		service.syncMoneytree(input.as_of, [{ ...row, balance_yen }]);
+	await expect(other.setMoneytreeLink(a.id, 0, null)).rejects.toThrow("link_conflict");
+	await other.createAccount("別家族", profile, moneytree);
+	expect(await other.syncMoneytree(input.as_of, [row])).toEqual([
+		{ account_id: a.id, status: "unmatched" },
+	]);
+	expect(await sync(-10)).toMatchObject([{ status: "invalid_amount" }]);
+	expect(
+		await service.syncMoneytree(input.as_of, [
+			{ ...row, moneytree: { ...moneytree, account_nickname: "別名" } },
+		]),
+	).toMatchObject([{ status: "unmatched" }]);
+	expect(() => service.syncMoneytree(input.as_of, [row, row])).toThrow("duplicate_account");
+	expect(() =>
+		service.syncMoneytree(input.as_of, [row, { ...row, account_id: crypto.randomUUID() }]),
+	).toThrow("duplicate_account");
+	expect(() =>
+		service.syncMoneytree(input.as_of, [{ ...row, source_updated_at: "2026-11-03T12:00:00Z" }]),
+	).toThrow("invalid_datetime");
+	await expect(service.syncMoneytree("2026-11-04T00:00:00Z", [row])).rejects.toThrow(
+		"invalid_datetime",
+	);
+	const responses = await Promise.all([sync(10), sync(10)]);
+	expect(
+		responses
+			.flat()
+			.map((x) => x.status)
+			.sort(),
+	).toEqual(["already_saved", "saved"]);
+	expect(await sync(11)).toMatchObject([{ status: "conflict" }]);
+	expect(await service.syncMoneytree("2026-11-01T00:00:00Z", [row])).toMatchObject([
+		{ status: "stale" },
+	]);
+	expect(await service.history(a.id, "2026-10-01T00:00:00Z", input.as_of, 10)).toMatchObject([
+		{ balance_yen: 10, source: "moneytree" },
+	]);
+});
+
+it("rejects unsafe link labels, credentials and invalid account classifications", async () => {
+	const client = await connect();
+	try {
+		for (const props of [
+			{ moneytree: { ...moneytree, account_nickname: "１２３-４５６７" } },
+			{ moneytree: { ...moneytree, password: "fictional" } },
+			{ profile: { ...profile, plan: "iDeCo" } },
+		]) {
+			expect(
+				(
+					await client.callTool({
+						name: "create_account",
+						arguments: { display_name: "架空", ...props },
+					})
+				).isError,
+			).toBe(true);
+		}
+		expect(await service.listAccounts()).toEqual([]);
 	} finally {
 		await client.close();
 	}

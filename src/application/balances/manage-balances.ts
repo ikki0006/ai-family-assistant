@@ -1,4 +1,11 @@
-import { BalanceError, type BalanceInput, type BalanceRepository } from "../ports/balances";
+import { type Profile, validLabel } from "../../domain/assets/value";
+import {
+	BalanceError,
+	type BalanceInput,
+	type BalanceRepository,
+	type MoneytreeEntry,
+	type MoneytreeLink,
+} from "../ports/balances";
 
 export function balanceDate(value: string): string {
 	const match =
@@ -17,10 +24,33 @@ export function balanceDate(value: string): string {
 export function manageBalances(repo: BalanceRepository, owner: string) {
 	if (!owner) throw new BalanceError("unauthorized");
 	return {
-		createAccount(name: string) {
+		createAccount(name: string, profile?: Profile, moneytree?: MoneytreeLink) {
 			const display = name.trim();
 			if (!display || display.length > 80) throw new BalanceError("invalid_display_name");
-			return repo.create(owner, display);
+			if (profile && !validLabel(profile)) throw new BalanceError("invalid_profile");
+			return repo.create(owner, display, profile, moneytree);
+		},
+		setMoneytreeLink: (id: string, version: number, link: MoneytreeLink | null) =>
+			repo.link(id, version, link),
+		syncMoneytree(observedAt: string, entries: MoneytreeEntry[]) {
+			const observed = balanceDate(observedAt);
+			const accounts = new Set<string>();
+			const links = new Set<string>();
+			if (!entries.length || entries.length > 20) throw new BalanceError("invalid_batch");
+			const normalized = entries.map((entry) => {
+				const { institution_entity_key, account_nickname } = entry.moneytree;
+				const key = JSON.stringify([institution_entity_key, account_nickname]);
+				if (accounts.has(entry.account_id) || links.has(key))
+					throw new BalanceError("duplicate_account");
+				accounts.add(entry.account_id);
+				links.add(key);
+				if (!Number.isSafeInteger(entry.balance_yen)) throw new BalanceError("invalid_amount");
+				if (entry.source_updated_at === undefined) return entry;
+				const updated = balanceDate(entry.source_updated_at);
+				if (updated > observed) throw new BalanceError("invalid_datetime");
+				return { ...entry, source_updated_at: updated };
+			});
+			return repo.sync(observed, normalized);
 		},
 		listAccounts: () => repo.accounts(),
 		recordBalance(input: BalanceInput) {
@@ -38,7 +68,8 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 		},
 		async summary() {
 			const accounts = await repo.latest();
-			const hasRecords = accounts.some((entry) => entry.record !== null);
+			const sources = new Set(accounts.flatMap(({ record }) => (record ? [record.source] : [])));
+			const hasRecords = sources.size > 0;
 			const complete = hasRecords && accounts.every((entry) => entry.record !== null);
 			const total = accounts.reduce(
 				(sum, entry) => sum + BigInt(entry.record?.balance_yen ?? 0),
@@ -50,14 +81,14 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 				total_yen: hasRecords ? total.toString() : null,
 				complete,
 				total_encoding: "decimal_integer_string",
-				source: "user_reported",
+				source: sources.size > 1 ? "mixed" : ([...sources][0] ?? null),
 				bank_verified: false,
 				note: accounts.some((entry) => entry.invalid)
 					? "要訂正。分類と金額の符号が合わない口座（invalid=true）を除外しています。資産画面で確認してください。"
 					: !hasRecords
 						? "集計できる記録がありません。"
 						: complete
-							? "各口座の最新申告額を合計しています。基準日時は口座ごとに異なります。"
+							? "各口座の最新記録を合計しています。基準日時は口座ごとに異なります。"
 							: "未記録の口座を除いた暫定合計です。",
 			};
 		},

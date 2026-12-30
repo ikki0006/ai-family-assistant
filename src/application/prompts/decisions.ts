@@ -18,6 +18,7 @@ export const routingQuestions = {
 };
 
 export const intentCriteria = {
+	once: "今回だけの新しい通知を依頼。受け付けの判定のみで、日時不足も含む。繰り返し・変更・削除・例文は除く",
 	investigate: "引用元の調査提案を進める依頼（investigation=trueのみ）。PR作成の承認ではない",
 	memories: "保存済みの長期記憶全体を見たい。個別の事実の質問や履歴検索は除く",
 	tools: "秘書全体の機能・ツールの一覧や使い方",
@@ -30,7 +31,7 @@ export const intentCriteria = {
 	household: "先月の家計全体、収支、貯蓄率、積立余力の確認・振り返り",
 	spending: "先月のカード支出や利用先、使いすぎの振り返り・見直し",
 	other:
-		"それ以外。別の時期、残高や資産の相談、試算、一般論、家族同士の雑談、複数依頼、登録・訂正・承認・取消、承認ボタンの代わりの返答、改善依頼を含む",
+		"それ以外。別の時期、残高や資産の相談、試算、一般論、家族同士の雑談、複数依頼、上記以外の登録・訂正・承認・取消、承認ボタンの代わりの返答、改善依頼を含む",
 };
 
 export const relationQuestion = {

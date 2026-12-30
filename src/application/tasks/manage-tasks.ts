@@ -74,7 +74,7 @@ export async function executeTask(
 	const task = tasks.find((t) => t.id === action.id);
 	if (!task)
 		return rejected(
-			"どのタスクか教えてください。対象が複数ある場合は名前と期限を指定してください。",
+			"どのタスクですか？対象が複数ある場合は名前と期限を指定してください。",
 			"invalid",
 		);
 	if (action.op === "complete") return completeTask(task, action, actor, now, save);
@@ -99,7 +99,10 @@ async function createTask(
 	save: (text: string) => Promise<ToolResult>,
 ): Promise<ToolResult> {
 	if (!action.title?.trim() || !action.at || !action.kind || !action.assignees?.length)
-		return rejected("タスクの内容・担当者・初回の日時と通知時刻を教えてください。", "invalid");
+		return rejected(
+			"何を、誰のタスクにしますか？ 初回の日時と通知時刻も教えてください。",
+			"invalid",
+		);
 	if (tasks.length >= 20)
 		return rejected("タスクは20件までです。不要なものを削除してください。", "limit");
 	const members = [...new Set(action.assignees)].map((speaker, index) => ({
@@ -125,7 +128,10 @@ async function createTask(
 		validateSchedule(schedule);
 		if (schedule.at <= now || !Number.isFinite(schedule.at)) throw new Error();
 	} catch {
-		return rejected("未来の初回日時と、対応する周期・通知時刻を教えてください。", "invalid");
+		return rejected(
+			"初回はいつにしますか？ これからの日時と、繰り返す周期・通知時刻を教えてください。",
+			"invalid",
+		);
 	}
 	const task: FamilyTask = {
 		id: `task:${event}`,
@@ -159,7 +165,7 @@ async function completeTask(
 	);
 	if (candidates.length !== 1)
 		return rejected(
-			"あなたの未完了分を一つに特定できませんでした。どの期限のタスクを終えたか教えてください。",
+			"あなたの未完了分を一つに特定できませんでした。どの期限のタスクを終えましたか？",
 			"invalid",
 		);
 	const occurrence = candidates[0];

@@ -15,7 +15,7 @@ interface Context {
 	now: number;
 }
 const unavailable = {
-	text: "更新する保存済み資料を特定できませんでした。資料名か、家族用Webの資料リンクと変更内容を教えてください。",
+	text: "更新する保存済み資料を特定できませんでした。どの資料を更新しますか？ 資料名か家族用Webの資料リンクと、変更内容を教えてください。",
 };
 export const invalidResearch: Menu = {
 	text: "対象の調査や開始日時を確認して、もう一度お知らせください。",

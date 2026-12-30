@@ -18,7 +18,8 @@ export function reminderRequest(text: string) {
 // Only a single unambiguous date and time written by the family member can justify a later nudge.
 export function reviewTime(text: string, now: number) {
 	const input = text.normalize("NFKC").trim();
-	if (!reminderRequest(input)) return;
+	// The caller already checked intent. Reject ambiguous or sensitive values independently.
+	if (excluded.test(input)) return;
 	const date =
 		/(?<![0-9])([0-9]{4})(?:年|[/-])([0-9]{1,2})(?:月|[/-])([0-9]{1,2})(?:日\s*|\s+)([0-9]{1,2})(?:時(?:([0-9]{1,2})分)?|:([0-9]{2}))/u;
 	const match = date.exec(input);
@@ -47,8 +48,15 @@ export function reviewTime(text: string, now: number) {
 const claim =
 	/(?:登録|設定|セット|予約)(?:を)?(?:しました|したよ|しておきました|完了)|(?:リマインド|通知|お知らせ)します/u;
 
-export function correctReminderClaim(request: string, answer: string, now: number) {
-	if (!reminderRequest(request)) return;
+export function correctReminderClaim(
+	request: string,
+	answer: string,
+	now: number,
+	classifiedOnce = false,
+) {
+	// Also catch obvious false success claims during a classifier outage.
+	if (excluded.test(request.normalize("NFKC")) || (!classifiedOnce && !reminderRequest(request)))
+		return;
 	const sentences = answer.match(/[^。！!？?\n]+[。！!？?]?/gu) ?? [];
 	if (!sentences.some((s) => claim.test(s) && !/[?？]|しますか|しましたか/u.test(s))) return;
 	const at = reviewTime(request, now);

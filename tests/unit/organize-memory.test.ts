@@ -221,7 +221,7 @@ it("gives time-sensitive family requests priority over button labels in the boun
 	const user = batch.messages.find((m) => m.role === "user");
 	if (!user) throw Error("missing user");
 	const messages = [
-		{ ...user, text: "明日知らせて" },
+		{ ...user, text: "明日になったら声かけて" },
 		...Array.from({ length: 9 }, (_, i) => ({ ...user, id: `postback:${i}`, text: "通知" })),
 	];
 	const reviews = [{ source: user.id, expected: "once" }];

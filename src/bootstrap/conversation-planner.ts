@@ -161,7 +161,7 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
-		if (route.intent && route.intent !== "remember" && latest)
+		if (route.intent && route.intent !== "remember" && route.intent !== "once" && latest)
 			return this.prepareInquiry(job, latest, route.intent);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
@@ -169,16 +169,21 @@ export class ConversationPlanner {
 		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
 		if (mode === "respond" && reply && latest && this.isPlainAnswer(reply.generated, reply))
-			return this.correctPlain(reply, latest);
+			return this.correctPlain(reply, latest, route.intent === "once");
 		return reply;
 	}
 	private correctPlain(
 		reply: ReturnType<typeof preparedTurn>,
 		latest: ConversationSnapshot["messages"][number],
+		classifiedOnce: boolean,
 	) {
 		const correction = this.searchCorrection(reply.answer);
-		if (correction) return preparedTurn({ answer: correction }, latest.speaker);
-		const reminder = correctReminderClaim(latest.text, reply.answer, Date.now());
+		if (correction)
+			return preparedTurn(
+				{ answer: correction, question: Boolean(this.env.TAVILY_API_KEY?.trim()) },
+				latest.speaker,
+			);
+		const reminder = correctReminderClaim(latest.text, reply.answer, Date.now(), classifiedOnce);
 		if (reminder) return preparedTurn({ answer: reminder }, latest.speaker, true);
 		return reply;
 	}
@@ -219,7 +224,10 @@ export class ConversationPlanner {
 					followup?.text ?? this.quoted(job),
 					snapshot,
 				);
-				return preparedTurn({ answer: result.text, choices: result.choices }, owner);
+				return preparedTurn(
+					{ answer: result.text, choices: result.choices, question: result.question },
+					owner,
+				);
 			}
 			const context = await this.conversationInput(job, snapshot, latest, followup);
 			if (mode !== "read" && this.env.DB) {
@@ -239,7 +247,10 @@ export class ConversationPlanner {
 			}
 			stage = "conversation_answer_failed";
 			const reply = await this.readAnswer(job, context, snapshot, mode, deadline);
-			return preparedTurn({ answer: reply.text, choices: reply.choices }, owner);
+			return preparedTurn(
+				{ answer: reply.text, choices: reply.choices, question: reply.question },
+				owner,
+			);
 		} catch (error) {
 			this.log.failure(
 				error instanceof MessageTooLongError ? "conversation_message_too_long" : stage,
@@ -377,7 +388,7 @@ export class ConversationPlanner {
 	private prepareInquiry(
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
-		intent: Exclude<NonNullable<Routed["intent"]>, "remember">,
+		intent: Exclude<NonNullable<Routed["intent"]>, "remember" | "once">,
 	) {
 		const { DB: db } = this.env;
 		switch (intent) {
@@ -695,6 +706,7 @@ function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 		reconfirm,
 		answer: plan.answer ?? "",
 		choices: plan.choices ?? [],
+		question: plan.question,
 		generated: true,
 		operation: plan.operation,
 		commit: plan.commit,

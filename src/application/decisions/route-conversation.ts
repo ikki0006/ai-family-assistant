@@ -153,7 +153,7 @@ function classify(
 	if (!input.passive || (certain(direct) && !certain(suggest))) return { ...response, ...match };
 	if (certain(direct, 0.6, 0.6))
 		return {
-			...(response.mode === "read" ? response : { mode: "respond" as const }),
+			...ambiguousResponse(response),
 			approval: true,
 			...match,
 		};
@@ -163,6 +163,9 @@ function classify(
 	return { ...fallback, ...match };
 }
 
+function ambiguousResponse(response: Route): Route {
+	return response.mode === "read" || response.intent === "once" ? response : { mode: "respond" };
+}
 function investigationRoute(
 	input: RoutingInput,
 	response: Route,
@@ -187,7 +190,11 @@ function responseRoute(
 			(key): key is NonNullable<Route["intent"]> =>
 				key !== "other" && key !== "investigate" && key === intent.choice,
 		);
-		if (choice) return { mode: choice === "remember" ? "respond" : "read", intent: choice };
+		if (choice)
+			return {
+				mode: choice === "remember" || choice === "once" ? "respond" : "read",
+				intent: choice,
+			};
 	}
 	return { mode: "respond" };
 }
@@ -214,6 +221,11 @@ function fallbackRoute(passive: boolean): Route {
 	return { mode: passive ? "observe" : "respond" };
 }
 
+function answerHint(improvement: boolean, choice: string, response: Route) {
+	return !improvement && choice === "answer" && response.intent === "once"
+		? { intent: "once" as const }
+		: {};
+}
 export function relationRoute(
 	input: RoutingInput,
 	relation?: { choice: string; confidence: number },
@@ -234,6 +246,7 @@ export function relationRoute(
 	if (input.pending && (choice === "answer" || choice === "history"))
 		return {
 			mode: choice === "history" ? "read" : "respond",
+			...answerHint(input.pending.improvement, choice, response),
 			thread: input.pending.thread,
 			answered: true,
 		};

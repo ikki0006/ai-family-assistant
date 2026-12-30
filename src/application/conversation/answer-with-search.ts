@@ -34,6 +34,7 @@ export async function answerWithSearch(
 		/@|https?:|[\r\n]|(?:\d[\s-]*){9}|\d+丁目|\d+番地|\d+-\d+-\d+/iu.test(query.normalize("NFKC"))
 	)
 		return {
+			question: true,
 			choices: [],
 			text: "検索語を絞れませんでした。個人情報を含めずに、調べたい場所や条件を教えてください。",
 		};
@@ -62,9 +63,9 @@ export async function answerWithSearch(
 		.filter((r) => r.url.length <= 300)
 		.map((r) => r.url)
 		.join("\n");
-	const { text, choices } = parseReplyChoices(answer);
+	const { text, ...details } = parseReplyChoices(answer);
 	return {
-		choices,
+		...details,
 		text: `${Array.from(text).slice(0, 750).join("")}\n\n検索時点: ${new Date(now).toISOString().slice(0, 10)}\n参考URL:\n${sources}`,
 	};
 }

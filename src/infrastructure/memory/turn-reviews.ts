@@ -102,8 +102,8 @@ SELECT id,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			route === "observe" ? "none" : "pending",
 			review && !source.startsWith("postback:") ? "pending" : "screening",
 			proof ?? null,
-			review && release && validRelease.test(release) ? release : null,
-			review ? reviewCriteria : null,
+			release && validRelease.test(release) ? release : null,
+			reviewCriteria,
 			source,
 		);
 		if (quote)
@@ -143,8 +143,12 @@ SELECT id,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 	classify(items: TurnExpectation[]) {
 		for (const { source, expected } of items) {
 			this.write(
-				`UPDATE turn_reviews SET expected=CASE WHEN expected='screening' AND ? IN ('once','uncertain') THEN 'other' ELSE ? END,
+				`UPDATE turn_reviews SET expected=CASE
+ WHEN expected='screening' AND ?='uncertain' THEN 'other'
+ WHEN source LIKE 'postback:%' AND ?='once' THEN 'other'
+ ELSE ? END,
  criteria=CASE WHEN criteria=? THEN criteria END WHERE source=? AND expected IN ('pending','screening')`,
+				expected,
 				expected,
 				expected,
 				reviewCriteria,

@@ -27,6 +27,7 @@ export type Selection =
 export interface TurnPlan {
 	answer?: string;
 	choices?: string[];
+	question?: boolean | undefined;
 	operation?: ConversationOperation;
 	listVersion?: number;
 	commit?: () => Promise<string>;
@@ -99,20 +100,24 @@ export async function runAgent(
 		case "remember": {
 			const { text } = selected;
 			if (!turn.allowRemember || turn.requireApproval || !latest.text.includes(text))
-				return { answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
+				return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
 			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 		}
 		case "search_web": {
 			const reply = await turn.search?.();
-			return { answer: reply?.text ?? "検索は現在利用できません。", choices: reply?.choices ?? [] };
+			return {
+				answer: reply?.text ?? "検索は現在利用できません。",
+				choices: reply?.choices ?? [],
+				question: reply?.question,
+			};
 		}
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}
 }
 function answer(raw: string) {
-	const { text, choices } = parseReplyChoices(raw);
-	return { answer: text, choices };
+	const { text, ...details } = parseReplyChoices(raw);
+	return { answer: text, ...details };
 }
 
 function collectionPlan(
@@ -149,7 +154,7 @@ function collectionPlan(
 function proposeListEntry(collection: ListAction, listName: string | undefined, version: number) {
 	const name = collection.op === "create" ? collection.name : listName;
 	if (!name || (collection.op === "add" && !collection.text))
-		return { answer: "リスト名と追加する内容を教えてください。" };
+		return { question: true, answer: "リスト名と追加する内容を教えてください。" };
 	const details = [collection.text, collection.note].filter(Boolean).join(" / ");
 	return confirmChange(
 		`リスト「${name}」を${collection.op === "create" ? "作成" : "更新"}しますか？${details ? `\n${details}` : ""}`,

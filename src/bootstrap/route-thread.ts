@@ -3,7 +3,7 @@ import { precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
-import { mayRequestReminder } from "../application/memory/review-requests";
+
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
@@ -222,7 +222,7 @@ function recordRoute(
 			latest.id,
 			route.unavailable ? "unavailable" : route.mode,
 			address,
-			mayRequestReminder(latest.text),
+			route.intent === "once",
 			proof,
 			job.quotedMessageId,
 			release,

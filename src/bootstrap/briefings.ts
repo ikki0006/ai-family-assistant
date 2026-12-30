@@ -264,7 +264,7 @@ export function monthlyAssetNote(
 	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return summary;
 	const resource = env.MCP_RESOURCE;
 	if (!resource || !/^https:\/\/[a-z0-9.-]+\/mcp$/.test(resource)) return summary;
-	return `${summary || "\n\n今月の資産を確認しませんか？"}\n${new URL(resource).origin}/app/?view=assets`;
+	return `${summary || "\n\n資産画面で積み立てや先月の支出を振り返りませんか？"}\n${new URL(resource).origin}/app/?view=assets`;
 }
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
 	if (choice?.kind === "improvement")

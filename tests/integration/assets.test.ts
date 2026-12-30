@@ -10,6 +10,7 @@ import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?r
 import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
 import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
+import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -20,6 +21,7 @@ import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
+	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
 	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
@@ -27,6 +29,8 @@ beforeAll(async () => {
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
+	await db.exec("DELETE FROM family_asset_review");
+	await db.exec("DELETE FROM family_asset_spending");
 	await db.exec("DELETE FROM family_asset_household");
 	await db.exec("DELETE FROM family_asset_funds");
 	await db.exec("DELETE FROM family_asset_settings");
@@ -449,4 +453,43 @@ it("keeps monthly household totals separate from imports, mixed identities and s
 	);
 	expect((await post({ ...cmd, version: 1, income: null })).status).toBe(200);
 	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.result).toBeNull();
+});
+
+it("limits the web review to the family's first topic each JST month and hides resolved advice", async () => {
+	const store = assetStore(db, "family");
+	const web = familyAssets(store, () => Date.parse("2026-02-28T15:00:00Z"));
+	for (const month of ["2025-11", "2025-12", "2026-01", "2026-02"]) {
+		const entries = Array.from({ length: month === "2026-02" ? 2 : 1 }, (_, i) => ({
+			day: `${month}-10`,
+			key: String(i),
+			shop: "架空商店",
+			yen: 500,
+		}));
+		expect(
+			await web.saveSpending({ month, version: 0, source: "架空カード", entries, complete: true }),
+		).toBe("ok");
+	}
+	const first = (await web.web()).review;
+	expect(first?.title).toContain("架空商店");
+	expect(first).not.toHaveProperty("key");
+	expect((await web.web()).review).toEqual(first);
+	expect(await web.load()).not.toHaveProperty("review");
+	expect(JSON.stringify(await web.load())).not.toContain("架空商店");
+	expect(
+		(await familyAssets(assetStore(db, "other"), () => Date.parse("2026-03-01")).web()).review,
+	).toBeNull();
+	expect(
+		await web.saveSpending({
+			month: "2026-02",
+			version: 1,
+			source: "架空カード",
+			entries: [],
+			complete: false,
+		}),
+	).toBe("ok");
+	expect((await web.web()).review).toBeNull();
+	expect(await store.selectReview("2026-03", "capacity")).toBe(false);
+	expect(await assetStore(db, "other").selectReview("2026-03", "capacity")).toBe(true);
+	expect(await store.selectReview("2026-04", "capacity")).toBe(true);
+	expect(await store.selectReview("2026-03", "capacity")).toBe(false);
 });

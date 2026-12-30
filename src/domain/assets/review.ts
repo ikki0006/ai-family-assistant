@@ -1,0 +1,64 @@
+import type { fundView } from "./funds";
+import type { householdView } from "./household";
+import { shiftMonth, type spendingView } from "./spending";
+
+type Plans = ReturnType<typeof fundView>;
+type Household = ReturnType<typeof householdView>;
+
+function delayed(funds: Plans) {
+	const candidates = funds.goals.filter((g) => g.status && g.status.held < g.status.planned);
+	const goal = candidates.sort(
+		(a, b) => a.month.localeCompare(b.month) || a.id.localeCompare(b.id),
+	)[0];
+	if (!goal?.status) return null;
+	const { planned, held, monthly } = goal.status;
+	const gap = (planned - held).toLocaleString("ja-JP");
+	return {
+		key: `fund:${goal.id}`,
+		title: goal.name,
+		reason:
+			monthly === null
+				? `積み立て期限を迎え、あと${gap}円です。`
+				: `今月の計画に対して${gap}円遅れています。来月からの目安は月${monthly.toLocaleString("ja-JP")}円です。`,
+		action:
+			monthly === null
+				? "残りの必要額と期限を見直しませんか？"
+				: "毎月の積立額か期限を見直しませんか？",
+	};
+}
+function capacity(rows: Household, month: string) {
+	const recent = rows.filter((r) => r.month === month || r.month === shiftMonth(month, -1));
+	if (
+		recent.length !== 2 ||
+		!recent.every((r) => r.difference !== null && BigInt(r.difference) < 0n)
+	)
+		return null;
+	return {
+		key: "capacity",
+		title: "積み立ての負担",
+		reason: "直近2か月の家計収支は、どちらも今後の月の積立目安を下回っています。",
+		action: "臨時の支出があったかを確認し、今の積立額を続けられるか話し合いませんか？",
+	};
+}
+export function monthlyReview(
+	funds: Plans,
+	household: Household,
+	spending: ReturnType<typeof spendingView>,
+) {
+	const month = shiftMonth(funds.month, -1);
+	const plan = delayed(funds);
+	if (plan) return plan;
+	const pressure =
+		funds.monthly !== null && BigInt(funds.monthly) > 0n && capacity(household, month);
+	if (pressure) return pressure;
+	const item = spending.suggestion;
+	if (spending.current.month !== month || !item || item.frequency === null || item.average === null)
+		return null;
+	const saving = Math.round(item.yen / item.count);
+	return {
+		key: JSON.stringify(["shop", spending.current.source, item.shop]),
+		title: `${item.shop}の利用`,
+		reason: `${spending.current.source}で、直前3か月平均の月${item.frequency.toFixed(1)}回・${item.average.toLocaleString("ja-JP")}円から、先月は${item.count}回・${item.yen.toLocaleString("ja-JP")}円に増えました。`,
+		action: `役立った利用でしたか？ 同じ単価で1回減らすと約${saving.toLocaleString("ja-JP")}円の差です。`,
+	};
+}

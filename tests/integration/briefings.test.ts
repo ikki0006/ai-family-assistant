@@ -604,7 +604,7 @@ async function prepareWeekly(group: string, weekly = true, decline = true) {
 
 it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cooldown", async () => {
 	await withMondays(async ({ group, deliver, messages, sql, run, buttons }) => {
-		await prepareWeekly(group);
+		const { settings } = await prepareWeekly(group);
 		await deliver(monday);
 		expect(sql.exec("SELECT message_id FROM proposal_questions").toArray()).toHaveLength(1);
 		await deliver(monday);
@@ -613,17 +613,24 @@ it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cool
 			sql.exec("SELECT decision FROM family_deliveries WHERE day='2030-03-11'").one().decision,
 		).toBe("suppressed");
 		await deliver(monday + 4 * week);
+		expect(
+			await assetPanel(db, group).change("example", {
+				...settings,
+				version: 1,
+				goal: { month: "2030-04", yen: 400000 },
+			}),
+		).toBe("ok");
 		await deliver(monday + 5 * week);
 		expect(messages).toHaveLength(4);
 		expect(messages[0]).toContain("おはようございます");
-		expect(messages[0]).toContain("3週続けて");
+		expect(messages[0]).toContain("目標期限は今月");
 		expect(buttons[0]).toEqual(["役立った", "今回は不要"]);
 		expect(buttons[1]).toEqual([]);
-		expect(messages[0]).not.toMatch(/目標|円|テスト用預金/);
+		expect(messages[0]).not.toMatch(/3週続けて|円|テスト用預金/);
 		expect(messages[1]).not.toContain("3週続けて");
 		expect(messages[2]).toContain("先月の純資産");
 		expect(messages[2]).not.toContain("3週続けて");
-		expect(messages[3]).toContain("3週続けて");
+		expect(messages[3]).toContain("目標期限は今月");
 		expect(run).not.toHaveBeenCalled();
 		for (const table of ["family_deliveries", "family_outgoing"]) {
 			expect(JSON.stringify(sql.exec(`SELECT * FROM ${table}`).toArray())).not.toMatch(

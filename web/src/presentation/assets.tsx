@@ -15,6 +15,17 @@ const date = new Intl.DateTimeFormat("ja-JP", {
 	dateStyle: "medium",
 	timeStyle: "short",
 });
+function Review({ review }: { review: Portfolio["review"] }) {
+	if (!review) return null;
+	return (
+		<section className="mb-4 space-y-2 break-all rounded-2xl border bg-secondary p-4">
+			<h2 className="font-bold">くろひつじから今月の提案</h2>
+			<h3 className="font-semibold">{review.title}</h3>
+			<p className="text-sm">{review.reason}</p>
+			<p className="text-sm font-semibold">{review.action}</p>
+		</section>
+	);
+}
 function History({ account }: { account: Portfolio["accounts"][number] }) {
 	const latest = account.history[0];
 	return (
@@ -122,6 +133,7 @@ export function Assets({ api }: { api: AssetApi }) {
 								</Button>
 							</div>
 							<div hidden={edit}>
+								<Review review={data.review} />
 								<Dashboard
 									funds={
 										<Funds
@@ -139,7 +151,14 @@ export function Assets({ api }: { api: AssetApi }) {
 									history={(account) => <History account={account} />}
 								>
 									{data.funds && <LifePlan key={data.viewer} funds={data.funds} />}
-									{data.funds && <Spending key={data.viewer} api={api} today={data.funds.month} />}
+									{data.funds && (
+										<Spending
+											refresh={() => reload((n) => n + 1)}
+											key={data.viewer}
+											api={api}
+											today={data.funds.month}
+										/>
+									)}
 									{data.household && (
 										<Household
 											key={data.viewer}

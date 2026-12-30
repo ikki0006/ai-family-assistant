@@ -305,6 +305,8 @@ test("explores family totals, allocations, separate debt and target projections 
 	await page.route("**/api/assets", (r) => r.fulfill({ json: data }));
 	await page.goto("/app/?view=assets");
 	await expect(page.getByText("2027年3月に目標額に届くペースです。")).toBeVisible();
+	await expect(page.getByText("今月の達成率（速報）")).toBeVisible();
+	await expect(page.getByText("月 68,462円", { exact: true })).toBeVisible();
 	await expect(page.getByText("58.5%")).toBeVisible();
 	await expect(page.getByText("41.5%")).toBeVisible();
 	await expect(page.locator("svg circle[stroke]").first()).not.toHaveCSS("stroke", "none");
@@ -568,4 +570,36 @@ test("previews overlapping goals without writing balances or assumptions", async
 	await page.getByText("期限まで試算").click();
 	await expect(page.getByText(/最後の期限まで不足はありません/)).toBeVisible();
 	expect(writes).toBe(0);
+});
+
+test("shows the monthly suggestion once and removes it when resolved", async ({ page }) => {
+	let resolved = false;
+	await page.route("**/api/assets", (r) =>
+		r.fulfill({
+			json: {
+				viewer: "a",
+				settings: { version: 0, goal: null },
+				categories: [],
+				plans: [],
+				liquidity: [],
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2025-12", version: 1, goals: [], deposits: [], monthly: "0" },
+				review: resolved
+					? null
+					: {
+							title: "修繕の積み立て",
+							reason: "計画に対して1万円遅れています。",
+							action: "期限を見直しませんか？",
+						},
+			},
+		}),
+	);
+	await page.goto("/app/?view=assets");
+	const heading = page.getByRole("heading", { name: "くろひつじから今月の提案" });
+	await expect(heading).toBeVisible();
+	await expect(page.getByText("期限を見直しませんか？")).toBeVisible();
+	resolved = true;
+	await page.getByRole("button", { name: "更新", exact: true }).click();
+	await expect(heading).toHaveCount(0);
 });

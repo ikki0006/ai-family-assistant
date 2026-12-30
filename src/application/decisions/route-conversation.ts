@@ -31,6 +31,7 @@ export type Route = {
 	proposeJob?: boolean;
 	improvement?: "ask" | "consult";
 	finance?: "household" | "spending";
+	preview?: "help" | "finish" | "draft";
 	lookup?: boolean;
 	approval?: boolean;
 	photo?: string;
@@ -157,12 +158,11 @@ function responseRoute(
 	if (certain(read)) return { mode: "read" };
 	if (improvement && certain(improvement, 0.6, 0.6))
 		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
-	if (
-		finance &&
-		finance.confidence >= 0.9 &&
-		(finance.choice === "household" || finance.choice === "spending")
-	)
-		return { mode: "read", finance: finance.choice };
+	if (!finance || finance.confidence < 0.9) return { mode: "respond" };
+	const { choice } = finance;
+	if (choice === "household" || choice === "spending") return { mode: "read", finance: choice };
+	if (choice === "help" || choice === "draft" || choice === "finish")
+		return { mode: "read", preview: choice };
 	return { mode: "respond" };
 }
 

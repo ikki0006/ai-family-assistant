@@ -1243,3 +1243,71 @@ it("routes an unrelated household request while waiting for an answer in one Dec
 		},
 	);
 });
+
+it("routes counts, finance help and statement completion through Decisions without saving", async () => {
+	const month = shiftMonth(new Date(Date.now() + 32400000).toISOString().slice(0, 7), -1);
+	await linePanel.saveSpending({
+		month,
+		source: "架空カード",
+		complete: false,
+		version: 0,
+		entries: [{ shop: "架空店", day: `${month}-02`, yen: 9123, key: "abc" }],
+	});
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent, state) => {
+			await lineHarness(agent, async (c) => {
+				for (const text of [
+					"先月の支出トップ3を見せて",
+					"先月の家計を3行でまとめて",
+					"先月の家計を三行でまとめて？",
+				]) {
+					await c.text(`くろちゃん、${text}`);
+					await c.process("", "household");
+					expect(c.latest()?.text).toContain("9,123円");
+				}
+				await c.text("くろちゃん、明細を読み込むには？");
+				await c.process("", "help");
+				expect(c.latest()?.text).toContain("CSV");
+				await c.text("くろちゃん、先月の家計案を見たい");
+				await c.process("", "draft");
+				expect(c.latest()?.text).toContain("家計案");
+				await c.text("くろちゃん、前の月はこれで全部なので締めたい");
+				await c.process("", "finish");
+				const button = c.button("この月を確認済みにする");
+				expect((await linePanel.spending(month)).current.complete).toBe(false);
+				expect(c.decisions).toHaveLength(6);
+				expect(JSON.stringify(c.decisions)).not.toMatch(/架空店|9,123/);
+				expect(
+					JSON.stringify(state.storage.sql.exec("SELECT text FROM family_outgoing").toArray()),
+				).not.toContain("架空カード");
+				await c.press(button);
+				expect((await linePanel.spending(month)).current.complete).toBe(true);
+				await c.text("カード名は何？");
+				expect(c.jobs).toHaveLength(1);
+			});
+		},
+	);
+});
+
+it("keeps incomplete money assignments and unsafe card labels out of AI without blocking a simulation", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent, state) => {
+			await lineHarness(agent, async (c) => {
+				for (const text of [
+					"先月の手取りは 40万円",
+					"生活口座の残高を15万円に更新してほしい",
+					"カード名は1234-5678-9012-3456",
+				]) {
+					await c.text(text);
+					expect(c.jobs).toHaveLength(0);
+				}
+				expect(c.latest()?.text).toContain("カード番号");
+				expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(0);
+				await c.text("来月の支出が5万円増えたらどうなる？");
+				expect(c.jobs).toHaveLength(1);
+			});
+		},
+	);
+});

@@ -84,9 +84,11 @@ export class ConversationPlanner {
 			this.usedCalendar ||
 			this.calendarProposal ||
 			this.documentStamp !== undefined ||
+			this.preview ||
 			!!this.assetCommit
 		);
 	}
+	private preview = false;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -105,7 +107,8 @@ export class ConversationPlanner {
 	}
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
-		if (this.assetCommit) return "家族の資産を照会しました。最新の状況は再確認してください。";
+		if (this.preview || this.assetCommit)
+			return "家族の資産を照会しました。最新の状況は再確認してください。";
 		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
 		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
 		if (this.documentStamp !== undefined)
@@ -156,6 +159,13 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
+		if (route.preview && latest) {
+			this.preview = true;
+			return preparedTurn(
+				{ operation: { action: "finance_preview", kind: route.preview } },
+				latest.speaker,
+			);
+		}
 		if (route.finance && latest) return this.prepareFinance(job, latest, route.finance);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)

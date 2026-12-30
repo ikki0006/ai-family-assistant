@@ -62,7 +62,10 @@ export class LineFinance {
 		token: string,
 		sender = this.sender,
 	) {
-		if (!result.draft || !result.actions) return sender.reply(token, result.text);
+		await sender.reply(token, result.text, this.issue(s, result));
+	}
+	private issue(s: Pick<Session, "owner" | "source" | "request" | "expires">, result: Response) {
+		if (!result.draft || !result.actions) return;
 		const ticket = this.inbox.put(
 			s.owner,
 			s.source,
@@ -70,7 +73,7 @@ export class LineFinance {
 			JSON.stringify(result.draft),
 			s.expires,
 		);
-		const options = this.buttons.issue(
+		return this.buttons.issue(
 			result.actions.map(([action, label]) => ({
 				label,
 				choice: { kind: "finance", ticket, action },
@@ -79,7 +82,23 @@ export class LineFinance {
 			Date.now(),
 			s.expires - Date.now(),
 		);
-		await sender.reply(token, result.text, options);
+	}
+	async preview(kind: "draft" | "finish" | "help", owner: string, source: string) {
+		this.prune();
+		const old = this.inbox.find("owner", owner);
+		const prior = kind === "help" ? undefined : old;
+		const result = prior
+			? this.service().resume(draft(prior))
+			: await this.service().text(kind, "", undefined, crypto.randomUUID());
+		if (this.inbox.seen(`deleted:${source}`)) return null;
+		const state = prior ?? { owner, source, request: source, expires: Date.now() + ttl };
+		return {
+			text: prior
+				? ["先に確認待ちの内容を登録またはキャンセルしてください。", result.text].join("\n")
+				: result.text,
+			choices: [],
+			buttons: this.issue(state, result),
+		};
 	}
 	async receive(m: IncomingText, group: string) {
 		const id = m.messageId;
@@ -88,7 +107,7 @@ export class LineFinance {
 			this.inbox.forget(id);
 			return false;
 		}
-		const input = financeText(m.text, m.mentioned);
+		const input = financeText(m.text);
 		if (!m.file && !input) return false;
 		const owner = m.speaker;
 		if (!owner || owner === "unknown" || !this.bindings().DB) return !!input || !!m.file;
@@ -96,6 +115,7 @@ export class LineFinance {
 			this.prune();
 			if (this.inbox.seen(id)) return true;
 			const prior = this.inbox.find("owner", owner);
+			if (input?.kind === "name" && (!prior || draft(prior).type !== "name")) return false;
 			if (!m.eventId || m.occurredAt === undefined || Math.abs(Date.now() - m.occurredAt) > ttl)
 				return true;
 			await this.storage.setAlarm(Date.now() + 3600000);
@@ -113,17 +133,6 @@ export class LineFinance {
 		prior: Session | undefined,
 	) {
 		const old = prior && draft(prior);
-		if ((input.kind === "finish" || input.kind === "draft") && prior && old) {
-			const pending = this.service().resume(old);
-			return this.show(
-				prior,
-				{
-					...pending,
-					text: ["先に確認待ちの内容を登録またはキャンセルしてください。", pending.text].join("\n"),
-				},
-				m.replyToken,
-			);
-		}
 		const result: Response = await this.service()
 			.text(input.kind, input.text, old, crypto.randomUUID())
 			.catch(() => ({ text: "読み取れませんでした。入力を確認して再送してください。" }));

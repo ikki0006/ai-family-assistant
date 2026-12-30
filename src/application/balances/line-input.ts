@@ -1,48 +1,45 @@
 import { shiftMonth } from "../../domain/assets/spending";
 import { type Account, debt } from "../../domain/assets/value";
 import type { AssetChange, AssetPanel } from "../ports/assets";
-import { assistantNames } from "../prompts/identity";
+import { assistantPrefix } from "../prompts/identity";
 type Data = Awaited<ReturnType<AssetPanel["web"]>>;
 type Change = Extract<AssetChange, { type: "fund" | "record" | "household" }>;
 export type Proposal = { type: "change"; summary: string; change: Change };
 export const example =
 	"「先月の手取りは40万円、支出は32万円、元本返済は6万円」「生活口座の残高を15万円に更新」「生活口座から教育費に2万円積み立てて」のように送ってください。";
-export function financeText(raw: string, mentioned: boolean) {
+const householdForm =
+	/^(?:家計[:、 ]*)?(先月|[12]\d{3}年(?:1[0-2]|0?[1-9])月)(?:の|は|[、 ]+)?(?:手取り(?:収入)?(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]+|で)?(?:(?:消費)?支出(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]*(?:ローン)?元本返済(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:を|で)?(?:記録して|登録して|記録|登録|だった)?$/;
+const balanceForm =
+	/^(.{1,80}?)の残高(?:は|を|が)?([\d.,]+(?:万円?|円))(?:に|で)?(?:更新|記録|登録)?(?:して)?$/;
+const depositForm =
+	/^(.{1,80}?)から(.{1,80}?)に([\d.,]+(?:万円?|円))(?:を)?(?:積み立て|積立|確保)(?:て|して)?$/;
+
+export function invalidCardName(name: string) {
+	return !name || name.length > 40 || /[\p{Cc}\p{Cf}]|\d{5}|(?:\d[\s-]?){8}/u.test(name);
+}
+function privateAssignment(text: string) {
+	const field =
+		/(?:残高|手取り(?:収入)?|(?:消費)?支出|元本返済)\s*(?:は|を|が|:)?\s*[¥￥]?[\d.,]+(?:\s*万?円?)?/u.exec(
+			text,
+		);
+	if (!field) return false;
+	const rest = text.slice(field.index + field[0].length);
+	return !rest || /^(?:[、, ]|に?(?:変更|更新|登録|記録)|だった|です|でした)/u.test(rest);
+}
+// Only structured forms are allowed to bypass conversation routing.
+export function financeText(raw: string) {
 	let text = raw.normalize("NFKC").trim();
-	const call = [assistantNames.name, ...assistantNames.aliases].find(
-		(n) => text.startsWith(n) && /^[、,!?:\s]/.test(text.slice(n.length)),
-	);
+	const call = assistantPrefix(text);
 	if (call) text = text.slice(call.length).replace(/^[、,!?:\s]+/, "");
 	text = text.replace(/[。!]+$/, "").trim();
-	const name = /^カード名(?:は|:)\s*(.{1,40})$/.exec(text)?.[1];
-	if (/^先月の明細(?:はこれで全部|を確定して)$/.test(text))
-		return { kind: "finish" as const, text };
-	if (/^(?:先月の)?家計案(?:を確認|を見せて|を確認して|を教えて)?$/.test(text))
-		return { kind: "draft" as const, text };
-	if (name) return { kind: "name" as const, text: name.trim() };
-	if (/^(?:家計の入力|明細の取り込み|.*の明細を取り込んで|家計の登録方法)$/.test(text))
-		return { kind: "help" as const, text };
-	if (
-		/(?:[?？]|教えて|調べて|リマインド|通知して|予定に|場合|仮に|たら|なら|増やすと|使うと|間に合う)/.test(
-			text,
-		)
-	)
-		return;
-	if (
-		!/\d/.test(text) ||
-		!/(元本返済|手取り|消費支出|残高|積み立て|積立|家計|支出|から.+に.+確保)/.test(text)
-	)
-		return;
-	if (
-		!(
-			mentioned ||
-			call ||
-			/^(先月|[12]\d{3}年\d+月|家計)/.test(text) ||
-			/(更新|記録|登録|積み立てて|積立して|更新して|記録して|登録して|確保して)$/.test(text)
-		)
-	)
-		return;
-	return { kind: "change" as const, text };
+	const name = /^カード名(?:は|:)\s*(.+)$/s.exec(text)?.[1]?.trim();
+	if (name && invalidCardName(name)) return { kind: "invalidName" as const, text: "" };
+	if (name && !name.includes("?")) return { kind: "name" as const, text: name };
+	// Preserve private assignments even if the units or spacing are invalid.
+	if (privateAssignment(text)) return { kind: "change" as const, text };
+	if (!/\d(?:万円?|円)/.test(text)) return;
+	if (householdForm.test(text) || balanceForm.test(text) || depositForm.test(text))
+		return { kind: "change" as const, text };
 }
 export function money(raw: string) {
 	const value = raw.endsWith("万") ? `${raw}円` : raw;
@@ -54,10 +51,7 @@ export function money(raw: string) {
 }
 const yen = (n: number | null) => (n === null ? "未入力" : `${n.toLocaleString("ja-JP")}円`);
 function household(text: string, d: Data): Proposal | string | undefined {
-	const m =
-		/^(?:家計[:、 ]*)?(先月|[12]\d{3}年(?:1[0-2]|0?[1-9])月)(?:の|は|[、 ]+)?(?:手取り(?:収入)?(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]+|で)?(?:(?:消費)?支出(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]*(?:ローン)?元本返済(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:を|で)?(?:記録して|登録して|記録|登録|だった)?$/.exec(
-			text,
-		);
+	const m = householdForm.exec(text);
 	if (!m?.[1] || !(m[2] || m[3] || m[4])) return;
 	const month =
 		m[1] === "先月"
@@ -85,10 +79,7 @@ function target({ id, head, version }: Account) {
 	return { id, head, version };
 }
 function balance(text: string, d: Data, key: string, now: number): Proposal | string | undefined {
-	const m =
-		/^(.{1,80}?)の残高(?:は|を|が)?([\d.,]+(?:万円?|円))(?:に|で)?(?:更新|記録|登録)?(?:して)?$/.exec(
-			text,
-		);
+	const m = balanceForm.exec(text);
 	if (!m?.[1] || !m[2]) return;
 	const a = unique(d.accounts, m[1]);
 	if (!a) return "口座を1つに特定できません。Webに登録した口座名で指定してください。";
@@ -113,10 +104,7 @@ function balance(text: string, d: Data, key: string, now: number): Proposal | st
 	};
 }
 function deposit(text: string, d: Data): Proposal | string | undefined {
-	const m =
-		/^(.{1,80}?)から(.{1,80}?)に([\d.,]+(?:万円?|円))(?:を)?(?:積み立て|積立|確保)(?:て|して)?$/.exec(
-			text,
-		);
+	const m = depositForm.exec(text);
 	if (!m?.[1] || !m[2] || !m[3]) return;
 	const account = unique(d.accounts, m[1]);
 	const g = unique(d.funds.goals, m[2]);

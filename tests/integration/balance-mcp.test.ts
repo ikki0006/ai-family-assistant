@@ -1070,9 +1070,9 @@ it("keeps drafts out of actuals and includes the confirmed usage month once with
 		await householdPanel.saveSpending(card);
 		expect((await row())?.draft?.consumption).toBe(140000);
 		const line = lineFinance(householdPanel);
-		const input = financeText("先月の家計案", false);
-		if (!input) throw Error("missing route");
-		const ask = () => line.text(input.kind, input.text, undefined, "test");
+		const input = financeText("先月の家計案");
+		expect(input).toBeUndefined();
+		const ask = () => line.text("draft", "", undefined, "test");
 		const preview = await ask();
 		expect(preview.text).toContain("140,000円");
 		if (!preview.draft) throw Error("missing preview");

@@ -2,13 +2,15 @@ import { investigation } from "../application/improvements/reminder-investigatio
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { coveredByTask, linkPreparations } from "../application/proactive/preparations";
+import { type Selection, type Suggestion, shortlist } from "../application/proactive/priority";
 import { revisionFor, sameRevision } from "../application/proactive/revisions";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
+import { fingerprint } from "../infrastructure/privacy/fingerprint";
+import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
 
 import {
-	type Suggestion as AgentSuggestion,
 	type Candidate,
 	type Topic,
 	candidates,
@@ -33,7 +35,7 @@ import { sharedCalendar } from "./shared-calendar";
 
 import { type WeatherAdvice, weatherScope } from "../domain/proactive/weather";
 import { scheduleWeather, weatherFor } from "./weather";
-type Suggestion = AgentSuggestion | WeatherAdvice;
+
 export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, tick: number) {
 	const groupId = env.LINE_ALLOWED_GROUP_ID?.trim();
 	if (!groupId || !env.DB || !env.JOBS_QUEUE || !env.LINE_CHANNEL_ACCESS_TOKEN) return;
@@ -60,10 +62,6 @@ type Context = {
 	log: FamilyDeliveries;
 	tick: number;
 };
-async function fingerprint(key: string) {
-	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
-}
 async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: number) {
 	if (!p.conversations || quiet(p, now)) return { reviews: [] };
 	const reviews = await reminderReviews(ctx.store, ctx.db, ctx.group, now);
@@ -88,16 +86,12 @@ function noSelection(options: Candidate[], topics: Topic[], calendar: CalendarIn
 	if (calendar === null || calendar?.truncated) return "calendarMissing";
 	return topics.length || calendar?.events.length ? "filtered" : "empty";
 }
-type Selection = {
-	decision: import("../application/ports/briefings").Decision;
-	choice?: Suggestion | undefined;
-	linked?: boolean | undefined;
-};
 async function select(
 	ctx: Context,
 	p: Preferences,
 	slot: Slot,
 	calendar: CalendarInput,
+	hasAdvice: boolean,
 ): Promise<Selection> {
 	const { env, store, log, tick } = ctx;
 	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
@@ -122,7 +116,7 @@ async function select(
 		const revision = revisionFor(topic, store.threads.jobs.documents);
 		if (revision) topic.revision = revision;
 	}
-	if (linked.topics.some((t) => !t.reminderAt)) {
+	if (linked.topics.some((t) => !t.reminderAt && !t.revisionTitle)) {
 		const { tasks } = await createFamilyTasks(ctx.db).load(ctx.group);
 		linked.topics = linked.topics.filter((t) => !coveredByTask(t, tasks, tick));
 	}
@@ -152,11 +146,7 @@ async function select(
 			log.allowed(subjectOf(i), tick) &&
 			(i.kind !== "topic" || store.threads.jobs.topicAvailable(i.topic.thread, tick)),
 	);
-	const eligible = [
-		...remaining.filter((i) => i.kind === "topic").slice(0, 8),
-		...remaining.filter((i) => i.kind === "calendar").slice(0, 8),
-		...(proposal ? [proposal] : []),
-	];
+	const eligible = shortlist(proposal ? [...remaining, proposal] : remaining, tick, hasAdvice);
 	if (!eligible.length)
 		return {
 			decision: noSelection(options, topics, calendar),
@@ -181,9 +171,9 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	if (choice.kind === "weather") return reviewed && now < choice.until;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
-	return reviewed && topicCurrent(ctx, choice.topic, now, reviewed);
+	return reviewed && topicCurrent(ctx, choice.topic, now);
 }
-function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean) {
+function topicCurrent(ctx: Context, topic: Topic, now: number) {
 	if (
 		topic.revision &&
 		!sameRevision(topic.revision, revisionFor(topic, ctx.store.threads.jobs.documents))
@@ -199,7 +189,7 @@ function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean
 					.some((j) => j.id === prep.work && j.version === prep.workVersion)))
 	)
 		return false;
-	if (topic.reminderAt) return reviewed && topic.reminderAt > now;
+	if (topic.reminderAt) return topic.reminderAt > now;
 	return (
 		ctx.store.threads.jobs.topicAvailable(topic.thread, now) &&
 		ctx.store.threads
@@ -278,26 +268,6 @@ async function send(
 		buttons,
 	);
 }
-export function monthlyAssetNote(
-	env: Bindings,
-	slot: Slot,
-	p: Preferences,
-	tick: number,
-	report = "",
-) {
-	const summary = report ? `\n\n${report}` : "";
-	if (
-		!p.assetReminder ||
-		slot.kind !== "morning" ||
-		!(slot.day.endsWith("-01") || (slot.day.endsWith("-25") && report)) ||
-		quiet(p, tick)
-	)
-		return summary;
-	if (!env.WEB_ACCESS_AUD || !env.WEB_ACCESS_TEAM || !env.WEB_ACCESS_EMAILS) return summary;
-	const resource = env.MCP_RESOURCE;
-	if (!resource || !/^https:\/\/[a-z0-9.-]+\/mcp$/.test(resource)) return summary;
-	return `${summary || "\n\n資産画面で積み立てや先月の支出を振り返りませんか？"}\n${new URL(resource).origin}/app/?view=assets`;
-}
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
 	if (choice?.kind === "weather") {
 		const current = await weatherFor(ctx.db, ctx.group, p, slot, Date.now()).catch(() => undefined);
@@ -334,69 +304,6 @@ function subjectOf(item?: Candidate | WeatherAdvice) {
 		...(prep ? { occurrence: prep.occurrence, changed: prep.changed, moment: prep.moment } : {}),
 	};
 }
-async function needsReview(log: FamilyDeliveries, monday: string | undefined, tick: number) {
-	if (!monday || monday.slice(8) <= "15") return false;
-	const month = monday.slice(0, 7);
-	return (
-		!log.hadMorning(`${month}-15`) &&
-		log.eligible(await fingerprint(`weekly/review/${month}`), tick)
-	);
-}
-async function prepareFinance(ctx: Context, p: Preferences, slot: Slot, result: Selection) {
-	const { db, env, group, tick, log } = ctx;
-	const morning = slot.kind === "morning" && !quiet(p, tick);
-	const day =
-		morning && (/-(01|15)$/.test(slot.day) || (p.assetReminder && slot.day.endsWith("-25")))
-			? slot.day
-			: undefined;
-	const fallback = !["failed", "unavailable", "selected", "calendarMissing"].includes(
-		result.decision,
-	);
-	const monday = morning && fallback && new Date(slot.day).getUTCDay() === 1 ? slot.day : undefined;
-	const catchUp = await needsReview(log, monday, tick);
-	const source = assetBriefing(db, group);
-	const read = () =>
-		source
-			.notes(day, !!result.choice?.budget, monday, catchUp)
-			.catch((): Awaited<ReturnType<typeof source.notes>> => ({ report: "", budget: "" }));
-	const notes = await read();
-	const suggestion = notes.suggestion;
-	const key = suggestion ? await fingerprint(`weekly/${suggestion.key}`) : undefined;
-	function candidate(now: number) {
-		if (!key || log.recentSuggestion(now) || !log.eligible(key, now)) return;
-		if (suggestion?.key.startsWith("goal/") && log.reportedGoal(slot.day)) return;
-		return key;
-	}
-	const selected = candidate(tick);
-	const decision: Selection["decision"] = selected
-		? "selected"
-		: key
-			? "suppressed"
-			: result.decision;
-	let confirmed = false;
-	const permitted = () => confirmed && !quiet(p, Date.now());
-	return {
-		decision,
-		budget: notes.budget,
-		async confirm() {
-			const fresh = await read();
-			confirmed =
-				fresh.revision === notes.revision &&
-				fresh.report === notes.report &&
-				fresh.budget === notes.budget &&
-				fresh.suggestion?.key === suggestion?.key &&
-				fresh.suggestion?.message === suggestion?.message;
-		},
-		allows: (item: Suggestion) => !item.budget || (permitted() && !!notes.budget),
-		candidate: () => (permitted() && selected ? candidate(Date.now()) : undefined),
-		suffix(selected: boolean) {
-			if (!permitted()) return "";
-			if (selected && suggestion) return `\n\n${suggestion.message}`;
-			return monthlyAssetNote(env, slot, p, tick, notes.report);
-		},
-		reported: () => permitted() && notes.goalReported,
-	};
-}
 async function selectAction(
 	ctx: Context,
 	p: Preferences,
@@ -409,24 +316,13 @@ async function selectAction(
 		() => undefined,
 	);
 	const useful = weather && ctx.log.eligible(weather.key, ctx.tick);
-	const result: Selection = await select(ctx, p, slot, calendar).catch(() => ({
+	const result: Selection = await select(ctx, p, slot, calendar, !!useful).catch(() => ({
 		decision: "failed" as const,
 	}));
 	if (!useful && result.decision === "disabled" && weatherScope(p))
 		return { decision: weather ? "suppressed" : "empty" };
-	if (useful && !urgent(result.choice, ctx.tick))
-		return { ...result, choice: weather, decision: "selected" };
+	if (useful && !result.choice) return { ...result, choice: weather, decision: "selected" };
 	return result;
-}
-function urgent(choice: Suggestion | undefined, now: number) {
-	const time =
-		choice?.kind === "calendar"
-			? choice.start
-			: choice?.kind === "topic"
-				? choice.topic.preparation?.start
-				: undefined;
-	if (time) return time <= formatJst(now + 2 * 3600000);
-	return choice?.kind === "topic" && !!choice.topic.reminderAt;
 }
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;

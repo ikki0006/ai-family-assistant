@@ -1,4 +1,4 @@
-import { sendGarbageReminder } from "../application/reminder/garbage-reminder";
+import { collectionTarget, sendGarbageReminder } from "../application/reminder/garbage-reminder";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
@@ -29,7 +29,9 @@ export async function runGarbageReminder(
 							await env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(groupId)).recordSent(
 								id,
 								text,
-								key.split(":").at(-2),
+								key.endsWith(":unknown")
+									? collectionTarget(scheduledTime)?.date
+									: key.split(":").at(-2),
 							);
 					},
 				),

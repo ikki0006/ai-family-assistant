@@ -197,7 +197,7 @@ it("drops a stale proposal without suppressing its regular agenda", async () => 
 	expect(log.reserve.mock.calls[0]).toContain("stale");
 });
 
-import { monthlyAssetNote } from "../../src/bootstrap/briefings";
+import { monthlyAssetNote } from "../../src/bootstrap/asset-briefing";
 it("adds only a Web link to opted-in first morning briefings outside quiet hours", () => {
 	const env = {
 		WEB_ACCESS_AUD: "web",
@@ -540,4 +540,51 @@ it("leaves matching preparations with the assigned task, without changing other 
 			morning,
 		),
 	).toBe(true);
+});
+
+import { shortlist } from "../../src/application/proactive/priority";
+it("uses one slot for a timely preparation or the forecast without a competing generic prompt", () => {
+	const event = {
+		kind: "calendar" as const,
+		text: "集合",
+		key: "event",
+		start: "2030-03-01 09:30",
+	};
+	const later = { ...event, start: "2030-03-01 12:00" };
+	const general = {
+		kind: "improvement" as const,
+		key: "proposal",
+		text: "改善",
+		symptom: "未確認",
+	};
+	const reminder = (at: number) => ({
+		kind: "topic" as const,
+		key: "r",
+		text: "通知",
+		topic: {
+			thread: "t",
+			action: "通知",
+			source: "m",
+			version: 1,
+			at: morning,
+			owner: null,
+			revisitAt: null,
+			reminderAt: at,
+		},
+	});
+	const soon = reminder(morning + 7200000);
+	expect(
+		shortlist([reminder(morning), soon, reminder(morning + 183 * 86400000)], morning, true),
+	).toEqual([soon]);
+	expect(shortlist([later, general], morning, true)).toEqual([]);
+	expect(shortlist([later, general, event], morning, true)).toEqual([event]);
+	expect(shortlist([later, general], morning, false)).toEqual([later, general]);
+	const weatherOnly = {
+		...defaults,
+		weather: "tokyo" as const,
+		conversations: false,
+		preparation: false,
+	};
+	expect(slots(weatherOnly, morning + 25 * 3600000)).toEqual([]);
+	expect(slots(weatherOnly, morning + 86400000)).toHaveLength(1);
 });

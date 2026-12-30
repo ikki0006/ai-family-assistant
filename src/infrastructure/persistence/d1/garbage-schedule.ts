@@ -3,6 +3,7 @@ import type {
 	GarbageScheduleStore,
 	ReminderLedger,
 } from "../../../application/ports/garbage-schedule";
+import { fingerprint } from "../../privacy/fingerprint";
 
 const date = z
 	.string()
@@ -46,19 +47,13 @@ export function createGarbageScheduleStore(db: D1Database): GarbageScheduleStore
 	};
 }
 
-async function digest(key: string): Promise<string> {
-	const bytes = new Uint8Array(
-		await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)),
-	);
-	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
 export function createReminderLedger(db: D1Database): ReminderLedger {
 	return {
 		async wasSent(key) {
 			return (
 				(await db
 					.prepare("SELECT 1 FROM reminder_deliveries WHERE id = ?")
-					.bind(await digest(key))
+					.bind(await fingerprint(key))
 					.first()) !== null
 			);
 		},
@@ -67,7 +62,7 @@ export function createReminderLedger(db: D1Database): ReminderLedger {
 				.prepare(
 					"INSERT INTO reminder_deliveries (id, sent_at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
 				)
-				.bind(await digest(key), sentAt)
+				.bind(await fingerprint(key), sentAt)
 				.run();
 			await db
 				.prepare("DELETE FROM reminder_deliveries WHERE sent_at < ?")

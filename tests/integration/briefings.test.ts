@@ -1087,3 +1087,84 @@ it("counts rain, quiet skies and a public outage apart from the scheduled delive
 		});
 	});
 });
+
+import type { Bindings } from "../../src/bootstrap/create-app";
+import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
+it("replays a year-end week of legacy jobs and settings without duplicate or cross-family pushes", async () => {
+	await withMondays(async ({ group, deliver, messages, run, sql }) => {
+		const repo = briefingSettings(db, group);
+		await repo.save({ ...defaults, preparation: false, conversations: false });
+		expect((await repo.load()).weather).toBeUndefined();
+		await repo.save({ ...(await repo.load()), weather: "tokyo" });
+		await repo.save({ ...(await repo.load()), weather: "off" });
+		expect(await repo.load()).not.toHaveProperty("weather");
+		const row = await db
+			.prepare("SELECT settings FROM family_briefings WHERE group_id=?")
+			.bind(group)
+			.first<string>("settings");
+		expect(JSON.parse(row ?? "null")).not.toHaveProperty("weather");
+		const now = Date.parse("2030-12-30T08:00:00+09:00");
+		const calls = vi.fn(deliver);
+		const bindings = {
+			DB: db,
+			LINE_ALLOWED_GROUP_ID: group,
+			CONVERSATIONS: { idFromName: () => group, get: () => ({ runBriefings: calls }) },
+		} as unknown as Bindings;
+		for (let day = 0; day < 7; day++) {
+			const tick = now + 86400000 * day;
+			vi.mocked(Date.now).mockReturnValue(tick);
+			const old = { type: "briefing", groupId: group, tick };
+			const ack = vi.fn();
+			const retry = vi.fn();
+			const messages = [
+				old,
+				old,
+				{ ...old, groupId: "different" },
+				{ ...old, type: "weather-check" },
+			].map((body) => ({ body, ack, retry }));
+			await processGenerationBatch({ messages } as unknown as MessageBatch<unknown>, bindings);
+			expect(ack).toHaveBeenCalledTimes(4);
+			expect(retry).not.toHaveBeenCalled();
+		}
+		expect(calls).toHaveBeenCalledTimes(14);
+		expect(messages).toHaveLength(7);
+		expect(messages[2]).toContain("01/01");
+		expect(run).not.toHaveBeenCalled();
+		expect(new FamilyDeliveries(sql).stats(Date.now())).toMatchObject({
+			total: 7,
+			plain: 7,
+			disabled: 7,
+		});
+	});
+});
+it("does not adopt a forecast when the family switches regions during the fetch", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	await withMondays(async ({ group, deliver, messages }) => {
+		const repo = briefingSettings(db, group);
+		await repo.save({ ...defaults, weather: "tokyo", conversations: false, preparation: false });
+		const earlier = await repo.load();
+		const send = globalThis.fetch;
+		const tick = monday - 1800000;
+		vi.mocked(Date.now).mockReturnValue(tick);
+		globalThis.fetch = async () => {
+			await repo.save({ ...earlier, weather: "chiba" });
+			return Response.json([
+				{
+					reportDatetime: new Date(monday - 10800000).toISOString(),
+					timeSeries: [
+						{
+							timeDefines: [new Date(monday + 10 * 3600000).toISOString()],
+							areas: [{ area: { code: "130010" }, pops: ["90"] }],
+						},
+					],
+				},
+			]);
+		};
+		await refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+		globalThis.fetch = send;
+		expect((await publicChecks(db, group, "weather").load())?.status).toBe("stale");
+		await deliver(monday);
+		expect(messages[0]).not.toContain("傘");
+		expect(messages).toHaveLength(1);
+	});
+});

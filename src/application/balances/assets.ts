@@ -1,5 +1,6 @@
 import { fundView } from "../../domain/assets/funds";
 import { householdView } from "../../domain/assets/household";
+import { monthlyReview } from "../../domain/assets/review";
 import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import { type Account, type Entry, validEntry, validLabel } from "../../domain/assets/value";
@@ -48,11 +49,19 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				data.accounts,
 				data.summary.trend[0]?.month ?? "",
 			);
-			return {
-				...data,
-				funds,
-				household: householdView(await store.household(), funds, accounts),
-			};
+			const household = householdView(await store.household(), funds, accounts);
+			const month = shiftMonth(funds.month, -1);
+			const spending = spendingView(
+				await store.spending(shiftMonth(month, -3), month),
+				month,
+				funds.month,
+			);
+			const pick = monthlyReview(funds, household, spending);
+			const review =
+				pick && (await store.selectReview(funds.month, pick.key))
+					? { title: pick.title, reason: pick.reason, action: pick.action }
+					: null;
+			return { ...data, funds, household, review };
 		},
 		async load() {
 			return portfolio(store, clock(), await store.settings());

@@ -28,7 +28,7 @@ function Projection({
 					<circle cx="292" cy={y(projected)} r="5" fill="currentColor" />
 				</svg>
 				<p className="flex justify-between text-xs text-muted-foreground">
-					<span>現在</span>
+					<span>先月</span>
 					<span>破線は目標額</span>
 					<span>目標月</span>
 				</p>
@@ -55,10 +55,12 @@ function Projection({
 }
 export function GoalOutlook({ data }: { data: Portfolio }) {
 	const goal = data.settings.goal;
-	const result = forecast(data.summary.trend, goal);
+	if (data.progress?.remaining === "0") return null;
+	const result = forecast(data.summary.trend.slice(1), goal);
 	if (!result || !goal) return null;
 	return (
 		<div className="space-y-2 rounded-xl bg-muted p-3">
+			<p className="text-sm font-semibold">先月までの確認済み残高による試算</p>
 			<p className="text-sm">
 				{monthLabel(goal.month)}までに必要な増加額　<strong>月 {yen(result.required)}</strong>
 			</p>
@@ -66,7 +68,7 @@ export function GoalOutlook({ data }: { data: Portfolio }) {
 				<Projection estimate={result.estimate} />
 			) : (
 				<p className="text-xs text-muted-foreground">
-					今月を含む3か月連続で全口座を確認すると、目標月の予測を表示します。
+					先月まで3か月以上連続で全口座を確認すると、目標月の予測を表示します。
 				</p>
 			)}
 		</div>

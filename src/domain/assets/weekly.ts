@@ -64,22 +64,11 @@ export function weeklyAssets(rows: Account[], at: string) {
 		!current.missing && !previous.missing && current.net !== null && previous.net !== null
 			? String(BigInt(current.net) - BigInt(previous.net))
 			: null;
-	const points = [current, previous, week(2), week(3)];
-	const declining = points.every((p, i) => {
-		const newer = points[i - 1];
-		return (
-			!p.missing &&
-			!p.unknown &&
-			p.ready !== null &&
-			(!newer || (newer.ready !== null && BigInt(p.ready) > BigInt(newer.ready)))
-		);
-	});
 	return {
 		current,
 		previous,
 		count: accounts.length,
 		excluded: rows.length - accounts.length,
 		delta,
-		declining,
 	};
 }

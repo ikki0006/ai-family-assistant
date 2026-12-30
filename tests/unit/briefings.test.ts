@@ -210,7 +210,7 @@ it("adds only a Web link to opted-in first morning briefings outside quiet hours
 	const p = { ...defaults, assetReminder: true };
 	expect(monthlyAssetNote(env, slot, defaults, tick)).toBe("");
 	expect(monthlyAssetNote(env, slot, p, tick)).toBe(
-		"\n\n今月の資産を確認しませんか？\nhttps://family.example.test/app/?view=assets",
+		"\n\n資産画面で積み立てや先月の支出を振り返りませんか？\nhttps://family.example.test/app/?view=assets",
 	);
 	expect(monthlyAssetNote(env, { ...slot, day: "2030-02-02" }, p, tick)).toBe("");
 	expect(monthlyAssetNote(env, { ...slot, kind: "evening" }, p, tick)).toBe("");

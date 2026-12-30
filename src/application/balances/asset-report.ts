@@ -61,7 +61,6 @@ ${p.day} → ${c.day}（日本時間・日曜）`,
 		c.ready === null ? "" : `すぐ使える額${partial ? "（既知分）" : ""}　${yen(c.ready)}`,
 		c.unknown ? `流動性が未確認の口座が${c.unknown}件あります。` : "",
 		c.unverified || p.unverified ? "金融機関の更新日時が不明な分は取得時点の記録です。" : "",
-		week.declining ? "すぐ使える額は3週続けて減っています。" : "",
 		delta !== null ? "残高差には資金移動や評価額の変動も含まれます。" : "",
 	]
 		.filter(Boolean)
@@ -136,12 +135,6 @@ function mondaySuggestion(data: Data, report: string, day?: string) {
 	const { summary, settings, progress } = data;
 	const week = summary.weekly;
 	if (week?.current.missing) return;
-	if (week?.declining)
-		return {
-			key: "liquidity",
-			message:
-				"Moneytree連携分で、すぐ使えるお金が3週続けて減っています。今週の引き落とし予定を確認しませんか？",
-		};
 	const month = day.slice(0, 7);
 	if (settings.goal?.month === month && progress && progress.remaining !== "0")
 		return {

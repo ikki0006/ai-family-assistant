@@ -206,19 +206,19 @@ it("compares only consecutive JST Sundays and separates net changes from accessi
 		count: 3,
 		excluded: 2,
 		current: { day: "2027-01-03", net: "103", ready: "27", unknown: 1 },
-		previous: { day: "2026-12-27" },
+
 		delta: "1",
-		declining: false,
+		previous: { day: "2026-12-27" },
 	});
 	expect(summarize([cash, funds], monday)).toMatchObject({
 		ready: "27",
-		weekly: { declining: true },
+		weekly: { previous: { ready: "28" }, delta: "1" },
 	});
 	cash.history.splice(1, 1);
 	expect(summarize(rows, monday).weekly).toMatchObject({
 		delta: null,
 		previous: { missing: 1 },
-		declining: false,
+		current: { ready: "27" },
 	});
 });
 it("does not assign old, unknown, weekday, or wrong-sign balances to the current scope", () => {
@@ -258,7 +258,7 @@ it("does not turn unknown liquidity into zero when a liability is present", () =
 		unknown: 1,
 	});
 	const negative = linked({ ...bank, category: "未分類", liquid: "未確認" }, [-1, -2, -3, -4]);
-	expect(summarize([linked(bank, [1, 2, 3, 4]), negative], monday).weekly?.declining).toBe(true);
+	expect(summarize([linked(bank, [1, 2, 3, 4]), negative], monday).weekly?.current.ready).toBe("1");
 });
 
 it("answers weekly LINE questions using only the current linked scope without bridging gaps", () => {

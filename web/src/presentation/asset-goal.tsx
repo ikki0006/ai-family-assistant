@@ -26,6 +26,7 @@ function Progress({ data }: { data: Portfolio }) {
 			</div>
 			{progress ? (
 				<>
+					<p className="text-sm">今月の達成率（速報）</p>
 					<progress
 						aria-label="純資産の目標達成率"
 						className="goal-progress mt-1 h-2 w-full overflow-hidden rounded-full bg-secondary"
@@ -150,7 +151,7 @@ export function FamilyGoal({
 						月曜の朝に資産の見直しを提案する
 					</label>
 					<p>
-						自動配信と朝の通知がオンのとき、すぐ使える額が3週連続で減った場合や目標期限が近い場合に、金額・口座名を含まない提案を朝のまとめに1件まで添えます。
+						自動配信と朝の通知がオンのとき、今月が期限の純資産目標が未達の場合に、金額・口座名を含まない提案を朝のまとめに1件まで添えます。
 					</p>
 					<p className="text-muted-foreground">
 						自動配信がオフでも、家族LINEでくろひつじに資産を質問すると金額を回答します。

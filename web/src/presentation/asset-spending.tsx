@@ -29,11 +29,11 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			)}
 			{s && s.average !== null && s.frequency !== null && (
 				<p className="rounded-xl bg-highlight p-3 text-highlight-ink break-all">
-					見直し候補　{s.shop}
+					金額と回数が増えた利用先　{s.shop}
 					<br />
 					直前3か月平均 {s.frequency.toFixed(1)}回・{money(s.average)} → 選択月 {s.count}回・
-					{money(s.yen)}。必要な利用でしたか？ 同じ単価で1回減らすと約
-					{money(Math.round(s.yen / s.count))}の差です。
+					{money(s.yen)}。1回あたり約
+					{money(Math.round(s.yen / s.count))}です。
 				</p>
 			)}
 			<details>
@@ -200,7 +200,14 @@ function Monthly({
 	month,
 	today,
 	changed,
-}: { changed: (d: boolean) => void; api: AssetApi; month: string; today: string }) {
+	refresh,
+}: {
+	refresh: () => void;
+	changed: (d: boolean) => void;
+	api: AssetApi;
+	month: string;
+	today: string;
+}) {
 	const [view, set] = useState<SpendingView | null>();
 	const [revision, reload] = useState(0);
 	useEffect(() => {
@@ -235,6 +242,7 @@ function Monthly({
 					today={today}
 					refresh={() => {
 						changed(false);
+						refresh();
 						set(undefined);
 						reload((n) => n + 1);
 					}}
@@ -243,7 +251,11 @@ function Monthly({
 		</>
 	);
 }
-export function Spending({ api, today }: { api: AssetApi; today: string }) {
+export function Spending({
+	api,
+	today,
+	refresh,
+}: { refresh: () => void; api: AssetApi; today: string }) {
 	const [dirty, dirtyState] = useState(false);
 	const [serial, bump] = useState(0);
 	function leave() {
@@ -294,6 +306,7 @@ export function Spending({ api, today }: { api: AssetApi; today: string }) {
 					{month && month <= today && (
 						<Monthly
 							changed={dirtyState}
+							refresh={refresh}
 							key={month + serial}
 							api={api}
 							month={month}

@@ -32,6 +32,20 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		async selectReview(month, key) {
+			const topic = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+			// Remember only the first topic shown this month, even across simultaneous family visits.
+			const [, match] = await db.batch([
+				db
+					.prepare(`INSERT INTO family_asset_review(group_id,month,topic) VALUES(?,?,?)
+ ON CONFLICT(group_id) DO UPDATE SET month=excluded.month,topic=excluded.topic WHERE family_asset_review.month<excluded.month`)
+					.bind(group, month, topic),
+				db
+					.prepare("SELECT 1 FROM family_asset_review WHERE group_id=? AND month=? AND topic=?")
+					.bind(group, month, topic),
+			]);
+			return match?.results.length === 1;
+		},
 		async household() {
 			const rows = await db
 				.prepare(
@@ -157,7 +171,7 @@ export function assetStore(db: D1Database, group: string): AssetStore {
  SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details,r.observed_at,r.source_updated_at,r.account_version,
  json_type(a.moneytree,'$.moneytree_account_id')='integer' linked
  FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1 OR
- (r.observed_at<=?2 AND date(r.observed_at,'+9 hours')>=date(?2,'+9 hours','-27 days') AND strftime('%w',r.observed_at,'+9 hours')='0'))
+ (r.observed_at<=?2 AND date(r.observed_at,'+9 hours')>=date(?2,'+9 hours','-13 days') AND strftime('%w',r.observed_at,'+9 hours')='0'))
  ORDER BY a.display_name,a.id,r.pos`)
 				.bind(group, now)
 				.all<

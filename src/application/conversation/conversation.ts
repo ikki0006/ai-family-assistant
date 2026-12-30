@@ -10,7 +10,11 @@ export interface ConversationMessage {
 }
 export interface GenerationInput {
 	system: string;
-	messages: { role: "user" | "assistant"; content: string; image?: ImageContent }[];
+	messages: {
+		role: "user" | "assistant";
+		content: string;
+		image?: ImageContent | { mimeType: "application/pdf"; data: string };
+	}[];
 }
 export interface MemoryReference {
 	messageId: string;

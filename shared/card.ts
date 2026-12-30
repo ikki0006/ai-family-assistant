@@ -1,5 +1,18 @@
-import { type SpendingView, amount } from "./assets";
-export type Row = SpendingView["current"]["entries"][number];
+export type Row = { key: string; day: string; shop: string; yen: number };
+export function clean(s: string) {
+	const v = s
+		.normalize("NFKC")
+		.trim()
+		.replace(/^¥|円$/g, "")
+		.trim();
+	return /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(v) ? v.replaceAll(",", "") : v;
+}
+export function amount(raw: string) {
+	const value = clean(raw);
+	if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+		throw Error("整数の金額を入力してください。");
+	return Number(value);
+}
 export type Preview = Row & { include: boolean; duplicate: boolean };
 function split(text: string) {
 	const rows: string[][] = [];
@@ -10,6 +23,7 @@ function split(text: string) {
 		const match = field.exec(text);
 		if (!match) throw Error("CSVの引用符を確認してください。");
 		row.push((match[1]?.replaceAll('""', '"') ?? match[2] ?? "").trim());
+		if (row.length > 256 || rows.length > 10000) throw Error("CSVが大きすぎます。");
 		if (match[3] === "\n") {
 			if (row.some(Boolean)) rows.push(row);
 			row = [];
@@ -55,7 +69,7 @@ function money(raw: string) {
 	if (!n || n > 1000000000) throw Error("利用金額が範囲外です。");
 	return text.startsWith("-") ? -n : n;
 }
-export function purchases(text: string, month: string) {
+export function parseCard(text: string) {
 	const rows = split(
 		text
 			.replace(/^\uFEFF/, "")
@@ -75,6 +89,10 @@ export function purchases(text: string, month: string) {
 		if (!shop || shop.length > 80) throw Error("利用先は1〜80文字で指定してください。");
 		return { shop, day: day(r[c.date] ?? ""), yen: money(r[c.price] ?? ""), id: r[c.id], index };
 	});
+	return result;
+}
+export function purchases(text: string, month: string) {
+	const result = parseCard(text);
 	const selected = result.filter((r) => r.day.slice(0, 7) === month);
 	if (!selected.length || selected.length > 1000)
 		throw Error("選択月の利用件数が1〜1,000件のCSVを選んでください。");

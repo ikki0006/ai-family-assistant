@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
+import { type Preview, preview } from "../../../shared/card";
 import type { AssetApi, SpendingView } from "../application/assets";
-import { type Preview, preview } from "../application/spending";
 import { yen } from "./asset-charts";
 import { Button } from "./ui/button";
 const field = "block min-h-11 w-full rounded-xl border bg-background px-3 text-base";

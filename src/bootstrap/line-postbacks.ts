@@ -30,6 +30,10 @@ export class LinePostbacks {
 		private readonly memory: ConversationMemory,
 		private readonly storage: Pick<DurableObjectStorage, "transactionSync">,
 		private readonly locked: <T>(fn: () => Promise<T>) => Promise<T>,
+		private readonly finance: (
+			message: IncomingText,
+			choice: import("../application/ports/quick-reply").FinanceButton,
+		) => Promise<void>,
 		private readonly immediateSender: (message: IncomingText) => ReplySender,
 	) {}
 	private get env() {
@@ -51,6 +55,9 @@ export class LinePostbacks {
 		if (choice.origin)
 			message = { ...message, quotedMessageId: choice.origin, text: choice.label ?? "" };
 		switch (choice.kind) {
+			case "finance":
+				await this.locked(() => this.finance(message, choice));
+				break;
 			case "conversation":
 				return this.choiceMessage(message, choice);
 			case "improvement": {

@@ -2,6 +2,8 @@ import type { MemoryReference } from "../conversation/conversation";
 export interface GenerationJob {
 	eventId: string;
 	imageId?: string;
+	attachment?: { id: string; owner: string; kind: "csv" | "pdf"; paypay: boolean };
+	photoOwner?: string;
 	passive?: boolean;
 	threadScan?: boolean;
 	followupId?: string;

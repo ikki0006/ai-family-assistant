@@ -10,28 +10,42 @@ export function createLineImageReader(
 ): ImageContentReader {
 	return {
 		async read(id) {
-			if (!/^[0-9]{1,64}$/.test(id)) throw new ImageContentError("unavailable");
-			const response = await fetcher(`https://api-data.line.me/v2/bot/message/${id}/content`, {
-				headers: { Authorization: `Bearer ${token}` },
-				redirect: "manual",
-				signal: AbortSignal.timeout(15000),
-			});
-			if (!response.ok || !response.body) throw new ImageContentError("unavailable");
-			const mime = response.headers.get("content-type")?.split(";")[0]?.trim();
-			if (!["image/jpeg", "image/png", "image/webp"].includes(mime ?? "")) {
-				await response.body.cancel();
-				throw new ImageContentError("unsupported");
-			}
-			if (Number(response.headers.get("content-length")) > MAX_BYTES) {
-				await response.body.cancel();
-				throw new ImageContentError("too_large");
-			}
-			return decodeImage(await readImageBytes(response.body), mime);
+			const { bytes, mime } = await lineBytes(id, token, fetcher, MAX_BYTES, (m) =>
+				["image/jpeg", "image/png", "image/webp"].includes(m),
+			);
+			return decodeImage(bytes, mime);
 		},
 	};
 }
-
-async function readImageBytes(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+export async function lineBytes(
+	id: string,
+	token: string,
+	fetcher: typeof fetch,
+	limit: number,
+	accept: (mime: string) => boolean,
+) {
+	if (!/^[0-9]{1,64}$/.test(id)) throw new ImageContentError("unavailable");
+	const response = await fetcher(`https://api-data.line.me/v2/bot/message/${id}/content`, {
+		headers: { Authorization: `Bearer ${token}` },
+		redirect: "manual",
+		signal: AbortSignal.timeout(15000),
+	});
+	if (!response.ok || !response.body) throw new ImageContentError("unavailable");
+	const mime = response.headers.get("content-type")?.split(";")[0]?.trim();
+	if (!accept(mime ?? "")) {
+		await response.body.cancel();
+		throw new ImageContentError("unsupported");
+	}
+	if (Number(response.headers.get("content-length")) > limit) {
+		await response.body.cancel();
+		throw new ImageContentError("too_large");
+	}
+	return { bytes: await readImageBytes(response.body, limit), mime };
+}
+async function readImageBytes(
+	body: ReadableStream<Uint8Array>,
+	limit: number,
+): Promise<Uint8Array> {
 	const reader = body.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -40,7 +54,7 @@ async function readImageBytes(body: ReadableStream<Uint8Array>): Promise<Uint8Ar
 			const { done, value } = await reader.read();
 			if (done) break;
 			size += value.byteLength;
-			if (size > MAX_BYTES) {
+			if (size > limit) {
 				await reader.cancel();
 				throw new ImageContentError("too_large");
 			}
@@ -75,8 +89,11 @@ function decodeImage(bytes: Uint8Array, mime: string | undefined): ImageContent 
 		)
 	)
 		throw new ImageContentError("unsupported");
+	return { mimeType: mime as ImageContent["mimeType"], data: base64(bytes) };
+}
+export function base64(bytes: Uint8Array) {
 	let binary = "";
 	for (let i = 0; i < bytes.length; i += 8192)
 		binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-	return { mimeType: mime as ImageContent["mimeType"], data: btoa(binary) };
+	return btoa(binary);
 }

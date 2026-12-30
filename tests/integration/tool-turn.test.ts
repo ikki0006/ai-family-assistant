@@ -2541,12 +2541,15 @@ it("resolves weekly assets directly on a financial follow-up without retaining b
 			expect(answers.at(-1)).toContain("前週差　+121,212円");
 			expect(buttons.at(-1)).toEqual([]);
 			expect(run).toHaveBeenCalledTimes(2);
+			run.mockResolvedValueOnce(modelText("日曜日ごとの残高を比べています。"));
+			await send("比較の基準日はどう決まるの？");
+			expect(run).toHaveBeenCalledTimes(3);
 			const stored = sql.exec("SELECT text FROM family_outgoing").toArray();
 			expect(JSON.stringify([stored, run.mock.calls])).not.toMatch(
 				/575,?757|454,?545|121,?212|架空の週次預金/,
 			);
 		},
 		1,
-		["t0"],
+		["t0", "t0"],
 	);
 });

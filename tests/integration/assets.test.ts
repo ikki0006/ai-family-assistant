@@ -852,6 +852,11 @@ it("confirms natural household, balance and allocation updates with versions and
 				});
 				await c.press(stale);
 				expect(c.latest()?.text).toContain("別の更新");
+				await c.text("先月の手取りは40万円、支出は32万円、元本返済は6万円");
+				expect(c.latest()?.text).toContain("60,000円");
+				await c.press(c.button("登録する"));
+				expect(c.latest()?.text).toContain("20,000円");
+				expect((await linePanel.web()).household[0]?.available).toBe("20000");
 				await c.text("生活口座の残高を15万円に更新");
 				await c.press(c.button("登録する"));
 				expect((await linePanel.load()).accounts[0]?.history[0]?.yen).toBe(150000);

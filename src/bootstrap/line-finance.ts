@@ -112,6 +112,17 @@ export class LineFinance {
 		prior: Session | undefined,
 	) {
 		const old = prior && draft(prior);
+		if (input.kind === "finish" && prior && old) {
+			const pending = this.service().resume(old);
+			return this.show(
+				prior,
+				{
+					...pending,
+					text: ["先に確認待ちの内容を登録またはキャンセルしてください。", pending.text].join("\n"),
+				},
+				m.replyToken,
+			);
+		}
 		const result: Response = await this.service()
 			.text(input.kind, input.text, old, crypto.randomUUID())
 			.catch(() => ({ text: "読み取れませんでした。入力を確認して再送してください。" }));

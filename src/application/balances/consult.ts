@@ -40,7 +40,7 @@ function expenseMonth(text: string, month: string) {
 	return m?.[2] ? `${m[1] ?? month.slice(0, 4)}-${m[2].padStart(2, "0")}` : undefined;
 }
 function singleAmount(text: string) {
-	if (/[千億兆]|[-−]\d|\d万\d/.test(text)) return;
+	if (/\d[千億兆]|[-−]\d|\d万\d|\d+〜\d/.test(text)) return;
 	const found = text.match(/[\d,.]+(?:万円?|円)/g);
 	return found?.length === 1 && found[0] ? money(found[0]) : undefined;
 }

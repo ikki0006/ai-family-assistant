@@ -85,9 +85,24 @@ function quotedContext(
 	const quotedBot = investigation ? undefined : store.outgoing(lineId, Date.now());
 	return {
 		...(quotedThread ? { quotedThread } : {}),
+		...(quotedThread && store.threads.collectionDay(quotedThread, lineId, Date.now())
+			? { previous: quotedThread }
+			: {}),
 		investigation,
 		...(quotedBot ? { quotedBot } : {}),
 	};
+}
+function recentPush(snapshot: ConversationSnapshot) {
+	const prior = snapshot.messages.at(-2);
+	const latest = snapshot.messages.at(-1);
+	if (!latest || !prior?.id.startsWith("push:") || prior.role !== "assistant") return;
+	const elapsed = latest.occurredAt - prior.occurredAt;
+	if (elapsed >= 0 && elapsed <= 300000) return prior.id;
+}
+function previousNotice(store: SessionConversationStore, snapshot: ConversationSnapshot) {
+	const id = recentPush(snapshot);
+	const thread = store.threads.anchor(id);
+	if (id && thread && store.threads.collectionDay(thread, id, Date.now())) return thread;
 }
 function references(
 	store: SessionConversationStore,
@@ -101,7 +116,9 @@ function references(
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
 	const pair = job.passive && precedingExchange(snapshot.messages);
-	const previous = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
+	const previous =
+		(pair && store.threads.replyThread(pair.user.id, pair.reply.id)) ||
+		previousNotice(store, snapshot);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	return {
@@ -112,6 +129,10 @@ function references(
 	};
 }
 function routedJob(job: GenerationJob, input: RoutingInput, route: DecisionRoute): GenerationJob {
+	if (input.quotedThread && input.previous && !route.continued) {
+		const { quotedMessageId: _quote, ...other } = job;
+		return other;
+	}
 	if (!input.pending) return job;
 	if (route.answered) return { ...job, passive: false };
 	const { followupId: _unused, ...rest } = job;
@@ -163,7 +184,20 @@ export async function routeThread(
 		log.failure("conversation_decision_failed");
 		route = { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
 	}
+	if (
+		!route.continued &&
+		!job.quotedMessageId &&
+		route.thread &&
+		threads.onlyCollection(route.thread)
+	) {
+		route = {
+			mode: route.mode === "observe" ? "observe" : "respond",
+			approval: true,
+			clarification: "どの件について確認しましょうか？",
+		};
+	}
 	const effective = routedJob(job, input, route);
+	const notice = effective.quotedMessageId ?? (route.continued ? recentPush(snapshot) : undefined);
 	log.routing(
 		route.mode,
 		input.candidates.length,
@@ -191,6 +225,7 @@ export async function routeThread(
 			thread,
 			mode: route.mode,
 			job: effective,
+			notice,
 			clarification: route.clarification,
 			improvement: route.improvement,
 			intent: route.intent,

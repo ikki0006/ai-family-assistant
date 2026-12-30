@@ -118,6 +118,12 @@ export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine | undefined,
 ): Promise<Route> {
+	if (!engine && input.previous && input.quotedThread)
+		return {
+			mode: "respond",
+			approval: true,
+			clarification: "通知に関する確認ですか？ 調べたい対象を教えてください。",
+		};
 	if (!engine && (input.pending || input.investigation)) return { mode: "observe" };
 	if (
 		input.quotedThread &&
@@ -134,7 +140,6 @@ function classify(
 ): Route {
 	const fallback = fallbackRoute(input.passive);
 	const {
-		relation,
 		directed_to_bot: direct,
 		should_participate: suggest,
 		schedule_read: read,
@@ -146,7 +151,7 @@ function classify(
 	} = answers;
 	const response = responseRoute(read, improvement, intent);
 	if (input.investigation && !input.passive) return investigationRoute(input, response, intent);
-	const linked = relationRoute(input, relation, response);
+	const linked = linkedRoute(input, answers, response);
 	if (linked) return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
 	const match = matchThread(input, thread, needs_history);
@@ -269,5 +274,45 @@ function continuedRoute(
 		approval: true,
 		continued: true,
 		clarification: clarification(latest.text, prior.text, choice),
+	};
+}
+
+function linkedRoute(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const { relation, directed_to_bot: direct, thread } = answers;
+	if (input.quotedThread && input.previous)
+		return quotedNotice(response, input.quotedThread, relation);
+	const linked = relationRoute(input, relation, response);
+	if (linked?.continued && input.recent.at(-2)?.id.startsWith("push:")) {
+		if (input.passive && !certain(direct)) return { mode: "observe" };
+		const match = matchThread(input, thread);
+		const other = "thread" in match ? match.thread : undefined;
+		if (other && other !== linked.thread)
+			return {
+				mode: "respond",
+				approval: true,
+				clarification: "直前の通知の件ですか？ それとも別の話題ですか？",
+			};
+	}
+	return linked;
+}
+
+function quotedNotice(
+	response: Route,
+	thread: string,
+	relation?: { choice: string; confidence: number },
+): Route {
+	if (relation && relation.confidence >= 0.9) {
+		if (relation.choice === "independent") return { ...response, approval: true };
+		if (relation.choice === "continuation")
+			return { ...response, thread, continued: true, approval: true };
+	}
+	return {
+		mode: "respond",
+		approval: true,
+		clarification: "引用した通知の件ですか？ それとも別の話題ですか？",
 	};
 }

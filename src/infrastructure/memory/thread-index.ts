@@ -1,5 +1,6 @@
 // Only references. Removing a Sessions message (including unsend and reset)
 // also removes its memberships and reply anchors.
+import { rawLifetime } from "../../domain/threads/thread";
 import { importThreads } from "./schema-steps";
 import { ThreadRepository } from "./thread-repository";
 export class ThreadIndex extends ThreadRepository {
@@ -11,6 +12,9 @@ export class ThreadIndex extends ThreadRepository {
 		);
 		sql.exec("CREATE INDEX IF NOT EXISTS thread_by_topic ON thread_members(thread)");
 		importThreads(sql);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS collection_notices(message_id TEXT PRIMARY KEY REFERENCES thread_members(message_id) ON DELETE CASCADE, day TEXT NOT NULL)",
+		);
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS proposal_questions(message_id TEXT PRIMARY KEY REFERENCES thread_members(message_id) ON DELETE CASCADE)",
 		);
@@ -49,6 +53,35 @@ export class ThreadIndex extends ThreadRepository {
 		);
 		if (inserted.rowsWritten) this.attach(id, thread);
 		if (proposal) this.markProposal(id);
+	}
+	linkCollection(lineId: string, day: string) {
+		this.sql.exec(
+			"INSERT OR IGNORE INTO collection_notices SELECT message_id,? FROM thread_members WHERE message_id=? AND line_id=?",
+			day,
+			`push:${lineId}`,
+			lineId,
+		);
+	}
+	onlyCollection(thread: string) {
+		return !!this.sql
+			.exec(
+				"SELECT 1 FROM thread_members t JOIN collection_notices n USING(message_id) WHERE t.thread=? AND NOT EXISTS(SELECT 1 FROM thread_members u WHERE u.thread=t.thread AND u.message_id!=t.message_id)",
+				thread,
+			)
+			.toArray().length;
+	}
+	collectionDay(thread: string, quote: string, now: number) {
+		return this.sql
+			.exec<{ day: string }>(
+				`SELECT n.day FROM collection_notices n JOIN thread_members t USING(message_id)
+ JOIN family_messages m ON m.id=n.message_id WHERE t.thread=? AND (t.line_id=? OR t.message_id=?) AND m.at>? AND m.at<=?`,
+				thread,
+				quote,
+				quote,
+				now - rawLifetime,
+				now,
+			)
+			.toArray()[0]?.day;
 	}
 	questionFor(quote: string) {
 		return this.sql

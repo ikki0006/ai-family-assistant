@@ -37,7 +37,7 @@ export interface Bindings extends McpBindings, WebBindings {
 			runResearch?(id: string, version: number): Promise<void>;
 			scheduleMemory(now: number): Promise<void>;
 			organize(token: string): Promise<void>;
-			recordSent(id: string, text: string): Promise<void>;
+			recordSent(id: string, text: string, garbageDay?: string): Promise<void>;
 		};
 	};
 	DB?: D1Database;

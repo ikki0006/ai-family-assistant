@@ -684,11 +684,9 @@ it("measures a page of ten jobs with thirty runs each while LINE delivery holds 
 	expect(metrics.elapsed).toBeGreaterThanOrEqual(0);
 });
 
+// Even the formerly valid request must now fail closed.
 it("only accepts authenticated, same-origin, fixed Browser Run checks and never caches them", async () => {
-	const check = vi.fn(
-		async () => ({ type: "banks", paypay: "login", resona: "homepage" }) as const,
-	);
-	const app = createRouter({ getHealth, web: { ...web, verify, browserCheck: check } });
+	const app = createRouter({ getHealth, web: { ...web, verify } });
 	const path = "/app/api/assets/check";
 	const auth = await headers();
 	const request = (body: unknown, extra = {}) =>
@@ -706,14 +704,14 @@ it("only accepts authenticated, same-origin, fixed Browser Run checks and never 
 	const mode = { mode: "banks" };
 	expect((await app.request(path, { method: "POST" })).status).toBe(401);
 	expect((await request(mode, await headers("other@example.test"))).status).toBe(403);
-	expect((await request(mode, { Origin: "https://other.test" })).status).toBe(403);
-	expect((await request(mode, { "X-Family-Request": "" })).status).toBe(403);
-	expect((await request({ ...mode, url: "https://other.test" })).status).toBe(400);
-	expect((await request({ mode: "login" })).status).toBe(400);
-	expect((await request({ ...mode, code: "a".repeat(200) })).status).toBe(413);
-	expect(check).not.toHaveBeenCalled();
+	expect((await request(mode, { Origin: "https://other.test" })).status).toBe(404);
+	expect((await request(mode, { "X-Family-Request": "" })).status).toBe(404);
+	expect((await request({ ...mode, url: "https://other.test" })).status).toBe(404);
+	expect((await request({ mode: "login" })).status).toBe(404);
+	expect((await request({ ...mode, code: "a".repeat(200) })).status).toBe(404);
+	expect((await request({ mode: "demo" })).status).toBe(404);
 	const result = await request(mode);
 	expect(result.headers.get("Cache-Control")).toContain("no-store");
-	expect(await result.json()).toEqual({ type: "banks", paypay: "login", resona: "homepage" });
-	expect(check).toHaveBeenCalledWith("banks");
+	expect(result.status).toBe(404);
+	expect(await result.text()).not.toContain("paypay");
 });

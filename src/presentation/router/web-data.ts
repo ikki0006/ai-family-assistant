@@ -2,7 +2,6 @@
 import type { JSONParsed } from "hono/utils/types";
 import type { AssetChange, AssetPanel } from "../../application/ports/assets";
 import type { BriefingPanel } from "../../application/ports/briefings";
-import type { BrowserResult } from "../../application/ports/browser-check";
 import type { AccountSettings } from "../../application/ports/calendar-accounts";
 import type { JobPage, SpacePage, TopicPage } from "../../application/ports/library";
 import type { listFamilyReminders } from "../../application/reminders/list-family-reminders";
@@ -17,7 +16,6 @@ import type { CalendarAction } from "./calendar-input";
 
 type Reminders = Awaited<ReturnType<typeof listFamilyReminders>>;
 export type WebData = {
-	browserCheck: BrowserResult;
 	read: JSONParsed<{
 		spending: Awaited<ReturnType<AssetPanel["spending"]>>;
 		reminders: { reminders: Reminders };

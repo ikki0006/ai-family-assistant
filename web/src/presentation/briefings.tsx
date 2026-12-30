@@ -28,10 +28,7 @@ function Form({
 		set({ ...p, ...next });
 		say("");
 	}
-	function check(
-		key: "assetReminder" | "morning" | "evening" | "preparation" | "conversations",
-		label: string,
-	) {
+	function check(key: "morning" | "evening" | "preparation" | "conversations", label: string) {
 		return (
 			<label className="flex min-h-11 items-center gap-3 font-medium">
 				<input
@@ -99,12 +96,8 @@ function Form({
 					<p className="text-sm text-muted-foreground">
 						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
 					</p>
-					{check(
-						"assetReminder",
-						"毎月1日の朝に資産と家計の振り返りを案内。資産の定期報告もオンなら、25日に未確認分をお知らせ",
-					)}
 					<p className="text-sm text-muted-foreground">
-						この案内では資産画面へのリンクを送ります。金額を含む配信は「資産」画面で設定できます。
+						資産の月初の案内・金額の配信は「資産 → 目標とLINE配信を設定」で変更できます。
 					</p>
 				</div>
 				<fieldset className="grid gap-2 border-t pt-3">

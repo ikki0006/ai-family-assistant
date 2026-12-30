@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AssetApi, Portfolio } from "../application/assets";
+import type { BriefingApi } from "../application/briefings";
 import { Updates } from "./asset-editor";
 import { Funds } from "./asset-funds";
 import { FamilyGoal } from "./asset-goal";
@@ -7,7 +8,6 @@ import { Household } from "./asset-household";
 import { LifePlan } from "./asset-life-plan";
 import { Spending } from "./asset-spending";
 import { Dashboard } from "./asset-summary";
-import { BrowserTest } from "./browser-test";
 import { Header } from "./portal";
 import { Button } from "./ui/button";
 const date = new Intl.DateTimeFormat("ja-JP", {
@@ -64,7 +64,7 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 		</article>
 	);
 }
-export function Assets({ api }: { api: AssetApi }) {
+export function Assets({ api, briefings }: { api: AssetApi; briefings: BriefingApi }) {
 	const [data, set] = useState<Portfolio | null>();
 	const [loading, load] = useState(true);
 	const [edit, editing] = useState(false);
@@ -164,6 +164,7 @@ export function Assets({ api }: { api: AssetApi }) {
 										/>
 									)}
 									<FamilyGoal
+										briefings={briefings}
 										key={data.viewer + data.settings.version}
 										data={data}
 										api={api}
@@ -175,7 +176,6 @@ export function Assets({ api }: { api: AssetApi }) {
 								<p className="mb-3 text-sm">
 									家族で登録した口座は、誰でも残高や内訳を更新できます。
 								</p>
-								<BrowserTest api={api} key={data.viewer} />
 								{!data.accounts.length && <p>口座はまだありません。</p>}
 								<Updates
 									key={data.viewer}

@@ -153,23 +153,6 @@ export const assetApi: import("../application/assets").AssetApi = {
 		if (!response.ok) throw Error("Unavailable");
 		return response.json();
 	},
-	async check(mode) {
-		const response = await client.api.assets.check.$post(
-			{},
-			{
-				init: {
-					method: "POST",
-					cache: "no-store",
-					redirect: "error",
-					headers: { "Content-Type": "application/json", "X-Family-Request": "1" },
-					body: JSON.stringify({ mode }),
-				},
-			},
-		);
-		if (response.status === 429) throw Error("実行間隔を空けて、1分後にお試しください。");
-		if (!response.ok) throw Error("接続テストを実行できませんでした。");
-		return response.json();
-	},
 	async change(body) {
 		const response = await client.api.assets.$post(
 			{},

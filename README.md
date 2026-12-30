@@ -181,7 +181,7 @@ Workerの配備とdotの接続確認は別々に行う。
 | `list_accounts` | 引数なし → 家族の口座一覧。分類・名義・version・Moneytree口座IDと金融機関キーの対応を含む |
 | `set_moneytree_link` | `account_id`, `version`, `moneytree` → 対応の設定・解除（null） |
 | `sync_moneytree_balances` | `observed_at`, `entries` → 紐づけ済みの円口座を最大20件同期、口座ごとの結果を返す |
-| `propose_moneytree_household` | 先月の連携預金の取引を集計し[家計案](docs/family-assets.md#moneytreeの家計案)を保存。確定は家族Web・LINE |
+| `propose_moneytree_household` | 先月の連携預金から[家計を自動集計](docs/family-assets.md#moneytreeの家計自動集計)。未分類がある場合だけ要確認 |
 | `record_balance` | `account_id`, `balance_yen`, `as_of`, `idempotency_key` → 保存記録 |
 | `list_balance_history` | `account_id`, `from`, `to`, `limit`（既定50、最大100）。期間両端を含み、基準日時の降順 |
 | `get_balance_summary` | 引数なし → 集計対象口座ごとの最新記録、純資産の合計。未記録と符号不一致（invalid=true）は除外。complete=false の場合は注記も確認 |

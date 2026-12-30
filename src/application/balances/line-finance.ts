@@ -156,14 +156,19 @@ async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 }
 async function advice(panel: AssetPanel) {
 	const data = await panel.web();
-	if (data.household[0]?.draft)
+	if (data.household[0]?.draft?.needsReview)
 		return "先月の家計案があります。「先月の家計案」と送ると、金額を確認できます。";
 	const review = data.review;
 	if (review) return `今月の振り返り・${review.title}\n${review.reason}\n${review.action}`;
 	return data.household[0]?.result ? householdAnswer(data) : "";
 }
 async function save(panel: AssetPanel, draft: Proposal | Batch, actor: string, complete: boolean) {
-	if (draft.type === "change") return panel.change(actor, draft.change);
+	if (draft.type === "change") {
+		// A pending confirmation issued under the previous accounting rules has no basis flag.
+		if (draft.change.type === "household" && typeof draft.change.fromBank !== "boolean")
+			return "conflict";
+		return panel.change(actor, draft.change);
+	}
 	if ((!draft.rows.length && !complete) || (complete && !draft.canComplete)) return "invalid";
 	const { current } = await panel.spending(draft.month);
 	if (current.version !== draft.version) return "conflict";

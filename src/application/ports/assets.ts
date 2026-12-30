@@ -4,7 +4,7 @@ import type { planReview, spendingReview } from "../../domain/assets/review";
 import type { Spending, SpendingSummary, spendingView } from "../../domain/assets/spending";
 import type { AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import type { Account, Entry, Profile, Target } from "../../domain/assets/value";
-export type HouseholdChange = Household & { cardVersion?: number | undefined };
+export type HouseholdChange = Household & { fromBank?: boolean | undefined };
 export type AssetChange =
 	| ({ type: "household" } & HouseholdChange)
 	| FundEdit
@@ -13,8 +13,8 @@ export type AssetChange =
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
-	household(): Promise<HouseholdRecord[]>;
-	saveHousehold(row: HouseholdChange): Promise<boolean>;
+	household(syncMonth?: string): Promise<HouseholdRecord[]>;
+	saveHousehold(row: HouseholdChange, syncMonth?: string): Promise<boolean>;
 	spendingSummary(
 		from: string,
 		to: string,
@@ -39,7 +39,6 @@ type MonthlyReview = {
 	review: ReturnType<typeof planReview | typeof spendingReview>;
 };
 export interface AssetPanel {
-	cardReview(): Promise<CardReview>;
 	monthlyReview(): Promise<MonthlyReview & { cards: CardReview }>;
 	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;

@@ -1,5 +1,5 @@
 import type { AssetStore } from "../../../application/ports/assets";
-import { householdDraft } from "../../../domain/assets/household-import";
+import { directSpending, householdDraft } from "../../../domain/assets/household-import";
 import { cardName } from "../../../domain/assets/spending";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
 import { bankScope } from "./balances";
@@ -35,18 +35,17 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
-		async household() {
+		// Only last month is still being synced. Older months keep the account set at the time.
+		async household(syncMonth = "") {
 			const rows = await db
 				.prepare(
 					`SELECT h.month,h.version,h.income,h.consumption,h.principal,
- CASE WHEN h.proposal IS NOT NULL AND json_extract(h.proposal,'$.scope')=${bankScope}
- THEN json_extract(h.proposal,'$.totals') END AS totals,
- COALESCE(s.version,0) cardVersion, CASE WHEN s.complete=1 AND h.proposal IS NOT NULL THEN
- (SELECT COALESCE(sum(json_extract(value,'$.yen')),0) FROM json_each(s.entries)) END AS card
- FROM family_asset_household h LEFT JOIN family_asset_spending s ON h.group_id=s.group_id AND h.month=s.month
+ CASE WHEN json_extract(h.proposal,'$.fixed')=1 OR h.month<?2 OR json_extract(h.proposal,'$.scope')=${bankScope}
+ THEN json_extract(h.proposal,'$.totals') END AS totals, json_extract(h.proposal,'$.fixed') fixed
+ FROM family_asset_household h
  WHERE h.group_id=?1 ORDER BY h.month DESC`,
 				)
-				.bind(group)
+				.bind(group, syncMonth)
 				.all<{
 					month: string;
 					version: number;
@@ -54,20 +53,21 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 					consumption: number | null;
 					principal: number | null;
 					totals: string | null;
-					cardVersion: number;
-					card: number | null;
+					fixed: number | null;
 				}>();
-			return rows.results.map(({ totals, cardVersion, card, ...row }) =>
-				totals ? { ...row, draft: householdDraft(JSON.parse(totals), cardVersion, card) } : row,
-			);
+			return rows.results.map(({ totals, fixed, ...row }) => {
+				if (!totals) return row;
+				const draft = householdDraft(JSON.parse(totals));
+				return { ...row, direct: directSpending(draft), ...(fixed ? {} : { draft }) };
+			});
 		},
-		async saveHousehold(row) {
+		async saveHousehold(row, syncMonth = "") {
 			const result = await db
 				.prepare(`INSERT INTO family_asset_household(group_id,month,version,income,consumption,principal)
- SELECT ?1,?2,?3+1,?4,?5,?6 WHERE COALESCE((SELECT version FROM family_asset_household WHERE group_id=?1 AND month=?2),0)=?3
- ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption,principal=CASE WHEN ?7 THEN excluded.principal ELSE family_asset_household.principal END,proposal=NULL
- WHERE ?8 IS NULL OR (json_extract(proposal,'$.scope')=${bankScope}
- AND COALESCE((SELECT version FROM family_asset_spending WHERE group_id=?1 AND month=?2),0)=?8)`)
+ SELECT ?1,?2,?3+1,?4,?5,?6 WHERE COALESCE((SELECT version FROM family_asset_household WHERE group_id=?1 AND month=?2),0)=?3 AND (?8=0 OR ?3>0)
+ ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption,principal=CASE WHEN ?7 THEN excluded.principal ELSE family_asset_household.principal END,
+ proposal=CASE WHEN ?8 OR json_extract(proposal,'$.fixed')=1 THEN json_set(proposal,'$.fixed',1) END
+ WHERE NOT ?8 OR (proposal IS NOT NULL AND (?2<?9 OR json_extract(proposal,'$.scope')=${bankScope}) AND json_extract(proposal,'$.fixed') IS NULL)`)
 				.bind(
 					group,
 					row.month,
@@ -76,7 +76,8 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 					row.consumption,
 					row.principal ?? null,
 					Number(row.principal !== undefined),
-					row.cardVersion ?? null,
+					Number(row.fromBank === true),
+					syncMonth,
 				)
 				.run();
 			return result.meta.changes === 1;

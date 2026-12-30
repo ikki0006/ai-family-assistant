@@ -59,7 +59,7 @@ function household(text: string, d: Data): Proposal | string | undefined {
 			: m[1].replace(/年(\d+)月$/, (_, n: string) => `-${n.padStart(2, "0")}`);
 	const old = d.household.find((r) => r.month === month);
 	if (!old) return "終了した月を指定してください。過去の記録はWebの家計で確認できます。";
-	if (old.draft && (!m[2] || !m[3] || !m[4]))
+	if (old.draft?.needsReview && (!m[2] || !m[3] || !m[4]))
 		return "Moneytreeの家計案があります。「先月の家計案」と送るか、Webの家計で修正してください。";
 	const income = m[2] ? money(m[2]) : old.income;
 	const consumption = m[3] ? money(m[3]) : old.consumption;
@@ -67,8 +67,16 @@ function household(text: string, d: Data): Proposal | string | undefined {
 	if (income === undefined || consumption === undefined || principal === undefined) return example;
 	return {
 		type: "change",
-		summary: `${month}の家族全体の家計\n手取り ${yen(old.income)} → ${yen(income)}\n消費支出 ${yen(old.consumption)} → ${yen(consumption)}\n元本返済 ${yen(old.principal ?? null)} → ${yen(principal)}\nカード分と利息は消費支出に含め、元本は除いてください。`,
-		change: { type: "household", month, version: old.version, income, consumption, principal },
+		summary: `${month}の家族全体の家計\n手取り ${yen(old.income)} → ${yen(income)}\n消費支出 ${yen(old.consumption)} → ${yen(consumption)}\n元本返済 ${yen(old.principal ?? null)} → ${yen(principal)}\nカード引落と利息は支出に含め、元本は除きます。保存後はこの月を自動更新しません。`,
+		change: {
+			type: "household",
+			month,
+			version: old.version,
+			fromBank: !!old.draft,
+			income,
+			consumption,
+			principal,
+		},
 	};
 }
 function unique<T extends { name: string }>(rows: T[], name: string) {
@@ -147,13 +155,11 @@ export function previewHousehold(data: Data): Proposal | string {
 		`手取り ${yen(d.income)}（給与 ${yen(d.salary)}）`,
 		`消費支出 ${yen(d.consumption)}（利息 ${yen(d.interest)}を含む）`,
 		`ローン元本返済 ${yen(d.principal)}`,
-		`振替・投資など${d.excluded}件とカード引落${yen(d.cardPayments)}は除外しました。`,
-		d.card === null
-			? "カード利用分は未反映です。"
-			: `確認済みのカード利用額 ${yen(d.card)}を支出に含めました。`,
+		`銀行の直接払い ${yen(d.living)}・カード引落 ${yen(d.cardPayments)}。振替・投資など${d.excluded}件は除外しました。`,
+		...(row.direct ?? []).map((g) => `・${g.name} ${yen(g.yen)}`),
 		d.summary === null
 			? ""
-			: `参考・Moneytree支出集計 ${yen(d.summary)}（銀行の生活費・利息との差 ${yen(d.summaryGap)}。分類が異なる場合があります）`,
+			: `参考・Moneytree支出集計 ${yen(d.summary)}（消費支出との差 ${yen(d.summaryGap)}。分類が異なる場合があります）`,
 		d.unresolved
 			? `要確認 ${d.unresolved}件（入金${yen(d.unknownIn)}、出金${yen(d.unknownOut)}）は未反映です。`
 			: "",
@@ -161,11 +167,10 @@ export function previewHousehold(data: Data): Proposal | string {
 	]
 		.filter(Boolean)
 		.join("\n");
-	if (d.needsReview || d.consumption === null)
-		return `${summary}\n明細と金額の確認後にWebで保存してください。`;
+	if (d.needsReview) return `${summary}\n明細と金額の確認後にWebで保存してください。`;
 	return {
 		type: "change",
-		summary,
+		summary: `${summary}\n自動集計済みです。登録するとこの月の金額が固定されます。`,
 		change: {
 			type: "household",
 			month: row.month,
@@ -173,7 +178,7 @@ export function previewHousehold(data: Data): Proposal | string {
 			income: d.income,
 			consumption: d.consumption,
 			principal: d.principal,
-			cardVersion: d.cardVersion,
+			fromBank: true,
 		},
 	};
 }

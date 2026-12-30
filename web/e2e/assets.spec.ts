@@ -518,7 +518,7 @@ test("previews monthly CSV locally before sharing selected rows", async ({ page 
 	});
 	await page.goto("/app/?view=assets");
 	await tab(page, "家計");
-	await page.getByRole("button", { name: /月別の支出/ }).click();
+	await page.getByRole("button", { name: /カード利用分析/ }).click();
 	await page.getByLabel("利用明細CSV").setInputFiles({
 		name: "detail.csv",
 		mimeType: "text/csv",
@@ -531,7 +531,7 @@ test("previews monthly CSV locally before sharing selected rows", async ({ page 
 	expect(sent).toBeUndefined();
 	await page.reload();
 	await tab(page, "家計");
-	await page.getByRole("button", { name: /月別の支出/ }).click();
+	await page.getByRole("button", { name: /カード利用分析/ }).click();
 	await page.getByLabel(/カードの呼び名/).fill("架空");
 	await page.getByLabel("利用明細CSV").setInputFiles({
 		name: "test.csv",
@@ -802,10 +802,8 @@ test("reviews excluded payments before saving an edited Moneytree proposal", asy
 			consumption: 75000,
 			excluded: 0,
 			cardPayments: 20000,
-			card: 20000,
-			cardVersion: 3,
 			summary: 55000,
-			summaryGap: 0,
+			summaryGap: -20000,
 			unresolved: 1,
 			unknownIn: 0,
 			unknownOut: 4500,
@@ -831,12 +829,33 @@ test("reviews excluded payments before saving an edited Moneytree proposal", asy
 						version: 2,
 						draft,
 					},
+					{
+						month: "2025-11",
+						income: 400000,
+						consumption: 75000,
+						principal: 10000,
+						result: { savings: 325000, rate: "81.3" },
+						available: "315000",
+						difference: null,
+						version: 1,
+						direct: [{ name: "住居", yen: 50000 }],
+						draft: { ...draft, needsReview: false, unresolved: 0, unknownOut: 0 },
+					},
 				],
 			},
 		});
 	});
 	await page.goto("/app/?view=assets");
 	await tab(page, "家計");
+	const month = page.getByLabel("家計収支の月");
+	await month.selectOption("2025-11");
+	await expect(page.getByText("Moneytree・自動集計")).toBeVisible();
+	await expect(page.getByText(/家計収支.*325,000円/)).toBeVisible();
+	await expect(page.getByText("住居", { exact: true })).toBeVisible();
+	await expect(page.getByLabel("消費支出（円）")).toBeHidden();
+	await page.getByText("手動で補正", { exact: true }).click();
+	await expect(page.getByLabel("消費支出（円）")).toHaveValue("75000");
+	await month.selectOption("2025-12");
 	await expect(page.getByText(/未分類1件/)).toBeVisible();
 	await expect(page.getByLabel("消費支出（円）")).toHaveValue("75000");
 	await page.getByLabel("消費支出（円）").fill("79500");
@@ -852,7 +871,7 @@ test("reviews excluded payments before saving an edited Moneytree proposal", asy
 			type: "household",
 			month: "2025-12",
 			version: 2,
-			cardVersion: 3,
+			fromBank: true,
 			income: 400000,
 			consumption: 79500,
 			principal: 10000,

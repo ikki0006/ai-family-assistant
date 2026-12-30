@@ -17,7 +17,9 @@ import householdMigration from "../../migrations/0025_family_asset_household.sql
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
 import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
+import { reportSource } from "../../src/application/balances/asset-report";
 import { familyAssets } from "../../src/application/balances/assets";
+import { consult } from "../../src/application/balances/consult";
 import { lineFinance } from "../../src/application/balances/line-finance";
 import { financeText } from "../../src/application/balances/line-input";
 import { manageBalances } from "../../src/application/balances/manage-balances";
@@ -1025,7 +1027,7 @@ const flows = [
 	{ id: 1, kind: "salary", amount: 400000 },
 	{ id: 2, kind: "transfer", amount: 50000 },
 	{ id: 3, kind: "investment", amount: -20000 },
-	{ id: 4, kind: "living", amount: -100000 },
+	{ id: 4, kind: "living", purpose: "住居", amount: -100000 },
 	{ id: 5, kind: "interest", amount: -10000 },
 	{ id: 6, kind: "principal", amount: -60000 },
 	{ id: 7, kind: "card_payment", amount: -80000 },
@@ -1045,21 +1047,23 @@ it("keeps drafts out of actuals and includes the confirmed usage month once with
 	try {
 		const a = await service.createAccount("Bank", profile, moneytree);
 		const send = () => c.callTool({ name: proposal, arguments: batch(a.id) });
-		expect(data(await send())).toMatchObject({ state: "pending", unresolved: 0 });
+		expect(data(await send())).toMatchObject({ state: "calculated", unresolved: 0 });
 
-		expect(data(await send()).state).toBe("already_pending");
+		expect(data(await send()).state).toBe("already_calculated");
 		const row = async () => (await householdPanel.web()).household[0];
 		expect(await row()).toMatchObject({
 			version: 1,
-			result: null,
+			result: { savings: 210000, rate: "52.5" },
+			available: "150000",
+			direct: [{ name: "住居", yen: 100000 }],
 			draft: {
-				needsReview: true,
-				summaryGap: 80000,
+				needsReview: false,
+				summaryGap: 0,
 				income: 400000,
-				consumption: 110000,
+				consumption: 190000,
 				principal: 60000,
 				excluded: 2,
-				card: null,
+				cardPayments: 80000,
 			},
 		});
 		expect(await assetStore(db, "another").household()).toEqual([]);
@@ -1068,23 +1072,60 @@ it("keeps drafts out of actuals and includes the confirmed usage month once with
 		const entry = { key: "x", shop: "example", yen: 30000, day: "2026-10-03" };
 		const card = { month, version: 0, source: "PayPay", complete: true, entries: [entry] };
 		await householdPanel.saveSpending(card);
-		expect((await row())?.draft?.consumption).toBe(140000);
+		expect((await row())?.draft?.consumption).toBe(190000);
+		const answer = await consult(householdPanel, "household", "");
+		expect(answer).toContain("消費支出190,000円");
+		expect(answer).toContain("貯蓄率は52.5%");
+		expect(answer).toContain("カード引落 80,000円");
+		expect(answer).toContain("合計30,000円");
+		const feed = reportSource(assetStore(db, group), () => Date.parse("2026-11-15T08:00:00+09:00"));
+		expect((await feed.notes("2026-11-15", false)).report).toBe("");
+		await householdPanel.change("owner", {
+			type: "settings",
+			version: 0,
+			goal: null,
+			report: true,
+			weekly: false,
+		});
+		const report = (await feed.notes("2026-11-15", false)).report;
+		expect(report).toContain("消費支出190,000円");
+		expect(report).toContain("住居 100,000円");
+		expect(report).not.toMatch(/example|PayPay|30,000円/);
+		expect(await consult(householdPanel, "spending", "")).toContain("住居 100,000円");
 		const line = lineFinance(householdPanel);
 		const input = financeText("先月の家計案");
 		expect(input).toBeUndefined();
 		const ask = () => line.text("draft", "", undefined, "test");
 		const preview = await ask();
-		expect(preview.text).toContain("140,000円");
+		expect(preview.text).toContain("190,000円");
 		if (!preview.draft) throw Error("missing preview");
 		await householdPanel.saveSpending({ ...card, version: 1, entries: [{ ...entry, yen: 40000 }] });
+		expect((await row())?.consumption).toBe(190000);
+		expect(preview.text).toContain("住居 100,000円");
+		const expired = await line.choose(
+			{
+				type: "change",
+				summary: "old",
+				change: {
+					type: "household",
+					month,
+					version: 1,
+					income: 400000,
+					consumption: 140000,
+					principal: 60000,
+				},
+			},
+			"save",
+			"owner",
+		);
+		expect(expired.text).toContain("別の更新");
+		expect((await line.choose(preview.draft, "save", "owner")).text).toContain("登録しました");
 		expect((await line.choose(preview.draft, "save", "owner")).text).toContain("別の更新");
-		const latest = await ask();
-		if (!latest.draft) throw Error("missing preview");
-		await line.choose(latest.draft, "save", "owner");
-		expect(await row()).toMatchObject({ available: "190000", consumption: 150000, version: 2 });
+		expect((await row())?.direct).toEqual([{ name: "住居", yen: 100000 }]);
+		expect(await row()).toMatchObject({ available: "150000", consumption: 190000, version: 2 });
 		expect((await row())?.draft).toBeUndefined();
 		expect(data(await send()).state).toBe("already_recorded");
-		expect((await row())?.consumption).toBe(150000);
+		expect((await row())?.consumption).toBe(190000);
 	} finally {
 		await c.close();
 	}
@@ -1095,6 +1136,8 @@ it("rejects incomplete, unrelated, duplicate, malformed and stale Moneytree impo
 		const a = await service.createAccount("Bank", profile, moneytree);
 		const base = batch(a.id);
 		const bad = [
+			batch(a.id, [{ id: 8, kind: "salary", purpose: "住居", day: "2026-10-01", amount: 1 }]),
+			batch(a.id, [{ id: 9, kind: "living", purpose: "private", day: "2026-10-01", amount: -1 }]),
 			batch(crypto.randomUUID()),
 			batch(a.id, [...flows, ...flows]),
 			batch(a.id, [{ id: 8, kind: "salary", day: "2026-10-01", amount: -1 }]),
@@ -1125,12 +1168,17 @@ it("rejects incomplete, unrelated, duplicate, malformed and stale Moneytree impo
 			expect((await c.callTool({ name: proposal, arguments: args })).isError).toBe(true);
 		expect(await assetStore(db, group).household()).toEqual([]);
 		const send = () => c.callTool({ name: proposal, arguments: base });
-		expect(data(await send()).state).toBe("pending");
+		expect(data(await send()).state).toBe("calculated");
 		const old = await householdPanel.web();
 		expect(old.household[0]?.draft).toBeDefined();
 		await service.createAccount("second", profile, { ...moneytree, moneytree_account_id: 202 });
 		expect((await send()).isError).toBe(true);
 		expect((await householdPanel.web()).household[0]?.draft).toBeUndefined();
+		const next = familyAssets(assetStore(db, group), () => Date.parse("2026-12-02T09:00:00+09:00"));
+		expect((await next.web()).household[1]).toMatchObject({
+			consumption: 190000,
+			available: "150000",
+		});
 		expect(
 			await householdPanel.change("owner", {
 				type: "household",
@@ -1138,7 +1186,7 @@ it("rejects incomplete, unrelated, duplicate, malformed and stale Moneytree impo
 				consumption: 1,
 				month,
 				version: 1,
-				cardVersion: 0,
+				fromBank: true,
 			}),
 		).toBe("conflict");
 	} finally {
@@ -1180,7 +1228,7 @@ it("leaves ambiguous deposits and repayments for review and protects manual edit
 			type: "household",
 			month,
 			version: 1,
-			cardVersion: 0,
+			fromBank: true,
 			income: null,
 			consumption: 300,
 			principal: 1000,
@@ -1211,10 +1259,10 @@ it("accepts an idle linked deposit and replaces only the prior draft from an old
 			transactions: [],
 		});
 		const send = () => c.callTool({ name: proposal, arguments: payload });
-		expect(data(await send()).state).toBe("pending");
+		expect(data(await send()).state).toBe("calculated");
 		payload.observed_at = "2026-11-03T12:30:00+09:00";
 		payload.summary_yen = 312;
-		expect(data(await send()).state).toBe("pending");
+		expect(data(await send()).state).toBe("calculated");
 		payload.observed_at = observed_at;
 		expect((await send()).isError).toBe(true);
 		expect((await householdPanel.web()).household[0]).toMatchObject({

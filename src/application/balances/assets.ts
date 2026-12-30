@@ -35,7 +35,7 @@ export async function reviewFor(
 	month: string,
 	cards?: CardReview,
 ) {
-	const [plans, rows] = await Promise.all([store.funds(), store.household()]);
+	const [plans, rows] = await Promise.all([store.funds(), store.household(shiftMonth(month, -1))]);
 	const funds = fundView(plans, accounts, month);
 	const household = householdView(rows, funds, accounts);
 	const review =
@@ -58,9 +58,6 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			if (!validSpending(value, new Date(clock() + 9 * 3600000).toISOString().slice(0, 10)))
 				return "invalid";
 			return outcome(await store.saveSpending(value));
-		},
-		cardReview() {
-			return cardReview(store, new Date(clock() + 32400000).toISOString().slice(0, 7), "available");
 		},
 		async monthlyReview() {
 			const now = clock();
@@ -85,9 +82,9 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 		},
 		async change(owner, change) {
 			if (change.type === "household") {
-				if (change.month >= new Date(clock() + 9 * 3600000).toISOString().slice(0, 7))
-					return "invalid";
-				return outcome(await store.saveHousehold(change));
+				const current = new Date(clock() + 9 * 3600000).toISOString().slice(0, 7);
+				if (change.month >= current) return "invalid";
+				return outcome(await store.saveHousehold(change, shiftMonth(current, -1)));
 			}
 			if (change.type === "fund") return editFund(store, change, clock());
 			if (change.type === "settings") return outcome(await store.saveSettings(change));

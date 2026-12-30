@@ -6,7 +6,7 @@ import {
 	type BalanceRepository,
 	type SyncResult,
 } from "../../application/ports/balances";
-import { flowTypes } from "../../domain/assets/household-import";
+import { flowTypes, purposes } from "../../domain/assets/household-import";
 import { name, profile } from "../router/asset-profile";
 
 import { options } from "./contract";
@@ -213,7 +213,7 @@ export function registerBalanceTools(
 		"propose_moneytree_household",
 		{
 			...options(
-				"Moneytreeの先月分から家族の家計案を作る。確定はWeb・LINEのみ。集計対象の通常預金の全連携口座を含める。利用明細はID・日本時間の日・符号付き整数円・分類だけ。摘要、名義、番号は禁止。曖昧な取引はunknown。",
+				"先月の銀行入出金から家計を自動集計。カード引落はcard_payment。未分類があれば確認待ち。手動補正済みの月は上書きしない。集計対象の通常預金の全連携口座を含める。利用明細はID・日本時間の日・符号付き整数円・分類だけ。摘要、名義、番号は禁止。曖昧な取引はunknown。",
 				"write",
 			),
 			inputSchema: z.strictObject({
@@ -242,6 +242,10 @@ export function registerBalanceTools(
 										day: z.iso.date(),
 										amount: z.int().describe("入金は正、出金は負"),
 										kind: z.enum(flowTypes),
+										purpose: z
+											.enum(purposes)
+											.optional()
+											.describe("livingのみ。銀行直接払いの用途。判断できなければ省略。"),
 									}),
 								)
 								.max(120),

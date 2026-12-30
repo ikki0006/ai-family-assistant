@@ -180,10 +180,12 @@ export function createBalanceRepository(
 					.prepare(`INSERT INTO family_asset_household(group_id,month,version,proposal)
  SELECT ?1,?2,1,?3 WHERE ${bankScope}=?4
  ON CONFLICT(group_id,month) DO UPDATE SET version=version+1,proposal=excluded.proposal
- WHERE proposal IS NOT NULL AND json_extract(proposal,'$.observed')<?5`)
+ WHERE proposal IS NOT NULL AND json_extract(proposal,'$.fixed') IS NULL AND json_extract(proposal,'$.observed')<?5`)
 					.bind(group, month, payload, scope, observed),
 				db
-					.prepare("SELECT proposal FROM family_asset_household WHERE group_id=? AND month=?")
+					.prepare(
+						"SELECT CASE WHEN json_extract(proposal,'$.fixed') IS NULL THEN proposal END proposal FROM family_asset_household WHERE group_id=? AND month=?",
+					)
 					.bind(group, month),
 			]);
 			if (write?.meta.changes) return "pending";

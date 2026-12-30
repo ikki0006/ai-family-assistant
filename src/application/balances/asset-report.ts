@@ -2,6 +2,7 @@ import { monthlyDelta } from "../../domain/assets/summary";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 import type { ReadTool } from "../ports/read-tools";
 import { portfolio, reviewFor } from "./assets";
+import { bankSummary, householdAnswer } from "./consult";
 import { consult, questions } from "./consult";
 type Data = Awaited<ReturnType<AssetPanel["load"]>>;
 const views = ["summary", "weekly", "updates", "goal", "liquidity", "breakdown"] as const;
@@ -164,12 +165,17 @@ type AssetNotes = {
 	goalReported?: boolean;
 };
 
-// The opt-in push only includes a topic, never a shop, goal name or a transaction.
+// The opt-in push includes aggregate amounts, never a shop, goal name or a transaction.
 async function monthlyBrief(store: AssetStore, data: Data, day?: string) {
 	if (!day) return "";
-	const report = monthlyReport(data, day);
+	let report = monthlyReport(data, day);
 	if (!day.endsWith("-15") || !report) return report;
-	const { review, funds } = await reviewFor(store, data.accounts, day.slice(0, 7));
+	const { review, funds, household } = await reviewFor(store, data.accounts, day.slice(0, 7));
+	const last = household[0];
+	if (last?.result || last?.draft)
+		report = [report, householdAnswer({ funds, household }), bankSummary(last)]
+			.filter(Boolean)
+			.join("\n");
 	if (!review)
 		return funds.monthly === null
 			? [report, "未確認の積み立てがあります。今月の配分を確認しませんか？"].join("\n")

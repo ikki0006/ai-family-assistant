@@ -13,30 +13,25 @@ function DraftNote({ draft: d }: { draft: NonNullable<Row["draft"]> }) {
 	const money = (n: number) => yen(String(n));
 	return (
 		<section className="space-y-2 rounded-xl bg-secondary p-3 text-sm">
-			<h3 className="font-bold">Moneytreeの家計案・確認待ち</h3>
+			<h3 className="font-bold">Moneytree・{d.needsReview ? "要確認" : "自動集計"}</h3>
 			<p>
 				預金{d.accounts}口座の{d.count}件から作成。手取りのうち給与は{money(d.salary)}です。
 			</p>
 			<dl className="grid grid-cols-[1fr_auto] gap-1 tabular-nums">
-				<dt>生活費（銀行からの支出）</dt>
+				<dt>銀行の直接払い</dt>
 				<dd className="text-right">{money(d.living)}</dd>
 				<dt>ローンなどの利息</dt>
 				<dd className="text-right">{money(d.interest)}</dd>
-				<dt>カード利用分</dt>
-				<dd className="text-right">{d.card === null ? "未反映" : money(d.card)}</dd>
-				<dt className="font-bold">消費支出の候補</dt>
-				<dd className="text-right font-bold">
-					{d.consumption === null ? "要確認" : money(d.consumption)}
-				</dd>
+				<dt>カード引落</dt>
+				<dd className="text-right">{money(d.cardPayments)}</dd>
+				<dt className="font-bold">消費支出{d.needsReview ? "（暫定）" : ""}</dt>
+				<dd className="text-right font-bold">{money(d.consumption)}</dd>
 			</dl>
-			<p>
-				振替・投資など{d.excluded}件とカード引落{money(d.cardPayments)}
-				を除外。カードはこの利用月の確認済み明細だけを加算します。
-			</p>
+			<p>振替・投資など{d.excluded}件を除外。カードは引落月に計上し、利用明細は加算しません。</p>
 			{d.summary !== null && d.summaryGap !== null && (
 				<p>
-					参考　Moneytreeの支出集計 {money(d.summary)}（銀行の生活費・利息との差{" "}
-					{money(d.summaryGap)}）。分類の違いがあるため加算しません。
+					参考　Moneytreeの支出集計 {money(d.summary)}（消費支出との差 {money(d.summaryGap)}
+					）。分類の違いがあるため加算しません。
 				</p>
 			)}
 			{d.unresolved > 0 && (
@@ -46,7 +41,10 @@ function DraftNote({ draft: d }: { draft: NonNullable<Row["draft"]> }) {
 				</p>
 			)}
 			<p>
-				現金、未連携の口座やカードも含め、下の金額を家族全体の合計に直してから確定してください。
+				{d.needsReview
+					? "未分類分を確認して家族全体の金額を確定してください。"
+					: "現金や未連携口座の分は手動で補正できます。"}
+				保存すると、この月の自動更新は止まります。
 			</p>
 		</section>
 	);
@@ -59,6 +57,9 @@ function Totals({ row, monthly }: { row: Row; monthly: string | null }) {
 	const { savings, rate } = row.result;
 	return (
 		<div className="space-y-1 rounded-xl bg-secondary p-3">
+			<p className="text-sm">
+				手取り {yen(String(row.income))} ・ 消費支出 {yen(String(row.consumption))}
+			</p>
 			<p className="flex flex-wrap justify-between gap-2 font-bold">
 				<span>家計収支　{yen(String(savings))}</span>
 				<span>貯蓄率　{rate === null ? "算出対象外" : `${rate}%`}</span>
@@ -75,6 +76,25 @@ function Totals({ row, monthly }: { row: Row; monthly: string | null }) {
 				</p>
 			)}
 		</div>
+	);
+}
+function MonthlyTotals({ row, monthly }: { row: Row; monthly: string | null }) {
+	return (
+		<>
+			{!row.draft?.needsReview && <Totals row={row} monthly={monthly} />}
+			{row.draft && <DraftNote draft={row.draft} />}
+			{!!row.direct?.length && (
+				<div className="text-sm space-y-1">
+					<h3 className="font-bold">銀行の直接払いの内訳（同期時点）</h3>
+					{row.direct.map((p) => (
+						<p key={p.name} className="flex justify-between tabular-nums">
+							<span>{p.name}</span>
+							{yen(String(p.yen))}
+						</p>
+					))}
+				</div>
+			)}
+		</>
 	);
 }
 export function Household({
@@ -107,7 +127,7 @@ export function Household({
 				type: "household",
 				month: r.month,
 				version: r.version,
-				...(r.draft ? { cardVersion: r.draft.cardVersion } : {}),
+				...(r.draft ? { fromBank: true } : {}),
 				income,
 				consumption,
 				principal: read(form, "principal"),
@@ -138,24 +158,21 @@ export function Household({
 				>
 					{data.household.map((m) => (
 						<option key={m.month} value={m.month}>
-							{monthLabel(m.month)} {m.draft ? "確認待ち" : m.result ? "記録済み" : ""}
+							{monthLabel(m.month)}{" "}
+							{m.draft ? (m.draft.needsReview ? "要確認" : "自動集計") : m.result ? "記録済み" : ""}
 						</option>
 					))}
 				</select>
 			</div>
-			{row.draft ? (
-				<DraftNote draft={row.draft} />
-			) : (
-				<Totals row={row} monthly={data.funds.monthly} />
-			)}
-			<details key={row.month} open={row.draft ? true : undefined}>
+			<MonthlyTotals row={row} monthly={data.funds.monthly} />
+			<details key={row.month} open={row.draft?.needsReview || undefined}>
 				<summary className="cursor-pointer font-semibold text-primary text-sm">
-					家族の手取りと消費支出を確認・入力
+					{row.result && row.draft ? "手動で補正" : "家族の手取りと消費支出を確認・入力"}
 				</summary>
 				<form
 					onChange={() => change(true)}
 					className="space-y-3 mt-3 text-sm"
-					key={`${row.month}-${row.version}-${row.draft?.cardVersion}`}
+					key={`${row.month}-${row.version}-${!!row.draft}`}
 					onSubmit={(e) => {
 						e.preventDefault();
 						void save(row, new FormData(e.currentTarget));
@@ -163,7 +180,7 @@ export function Household({
 				>
 					{!row.draft && (
 						<p>
-							家族全員の合計を入力します。カード利用分は利用月の支出に一度だけ含めます。CSVの金額は自動で加算されません。
+							家族全員の合計を入力します。カードは銀行引落月に一度だけ含めます。CSVの金額は加算されません。
 						</p>
 					)}
 					<p>
@@ -201,12 +218,16 @@ export function Household({
 					{row.draft?.needsReview && (
 						<label className="flex items-center gap-2">
 							<input type="checkbox" required />
-							未反映の取引やカード利用分を確認しました
+							未反映の取引を確認しました
 						</label>
 					)}
 					{error && <p role="alert">{error}</p>}
 					<Button disabled={busy} type="submit">
-						{row.draft ? "家計案を確定" : "家計収支を保存"}
+						{row.draft
+							? row.draft.needsReview
+								? "家計案を確定"
+								: "補正して保存"
+							: "家計収支を保存"}
 					</Button>
 				</form>
 			</details>

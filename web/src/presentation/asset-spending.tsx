@@ -27,6 +27,23 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 					直前3か月平均 {money(v.average)} ・ 差額 {money(v.total - v.average)}
 				</p>
 			)}
+			<p className="text-sm text-muted-foreground">
+				利用月ごとの分析です。銀行引落月の収支には加算しません。
+			</p>
+			{!!v.purposes?.length && (
+				<div className="space-y-1 text-sm">
+					<h3 className="font-bold">使い道（店名から推定）</h3>
+					{v.purposes.map((p) => (
+						<p key={p.name} className="flex justify-between gap-2 tabular-nums">
+							<span>{p.name}</span>
+							<span>
+								{money(p.yen)}
+								{p.average !== null && `（直前3か月平均 ${money(p.average)}）`}
+							</span>
+						</p>
+					))}
+				</div>
+			)}
 			{s && s.average !== null && s.frequency !== null && (
 				<p className="rounded-xl bg-highlight p-3 text-highlight-ink break-all">
 					{s.reason}　{s.shop}
@@ -305,7 +322,8 @@ export function Spending({
 					if (leave()) toggle(!open);
 				}}
 			>
-				月別の支出<span className="text-sm text-primary">{open ? "閉じる" : "明細・CSV"}</span>
+				カード利用分析（任意）
+				<span className="text-sm text-primary">{open ? "閉じる" : "明細・CSV"}</span>
 			</button>
 			{open && (
 				<div className="space-y-3">

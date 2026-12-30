@@ -2505,3 +2505,48 @@ it("resumes mentioned answers and reminder examples but releases unrelated direc
 		expect(dispatch).not.toHaveBeenCalled();
 	});
 });
+
+import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
+it("resolves weekly assets directly on a financial follow-up without retaining balances", async () => {
+	const repo = createBalanceRepository(db, group);
+	const moneytree = { institution_entity_key: "sample", moneytree_account_id: 202 };
+	const account = await repo.create(
+		"example",
+		"架空の週次預金",
+		{
+			category: "預貯金",
+			plan: "通常",
+			liquid: "すぐ使える",
+			included: true,
+			bank: "",
+			holder: "",
+		},
+		moneytree,
+	);
+	const jst = new Date(Date.now() + 9 * 3600000);
+	const sunday =
+		Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - jst.getUTCDay()) -
+		9 * 3600000;
+	for (const i of [1, 0]) {
+		await repo.sync(new Date(sunday - i * 604800000).toISOString(), [
+			{ account_id: account.id, moneytree, balance_yen: i ? 454545 : 575757 },
+		]);
+	}
+	await withAgent(
+		async (_, run, send, answers, buttons, _click, sql) => {
+			run.mockResolvedValueOnce(response("read_family_assets", { view: "summary" }));
+			await send("くろちゃん、家族の純資産は？", false);
+			run.mockResolvedValueOnce(response("read_family_assets", { view: "weekly" }));
+			await send("先週からどう変わった？");
+			expect(answers.at(-1)).toContain("前週差　+121,212円");
+			expect(buttons.at(-1)).toEqual([]);
+			expect(run).toHaveBeenCalledTimes(2);
+			const stored = sql.exec("SELECT text FROM family_outgoing").toArray();
+			expect(JSON.stringify([stored, run.mock.calls])).not.toMatch(
+				/575,?757|454,?545|121,?212|架空の週次預金/,
+			);
+		},
+		1,
+		["t0"],
+	);
+});

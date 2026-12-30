@@ -260,3 +260,31 @@ it("does not turn unknown liquidity into zero when a liability is present", () =
 	const negative = linked({ ...bank, category: "未分類", liquid: "未確認" }, [-1, -2, -3, -4]);
 	expect(summarize([linked(bank, [1, 2, 3, 4]), negative], monday).weekly?.declining).toBe(true);
 });
+
+it("answers weekly LINE questions using only the current linked scope without bridging gaps", () => {
+	const answer = (...accounts: Account[]) =>
+		assetAnswer(
+			{
+				accounts,
+				summary: summarize(accounts, monday),
+				settings: { version: 0, report: false, goal: null },
+				progress: null,
+			},
+			"weekly",
+		);
+	const deposit = linked(bank, [3000, 2000]);
+	const complete = answer(deposit, account(fund));
+	expect(complete).toContain("2026-12-27 → 2027-01-03");
+	expect(complete).toContain("前週差　+1,000円");
+	expect(complete).toContain("取得時点の記録");
+	expect(complete).not.toMatch(/480|架空/);
+	expect(answer(linked(bank, [2000, 2000]))).toContain("前週差　0円");
+	expect(answer(account(bank))).toContain("連携口座がありません");
+	const partial = answer(deposit, linked(fund, [400]));
+	expect(partial).toContain("前週1件");
+	expect(partial).not.toContain("前週差　");
+	const first = answer(linked(bank, [2000]));
+	expect(first).toContain("前週差はまだ分かりません");
+	expect(first).not.toMatch(/前週差　|[+-]2,000/);
+	expect(answer(linked(bank, []))).not.toContain("円");
+});

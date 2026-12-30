@@ -3,7 +3,7 @@ import type { AssetPanel, AssetStore } from "../ports/assets";
 import type { ReadTool } from "../ports/read-tools";
 import { portfolio } from "./assets";
 type Data = Awaited<ReturnType<AssetPanel["load"]>>;
-const views = ["summary", "updates", "goal", "liquidity", "breakdown"] as const;
+const views = ["summary", "weekly", "updates", "goal", "liquidity", "breakdown"] as const;
 type View = (typeof views)[number];
 
 function yen(n: string | number) {
@@ -44,9 +44,33 @@ function difference(value: string | null) {
 		? "前月差は両月の全口座を確認後に表示します。"
 		: `前月差　${BigInt(value) > 0 ? "+" : ""}${yen(value)}`;
 }
+function weeklyAnswer(week: Data["summary"]["weekly"]) {
+	if (!week)
+		return "集計対象のMoneytree連携口座がありません。家族全体の純資産は「家族の純資産は？」で確認できます。";
+	const { current: c, previous: p, delta } = week;
+	const comparison =
+		delta === null
+			? `同じ口座設定の記録がそろわないため、前週差はまだ分かりません。未確認は今回${c.missing}件、前週${p.missing}件です。`
+			: `前週差　${BigInt(delta) > 0 ? "+" : ""}${yen(delta)}`;
+	const partial = c.missing || c.unknown;
+	return [
+		`Moneytree連携分（現在の対象${week.count}口座）
+${p.day} → ${c.day}（日本時間・日曜）`,
+		comparison,
+		c.net === null ? "" : `今回の合計（取得済み${c.count}口座）　${yen(c.net)}`,
+		c.ready === null ? "" : `すぐ使える額${partial ? "（既知分）" : ""}　${yen(c.ready)}`,
+		c.unknown ? `流動性が未確認の口座が${c.unknown}件あります。` : "",
+		c.unverified || p.unverified ? "金融機関の更新日時が不明な分は取得時点の記録です。" : "",
+		week.declining ? "すぐ使える額は3週続けて減っています。" : "",
+		delta !== null ? "残高差には資金移動や評価額の変動も含まれます。" : "",
+	]
+		.filter(Boolean)
+		.join("\n");
+}
 export function assetAnswer(data: Data, view: View) {
 	const { summary: s, settings } = data;
 	const current = s.trend[0];
+	if (view === "weekly") return weeklyAnswer(s.weekly);
 	if (view === "goal") return goal(data);
 	if (view === "updates" || current?.net == null) return updates(data);
 	if (view === "liquidity") return liquidityNote(data);
@@ -91,7 +115,7 @@ export function assetQuery(
 		name: "read_family_assets",
 		answerOnly: "direct",
 		description:
-			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。金額を推測しない。変更はWebから。",
+			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。Moneytree連携分の前週差・週次比較はweekly。資産の話題が続いている場合の「先週からどう変わった？」もweekly。何の比較か曖昧なら呼ばずに聞き返す。金額を推測しない。変更はWebから。",
 		parametersJsonSchema: {
 			type: "object",
 			properties: { view: { type: "string", enum: views } },

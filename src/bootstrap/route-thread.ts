@@ -30,7 +30,7 @@ async function decide(
 
 	const limited = () => input.passive && !store.threads.reserveScan(Date.now());
 	if (!AI || !AI_GATEWAY_ID || (!input.pending && limited()))
-		return { ...(await routeConversation(input, undefined)), unavailable: true };
+		return { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
 	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
 	const initial = await routeConversation(input, engine);
 	// A pending question has its own bounded scan budget. Charge ordinary turns only once identified.
@@ -141,7 +141,7 @@ export async function routeThread(
 	} catch {
 		log.failure("conversation_decision_failed");
 		route = input.quotedThread
-			? await routeConversation(input, undefined)
+			? { ...(await routeConversation(input, undefined)), approval: true, unavailable: true }
 			: { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
 	}
 	const effective = routedJob(job, input, route);

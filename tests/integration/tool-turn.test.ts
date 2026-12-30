@@ -114,7 +114,7 @@ async function withAgent(
 						? (relations.shift() ?? "independent")
 						: "independent";
 					const intent = intents.shift();
-					if (choice === "timeout") throw new Error("timeout");
+					if (choice === "timeout" || intent === "timeout") throw new Error("timeout");
 					return Response.json({
 						answers: {
 							relation: { choice, confidence: 1 },
@@ -293,13 +293,19 @@ it("keeps quoted memory requests on their thread while classifying the new inten
 			await send("何を覚えてる？", false, quote);
 			expect(answers.at(-1)).toContain("星が好き");
 			expect(run).toHaveBeenCalledTimes(2);
+			const repo = createReminderRepository(db);
+			const before = await repo.list(group);
+			run.mockResolvedValueOnce(response("create_reminder", entry));
+			await send("毎週風船を準備するよう通知して", false, quote);
+			expect(await repo.list(group)).toEqual(before);
+			expect(_buttons.at(-1)?.length).toBeGreaterThan(0);
 		},
 		1,
 		[],
 		false,
 		0,
 		[],
-		["other", "remember", "memories"],
+		["other", "remember", "memories", "timeout"],
 	);
 });
 it("routes natural inventories and schedule questions through a shared decision", async () => {

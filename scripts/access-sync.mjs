@@ -30,13 +30,12 @@ export function accessInputs(env) {
 	if (common && (typeof common.team !== "string" || !/^[a-z0-9-]{1,63}$/.test(common.team)))
 		throw new Error("TF_ACCESS_COMMON のteamにはチーム名のみを指定してください。");
 	if ((web || mcp) && !common) throw new Error("TF_ACCESS_COMMON が必要です。");
-	if (mcp && (!email(mcp.email) || typeof mcp.redirect_uri !== "string"))
-		throw new Error("MCPのemailとredirect_uriを確認してください。");
+	if (mcp && !email(mcp.email)) throw new Error("MCPのemailを確認してください。");
 	if (web && (!Array.isArray(web.emails) || !web.emails.length || !web.emails.every(email)))
 		throw new Error("Webのemailsには家族のメール一覧を指定してください。");
 	return {
 		team: common?.team,
-		balance: withProvider(mcp, common),
+		balance: withProvider(mcp && { email: mcp.email, google_idp_id: mcp.google_idp_id }, common),
 		web: withProvider(web, common),
 	};
 }

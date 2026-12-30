@@ -4,8 +4,6 @@ account_id        = "your-cloudflare-account-id"
 # balance_access = {
 #   google_idp_id = "00000000-0000-0000-0000-000000000000"
 #   email         = "owner@example.test"
-#   redirect_uri  = "https://chatgpt.com/connector/oauth/REPLACE_WITH_ACTUAL_CALLBACK"
-#   additional_redirect_uris = ["https://chatgpt.com/connector/oauth/SECOND_CALLBACK"] # optional
 # }
 # web_access = {
 #   google_idp_id = "00000000-0000-0000-0000-000000000000"

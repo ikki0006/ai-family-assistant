@@ -5,7 +5,7 @@ import { execute } from "../terraform.mjs";
 
 const google_idp_id = "00000000-0000-0000-0000-000000000000";
 const common = { team: "family", google_idp_id };
-const mcp = { email: "owner@example.test", redirect_uri: "https://chatgpt.com/example" };
+const mcp = { email: "owner@example.test" };
 const web = { emails: [mcp.email, "other@example.test"] };
 const env = {
 	OPERATION: "apply",
@@ -26,6 +26,17 @@ const unexpected = () => assert.fail("unexpected call");
 test("shares the IdP and ignores retired MCP inputs without changing Terraform resource names", async () => {
 	assert.deepEqual(JSON.parse(inputs.balance), { ...mcp, google_idp_id });
 	assert.deepEqual(JSON.parse(inputs.web), { ...web, google_idp_id });
+	assert.equal(
+		accessInputs({
+			...env,
+			MCP_ACCESS: JSON.stringify({
+				...mcp,
+				redirect_uri: "https://example.test/old",
+				additional_redirect_uris: ["https://example.test/*"],
+			}),
+		}).balance,
+		inputs.balance,
+	);
 	const legacy = { BALANCE_ACCESS: inputs.balance, WEB_ACCESS: inputs.web };
 	assert.throws(() => accessInputs(legacy), /TF_ACCESS_COMMON/);
 	assert.equal(accessInputs({ ...legacy, ACCESS_COMMON: env.ACCESS_COMMON }).balance, undefined);

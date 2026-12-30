@@ -92,7 +92,10 @@ if (import.meta.main) {
 	env.TF_DATA_DIR = mkdtempSync(join(tmpdir(), "terraform-"));
 	try {
 		const terraform = (...args) => run(env, ...args);
-		const report = (text) => appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n\n`);
+		const report = (text) => {
+			appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n\n`);
+			process.stdout.write(`${text}\n`);
+		};
 		execute(env, terraform, report);
 		await syncAccess(env, inputs, terraform, report);
 	} finally {

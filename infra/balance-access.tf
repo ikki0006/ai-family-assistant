@@ -1,19 +1,23 @@
 # Optional. The Google IdP and its client secret stay outside Terraform state.
 variable "balance_access" {
   type = object({
-    google_idp_id = string
-    email         = string
-    redirect_uri  = string
+    google_idp_id            = string
+    email                    = string
+    redirect_uri             = string
+    additional_redirect_uris = optional(list(string), [])
   })
   default   = null
   sensitive = true
   validation {
     condition = var.balance_access == null ? true : (
       can(regex("^https://[^/*?#[:space:]]+/[^*#[:space:]]+$", var.balance_access.redirect_uri)) &&
+      alltrue([for uri in var.balance_access.additional_redirect_uris :
+        can(regex("^https://chatgpt[.]com/connector/oauth/[A-Za-z0-9_-]+$", uri))
+      ]) &&
       can(regex("^[^@[:space:]]+@[^@[:space:]]+$", var.balance_access.email)) &&
       can(regex("^[0-9a-fA-F-]{36}$", var.balance_access.google_idp_id))
     )
-    error_message = "Specify one exact HTTPS callback, an owner email and the Google Access IdP UUID."
+    error_message = "Specify an exact HTTPS callback, an owner email and the Google Access IdP UUID. Additional callbacks must be exact ChatGPT connector URLs without query strings."
   }
 }
 
@@ -38,7 +42,7 @@ resource "cloudflare_zero_trust_access_application" "balances" {
       enabled                = true
       allow_any_on_localhost = false
       allow_any_on_loopback  = false
-      allowed_uris           = [var.balance_access.redirect_uri]
+      allowed_uris           = distinct(concat([var.balance_access.redirect_uri], var.balance_access.additional_redirect_uris))
     }
   }
 }

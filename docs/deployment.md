@@ -44,6 +44,20 @@ Settings → Secrets and variables → Actions のRepository secretsを使用す
 
 R2用の鍵は実行時に生成する。本番stateにWorkerとD1がない場合や、管理中のAccess設定がSecretにない場合は停止する。GitHub上の実行は直列化し、ローカルとの競合にはR2のロックを使う。過去の実行を再利用せず、mainの最新コミットから起動する。失敗時は下記のローカル手順で詳細を確認する。
 
+### ChatGPTのMCP接続を追加するとき
+
+新しい接続の[コールバックURL](https://developers.openai.com/plugins/build/auth)が既存のものと異なる場合、同じ `TF_MCP_ACCESS` に `additional_redirect_uris` を追記する。既存の接続だけなら省略できる。
+
+```json
+{
+  "email": "owner@example.test",
+  "redirect_uri": "https://chatgpt.com/connector/oauth/original",
+  "additional_redirect_uris": ["https://chatgpt.com/connector/oauth/second"]
+}
+```
+
+本人が作成した接続のURLだけを指定する。ワイルドカード、クエリ、認証コード、stateは含めない。Google側のコールバックは変更しない。mainでTerraformのplanを実行し、MCPの `allowed_uris` が意図した件数に変わることを確認してから手動でapplyする。新しい接続でツール一覧を確認できたら、旧接続が不要な場合は新URLを `redirect_uri` に移し、追加欄から取り除いて同様に反映する。
+
 ## 認証・ローカル設定
 
 `infra/terraform.tfvars.example`からGit管理外の`infra/terraform.tfvars`を作る。

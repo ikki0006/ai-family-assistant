@@ -9,6 +9,7 @@ import {
 } from "../../domain/threads/thread";
 import { ResearchJobs } from "./research-jobs";
 import { installSavedJobs } from "./saved-jobs";
+import { installOnce } from "./schema-steps";
 import { installSpaceLinks } from "./space-links";
 import { WebTopics } from "./web-topics";
 
@@ -28,6 +29,15 @@ export class ThreadRepository {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS thread_actions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL REFERENCES thread_sources(message_id) ON DELETE CASCADE,action TEXT NOT NULL,owner TEXT,revisitAt INTEGER)",
 		);
+		installOnce(sql, "thread-action-revision-title", () => {
+			if (
+				!sql
+					.exec("SELECT 1 FROM pragma_table_info('thread_actions') WHERE name='revisionTitle'")
+					.toArray().length
+			)
+				sql.exec("ALTER TABLE thread_actions ADD COLUMN revisionTitle TEXT");
+			return undefined;
+		});
 		sql.exec(`CREATE TABLE IF NOT EXISTS action_occurrences(thread TEXT PRIMARY KEY REFERENCES thread_actions(thread) ON DELETE CASCADE,
  source TEXT NOT NULL REFERENCES thread_sources(message_id) ON DELETE CASCADE, occurrence TEXT NOT NULL, moment TEXT NOT NULL, changes INTEGER NOT NULL DEFAULT 0)`);
 		this.webTopics = new WebTopics(sql);
@@ -92,7 +102,7 @@ export class ThreadRepository {
 	action(thread: string) {
 		return this.sql
 			.exec<NextAction>(
-				"SELECT source,action,owner,revisitAt FROM thread_actions WHERE thread=?",
+				"SELECT source,action,owner,revisitAt,revisionTitle FROM thread_actions WHERE thread=?",
 				thread,
 			)
 			.toArray()[0];
@@ -136,13 +146,14 @@ export class ThreadRepository {
 		this.sql.exec("DELETE FROM thread_actions WHERE thread=?", id);
 		if (!next) return;
 		this.sql.exec(
-			`INSERT INTO thread_actions(thread,source,action,owner,revisitAt)
- SELECT s.thread,m.id,?,?,? FROM thread_sources s JOIN family_messages m ON m.id=s.message_id JOIN threads t ON t.id=s.thread
+			`INSERT INTO thread_actions(thread,source,action,owner,revisitAt,revisionTitle)
+ SELECT s.thread,m.id,?,?,?,? FROM thread_sources s JOIN family_messages m ON m.id=s.message_id JOIN threads t ON t.id=s.thread
  WHERE s.thread=? AND m.id=? AND m.role='user' AND m.id NOT LIKE 'postback:%' AND t.status IN ('active','waiting')
  AND NOT EXISTS (SELECT 1 FROM thread_sources r JOIN family_messages later ON later.id=r.message_id WHERE r.thread=s.thread AND r.summarized=1 AND later.role='user' AND later.at>m.at AND later.id NOT LIKE 'postback:%')`,
 			next.action,
 			next.owner,
 			next.revisitAt,
+			next.revisionTitle ?? null,
 			id,
 			next.source,
 		);

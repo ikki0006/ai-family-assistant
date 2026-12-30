@@ -266,9 +266,9 @@ it("keeps symptoms independent and only accepts discussion of a known repeated s
 	if (!item) throw Error("missing investigation");
 	expect(item.key).toBe("improvement:plain");
 	expect(investigation(repeated, (key) => key !== item.key)?.key).toBe("improvement:silent");
-	expect(investigationRequest("お願いします！", () => item.key)).toContain("説明だけ");
-	expect(investigationRequest("お願い", () => "unrelated")).toBeUndefined();
-	expect(investigationRequest("お願いしないで", () => item.key)).toBeUndefined();
+	expect(investigationRequest(true, () => item.key)).toContain("説明だけ");
+	expect(investigationRequest(true, () => "unrelated")).toBeUndefined();
+	expect(investigationRequest(false, () => item.key)).toBeUndefined();
 	const generate = vi
 		.fn()
 		.mockResolvedValueOnce('{"index":0,"hint":"budget"}')
@@ -367,7 +367,8 @@ it("only proposes an unambiguous shared revision in the originating thread and r
 		source: "u",
 		thread: "trip",
 		at: morning - 7200000,
-		action: "資料「旅行の準備」を更新する",
+		action: "見直しておきたい旅行の準備",
+		revisionTitle: "旅行の準備",
 		version: 1,
 		revisitAt: null,
 		owner: null,
@@ -381,8 +382,12 @@ it("only proposes an unambiguous shared revision in the originating thread and r
 	expect(revisionFor(t, docs)).toEqual(row.update);
 	expect(docs.revisionTargets).toHaveBeenCalledWith("trip", "旅行の準備");
 	docs.revisionTargets.mockReturnValue([]);
-	expect(revisionFor({ ...t, action: "資料「旅行」を更新" }, docs)).toBeUndefined();
-	expect(revisionFor({ ...t, action: "資料「旅行の準備」を読む" }, docs)).toBeUndefined();
+	expect(
+		revisionFor({ ...t, revisionTitle: "旅行", action: "資料「旅行」を更新" }, docs),
+	).toBeUndefined();
+	expect(
+		revisionFor({ ...t, revisionTitle: null, action: "資料「旅行の準備」を読む" }, docs),
+	).toBeUndefined();
 	docs.revisionTargets.mockReturnValue([row.update, row.update]);
 	expect(revisionFor(t, docs)).toBeUndefined();
 	expect(sameRevision(row.update, { ...row.update, parent: "other" })).toBe(false);
@@ -407,8 +412,8 @@ it("reviews repeated outcomes only and keeps investigation distinct from approva
 		const item = investigation(null, () => true, repeated);
 		expect(item?.key).toMatch(/^improvement:/);
 		expect(investigation(null, () => false, repeated)).toBeUndefined();
-		expect(investigationRequest("お願い", () => item?.key)).toContain("架空の例と反例");
-		expect(investigationRequest("役立った", () => item?.key)).toBeUndefined();
+		expect(investigationRequest(true, () => item?.key)).toContain("架空の例と反例");
+		expect(investigationRequest(false, () => item?.key)).toBeUndefined();
 	}
 });
 it("opens a category-specific investigation only for repeated gaps, without passing private data", () => {
@@ -418,8 +423,8 @@ it("opens a category-specific investigation only for repeated gaps, without pass
 	expect(proposal?.key).toBe("improvement:area:search");
 	expect(proposal?.text).toContain("Web検索");
 	expect(investigation(null, () => false, null, [row])).toBeUndefined();
-	const spec = investigationRequest("お願い", () => proposal?.key);
+	const spec = investigationRequest(true, () => proposal?.key);
 	expect(spec).toContain("Web検索");
 	expect(spec).not.toContain("private");
-	expect(investigationRequest("お願い", () => "improvement:area:private")).toBeUndefined();
+	expect(investigationRequest(true, () => "improvement:area:private")).toBeUndefined();
 });

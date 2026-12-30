@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	handleImprovement,
-	requestsImprovementProposal,
+	isImprovementRequest,
 } from "../../src/application/improvements/handle-improvement";
 import type {
 	Improvement,
@@ -77,7 +77,11 @@ describe("improvement approval", () => {
 it("accepts natural PR requests as proposals without dispatching", async () => {
 	const deps = setup();
 	const text = "ゴミの予定をDBから参照できるように改良してプルリク上げて";
-	expect(await handleImprovement({ ...input, text }, deps)).toContain("承認してPR作成");
+	expect(await handleImprovement({ ...input, text }, deps)).toBeNull();
+	expect(deps.repository.create).not.toHaveBeenCalled();
+	expect(await handleImprovement({ ...input, text: `改善: ${text}` }, deps)).toContain(
+		"承認してPR作成",
+	);
 	expect(deps.repository.create).toHaveBeenCalledWith("group", "event", text);
 	expect(deps.dispatcher.dispatch).not.toHaveBeenCalled();
 	expect(await handleImprovement({ ...input, text: "明日ごみを出して" }, deps)).toBeNull();
@@ -95,12 +99,11 @@ it("parses a contextual proposal but cannot turn it into an approved execution",
 });
 
 it("routes explicit changes and requests quoting a bot proposal, never ordinary agreement alone", () => {
-	const proposal = "表示の改善について「承認してPR作成」で進めます";
-	expect(requestsImprovementProposal("改善：選択肢の表示を直す")).toBe(true);
-	expect(requestsImprovementProposal("表示を修正してPRを上げて")).toBe(true);
-	expect(requestsImprovementProposal("お願い。選択肢が見えない", proposal)).toBe(true);
-	expect(requestsImprovementProposal("お願い", "通知を登録しますか？")).toBe(false);
-	expect(requestsImprovementProposal("お願い")).toBe(false);
-	expect(requestsImprovementProposal("お願いしません", proposal)).toBe(false);
-	expect(requestsImprovementProposal("キャンセル", proposal)).toBe(false);
+	expect(isImprovementRequest("改善：選択肢の表示を直す")).toBe(true);
+	expect(isImprovementRequest("表示を修正してPRを上げて")).toBe(false);
+	expect(isImprovementRequest("お願い。選択肢が見えない")).toBe(false);
+	expect(isImprovementRequest("承認してPR作成")).toBe(false);
+	expect(isImprovementRequest("お願い")).toBe(false);
+	expect(isImprovementRequest("お願いしません")).toBe(false);
+	expect(isImprovementRequest("キャンセル")).toBe(false);
 });

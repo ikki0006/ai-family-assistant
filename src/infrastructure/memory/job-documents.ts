@@ -38,7 +38,7 @@ export class JobDocuments {
 	): RevisionCandidate[] {
 		const query = term.normalize("NFKC").trim().toLowerCase();
 		if (!key && ((!query && !scope?.space && !scope?.thread) || query === "不明")) return [];
-		const recent = query === "直前" && !key && !scope;
+
 		const rows = this.sql
 			.exec<{
 				key: string;
@@ -58,7 +58,7 @@ export class JobDocuments {
  ON y.source_job=x.job WHERE x.thread=? AND y.locator=r.locator))
 )
  SELECT key,version,parent,space,name,title FROM heads WHERE (? IS NOT NULL AND key=?) OR (? IS NULL AND
- (? OR instr(lower(name),?) OR instr(lower(title),?) OR instr(lower(summary),?) OR substr(key,1,8)=?))
+ (instr(lower(name),?) OR instr(lower(title),?) OR instr(lower(summary),?) OR substr(key,1,8)=?))
  ORDER BY created_at DESC,key LIMIT ?`,
 				scope?.space ?? null,
 				scope?.space ?? null,
@@ -67,12 +67,12 @@ export class JobDocuments {
 				key ?? null,
 				key ?? null,
 				key ?? null,
-				Number(recent),
+
 				query,
 				query,
 				query,
 				query.replace(/^#/, ""),
-				recent ? 1 : 6,
+				6,
 			)
 			.toArray();
 		return rows.map(({ key, version, parent, space, name, title }) => ({

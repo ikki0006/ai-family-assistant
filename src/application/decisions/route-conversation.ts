@@ -17,6 +17,8 @@ export interface RoutingInput {
 	candidates: ThreadCandidate[];
 	passive: boolean;
 	quotedThread?: string;
+	investigation?: boolean;
+	quotedBot?: string;
 	pending?: { text: string; improvement: boolean; thread: string };
 	previous?: string;
 	photos?: { id: string; at: number }[];
@@ -29,8 +31,8 @@ export type Route = {
 	thread?: string;
 	start?: boolean;
 	proposeJob?: boolean;
-	improvement?: "ask" | "consult";
-	intent?: Exclude<keyof typeof intentCriteria, "other">;
+	improvement?: "ask" | "consult" | "withdraw" | "investigate";
+	intent?: Exclude<keyof typeof intentCriteria, "other" | "investigate">;
 	lookup?: boolean;
 	approval?: boolean;
 	photo?: string;
@@ -41,6 +43,8 @@ export function decisionRequest({
 	recent,
 	candidates,
 	photos = [],
+	quotedBot,
+	investigation,
 	pending,
 	previous,
 }: RoutingInput): DecisionRequest {
@@ -77,6 +81,8 @@ export function decisionRequest({
 	return {
 		input: JSON.stringify({
 			assistant: assistantNames,
+			...(quotedBot ? { quotedBot: quotedBot.slice(0, 500) } : {}),
+			...(investigation ? { investigation } : {}),
 			...(pending ? { pending: { text: pending.text, improvement: pending.improvement } } : {}),
 			threads,
 			recent: recent.slice(-5, -1).map(excerpt),
@@ -112,6 +118,7 @@ export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine | undefined,
 ): Promise<Route> {
+	if (!engine && (input.pending || input.investigation)) return { mode: "observe" };
 	if (
 		input.quotedThread &&
 		!input.passive &&
@@ -138,9 +145,10 @@ function classify(
 		thread,
 	} = answers;
 	const response = responseRoute(read, improvement, intent);
-	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
+	if (input.investigation && !input.passive) return investigationRoute(input, response, intent);
 	const linked = relationRoute(input, relation, response);
 	if (linked) return linked;
+	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
 	const match = matchThread(input, thread, needs_history);
 	if (!input.passive || (certain(direct) && !certain(suggest))) return { ...response, ...match };
 	if (certain(direct, 0.6, 0.6))
@@ -155,6 +163,17 @@ function classify(
 	return { ...fallback, ...match };
 }
 
+function investigationRoute(
+	input: RoutingInput,
+	response: Route,
+	intent?: { choice: string; confidence: number },
+): Route {
+	const anchor = input.quotedThread ? { thread: input.quotedThread } : {};
+	if (response.intent) return { ...response, ...anchor };
+	return intent?.choice === "investigate" && intent.confidence >= 0.9
+		? { mode: "respond", improvement: "investigate", ...anchor }
+		: { mode: "read", ...anchor };
+}
 function responseRoute(
 	read: { noul: number; confidence: number },
 	improvement?: { noul: number; confidence: number },
@@ -165,7 +184,8 @@ function responseRoute(
 		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
 	if (intent && intent.confidence >= 0.9) {
 		const choice = Object.keys(intentCriteria).find(
-			(key): key is NonNullable<Route["intent"]> => key !== "other" && key === intent.choice,
+			(key): key is NonNullable<Route["intent"]> =>
+				key !== "other" && key !== "investigate" && key === intent.choice,
 		);
 		if (choice) return { mode: choice === "remember" ? "respond" : "read", intent: choice };
 	}
@@ -204,6 +224,13 @@ export function relationRoute(
 		? input.previous
 		: undefined;
 	if (choice === "independent") return;
+	if (input.pending?.improvement && choice === "withdraw")
+		return {
+			mode: "respond",
+			thread: input.pending.thread,
+			answered: true,
+			improvement: "withdraw",
+		};
 	if (input.pending && (choice === "answer" || choice === "history"))
 		return {
 			mode: choice === "history" ? "read" : "respond",

@@ -6,7 +6,7 @@ export interface ResearchCatalog {
 	spaces: Pick<SpaceCatalog, "named" | "list"> & { existing(key: string): Destination | undefined };
 	documents: {
 		quoted(lineId: string): string | undefined;
-		search(term: string, key?: string): RevisionCandidate[];
+		search(term: string, key?: string, scope?: { thread: string }): RevisionCandidate[];
 		target(
 			thread: string,
 			ref: DocumentRef,

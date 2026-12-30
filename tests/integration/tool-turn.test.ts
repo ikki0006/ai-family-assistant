@@ -1240,6 +1240,28 @@ function savedFixture(sql: SqlStorage, title: string, body: string) {
 	);
 	return key;
 }
+it("resolves a recent document only within this thread and still requests approval", async () => {
+	await withAgent(async (_instance, run, send, answers, buttons, _click, sql) => {
+		const key = savedFixture(sql, "資料A", "対象");
+		savedFixture(sql, "資料B", "無関係");
+		run.mockImplementationOnce(() => {
+			sql.exec(
+				"INSERT INTO revision_sources SELECT source_job,thread,NULL FROM document_revisions,thread_members WHERE locator=?",
+				key,
+			);
+			return response("plan_job", {
+				goal: "料金を追記",
+				revise: "直前",
+				steps: [{ kind: "related" }],
+			});
+		});
+		await send("いまの資料、料金の欄も入れられる？");
+		expect(answers[0]).toContain("資料A");
+		expect(answers[0]).not.toContain("資料B");
+		expect(buttons[0]?.length).toBeGreaterThan(0);
+		expect(sql.exec("SELECT * FROM research_jobs").toArray()).toHaveLength(0);
+	});
+});
 it("requires independent selection and approval for saved documents with identical names", async () => {
 	await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
 		Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
@@ -2311,97 +2333,109 @@ async function missedNotification(store: SessionConversationStore, id: string, n
 it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "unconfigured"])(
 	"only offers repeated misses in a scheduled briefing and keeps approval separate (%s)",
 	async (stage) => {
-		await withAgent(async (instance, run, send, answers, buttons, click, sql) => {
-			const tick = Date.parse("2031-03-02T08:00:00+09:00");
-			const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
-			try {
-				const store = new SessionConversationStore(sql, instance.sessions);
-				const settings = briefingSettings(db, group);
-				await settings.save({
-					...(await settings.load()),
-					morning: true,
-					morningAt: "08:00",
-					quietTo: stage === "quiet" ? "09:00" : "08:00",
-					conversations: stage !== "disabled",
-					preparation: false,
-				});
-				Object.assign(Reflect.get(instance, "env"), {
-					LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
-					GH_IMPROVEMENT_TOKEN: stage === "unconfigured" ? undefined : "test",
-				});
-				await missedNotification(store, "a", tick);
-				await missedNotification(store, "b", tick);
-				run.mockImplementationOnce(async () => {
-					if (stage === "withdrawn") await store.forget("a", tick);
-					return modelText('{"index":0,"hint":"discuss"}');
-				});
-				await instance.runBriefings(tick);
-				expect(answers).toHaveLength(1);
-				expect(JSON.stringify(run.mock.calls)).not.toContain("合言葉");
-				if (["withdrawn", "disabled", "quiet", "unconfigured"].includes(stage)) {
-					expect(answers[0]).not.toContain("改善案");
-					expect(buttons[0]).toEqual([]);
-					expect(run).toHaveBeenCalledTimes(stage === "withdrawn" ? 1 : 0);
-					return;
-				}
-				expect(answers[0]).toContain("返信しなかった可能性");
-				expect(answers[0]).not.toContain("合言葉");
-				expect(buttons[0]).toHaveLength(2);
-				expect(store.reviews.stats(tick)?.confirmations).toBe(0);
-				if (stage === "dismissed") await click(button(buttons, 1));
-				if (stage !== "accepted") {
-					const next = tick + 86400000;
-					clock.mockReturnValue(next);
-					await instance.runBriefings(next);
-					expect(answers.at(-1)).not.toContain("改善案");
-					expect(run).toHaveBeenCalledOnce();
-					return;
-				}
-				const quote = sql
-					.exec<{ line_id: string }>(
-						"SELECT line_id FROM thread_members WHERE message_id LIKE 'push:%'",
-					)
-					.one().line_id;
-				expect(store.reviews.investigationKey("unknown", tick)).toBeUndefined();
-				expect(store.reviews.investigationKey(quote, tick + 31 * 86400000)).toBeUndefined();
-				const line = globalThis.fetch;
-				const dispatch = vi.fn(() => new Response(null, { status: 204 }));
-				let approve = "";
-				globalThis.fetch = async (url, init) => {
-					if (!String(url).startsWith("https://api.github.com/")) {
-						const msg = JSON.parse(String(init?.body)).messages[0];
-						if (msg.type === "flex") approve = msg.contents.footer.contents[0].action.data;
-						return line(url, init);
+		await withAgent(
+			async (instance, run, send, answers, buttons, click, sql) => {
+				const tick = Date.parse("2031-03-02T08:00:00+09:00");
+				const clock = vi.spyOn(Date, "now").mockReturnValue(tick);
+				try {
+					const store = new SessionConversationStore(sql, instance.sessions);
+					const settings = briefingSettings(db, group);
+					await settings.save({
+						...(await settings.load()),
+						morning: true,
+						morningAt: "08:00",
+						quietTo: stage === "quiet" ? "09:00" : "08:00",
+						conversations: stage !== "disabled",
+						preparation: false,
+					});
+					Object.assign(Reflect.get(instance, "env"), {
+						LINE_CHANNEL_ACCESS_TOKEN: "synthetic",
+						GH_IMPROVEMENT_TOKEN: stage === "unconfigured" ? undefined : "test",
+					});
+					await missedNotification(store, "a", tick);
+					await missedNotification(store, "b", tick);
+					run.mockImplementationOnce(async () => {
+						if (stage === "withdrawn") await store.forget("a", tick);
+						return modelText('{"index":0,"hint":"discuss"}');
+					});
+					await instance.runBriefings(tick);
+					expect(answers).toHaveLength(1);
+					expect(JSON.stringify(run.mock.calls)).not.toContain("合言葉");
+					if (["withdrawn", "disabled", "quiet", "unconfigured"].includes(stage)) {
+						expect(answers[0]).not.toContain("改善案");
+						expect(buttons[0]).toEqual([]);
+						expect(run).toHaveBeenCalledTimes(stage === "withdrawn" ? 1 : 0);
+						return;
 					}
-					if (init?.method !== "GET") return dispatch();
-					if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
-					if (String(url).includes("git/trees/"))
-						return Response.json({
-							tree: [
-								{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" },
-							],
-						});
-					return new Response("synthetic source");
-				};
-				run
-					.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
-					.mockResolvedValueOnce(
-						modelText('{"action":"improve","specification":"通知の依頼への返信漏れを防ぐ"}'),
-					);
-				clock.mockReturnValue(tick + 1000);
-				await send("お願い", false, quote);
-				expect(run).toHaveBeenCalledTimes(3);
-				expect(JSON.stringify(run.mock.calls[2])).toContain("架空の例と反例");
-				expect(JSON.stringify(run.mock.calls[2])).not.toContain("合言葉");
-				expect(approve).toBeTruthy();
-				expect(dispatch).not.toHaveBeenCalled();
-				await click(approve);
-				await click(approve);
-				expect(dispatch).toHaveBeenCalledOnce();
-			} finally {
-				clock.mockRestore();
-			}
-		});
+					expect(answers[0]).toContain("返信しなかった可能性");
+					expect(answers[0]).not.toContain("合言葉");
+					expect(buttons[0]).toHaveLength(2);
+					expect(store.reviews.stats(tick)?.confirmations).toBe(0);
+					if (stage === "dismissed") await click(button(buttons, 1));
+					if (stage !== "accepted") {
+						const next = tick + 86400000;
+						clock.mockReturnValue(next);
+						await instance.runBriefings(next);
+						expect(answers.at(-1)).not.toContain("改善案");
+						expect(run).toHaveBeenCalledOnce();
+						return;
+					}
+					const quote = sql
+						.exec<{ line_id: string }>(
+							"SELECT line_id FROM thread_members WHERE message_id LIKE 'push:%'",
+						)
+						.one().line_id;
+					expect(store.reviews.investigationKey("unknown", tick)).toBeUndefined();
+					expect(store.reviews.investigationKey(quote, tick + 31 * 86400000)).toBeUndefined();
+					const line = globalThis.fetch;
+					const dispatch = vi.fn(() => new Response(null, { status: 204 }));
+					let approve = "";
+					globalThis.fetch = async (url, init) => {
+						if (!String(url).startsWith("https://api.github.com/")) {
+							const msg = JSON.parse(String(init?.body)).messages[0];
+							if (msg.type === "flex") approve = msg.contents.footer.contents[0].action.data;
+							return line(url, init);
+						}
+						if (init?.method !== "GET") return dispatch();
+						if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+						if (String(url).includes("git/trees/"))
+							return Response.json({
+								tree: [
+									{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" },
+								],
+							});
+						return new Response("synthetic source");
+					};
+					run
+						.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+						.mockResolvedValueOnce(
+							modelText('{"action":"improve","specification":"通知の依頼への返信漏れを防ぐ"}'),
+						);
+					clock.mockReturnValue(tick + 1000);
+					await send("調べてほしい", false, quote);
+					expect(run).toHaveBeenCalledTimes(1);
+					await send("使える機能を見せて", false, quote);
+					expect(answers.at(-1)).toContain("家族で使えるツール");
+					await send("その件を掘り下げてもらえるかな", false, quote);
+					expect(run).toHaveBeenCalledTimes(3);
+					expect(JSON.stringify(run.mock.calls[2])).toContain("架空の例と反例");
+					expect(JSON.stringify(run.mock.calls[2])).not.toContain("合言葉");
+					expect(approve).toBeTruthy();
+					expect(dispatch).not.toHaveBeenCalled();
+					await click(approve);
+					await click(approve);
+					expect(dispatch).toHaveBeenCalledOnce();
+				} finally {
+					clock.mockRestore();
+				}
+			},
+			1,
+			[],
+			false,
+			0,
+			[],
+			["timeout", "tools", "investigate"],
+		);
 	},
 );
 it("searches with the original public request after selecting a conversation option", async () => {
@@ -2471,6 +2505,32 @@ function mockImprovementSource(instance: FamilyConversationAgent) {
 	};
 	return dispatch;
 }
+it("routes a paraphrased PR request through consultation before creating a draft", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			const dispatch = mockImprovementSource(instance);
+			run
+				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+				.mockResolvedValueOnce(
+					modelText('{"action":"improve","specification":"ゴミの予定をDBから参照する"}'),
+				);
+			await send("ゴミの予定をDBから参照できるように改良してプルリク上げて");
+			expect(answers).toHaveLength(1);
+			const row = await db
+				.prepare(
+					"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
+				)
+				.bind(group)
+				.first();
+			expect(row?.specification).toContain("ゴミの予定をDBから参照する");
+			expect(dispatch).not.toHaveBeenCalled();
+		},
+		1,
+		[],
+		false,
+		1,
+	);
+});
 it("takes a short unmentioned correction about the last bot reply to a proposal, never dispatch", async () => {
 	await withAgent(
 		async (instance, run, send, answers) => {
@@ -2497,7 +2557,7 @@ it("takes a short unmentioned correction about the last bot reply to a proposal,
 		1,
 		[],
 		false,
-		0,
+		[0, 1],
 		["continuation"],
 	);
 });
@@ -2587,6 +2647,42 @@ it("asks about uncertain feedback before source access and stops when declined",
 	);
 });
 
+it("does not execute a quoted example on a failed consultation decision", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			await send("このbotの表示が少し不便かも", false);
+			const quote = sql
+				.exec<{ line_id: string }>(
+					"SELECT line_id FROM thread_members WHERE line_id IS NOT NULL LIMIT 1",
+				)
+				.one().line_id;
+			await send("明日8時に通知して", false, quote);
+			expect(run).not.toHaveBeenCalled();
+			expect(answers).toHaveLength(1);
+		},
+		1,
+		[],
+		false,
+		0.75,
+		[],
+		["other", "timeout"],
+	);
+});
+it("withdraws a pending consultation by intent without opening source access", async () => {
+	await withAgent(
+		async (_instance, run, send, answers) => {
+			await send("なんだか使いづらい", false);
+			await send("この話はここまでにしよう", false);
+			expect(answers.at(-1)).toContain("終了");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		[],
+		false,
+		[0.7, 0],
+		["withdraw"],
+	);
+});
 it("resumes mentioned answers and reminder examples but releases unrelated direct requests", async () => {
 	await withAgent(
 		async (instance, run, send, answers) => {

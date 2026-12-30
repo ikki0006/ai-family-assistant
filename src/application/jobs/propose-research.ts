@@ -38,13 +38,25 @@ function findRevision(
 ): Menu | undefined {
 	const { plan } = request;
 	if (request.proactive || !(plan.revise || plan.update)) return;
-	const { link, quote, thread, latestText } = context;
+	const { link, quote, thread } = context;
 	const key = link === undefined && quote ? docs.quoted(quote) : link;
 	if (!plan.revise && key === undefined) return;
 	if (key && plan.update?.key === key && docs.target(thread, plan.update)) return;
 	const term = plan.revise ?? "";
-	if (key === null || (!key && !revisionTerm(latestText, term, quote))) return unavailable;
-	return candidates(request, docs.search(term, key));
+	if (key === null) return unavailable;
+	if (key) return candidates(request, docs.search(term, key));
+	return searchRevision(request, docs, context, term);
+}
+function searchRevision(
+	request: RevisionRequest,
+	docs: ResearchCatalog["documents"],
+	{ thread, quote, latestText }: Context,
+	term: string,
+) {
+	if (term === "直前")
+		return quote ? unavailable : candidates(request, docs.search("", undefined, { thread }));
+	if (!revisionTerm(latestText, term)) return unavailable;
+	return candidates(request, docs.search(term));
 }
 
 function planMenu(

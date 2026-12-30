@@ -4,10 +4,10 @@ import type { ConversationLog } from "../infrastructure/observability/diagnostic
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { lineCommands, parseLineCommand } from "../presentation/tools/line-input";
+import { collectionStore } from "./collection-check";
 
 export function scheduleRepositories(db: D1Database) {
 	return {
@@ -42,7 +42,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			...scheduleRepositories(db),
 			...(turn.onRegistration ? { onRegistration: turn.onRegistration } : {}),
 			lists: createFamilyLists(db),
-			garbage: createGarbageScheduleStore(db),
+			garbage: collectionStore(db, turn.group),
 			memory: createLongTermMemory(db),
 		},
 		async (input, reads) => {

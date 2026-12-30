@@ -45,11 +45,11 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
+import { collectionStore, holidayReference } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
@@ -381,7 +381,7 @@ export class ConversationPlanner {
 		return scheduleReadTools(job.groupId, latest, Date.now(), {
 			tasks: createFamilyTasks(db),
 			reminders: createReminderRepository(db),
-			garbage: createGarbageScheduleStore(db),
+			garbage: collectionStore(db, job.groupId),
 		});
 	}
 	private quoted(job: GenerationJob) {
@@ -660,6 +660,7 @@ export class ConversationPlanner {
 			generate: (request: typeof input) =>
 				this.generator(Math.max(1, deadline - Date.now())).generate(request),
 		};
+		const local = day ? await holidayReference(this.env, job.groupId, day) : undefined;
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
 		return answerWithSearch(
@@ -672,6 +673,7 @@ export class ConversationPlanner {
 				},
 			},
 			async () => {
+				if (local) return true;
 				const reserved = await this.reserve();
 				if (!reserved) this.log.unavailable("search");
 				return reserved;
@@ -682,7 +684,7 @@ export class ConversationPlanner {
 				? {
 						read: async (url) => {
 							this.log.tool("search_web");
-							return createTavilyPageReader(key).read(url);
+							return local ?? createTavilyPageReader(key).read(url);
 						},
 					}
 				: undefined,

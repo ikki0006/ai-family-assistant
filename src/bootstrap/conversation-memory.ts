@@ -17,9 +17,9 @@ import type { PhotoReferences } from "../infrastructure/memory/photo-references"
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
+import { collectionStore } from "./collection-check";
 import type { Bindings } from "./create-app";
 
 export class ConversationMemory {
@@ -154,7 +154,7 @@ export class ConversationMemory {
 			case "schedules":
 				response = scheduleInventory(
 					await createReminderRepository(this.env.DB).list(group),
-					await createGarbageScheduleStore(this.env.DB).load(),
+					await collectionStore(this.env.DB, group).load(),
 					command.page,
 					now,
 				);

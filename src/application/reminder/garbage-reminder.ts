@@ -6,6 +6,7 @@ import type {
 } from "../ports/garbage-schedule";
 import type { PushSender } from "../ports/push-sender";
 
+import { holidayUrl, holidays, season } from "./collection-check";
 const DAY = 86_400_000;
 export const REMINDER_HOURS_JST = { evening: 23, morning: 8 } as const;
 export const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
@@ -15,8 +16,7 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 	const date = target.toISOString().slice(0, 10);
 	if (date < schedule.validFrom || date > schedule.validThrough) return null;
 	const override = schedule.overrides[date];
-	const specialPeriod =
-		date.slice(5) === "12-31" || (target.getUTCMonth() === 0 && target.getUTCDate() <= 3);
+	const specialPeriod = holidays(season(date)).includes(date);
 	if (specialPeriod && override === undefined) return { labels: [], unconfirmed: true };
 	const labels =
 		override ??
@@ -45,10 +45,25 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 	if (!collection) return null;
 	const title = `${evening ? "明日" : "今日"}（${target.getUTCMonth() + 1}/${target.getUTCDate()}）のごみ・資源`;
 	const key = `garbage:${date}:${evening ? "evening" : "morning"}`;
+	const year = season(date);
+	if (schedule.closureYear === year && holidays(year).includes(date)) {
+		if (collection.labels.length)
+			return {
+				key,
+				text: `${title}\n家族の個別設定は${collection.labels.join("・")}です。区の公式案内では年末年始の休止期間なので、出す前に確認してください。\n${holidayUrl}`,
+			};
+		const conflict = holidays(year).flatMap((d) =>
+			schedule.overrides[d]?.length ? [`${d} ${schedule.overrides[d]?.join("・")}`] : [],
+		);
+		return {
+			key: `garbage:${year}-12-31:closed`,
+			text: `練馬区の公式日程を確認しました。12月31日〜1月3日は資源回収・ごみ収集がお休みです。${conflict.length ? `家族の個別設定を優先して残していますが、公式案内と異なります。出す前に確認してください。\n${conflict.join("\n")}` : ""}\n${holidayUrl}`,
+		};
+	}
 	if (collection.unconfirmed) {
 		return {
-			key,
-			text: `${title}\n年末年始の特別日程が未確認です。通常の収集曜日では判断せず、区のお知らせを確認してください。\n${CALENDAR_URL}`,
+			key: `garbage:${year}-12-31:unknown`,
+			text: `${title}\n年末年始の特別日程は未確認です。通常の曜日から推測せず、公式発表を再確認します。\n${holidayUrl}`,
 		};
 	}
 	const { labels } = collection;
@@ -73,12 +88,27 @@ export async function sendGarbageReminder(
 	const schedule = await dependencies.store.load();
 	if (!schedule) throw new Error("Garbage schedule missing");
 	const reminder = planGarbageReminder(schedule, scheduledTime);
-	if (!reminder) return;
-	const key = `${dependencies.groupId}:${reminder.key}`;
-	if (await dependencies.ledger.wasSent(key)) return;
-	// LINE deduplicates concurrent/retried sends via the same retry key.
-	await dependencies.sender.push(dependencies.groupId, reminder.text, key);
-	await dependencies.ledger.markSent(key, now);
+	if (reminder) {
+		const key = `${dependencies.groupId}:${reminder.key}`;
+		if (!(await dependencies.ledger.wasSent(key))) {
+			// LINE deduplicates concurrent/retried sends via the same retry key.
+			await dependencies.sender.push(dependencies.groupId, reminder.text, key);
+			await dependencies.ledger.markSent(key, now);
+		}
+	}
+	const local = formatJst(scheduledTime);
+	const daysLeft = (Date.parse(schedule.validThrough) - Date.parse(local.slice(0, 10))) / DAY;
+	if (local.slice(11, 16) === "08:00" && daysLeft >= 0 && daysLeft < 30) {
+		const expiryKey = `${dependencies.groupId}:garbage:${schedule.validThrough}:expiry`;
+		if (!(await dependencies.ledger.wasSent(expiryKey))) {
+			await dependencies.sender.push(
+				dependencies.groupId,
+				`ごみ収集の登録日程は${schedule.validThrough}までです。次の年度の曜日は地区によって異なるので、地区を確認して更新してください。\n${CALENDAR_URL}`,
+				expiryKey,
+			);
+			await dependencies.ledger.markSent(expiryKey, now);
+		}
+	}
 }
 
 export function collectionDays(schedule: GarbageSchedule, now: number) {

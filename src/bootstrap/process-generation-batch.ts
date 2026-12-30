@@ -6,6 +6,7 @@ import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { parseGenerationJob } from "../presentation/queue/generation-job";
 import { parseReminderJob } from "../presentation/queue/reminder-job";
+import { checkCollection } from "./collection-check";
 import type { Bindings } from "./create-app";
 
 function conversation(env: Bindings, group: string) {
@@ -35,19 +36,10 @@ async function processResearch(body: Record<string, unknown>, env: Bindings) {
 async function processTypedJob(body: unknown, env: Bindings): Promise<boolean> {
 	if (typeof body !== "object" || body === null || !("type" in body)) return false;
 	switch (body.type) {
-		case "briefing": {
-			if (
-				"groupId" in body &&
-				typeof body.groupId === "string" &&
-				body.groupId &&
-				body.groupId === env.LINE_ALLOWED_GROUP_ID?.trim() &&
-				"tick" in body &&
-				typeof body.tick === "number" &&
-				Number.isSafeInteger(body.tick)
-			)
-				await conversation(env, body.groupId).runBriefings?.(body.tick);
+		case "collection-check":
+		case "briefing":
+			await processTimedJob(body, env);
 			return true;
-		}
 		case "research":
 			return processResearch(body, env);
 		case "memory":
@@ -129,4 +121,18 @@ export async function processGenerationBatch(
 			message.retry();
 		}
 	}
+}
+
+async function processTimedJob(body: Record<string, unknown>, env: Bindings) {
+	const { groupId, tick } = body;
+	if (
+		typeof groupId !== "string" ||
+		!groupId ||
+		groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() ||
+		typeof tick !== "number" ||
+		!Number.isSafeInteger(tick)
+	)
+		return;
+	if (body.type === "collection-check") await checkCollection(env, groupId, tick, "run");
+	else await conversation(env, groupId).runBriefings?.(tick);
 }

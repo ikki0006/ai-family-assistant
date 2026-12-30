@@ -1,3 +1,4 @@
+import { checkCollection } from "./collection-check";
 import type { Bindings } from "./create-app";
 export async function dispatchBackground(now: number, env: Bindings) {
 	const group = env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -7,5 +8,6 @@ export async function dispatchBackground(now: number, env: Bindings) {
 		agent.scheduleMemory(now),
 		agent.scheduleResearch?.(now),
 		agent.scheduleBriefings?.(now),
+		checkCollection(env, group, now, "schedule"),
 	]);
 }

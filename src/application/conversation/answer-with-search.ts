@@ -1,8 +1,9 @@
+import { formatJst } from "../../core/jst";
 import type { TextGenerator } from "../ports/text-generator";
-import type { WebPageReader } from "../ports/web-page-reader";
 import type { SearchResult } from "../ports/web-search";
 import type { WebSearch } from "../ports/web-search";
 import { SEARCH_QUERY_PROMPT } from "../prompts/search";
+import { holidayUrl } from "../reminder/collection-check";
 import { CALENDAR_URL } from "../reminder/garbage-reminder";
 import { fitEvidence } from "./build-context";
 
@@ -16,7 +17,9 @@ export async function answerWithSearch(
 	reserve: () => Promise<boolean>,
 	now: number,
 	request?: { previous: string[]; latest: string },
-	official?: WebPageReader,
+	official?: {
+		read(url: string): Promise<{ url: string; content: string; checked?: number | undefined }>;
+	},
 ): Promise<ConversationReply> {
 	const target = official
 		? { reader: official }
@@ -36,11 +39,12 @@ export async function answerWithSearch(
 		};
 	if (!(await reserve()))
 		return { choices: [], text: "今月の検索回数の上限に達しました。最新情報を確認できません。" };
+	let timing = `検索時点: ${new Date(now).toISOString().slice(0, 10)}`;
 	let results: Awaited<ReturnType<WebSearch["search"]>>;
 	try {
 		if ("reader" in target) {
 			const page = await target.reader.read(CALENDAR_URL);
-			if (page.url !== CALENDAR_URL) throw Error("Unexpected collection page");
+			timing = officialTime(page, timing);
 			results = [{ title: request?.previous[0] ?? "収集日程", ...page }];
 		} else results = await search.search(target.query);
 	} catch {
@@ -66,7 +70,7 @@ export async function answerWithSearch(
 	const { text, ...details } = parseReplyChoices(answer);
 	return {
 		...details,
-		text: `${Array.from(text).slice(0, 750).join("")}\n\n検索時点: ${new Date(now).toISOString().slice(0, 10)}\n参考URL:\n${sources}`,
+		text: `${Array.from(text).slice(0, 750).join("")}\n\n${timing}\n参考URL:\n${sources}`,
 	};
 }
 
@@ -98,4 +102,12 @@ function parseTarget(raw: string) {
 	} catch {
 		return;
 	}
+}
+
+function officialTime(page: { url: string; checked?: number | undefined }, fallback: string) {
+	if (page.url === CALENDAR_URL) return fallback;
+	if (page.url !== holidayUrl) throw Error("Unexpected collection page");
+	return page.checked
+		? `公式資料の確認時点（日本時間） ${formatJst(page.checked)}`
+		: "公式資料は未確認です。";
 }

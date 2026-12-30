@@ -1,4 +1,5 @@
-import { type Account, type Part, type Snapshot, debt, matchesBalance, pension } from "./value";
+import { type Account, type Snapshot, debt, matchesBalance, parts } from "./value";
+import { weeklyAssets } from "./weekly";
 type Bucket = Map<string, bigint>;
 function add(bucket: Bucket, label: string, yen: number) {
 	bucket.set(label, (bucket.get(label) ?? 0n) + BigInt(yen));
@@ -13,19 +14,6 @@ export type AssetSettings = {
 };
 function jst(value: string) {
 	return new Date(Date.parse(value) + 9 * 3600000);
-}
-function parts(record: Snapshot, a: Account): Part[] {
-	if (pension(a.profile)) {
-		const plan = a.profile.plan;
-		return (record.details?.parts ?? [{ category: "未分類" as const, yen: record.yen }]).map(
-			(p) => ({ ...p, plan, liquid: "引き出し制限あり" }),
-		);
-	}
-	return (
-		record.details?.parts ?? [
-			{ category: "未分類", plan: "未確認", liquid: "未確認", yen: record.yen },
-		]
-	);
 }
 function current(accounts: Account[]) {
 	const category: Bucket = new Map();
@@ -134,5 +122,14 @@ export function summarize(rows: Account[], at: string) {
 					.startsWith(latest?.month ?? ""),
 		)
 		.map((a) => a.name);
-	return { pending, invalid, ...current(accounts), count: accounts.length, trend, annual, delta };
+	return {
+		weekly: weeklyAssets(rows, at),
+		pending,
+		invalid,
+		...current(accounts),
+		count: accounts.length,
+		trend,
+		annual,
+		delta,
+	};
 }

@@ -3,10 +3,28 @@ import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
 
 const head =
 	"COALESCE((SELECT max(sequence) FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id),0)";
-type Row = { seq: number; yen: number; at: string; details: string | null };
+type Row = {
+	linked: number;
+	observed_at: string | null;
+	source_updated_at: string | null;
+	account_version: number | null;
+	seq: number;
+	yen: number;
+	at: string;
+	details: string | null;
+};
 function snapshot(row: Row): Snapshot {
 	return {
 		seq: row.seq,
+		...(row.observed_at
+			? {
+					sync: {
+						observed: row.observed_at,
+						updated: row.source_updated_at,
+						version: row.account_version,
+					},
+				}
+			: {}),
 		at: row.at,
 		yen: row.yen,
 		details: row.details ? JSON.parse(row.details) : null,
@@ -48,11 +66,13 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 				.prepare(`WITH visible AS (
  SELECT * FROM private_balance_accounts WHERE family_group=?
  ), ranked AS (
- SELECT account_id,sequence seq,balance_yen yen,as_of at,details,
+ SELECT account_id,sequence seq,balance_yen yen,as_of at,details,CASE WHEN source='moneytree' THEN observed_at END observed_at,source_updated_at,account_version,
  row_number() OVER (PARTITION BY account_id ORDER BY as_of DESC,sequence DESC) pos
   ,row_number() OVER (PARTITION BY account_id,strftime('%Y-%m',as_of,'+9 hours') ORDER BY as_of DESC,sequence DESC) month_pos FROM private_balance_records WHERE as_of<=? AND account_id IN (SELECT id FROM visible))
- SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details
- FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1)
+ SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details,r.observed_at,r.source_updated_at,r.account_version,
+ json_type(a.moneytree,'$.moneytree_account_id')='integer' linked
+ FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1 OR
+ (r.observed_at<=?2 AND date(r.observed_at,'+9 hours')>=date(?2,'+9 hours','-27 days') AND strftime('%w',r.observed_at,'+9 hours')='0'))
  ORDER BY a.display_name,a.id,r.pos`)
 				.bind(group, now)
 				.all<
@@ -68,6 +88,7 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 			for (const r of rows.results) {
 				const account: Account = result.get(r.id) ?? {
 					id: r.id,
+					...(r.linked ? { linked: true } : {}),
 					name: r.name,
 					profile: JSON.parse(r.profile),
 					version: r.version,

@@ -10,6 +10,7 @@ import {
 	type TaskState,
 	addOccurrence,
 	advanceTask,
+	taskAt,
 	taskMemberLabel,
 } from "../../domain/tasks/task";
 import type { FamilyProfile } from "../ports/family-profiles";
@@ -27,7 +28,8 @@ export type TaskAction = {
 	day?: number;
 	month?: number;
 };
-export function taskView(t: FamilyTask, now: number) {
+export function taskView(source: FamilyTask, now: number) {
+	const t = taskAt(source, now);
 	const open = t.occurrences.filter((o) => o.doneAt === null);
 	const pending = open.slice(0, 8).map((o) => ({
 		assignee: t.members.find((m) => m.speaker === o.speaker)?.name ?? "担当者",
@@ -82,6 +84,7 @@ export async function executeTask(
 		tasks.splice(tasks.indexOf(task), 1);
 		return save(`「${task.title}」を削除しました。今後の通知も止めました。`);
 	}
+	if (action.op === "pause") advanceTask(task, now);
 	task.status = action.op === "pause" ? "paused" : "active";
 	if (action.op === "resume") advanceTask(task, now);
 	return save(
@@ -157,6 +160,7 @@ async function completeTask(
 	now: number,
 	save: (text: string) => Promise<ToolResult>,
 ): Promise<ToolResult> {
+	advanceTask(task, now);
 	const candidates = task.occurrences.filter(
 		(o) =>
 			o.doneAt === null &&

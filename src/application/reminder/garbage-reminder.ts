@@ -1,3 +1,4 @@
+import { JST, formatJst } from "../../core/jst";
 import type {
 	GarbageSchedule,
 	GarbageScheduleStore,
@@ -30,7 +31,7 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 }
 
 export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: number) {
-	const local = new Date(scheduledTime + 9 * 60 * 60 * 1000);
+	const local = new Date(scheduledTime + JST);
 	const hour = local.getUTCHours();
 	if (
 		local.getUTCMinutes() > 10 ||
@@ -78,4 +79,19 @@ export async function sendGarbageReminder(
 	// LINE deduplicates concurrent/retried sends via the same retry key.
 	await dependencies.sender.push(dependencies.groupId, reminder.text, key);
 	await dependencies.ledger.markSent(key, now);
+}
+
+export function collectionDays(schedule: GarbageSchedule, now: number) {
+	const today = formatJst(now).slice(0, 10);
+	const start = Date.parse(today);
+	const days = [];
+	for (let i = 0; i < 14; i++) {
+		const target = new Date(start + i * 86400000);
+		const entry = collectionOn(schedule, target);
+		const date = target.toISOString().slice(0, 10);
+		if (entry && (entry.labels.length || entry.unconfirmed || schedule.overrides[date])) {
+			days.push({ date, ...entry });
+		}
+	}
+	return { today, days };
 }

@@ -34,3 +34,21 @@ it("marks partial tool results rather than implying missing registrations", () =
 	expect(contextSize(JSON.stringify(result))).toBeLessThanOrEqual(2200);
 	expect(JSON.stringify(result)).not.toContain("private-");
 });
+
+it("keeps closure and unconfirmed days distinct at JST midnight", () => {
+	const data = scheduleContext(
+		[],
+		{
+			validFrom: "2030-01-01",
+			validThrough: "2031-01-31",
+			rules: [],
+			overrides: { "2030-12-31": [] },
+		},
+		"",
+		Date.parse("2030-12-30T15:00:00Z"),
+	);
+	expect(data.collectionDays?.slice(0, 2)).toEqual([
+		{ date: "2030-12-31", labels: [], unconfirmed: false },
+		{ date: "2031-01-01", labels: [], unconfirmed: true },
+	]);
+});

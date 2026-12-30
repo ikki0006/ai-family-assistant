@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { FamilyTasks } from "../../src/application/ports/family-tasks";
+import { familyTasks } from "../../src/application/schedules/family-overview";
+import { taskRows } from "../../src/application/schedules/inventory";
 import { deliverTasks } from "../../src/application/tasks/deliver-tasks";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
 import { nextOccurrence } from "../../src/domain/reminders/recurrence";
@@ -229,4 +231,40 @@ it("reuses calendar rules including month ends and leap years", () => {
 	advanceTask(t, Date.parse("2025-02-28T09:00:00+09:00"));
 	expect(t.occurrences).toHaveLength(2);
 	expect(new Date(t.occurrences[1]?.dueAt ?? 0).toISOString()).toBe("2025-02-28T00:00:00.000Z");
+});
+
+it("shows and completes a monthly period before the delivery worker catches up", async () => {
+	const repo = repository();
+	await create(repo);
+	const now = Date.parse("2026-11-27T18:00:00+09:00");
+	const before = await repo.load("group");
+	const { rows, version } = await taskRows(repo, "group", now);
+	expect(rows[0]?.pending.filter((o) => o.dueNow)).toHaveLength(4);
+	expect((await familyTasks(repo, "group", now))[0]?.members[0]?.pending).toBe(2);
+	expect((await taskRows(repo, "group", now - 1)).rows[0]?.pending).toHaveLength(2);
+	expect(await repo.load("group")).toEqual(before);
+	const id = rows[0]?.id ?? "";
+	const action = { op: "complete" as const, id, occurrenceId: `${id}:${now}:${A}` };
+	expect(await manageTasks(repo, "group", "wrong", action, B, [], now, version)).toContain("特定");
+	expect(await manageTasks(repo, "group", "ok", action, A, [], now, version)).toContain(
+		"完了を記録",
+	);
+	expect(await manageTasks(repo, "group", "ok", action, A, [], now, version)).toContain("反映済み");
+	expect((await taskRows(repo, "group", now)).rows[0]?.pending).toHaveLength(3);
+});
+
+it("keeps a due period across pause, completion and resume before delivery", async () => {
+	const repo = repository();
+	await create(repo);
+	const now = Date.parse("2026-11-27T18:00:00+09:00");
+	const id = (await repo.load("group")).tasks[0]?.id ?? "";
+	await manageTasks(repo, "group", "pause", { op: "pause", id }, A, [], now);
+	const stopped = await taskRows(repo, "group", now);
+	expect(stopped.rows[0]?.pending).toHaveLength(4);
+	const action = { op: "complete" as const, id, occurrenceId: `${id}:${now}:${A}` };
+	expect(await manageTasks(repo, "group", "finish", action, A, [], now, stopped.version)).toContain(
+		"完了を記録",
+	);
+	await manageTasks(repo, "group", "resume", { op: "resume", id }, A, [], now + 1000);
+	expect((await taskRows(repo, "group", now + 1000)).rows[0]?.pending).toHaveLength(3);
 });

@@ -6,7 +6,7 @@ import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-gene
 import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
 import { createLineReplySender } from "../infrastructure/line/reply-sender";
 import { readStatement, statementResult } from "../infrastructure/line/statement";
-import { FinanceInbox } from "../infrastructure/memory/finance-inbox";
+import type { FinanceInbox } from "../infrastructure/memory/finance-inbox";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
@@ -21,14 +21,15 @@ function draft(s: Session): FinanceDraft {
 	return JSON.parse(s.payload);
 }
 export class LineFinance {
-	private readonly inbox: FinanceInbox;
 	constructor(
+		private readonly inbox: FinanceInbox,
 		private bindings: () => Bindings,
 		private storage: DurableObjectStorage,
 		private buttons: QuickReplies,
 		private locked: <T>(fn: () => Promise<T>) => Promise<T>,
-	) {
-		this.inbox = new FinanceInbox(storage.sql);
+	) {}
+	isStatementResponse(text: string) {
+		return /^(?:```(?:json)?\s*)?\{/.test(text.trim()) || /"statement"\s*:/.test(text);
 	}
 	prune() {
 		this.inbox.prune(Date.now());
@@ -187,7 +188,10 @@ export class LineFinance {
 			});
 		const result = await statementResult(text)
 			.then((data) => (data ? this.service().batch({ ...data, ocr: true }) : null))
-			.catch(() => null);
+			.catch(() => {
+				if (/"statement"\s*:\s*true/.test(text)) this.inbox.recordFailure(id);
+				return null;
+			});
 		return this.present(
 			job,
 			id,
@@ -201,12 +205,15 @@ export class LineFinance {
 		const env = this.bindings();
 		if (job.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() || this.inbox.seen(`deleted:${file.id}`))
 			return;
-		const result = await this.extract(file).catch(() => ({
-			text:
-				file.kind === "csv"
-					? "取り込めませんでした。利用日・利用店名・利用金額、文字コード、取引IDの重複を確認してください。"
-					: "明細を確認できませんでした。年と金額が見える20件以内のPDFか、CSVでお試しください。",
-		}));
+		const result = await this.extract(file).catch(() => {
+			this.inbox.recordFailure(file.id);
+			return {
+				text:
+					file.kind === "csv"
+						? "取り込めませんでした。利用日・利用店名・利用金額、文字コード、取引IDの重複を確認してください。"
+						: "明細を確認できませんでした。年と金額が見える20件以内のPDFか、CSVでお試しください。",
+			};
+		});
 		if (result) await this.locked(() => this.present(job, file.id, file.owner, result));
 	}
 	private async extract(file: NonNullable<GenerationJob["attachment"]>) {

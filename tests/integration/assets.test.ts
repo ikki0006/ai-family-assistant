@@ -16,6 +16,10 @@ import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
 import { assetQuery, reportSource } from "../../src/application/balances/asset-report";
 import { manageBalances } from "../../src/application/balances/manage-balances";
+import {
+	investigation,
+	investigationRequest,
+} from "../../src/application/improvements/reminder-investigation";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -1049,4 +1053,31 @@ it("shares a review topic on the opted-in 15th without exposing the goal or its 
 	expect(report).toContain("計画より遅れている");
 	expect(report).not.toMatch(/非公開の目的|123,?456/);
 	expect((await feed.notes("2026-03-01", false)).report).not.toContain("計画より");
+});
+
+it("proposes an investigation only for repeated failed imports, without statement data", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				for (const id of ["71", "72"]) {
+					await c.file(id, "paypay.csv", "malformed-private-content");
+					await c.process();
+				}
+				const stats = (await agent.briefingStats()).secretary;
+				expect(stats?.statementFailures).toBe(2);
+				const proposal = investigation(null, () => true, stats);
+				expect(proposal?.key).toBe("improvement:statement");
+				const request = investigationRequest("お願い", () => proposal?.key);
+				expect(request).toContain("合成した明細");
+				expect(JSON.stringify([stats, proposal, request])).not.toContain(
+					"malformed-private-content",
+				);
+				await c.unsend("71");
+				const reduced = (await agent.briefingStats()).secretary;
+				expect(reduced?.statementFailures).toBe(1);
+				expect(investigation(null, () => true, reduced)).toBeUndefined();
+			});
+		},
+	);
 });

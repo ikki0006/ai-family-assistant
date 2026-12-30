@@ -10,6 +10,7 @@ function breakdown(bucket: Bucket) {
 export type AssetSettings = {
 	version: number;
 	goal: { yen: number; month: string } | null;
+	weekly: boolean;
 	report: boolean;
 };
 function jst(value: string) {

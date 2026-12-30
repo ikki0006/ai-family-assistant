@@ -5,6 +5,7 @@ import migration from "../../migrations/0015_family_briefings.sql?raw";
 import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
+import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -18,7 +19,10 @@ import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
 import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	for (const sql of [reminders, recurrence, profiles, tasks, eventTime])
+		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
+	await db.exec(weeklySettings);
 	for (const sql of [
 		balanceSchema,
 		assetSchema,
@@ -120,6 +124,7 @@ async function enableReport(group: string, now: number) {
 	expect(
 		await panel.change("test", {
 			type: "settings",
+			weekly: false,
 			report: true,
 			version: 0,
 			goal: { month: "2031-12", yen: 500000 },
@@ -274,8 +279,6 @@ import eventTime from "../../migrations/0011_reminder_event_time.sql?raw";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 it("delivers a single 08:00 agenda with group-local reminders during a calendar outage", async () => {
-	for (const sql of [reminders, recurrence, profiles, tasks, eventTime])
-		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	const tick = Date.parse("2030-03-01T08:00:00+09:00");
 	const group = `C${"c".repeat(32)}`;
 	const repo = createReminderRepository(db);
@@ -497,5 +500,205 @@ it("counts preparation matching separately from selection, once per slot until e
 		});
 		log.prune(tick + 31 * 86400000);
 		expect(state.storage.sql.exec("SELECT * FROM delivery_preparations").toArray()).toEqual([]);
+	});
+});
+
+import { runBriefings } from "../../src/bootstrap/briefings";
+import { QuickReplies } from "../../src/infrastructure/memory/quick-replies";
+import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
+
+const monday = Date.parse("2030-03-04T08:00:00+09:00");
+const week = 7 * 86400000;
+async function withMondays(
+	check: (ctx: {
+		group: string;
+		deliver: (now: number, change?: () => Promise<void>) => Promise<void>;
+		messages: string[];
+		buttons: string[][];
+		sql: SqlStorage;
+		store: SessionConversationStore;
+		run: ReturnType<typeof vi.fn>;
+	}) => Promise<void>,
+) {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const group = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const sql = state.storage.sql;
+		const log = new FamilyDeliveries(sql);
+		const store = new SessionConversationStore(sql, instance.sessions);
+		const replies = new QuickReplies(sql);
+		const clock = vi.spyOn(Date, "now").mockReturnValue(monday);
+		const original = globalThis.fetch;
+		const messages: string[] = [];
+		const buttons: string[][] = [];
+		const run = vi.fn(async () => modelText('{"index":0,"hint":"discuss"}'));
+		globalThis.fetch = async (_, init) => {
+			const msg = JSON.parse(String(init?.body)).messages[0];
+			messages.push(msg.text);
+			buttons.push(
+				msg.quickReply?.items.map((i: { action: { label: string } }) => i.action.label) ?? [],
+			);
+			return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
+		};
+		try {
+			const deliver = async (now: number, change?: () => Promise<void>) => {
+				clock.mockReturnValue(now);
+				log.prune(now);
+				await runBriefings(
+					{
+						DB: db,
+						LINE_ALLOWED_GROUP_ID: group,
+						LINE_CHANNEL_ACCESS_TOKEN: "test",
+						AI: { gateway: () => ({ run }) } as unknown as Ai,
+						AI_GATEWAY_ID: "test",
+					},
+					log,
+					store,
+					replies,
+					async (fn) => {
+						await change?.();
+						return fn();
+					},
+					now,
+				);
+			};
+			await check({ group, deliver, messages, sql, store, run, buttons });
+		} finally {
+			clock.mockRestore();
+			globalThis.fetch = original;
+		}
+	});
+}
+
+async function prepareWeekly(group: string, weekly = true, decline = true) {
+	const repo = createBalanceRepository(db, group, () => monday + week * 6);
+	const moneytree = { institution_entity_key: "sample", moneytree_account_id: 7 };
+	const a = await repo.create(
+		"example",
+		"テスト用預金",
+		{
+			category: "預貯金",
+			liquid: "すぐ使える",
+			plan: "通常",
+			holder: "",
+			bank: "",
+			included: true,
+		},
+		moneytree,
+	);
+	for (let i = -3; i <= 6; i++) {
+		const observed = new Date(monday + i * week - 86400000).toISOString();
+		await repo.sync(observed, [
+			{ account_id: a.id, moneytree, balance_yen: 345678 - (decline ? i : 0) },
+		]);
+	}
+	const settings = {
+		type: "settings",
+		report: true,
+		version: 0,
+		weekly,
+		goal: { month: "2030-03", yen: 400000 },
+	} as const;
+	expect(await assetPanel(db, group).change("example", settings)).toBe("ok");
+	return { a, repo, moneytree, settings };
+}
+
+it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cooldown", async () => {
+	await withMondays(async ({ group, deliver, messages, sql, run, buttons }) => {
+		await prepareWeekly(group);
+		await deliver(monday);
+		expect(sql.exec("SELECT message_id FROM proposal_questions").toArray()).toHaveLength(1);
+		await deliver(monday);
+		await deliver(monday + week);
+		expect(
+			sql.exec("SELECT decision FROM family_deliveries WHERE day='2030-03-11'").one().decision,
+		).toBe("suppressed");
+		await deliver(monday + 4 * week);
+		await deliver(monday + 5 * week);
+		expect(messages).toHaveLength(4);
+		expect(messages[0]).toContain("おはようございます");
+		expect(messages[0]).toContain("3週続けて");
+		expect(buttons[0]).toEqual(["役立った", "今回は不要"]);
+		expect(buttons[1]).toEqual([]);
+		expect(messages[0]).not.toMatch(/目標|円|テスト用預金/);
+		expect(messages[1]).not.toContain("3週続けて");
+		expect(messages[2]).toContain("先月の純資産");
+		expect(messages[2]).not.toContain("3週続けて");
+		expect(messages[3]).toContain("3週続けて");
+		expect(run).not.toHaveBeenCalled();
+		for (const table of ["family_deliveries", "family_outgoing"]) {
+			expect(JSON.stringify(sql.exec(`SELECT * FROM ${table}`).toArray())).not.toMatch(
+				/345678|テスト用預金|引き落とし|liquidity/,
+			);
+		}
+	});
+});
+it("omits stale, disabled and quiet suggestions without cancelling the agenda", async () => {
+	await withMondays(async ({ group, deliver, messages }) => {
+		const { settings, a, repo, moneytree } = await prepareWeekly(group, false);
+		await deliver(monday);
+		const panel = assetPanel(db, group);
+		await panel.change("test", { ...settings, version: 1, weekly: true });
+		await deliver(monday + week, async () => {
+			await panel.change("test", { ...settings, version: 2, weekly: false });
+		});
+		await panel.change("test", { ...settings, version: 3, weekly: true });
+		const prefs = briefingSettings(db, group);
+		await prefs.save({ ...defaults, quietTo: "09:00" });
+		await deliver(monday + 2 * week);
+		await prefs.save({ ...defaults, version: 1 });
+		await deliver(monday + 3 * week, async () => {
+			await repo.link(a.id, a.version, { ...moneytree, moneytree_account_id: 8 });
+		});
+		expect(messages).toHaveLength(4);
+		for (const message of messages) {
+			expect(message).toContain("おはようございます");
+			expect(message).not.toMatch(/目標|引き落とし/);
+		}
+	});
+});
+it("keeps a topic ahead of a goal and skips a deadline already covered in the monthly report", async () => {
+	await withMondays(async ({ group, deliver, messages, store, run }) => {
+		await prepareWeekly(group, true, false);
+		await store.append(
+			{
+				id: "source",
+				day: "2030-03-04",
+				occurredAt: monday - 7200000,
+				role: "user",
+				text: "予約しよう",
+				speaker: "a",
+			},
+			"id",
+			monday,
+		);
+		store.threads.link("source", "topic");
+		const batch = await store.memoryBatch(store.claimMemory(monday, true) ?? "", monday);
+		if (!batch) throw Error();
+		await store.completeMemory(batch, "予約", {
+			title: "旅行",
+			status: "active",
+			nextAction: { action: "宿を予約する", owner: null, source: "source", revisitAt: null },
+		});
+		run.mockResolvedValueOnce(modelText("invalid"));
+		await deliver(monday);
+		expect(messages[0]).not.toMatch(/宿を予約する|目標期限/);
+		await deliver(monday + week);
+		expect(messages[1]).toContain("宿を予約する");
+		expect(messages[1]).not.toContain("目標期限");
+		expect(JSON.stringify(run.mock.calls)).not.toMatch(/345678|テスト用預金/);
+		await deliver(monday + 11 * 86400000);
+		expect(messages[2]).toContain("純資産の目標");
+		await deliver(monday + 2 * week);
+		expect(messages[3]).not.toContain("目標期限");
+	});
+});
+it("suggests reviewing an unmet goal once when no preparation takes priority", async () => {
+	await withMondays(async ({ group, deliver, messages }) => {
+		await prepareWeekly(group, true, false);
+		await deliver(monday);
+		await deliver(monday + week);
+		expect(messages[0]).toContain("目標期限は今月");
+		expect(messages[0]).not.toContain("円");
+		expect(messages[1]).not.toContain("目標期限");
 	});
 });

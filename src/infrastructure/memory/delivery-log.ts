@@ -23,6 +23,19 @@ export class FamilyDeliveries implements DeliveryLog {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS delivery_occurrences(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, occurrence TEXT NOT NULL)",
 		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS delivery_goal_reports(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE)",
+		);
+	}
+	markGoalReport(slot: Slot) {
+		this.sql.exec("INSERT OR IGNORE INTO delivery_goal_reports VALUES(?)", slot.key);
+	}
+	reportedGoal(day: string) {
+		return (
+			this.sql
+				.exec("SELECT 1 FROM delivery_goal_reports WHERE slot=?", `${day.slice(0, 7)}-15/morning`)
+				.toArray().length > 0
+		);
 	}
 	allowed(subject: TopicDelivery | undefined, now: number) {
 		if (subject?.thread && !this.topicAllowed(subject.thread, now, subject.changed)) return false;

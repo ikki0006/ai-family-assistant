@@ -75,7 +75,7 @@ it("reports only confirmed comparisons and withholds progress until the whole fa
 		const summary = summarize([a], date);
 		return {
 			summary,
-			settings: { report: true, version: 1, goal },
+			settings: { weekly: false, report: true, version: 1, goal },
 			accounts: [a],
 			progress: goalProgress(goal, summary.trend[0]),
 		};
@@ -267,7 +267,7 @@ it("answers weekly LINE questions using only the current linked scope without br
 			{
 				accounts,
 				summary: summarize(accounts, monday),
-				settings: { version: 0, report: false, goal: null },
+				settings: { version: 0, weekly: false, report: false, goal: null },
 				progress: null,
 			},
 			"weekly",

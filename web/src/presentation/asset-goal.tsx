@@ -57,6 +57,7 @@ export function FamilyGoal({
 	const [raw, setRaw] = useState(String(goal?.yen ?? ""));
 	const [month, setMonth] = useState(goal?.month ?? "");
 	const [enabled, setEnabled] = useState(report);
+	const [weekly, setWeekly] = useState(data.settings.weekly);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	async function save() {
@@ -65,7 +66,13 @@ export function FamilyGoal({
 			const target = raw.trim() || month ? { yen: amount(raw), month } : null;
 			if (target && (!target.yen || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)))
 				throw Error("1円以上の目標額と目標月を入力してください。");
-			await api.change({ type: "settings", version, goal: target, report: enabled });
+			await api.change({
+				type: "settings",
+				version,
+				goal: target,
+				report: enabled,
+				weekly: enabled && weekly,
+			});
 			refresh();
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "保存できませんでした。");
@@ -122,12 +129,28 @@ export function FamilyGoal({
 							className="mt-0.5 size-5 shrink-0 accent-primary"
 							type="checkbox"
 							checked={enabled}
-							onChange={(e) => setEnabled(e.target.checked)}
+							onChange={(e) => {
+								setEnabled(e.target.checked);
+								if (!e.target.checked) setWeekly(false);
+							}}
 						/>
 						家族LINEに金額・未確認の口座名を自動配信する
 					</label>
 					<p>
 						朝の通知に毎月1日は先月の結果、15日は今月の状況と目標の進捗を追加します。声かけ設定で資産更新の案内もオンにすると、25日に未確認の口座数をお知らせします。予定や会話から予算の相談を提案するときも、すぐ使える額を添えます。
+					</p>
+					<label className="flex items-start gap-2 font-semibold">
+						<input
+							className="mt-0.5 size-5 shrink-0 accent-primary"
+							type="checkbox"
+							disabled={!enabled}
+							checked={weekly}
+							onChange={(e) => setWeekly(e.target.checked)}
+						/>
+						月曜の朝に資産の見直しを提案する
+					</label>
+					<p>
+						自動配信と朝の通知がオンのとき、すぐ使える額が3週連続で減った場合や目標期限が近い場合に、金額・口座名を含まない提案を朝のまとめに1件まで添えます。
 					</p>
 					<p className="text-muted-foreground">
 						自動配信がオフでも、家族LINEでくろひつじに資産を質問すると金額を回答します。

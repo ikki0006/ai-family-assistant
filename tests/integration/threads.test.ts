@@ -478,7 +478,11 @@ it("keeps a next step anchored to a user through a bot push and drops it on unse
 			now,
 		);
 		await store.completeMemory(batch, result.summary, result.topic);
-		expect(store.threads.openActions(now)).toMatchObject([{ ...nextAction, thread }]);
+		const [action] = store.threads.openActions(now);
+		expect(action).toMatchObject({ ...nextAction, thread });
+		if (!action) throw Error("missing action");
+		store.threads.observeAction(action, "ref", "moment");
+		expect(store.threads.openActions(now)).toMatchObject([{ occurrenceRef: "ref" }]);
 		await store.appendAssistant("push:1", "相談しましょう", now, "1", thread);
 		expect(store.threads.openActions(now)).toHaveLength(1);
 		const bot = await store.memoryBatch(token, now);

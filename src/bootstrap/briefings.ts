@@ -1,7 +1,7 @@
 import { investigation } from "../application/improvements/reminder-investigation";
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
-import { linkPreparations } from "../application/proactive/preparations";
+import { coveredByTask, linkPreparations } from "../application/proactive/preparations";
 import { revisionFor, sameRevision } from "../application/proactive/revisions";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
@@ -117,6 +117,10 @@ async function select(
 		const revision = revisionFor(topic, store.threads.jobs.documents);
 		if (revision) topic.revision = revision;
 	}
+	if (linked.topics.some((t) => !t.reminderAt)) {
+		const { tasks } = await createFamilyTasks(ctx.db).load(ctx.group);
+		linked.topics = linked.topics.filter((t) => !coveredByTask(t, tasks, tick));
+	}
 	const deferred = new Set<string>();
 	const blocked = new Set<string>();
 	const keys = new Map<string, string>();
@@ -172,7 +176,7 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	if (choice.kind === "weather") return reviewed && now < choice.until;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
-	return topicCurrent(ctx, choice.topic, now, reviewed);
+	return reviewed && topicCurrent(ctx, choice.topic, now, reviewed);
 }
 function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean) {
 	if (
@@ -187,7 +191,7 @@ function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean
 			(prep.work &&
 				!ctx.store.threads.jobs
 					.recentWork(topic.thread, now - 14 * 86400000)
-					.some((j) => j.id === prep.work)))
+					.some((j) => j.id === prep.work && j.version === prep.workVersion)))
 	)
 		return false;
 	if (topic.reminderAt) return reviewed && topic.reminderAt > now;
@@ -289,7 +293,11 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 	}
 	if (choice?.kind === "improvement")
 		return (await reviewOptions(ctx, p, slot, Date.now())).proposal?.key === choice.key;
-	if (choice?.kind !== "topic" || !choice.topic.reminderAt) return false;
+	if (choice?.kind !== "topic") return false;
+	if (!choice.topic.reminderAt) {
+		const state = await createFamilyTasks(ctx.db).load(ctx.group);
+		return !coveredByTask(choice.topic, state.tasks, Date.now());
+	}
 	const now = Date.now();
 	if (quiet(p, now)) return false;
 	const reviews = await reminderReviews(ctx.store, ctx.db, ctx.group, now);

@@ -42,6 +42,12 @@ import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
 import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 import improvementNotifications from "../../migrations/0018_improvement_notifications.sql?raw";
+import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
+import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
+import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
+import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
+import principalMigration from "../../migrations/0027_household_principal.sql?raw";
+import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
 beforeAll(async () => {
 	await db.exec(improvements.replaceAll("\n", " "));
 	await db.exec(improvementNotifications.replaceAll("\n", " "));
@@ -53,6 +59,12 @@ beforeAll(async () => {
 		moneytreeMigration,
 		moneytreeIdMigration,
 		balanceVersion,
+		fundsMigration,
+		spendingMigration,
+		householdMigration,
+		reviewMigration,
+		principalMigration,
+		proposalMigration,
 	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(briefingMigration.replaceAll("\n", " "));
@@ -2918,3 +2930,35 @@ it("keeps unrelated requests independent even with an explicit collection quote"
 		["independent"],
 	);
 });
+
+it.each(["household", "spending"])(
+	"records the %s inquiry once per request on both paths",
+	async (view) => {
+		await withAgent(
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				await send("家計を振り返ろう");
+				expect(run).not.toHaveBeenCalled();
+				run.mockResolvedValueOnce(response("read_family_assets", { view }));
+				await send("この前の支出は？");
+				expect(run).toHaveBeenCalledOnce();
+				expect(answers[1]).toBe(answers[0]);
+				const rows = sql
+					.exec<{ observed: string; asset_result: string }>(
+						"SELECT observed,asset_result FROM turn_reviews",
+					)
+					.toArray();
+				expect(rows).toHaveLength(2);
+				for (const row of rows) {
+					expect(JSON.parse(row.observed)).toMatchObject({ assets: 1 });
+					expect(row.asset_result).toBe("empty");
+				}
+			},
+			1,
+			[],
+			false,
+			0,
+			[],
+			[view, "other"],
+		);
+	},
+);

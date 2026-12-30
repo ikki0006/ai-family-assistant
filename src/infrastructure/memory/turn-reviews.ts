@@ -61,6 +61,15 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 					sql.exec("ALTER TABLE turn_reviews ADD COLUMN observed TEXT");
 				return undefined;
 			});
+			installOnce(sql, "review-assets", () => {
+				if (
+					!sql
+						.exec("SELECT 1 FROM pragma_table_info('turn_reviews') WHERE name='asset_result'")
+						.toArray().length
+				)
+					sql.exec("ALTER TABLE turn_reviews ADD COLUMN asset_result TEXT");
+				return undefined;
+			});
 			installOnce(sql, "review-releases", () => {
 				for (const column of ["release", "criteria", "calls", "priced", "nano_usd"]) {
 					if (
@@ -328,6 +337,13 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 	sending(source: string) {
 		this.write(
 			"UPDATE turn_reviews SET delivery='unknown' WHERE source=? AND delivery='none'",
+			source,
+		);
+	}
+	assetResult(source: string, result: import("../../core/diagnostics").AssetResult) {
+		this.write(
+			"UPDATE turn_reviews SET asset_result=? WHERE source=? AND asset_result IS NULL",
+			result,
 			source,
 		);
 	}

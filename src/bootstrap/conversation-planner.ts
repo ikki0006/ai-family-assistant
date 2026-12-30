@@ -25,9 +25,9 @@ import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
+import { directInquiry } from "../application/agent/direct-inquiry";
 import { memoryInventory, relevantMemories } from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
-import { scheduleHelp } from "../application/tools/registry";
 import { providers } from "../infrastructure/google-calendar/oauth";
 type BuildInput = (instructions: string[], spaces?: string[]) => GenerationInput;
 import type { GenerationJob } from "../application/ports/generation-queue";
@@ -387,55 +387,32 @@ export class ConversationPlanner {
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
-	private prepareInquiry(
+	private async prepareInquiry(
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
 		intent: Exclude<NonNullable<Routed["intent"]>, "remember" | "once">,
 	) {
-		const { DB: db } = this.env;
-		switch (intent) {
-			case "spending":
-			case "household":
-				return this.prepareFinance(job, latest, intent);
-			case "memories":
-				if (!db) return preparedTurn({ answer: "今は記憶を確認できません。" }, latest.speaker);
-				this.memoryRead = true;
-				return preparedTurn(
-					{
-						commit: async () =>
-							memoryInventory(await createLongTermMemory(db).list(job.groupId, Date.now()), 1),
-					},
-					latest.speaker,
-				);
-			case "tools":
-			case "schedule_tools":
-				return preparedTurn(
-					{
-						answer: scheduleHelp(
-							intent === "tools",
-							Boolean(this.env.TAVILY_API_KEY?.trim()),
-							Boolean(db && providers(this.env).google),
-						),
-					},
-					latest.speaker,
-				);
-			default:
-				this.preview = true;
-				return preparedTurn(
-					{ operation: { action: "finance_preview", kind: intent } },
-					latest.speaker,
-				);
-		}
-	}
-	private async prepareFinance(
-		job: GenerationJob,
-		latest: ConversationSnapshot["messages"][number],
-		view: "household" | "spending",
-	) {
-		const tool = this.assetTool(job, latest);
-		if (!tool) return;
-		await tool.read({ view });
-		if (this.assetCommit) return preparedTurn({ commit: this.assetCommit }, latest.speaker);
+		const db = this.env.DB;
+		const plan = await directInquiry(intent, {
+			assets: async (view) => {
+				const tool = this.assetTool(job, latest);
+				if (!tool) return;
+				await tool.read({ view });
+				if (this.assetCommit) return { commit: this.assetCommit };
+			},
+			memory: db
+				? async () => {
+						this.log.tool("list_memories");
+						return memoryInventory(await createLongTermMemory(db).list(job.groupId, Date.now()), 1);
+					}
+				: undefined,
+			search: Boolean(this.env.TAVILY_API_KEY?.trim()),
+			calendar: Boolean(db && providers(this.env).google),
+		});
+		if (!plan) return;
+		this.memoryRead = intent === "memories";
+		this.preview = plan.operation?.action === "finance_preview";
+		return preparedTurn(plan, latest.speaker);
 	}
 	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
 		if (
@@ -444,9 +421,18 @@ export class ConversationPlanner {
 			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		)
 			return;
-		return familyAssetQuery(this.env.DB, job.groupId, latest.text, (commit) => {
-			this.assetCommit = commit;
-		});
+		return familyAssetQuery(
+			this.env.DB,
+			job.groupId,
+			latest.text,
+			(commit) => {
+				this.assetCommit = async () => {
+					this.log.tool("read_family_assets");
+					return commit();
+				};
+			},
+			(result) => this.store.reviews.assetResult(latest.id, result),
+		);
 	}
 	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {
 		const latest = snapshot.messages.at(-1);

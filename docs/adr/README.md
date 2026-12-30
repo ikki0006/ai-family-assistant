@@ -19,6 +19,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。候補から対象の文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
 | [0056](0056-assistant-review.md) | turn-reviews review-requests reminder-reviews | 振り返りは元発言と同時に消す。単発通知の未対応は既存の声かけで確認し、実行結果不明時は再実行しない。再確認後の登録にはLINEの承認を求める。 |
 | [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。保存済みの口座データをモデルに渡さない。 |
+| [0063](0063-public-checks.md) | public-checks refresh weather garbage | 登録した公開情報だけを期限付きで更新。定時配信と分離し、版・有効期限・設定を再検査する。 |
 | [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
@@ -129,6 +130,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0060](0060-secretary.md) | 秘書の自主行動と完了条件 | 採用 |
 | [0061](0061-web-data.md) | 家族Webの公開データ型 | 採用 |
 | [0062](0062-line-finance.md) | 家族LINEから家計を入力する | 採用 |
+| [0063](0063-public-checks.md) | 公開情報の確認と配信の分離 | 採用 |
 
 ## 新規ADRの基準
 

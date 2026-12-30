@@ -725,3 +725,106 @@ it("suggests reviewing an unmet goal once when no preparation takes priority", a
 		expect(messages[1]).not.toContain("目標期限");
 	});
 });
+
+import checksMigration from "../../migrations/0029_public_checks.sql?raw";
+import { evidence, refresh } from "../../src/application/proactive/refresh";
+import { publicChecks } from "../../src/infrastructure/persistence/d1/public-checks";
+it("fences concurrent public refreshes and ignores expired or superseded evidence", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	const store = publicChecks(db, "test", "weather");
+	let now = 1;
+	const op = { scope: "zone", window: "morning", until: 3600000 };
+	const read = vi.fn(async () => ({ expires: 500000, value: 1 }));
+	const check = () =>
+		refresh(
+			store,
+			op,
+			read,
+			async () => true,
+			() => now,
+		);
+	expect((await Promise.all([check(), check()])).sort()).toEqual(["ready", "skipped"]);
+	expect(read).toHaveBeenCalledOnce();
+	expect(evidence(await store.load(), "zone", now)?.value).toBe(1);
+	expect(evidence(await store.load(), "zone", 500000)).toBeUndefined();
+	expect(evidence(await store.load(), "other", now)).toBeUndefined();
+	op.window = "midday";
+	const slow = async () => {
+		now += 61000;
+		await check();
+		return { expires: 500000, value: 2 };
+	};
+	expect(
+		await refresh(
+			store,
+			op,
+			slow,
+			async () => true,
+			() => now,
+		),
+	).toBe("stale");
+	expect(evidence(await store.load(), "zone", now)?.value).toBe(1);
+	const before = await store.load();
+	read.mockClear();
+	op.scope = "other";
+	expect(
+		await refresh(
+			store,
+			op,
+			read,
+			async () => false,
+			() => now,
+		),
+	).toBe("stale");
+	expect(evidence(await store.load(), "other", now)).toBeUndefined();
+	expect(evidence(await store.load(), "zone", now)?.value).toBe(1);
+	expect(await store.load()).toEqual(before);
+	expect(read).not.toHaveBeenCalled();
+	let current = true;
+	expect(
+		await refresh(
+			store,
+			op,
+			async () => {
+				current = false;
+				return { value: 2, expires: 500000 };
+			},
+			async () => current,
+			() => now,
+		),
+	).toBe("stale");
+	expect(evidence(await store.load(), "other", now)).toBeUndefined();
+});
+it("backs off once on network failure and never treats unpublished as confirmed", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	const store = publicChecks(db, "test2", "collection");
+	const op = { scope: "city", window: "week", until: 3600000 };
+	const fail = vi.fn(async () => {
+		throw Error("offline");
+	});
+	const check = (now: number) =>
+		refresh(
+			store,
+			op,
+			fail,
+			async () => true,
+			() => now,
+		);
+	expect(await check(1)).toBe("failed");
+	expect(await check(1000)).toBe("skipped");
+	expect(await check(310000)).toBe("failed");
+	expect(await check(620000)).toBe("skipped");
+	expect(fail).toHaveBeenCalledTimes(2);
+	op.window = "next";
+	expect(
+		await refresh(
+			store,
+			op,
+			async () => null,
+			async () => true,
+			() => 700000,
+		),
+	).toBe("unpublished");
+	expect(await check(800000)).toBe("skipped");
+	expect(await check(3600000)).toBe("skipped");
+});

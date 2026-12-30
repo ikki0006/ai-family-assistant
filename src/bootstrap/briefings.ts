@@ -3,7 +3,7 @@ import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { linkPreparations } from "../application/proactive/preparations";
 import { revisionFor, sameRevision } from "../application/proactive/revisions";
-import { reactions } from "../domain/proactive/schedule";
+import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { assetBriefing } from "./assets";
 
@@ -85,7 +85,7 @@ async function select(
 ): Promise<Selection> {
 	const { env, store, log, tick } = ctx;
 	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
-	if (!p.conversations && !p.preparation) return { decision: "disabled" };
+	if (!suggestionsEnabled(p)) return { decision: "disabled" };
 	if (!env.AI || !env.AI_GATEWAY_ID) return { decision: "unavailable" };
 	if (log.recentSuggestion(tick)) return { decision: "suppressed" };
 	const { reviews, proposal } = await reviewOptions(ctx, p, slot, tick);
@@ -352,7 +352,12 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			? sharedCalendar(env, group, "", (fn) => guards.push(fn), fingerprint)
 			: undefined;
 	let calendar = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
-	const result = await select(ctx, p, slot, p.preparation && source ? calendar : undefined);
+	const result: Selection = await select(
+		ctx,
+		p,
+		slot,
+		p.preparation && source ? calendar : undefined,
+	).catch(() => ({ decision: "failed" as const }));
 	let choice = result.choice;
 	if (subjectOf(choice)?.occurrence) {
 		const latest = await readCalendar(source, day, slot.kind === "morning" && p.preparation);

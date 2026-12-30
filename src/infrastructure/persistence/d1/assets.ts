@@ -32,20 +32,6 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
-		async selectReview(month, key) {
-			const topic = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-			// Remember only the first topic shown this month, even across simultaneous family visits.
-			const [, match] = await db.batch([
-				db
-					.prepare(`INSERT INTO family_asset_review(group_id,month,topic) VALUES(?,?,?)
- ON CONFLICT(group_id) DO UPDATE SET month=excluded.month,topic=excluded.topic WHERE family_asset_review.month<excluded.month`)
-					.bind(group, month, topic),
-				db
-					.prepare("SELECT 1 FROM family_asset_review WHERE group_id=? AND month=? AND topic=?")
-					.bind(group, month, topic),
-			]);
-			return match?.results.length === 1;
-		},
 		async household() {
 			const rows = await db
 				.prepare(

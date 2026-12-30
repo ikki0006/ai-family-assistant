@@ -12,7 +12,6 @@ export type AssetChange =
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
-	selectReview(month: string, key: string): Promise<boolean>;
 	household(): Promise<Household[]>;
 	saveHousehold(row: Household): Promise<boolean>;
 	spending(from: string, to: string): Promise<Spending[]>;
@@ -34,7 +33,7 @@ export interface AssetPanel {
 		Awaited<ReturnType<AssetPanel["load"]>> & {
 			funds: ReturnType<typeof fundView>;
 			household: ReturnType<typeof householdView>;
-			review: Omit<NonNullable<ReturnType<typeof monthlyReview>>, "key"> | null;
+			review: ReturnType<typeof monthlyReview>;
 		}
 	>;
 	load(): Promise<{

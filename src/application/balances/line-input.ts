@@ -2,7 +2,7 @@ import { shiftMonth } from "../../domain/assets/spending";
 import { type Account, debt } from "../../domain/assets/value";
 import type { AssetChange, AssetPanel } from "../ports/assets";
 import { assistantPrefix } from "../prompts/identity";
-type Data = Awaited<ReturnType<AssetPanel["web"]>>;
+type Data = Awaited<ReturnType<AssetPanel["planning"]>>;
 type Change = Extract<AssetChange, { type: "fund" | "record" | "household" }>;
 export type Proposal = { type: "change"; summary: string; change: Change };
 export const example =

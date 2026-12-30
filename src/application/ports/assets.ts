@@ -39,6 +39,8 @@ type MonthlyReview = {
 	review: ReturnType<typeof planReview | typeof spendingReview>;
 };
 export interface AssetPanel {
+	planning(): Promise<Pick<MonthlyReview, "household" | "funds"> & { accounts: Account[] }>;
+	review(): Promise<MonthlyReview>;
 	monthlyReview(): Promise<MonthlyReview & { cards: CardReview }>;
 	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;

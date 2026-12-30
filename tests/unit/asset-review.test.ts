@@ -84,3 +84,24 @@ it("compares the last closed month with three verified months on the same card",
 		),
 	).toBeNull();
 });
+
+it("prefers a repeated increase over a larger isolated purchase, excluding refunds", () => {
+	const months = card.map((c, i) => ({
+		...c,
+		entries: [
+			{
+				...c.entries[0],
+				day: `${c.month}-01`,
+				key: "a",
+				shop: "定期利用",
+				yen: [9500, 5000, 2000, 1000][i] ?? 0,
+			},
+			{ day: `${c.month}-01`, key: "b", shop: "一度だけ", yen: i === 0 ? 30000 : 100 },
+		],
+	}));
+	const view = () => spendingView(months, "2026-02", now);
+	expect(view().suggestion?.shop).toBe("定期利用");
+	expect(spendingReview("2026-02", view())?.reason).toContain("2か月続けて");
+	months[1]?.entries.push({ key: "c", day: "2026-01-03", shop: "定期利用", yen: -50 });
+	expect(view().suggestion?.shop).toBe("一度だけ");
+});

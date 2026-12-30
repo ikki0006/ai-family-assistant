@@ -114,7 +114,7 @@ export const briefingApi: import("../application/briefings").BriefingApi = {
 	},
 };
 
-import { cardCsv } from "./card-csv";
+import { cardCsv } from "../../../shared/card-file";
 export const assetApi: import("../application/assets").AssetApi = {
 	cardCsv,
 	async spending(month) {

@@ -1,3 +1,5 @@
+import { amount, clean } from "../../../shared/card";
+export { amount, clean };
 import type { Command, Payload } from "../domain/api";
 export type Portfolio = Payload["assets"];
 export type AssetSettings = Portfolio["settings"];
@@ -29,20 +31,6 @@ export function isDebt(label: Label) {
 	return ["借入", "カード未払"].includes(label.category);
 }
 export const unknown: Label = { category: "未分類", plan: "未確認", liquid: "未確認" };
-export function clean(s: string) {
-	const v = s
-		.normalize("NFKC")
-		.trim()
-		.replace(/^¥|円$/g, "")
-		.trim();
-	return /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(v) ? v.replaceAll(",", "") : v;
-}
-export function amount(raw: string) {
-	const value = clean(raw);
-	if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
-		throw Error("整数の金額を入力してください。");
-	return Number(value);
-}
 export function exchange(usd: string, rate: string) {
 	if (
 		!/^\d{1,15}(\.\d{1,2})?$/.test(usd) ||

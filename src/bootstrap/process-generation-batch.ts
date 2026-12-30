@@ -96,13 +96,14 @@ async function processGeneration(body: unknown, env: Bindings, fetcher: typeof f
 	const token = env.LINE_CHANNEL_ACCESS_TOKEN?.trim();
 	if (!env.AI || !gatewayId || !token || !env.DB)
 		throw new Error("Missing generation configuration");
-	if (env.CONVERSATIONS && job.memory && !job.imageId) return dispatchText(env, job, env.DB);
+	const attachment = job.imageId ?? job.attachment;
+	if (env.CONVERSATIONS && job.memory && !attachment) return dispatchText(env, job, env.DB);
 	if (!(await createGenerationClaims(env.DB).claim(job.eventId, now))) return;
 	if (env.CONVERSATIONS) {
-		if (job.imageId) await conversation(env, job.groupId).answer(job);
+		if (attachment) await conversation(env, job.groupId).answer(job);
 		return;
 	}
-	if (job.imageId) throw new Error("Missing conversations binding for image");
+	if (attachment) throw new Error("Missing conversations binding for image");
 	const respond = createRespondToMention(
 		createLineAnswerSender(token, job, fetcher, diagnostics),
 		job.groupId,

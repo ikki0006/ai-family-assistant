@@ -11,13 +11,14 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0062](0062-line-finance.md) | line-finance line-input statement card | LINEの添付を自動判定。CSVは端末またはWorker内で解析。画像・PDFはGatewayで読み取り、口座データはモデルに渡さない。家計の更新は送信者の確認と版照合を必須にする。 |
 | [0061](0061-web-data.md) | web-data web-contract | WebApiは通信アダプター、WebDataはWebのdomain/api.tsだけで型として参照する。公開JSONと入力スキーマを型検査する。 |
 | [0060](0060-secretary.md) | workflow jobs proactive briefings | 完了条件付きのおしごとは承認した範囲で最大3回補足する。自発提案への反応と実行承認を分離する。 |
 | [0059](0059-conditional-read.md) | workflow jobs research | 承認済みの候補から途中の結果に応じて1種類まで参照する。 |
 | [0058](0058-family-tools.md) | mcp workflow lists documents | リストと資料を家族MCPに公開し、対象の版を共有処理で再検証する。 |
 | [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。候補から対象の文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
 | [0056](0056-assistant-review.md) | turn-reviews review-requests reminder-reviews | 振り返りは元発言と同時に消す。単発通知の未対応は既存の声かけで確認し、実行結果不明時は再実行しない。再確認後の登録にはLINEの承認を求める。 |
-| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEは集計の照会と任意の通知のみ。モデルには金額を渡さない。 |
+| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。保存済みの口座データをモデルに渡さない。 |
 | [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
@@ -127,6 +128,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0059](0059-conditional-read.md) | 承認した工程の途中で参照先を選択 | 採用 |
 | [0060](0060-secretary.md) | 秘書の自主行動と完了条件 | 採用 |
 | [0061](0061-web-data.md) | 家族Webの公開データ型 | 採用 |
+| [0062](0062-line-finance.md) | 家族LINEから家計を入力する | 採用 |
 
 ## 新規ADRの基準
 

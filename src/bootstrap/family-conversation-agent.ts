@@ -36,6 +36,7 @@ import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { ConversationMemory } from "./conversation-memory";
 import { FamilyNotifications } from "./family-notifications";
+import { LineFinance } from "./line-finance";
 import { LineOperations } from "./line-operations";
 import { LinePostbacks } from "./line-postbacks";
 import { receiveLinkCode } from "./profile-links";
@@ -77,6 +78,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		(timeout) => this.generator(timeout),
 	);
 	private readonly operations = new LineOperations(() => this.env, this.store, this.quickReplies);
+	private readonly finance = new LineFinance(
+		() => this.env,
+		this.ctx.storage,
+		this.quickReplies,
+		(fn) => this.locked(fn),
+	);
 	private readonly postbacks = new LinePostbacks(
 		() => this.env,
 		this.store,
@@ -85,6 +92,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		this.memory,
 		this.ctx.storage,
 		(fn) => this.locked(fn),
+		(message, choice) => this.finance.choose(message, choice),
 		(message) => this.immediateSender(message),
 	);
 	private readonly notifications = new FamilyNotifications(
@@ -107,6 +115,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		let message = inbound;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
 		if (!group || message.groupId !== group || message.chatType !== "group") return;
+		if (await this.finance.receive(message, group)) return;
 		const code = /^連携\s+([0-9]{6})$/.exec(message.text.trim())?.[1];
 		if (code) {
 			await this.locked(async () => {
@@ -185,6 +194,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				eventId: message.eventId ?? "",
 				groupId: group,
 				imageId: message.messageId ?? "",
+				...(message.speaker ? { photoOwner: message.speaker } : {}),
 				text: "",
 				replyToken: message.replyToken,
 				receivedAt: now,
@@ -289,6 +299,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return this.answerText(job, true);
 	}
 	async answer(job: GenerationJob): Promise<void> {
+		if (job.attachment) return this.finance.read(job, job.attachment);
 		if (job.imageId) {
 			await this.answerPhoto(job);
 			return;
@@ -571,7 +582,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		await this.locked(async () => {
 			if (!this.photos.valid(job.eventId, id, Date.now())) return;
-			await this.sendPhotoAnswer(job, id, text);
+			if (/^(?:```(?:json)?\s*)?\{/.test(text.trim()) || /"statement"\s*:/.test(text)) {
+				this.photos.forget(id);
+				await this.finance.photo(job, id, text);
+				return;
+			}
+			await this.sendPhotoAnswer(job, id, Array.from(text).slice(0, 2000).join(""));
 			this.photos.finish(job.eventId);
 		});
 	}
@@ -880,6 +896,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		this.questions.prune(Date.now());
 		this.quickReplies.prune(Date.now());
 		this.photos.prune(Date.now());
+		this.finance.prune();
 		await this.locked(() => this.store.prune(Date.now()));
 		await this.ctx.storage.setAlarm(Date.now() + 3600000);
 	}

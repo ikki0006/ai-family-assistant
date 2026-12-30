@@ -114,7 +114,7 @@ export function assetQuery(
 		name: "read_family_assets",
 		answerOnly: "direct",
 		description:
-			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。Moneytree連携分の前週差・週次比較はweekly。資産の話題が続いている場合の「先週からどう変わった？」もweekly。何の比較か曖昧なら呼ばずに聞き返す。金額を推測しない。変更はWebから。",
+			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。Moneytree連携分の前週差・週次比較はweekly。資産の話題が続いている場合の「先週からどう変わった？」もweekly。何の比較か曖昧なら呼ばずに聞き返す。金額を推測しない。この照会では更新しない。「家計の入力」でLINEの登録方法を案内。",
 		parametersJsonSchema: {
 			type: "object",
 			properties: { view: { type: "string", enum: views } },

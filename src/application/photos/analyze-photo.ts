@@ -22,6 +22,7 @@ export async function analyzePhoto(
 				},
 			],
 		});
+		if (!question && /^(?:```|\{)/.test(answer.trim())) return answer;
 		return Array.from(answer).slice(0, 2000).join("");
 	} catch (error) {
 		if (error instanceof ImageContentError) {

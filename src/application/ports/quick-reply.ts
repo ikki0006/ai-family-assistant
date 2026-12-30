@@ -16,7 +16,13 @@ export type ResearchAction =
 			source: string;
 	  }
 	| { cancel: string; version: number };
+export type FinanceButton = {
+	kind: "finance";
+	ticket: string;
+	action: "save" | "complete" | "cancel" | "detail" | "skip";
+};
 export type ReplyChoice =
+	| FinanceButton
 	| { kind: "briefing"; slot: string; reaction: import("../../domain/proactive/schedule").Reaction }
 	| { kind: "job_answer"; round?: number | undefined; id: string; index: number; choice: number }
 	| {

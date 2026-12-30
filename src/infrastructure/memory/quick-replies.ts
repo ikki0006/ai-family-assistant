@@ -76,6 +76,7 @@ export class QuickReplies {
 }
 
 function mayConsume(choice: ReplyChoice, owner: string | null, speaker: string | undefined) {
+	if (choice.kind === "finance") return !!speaker && speaker !== "unknown" && owner === speaker;
 	if (choice.kind === "change" && choice.change.type === "calendar")
 		return (
 			!!speaker && speaker === owner && speaker === choice.change.actor && speaker !== "unknown"

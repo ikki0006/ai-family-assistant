@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeAll, beforeEach, expect, it } from "vitest";
+import memoryMigration from "../../migrations/0005_long_term_memories.sql?raw";
+import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import accounts from "../../migrations/0010_private_balances.sql?raw";
 import assets from "../../migrations/0016_assets.sql?raw";
 import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
@@ -20,6 +22,8 @@ import type { WebContext } from "../../src/presentation/router/calendar";
 const db = (env as unknown as { DB: D1Database }).DB;
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(profileMigration.replaceAll("\n", " "));
+	await db.exec(memoryMigration.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
 	await db.exec(reviewMigration.replaceAll("\n", " "));
@@ -567,4 +571,341 @@ it("matches card details and summary across refunds, ties and an empty month", a
 		}),
 	).toBe(true);
 	expect(await store.spendingSummary("2025-11", "2026-02")).toEqual([]);
+});
+
+import { runInDurableObject } from "cloudflare:test";
+import type { GenerationJob } from "../../src/application/ports/generation-queue";
+import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
+import { shiftMonth } from "../../src/domain/assets/spending";
+import { parseGenerationJob } from "../../src/presentation/queue/generation-job";
+import { parseWebhook } from "../../src/presentation/router/line-webhook";
+const lineGroup = `C${"2".repeat(32)}`;
+const linePanel = assetPanel(db, lineGroup);
+const namespace = (
+	env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> }
+).CONVERSATIONS;
+type Message = {
+	text: string;
+	quickReply?: { items: { action: { label: string; data: string } }[] };
+};
+async function lineHarness(
+	agent: FamilyConversationAgent,
+	fn: (tools: ReturnType<typeof client>) => Promise<void>,
+) {
+	const old = globalThis.fetch;
+	const tools = client(agent);
+	globalThis.fetch = tools.fetch;
+	try {
+		await fn(tools);
+	} finally {
+		globalThis.fetch = old;
+	}
+}
+function client(agent: FamilyConversationAgent) {
+	const jobs: GenerationJob[] = [];
+	const replies: Message[] = [];
+	const model: unknown[] = [];
+	const files = new Map<string, string>();
+	let seq = 100;
+	let answer = "";
+	Object.defineProperty(agent, "env", {
+		value: {
+			DB: db,
+			LINE_ALLOWED_GROUP_ID: lineGroup,
+			LINE_CHANNEL_ACCESS_TOKEN: "test",
+			AI_GATEWAY_ID: "test",
+			JOBS_QUEUE: {
+				send: async (raw: unknown) => {
+					jobs.push(parseGenerationJob(raw));
+				},
+			},
+			AI: {
+				gateway: () => ({
+					run: async (req: unknown) => {
+						model.push(req);
+						return Response.json({
+							candidates: [{ finishReason: "STOP", content: { parts: [{ text: answer }] } }],
+						});
+					},
+				}),
+			},
+		},
+		configurable: true,
+	});
+	const fetch: typeof globalThis.fetch = async (url, init) => {
+		if (String(url).includes("api-data.line.me")) {
+			const content = files.get(String(url).split("/").at(-2) ?? "");
+			if (content === "image")
+				return new Response(new Uint8Array([255, 216, 255, 0]), {
+					headers: { "content-type": "image/jpeg" },
+				});
+			return new Response(content, {
+				headers: { "content-type": content?.startsWith("%PDF-") ? "application/pdf" : "text/csv" },
+			});
+		}
+		replies.push(JSON.parse(String(init?.body)).messages[0]);
+		return Response.json({ sentMessages: [{ id: "reply" }] });
+	};
+	const send = async (event: object, actor = "a", groupId = lineGroup) => {
+		const events = [
+			{
+				webhookEventId: `e${++seq}`,
+				timestamp: Date.now(),
+				source: { type: "group", groupId, userId: actor },
+				replyToken: "test",
+				...event,
+			},
+		];
+		const input = parseWebhook(JSON.stringify({ events }))?.[0];
+		if (!input) throw Error("no event");
+		await agent.receive(input);
+	};
+	const latest = () => replies.at(-1);
+	const button = (label: string) => {
+		const data = latest()?.quickReply?.items.find((i) => i.action.label === label)?.action.data;
+		if (!data) throw Error(`missing button: ${label}, ${latest()?.text}`);
+		return data;
+	};
+	const press = (data: string, actor = "a") =>
+		send({ type: "postback", postback: { data } }, actor);
+	return {
+		jobs,
+		replies,
+		latest,
+		model,
+		fetch,
+		button,
+		press,
+		file: async (id: string, fileName: string, content: string, groupId = lineGroup) => {
+			files.set(id, content);
+			await send(
+				{
+					type: "message",
+					message:
+						fileName === "image"
+							? { type: "image", id, contentProvider: { type: "line" } }
+							: { type: "file", id, fileName, fileSize: content.length },
+				},
+				"a",
+				groupId,
+			);
+		},
+		text: (text: string, id = String(seq + 1)) =>
+			send({ type: "message", message: { type: "text", id, text } }),
+		unsend: (id: string) => send({ type: "unsend", unsend: { messageId: id } }),
+		process: async (response = "") => {
+			answer = response;
+			const job = jobs.shift();
+			if (!job) throw Error("missing job");
+			await agent.answer(job);
+		},
+	};
+}
+const csv =
+	"利用日,利用店名,利用金額\n2024/01/03,架空店,1200\n2024/01/03,別,1200\n2024/02/04,店,-200";
+it("isolates LINE CSV previews, excludes duplicates and commits each month only by its sender", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent, state) => {
+			await lineHarness(agent, async (c) => {
+				await c.file("1", "paypay.csv", csv, "other");
+				expect(c.jobs).toHaveLength(0);
+				await c.file("2", "PayPayカード.csv", csv);
+				await c.file("2", "PayPayカード.csv", csv);
+				expect(c.jobs).toHaveLength(1);
+				expect(JSON.stringify(c.jobs)).not.toContain("架空店");
+				await c.process();
+				expect(c.latest()?.text).toContain("追加 1件");
+				expect(c.latest()?.text).toContain("同日同額の候補 1件");
+				await c.press(c.button("詳細を見る"));
+				expect(c.latest()?.text).toContain("架空店");
+				const save = c.button("登録する");
+				await c.press(save, "b");
+				expect((await linePanel.spending("2024-01")).current.version).toBe(0);
+				await c.press(save);
+				expect((await linePanel.spending("2024-01")).current.entries).toHaveLength(1);
+				expect(c.latest()?.text).toContain("-200円");
+				await c.press(c.button("月末まで確認して登録"));
+				expect((await linePanel.spending("2024-02")).current.complete).toBe(true);
+				expect(state.storage.sql.exec("SELECT * FROM finance_inbox").toArray()).toHaveLength(0);
+				await c.press(save);
+				expect((await linePanel.spending("2024-01")).current.version).toBe(1);
+				await c.file("3", "sample.csv", csv);
+				await c.process();
+				expect(c.latest()?.text).toContain("カード名");
+				await c.text("カード名はPayPayカード");
+				expect(c.latest()?.text).toContain("追加はありません");
+				await c.press(c.button("この月を飛ばす"));
+				expect(c.latest()?.text).toContain("追加はありません");
+				expect(c.model).toHaveLength(0);
+				expect(
+					JSON.stringify(state.storage.sql.exec("SELECT * FROM family_messages").toArray()),
+				).not.toContain("架空店");
+			});
+		},
+	);
+});
+it("detects statement screenshots and PDF automatically, rejects incomplete OCR and cancelled drafts", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent, state) => {
+			await lineHarness(agent, async (c) => {
+				const scan = JSON.stringify({
+					statement: true,
+					card: "PayPayカード",
+					complete: true,
+					rows: [{ day: "2024-01-03", shop: "テスト店", yen: 450 }],
+				});
+				await c.file("11", "image", "image");
+				await c.process(scan);
+				expect(c.latest()?.text).toContain("テスト店");
+				expect(c.model).toHaveLength(1);
+				expect(state.storage.sql.exec("SELECT * FROM photo_references").toArray()).toHaveLength(0);
+				const save = c.button("登録する");
+				await c.unsend("11");
+				await c.press(save);
+				expect((await linePanel.spending("2024-01")).current.version).toBe(0);
+				await c.file("12", "test.pdf", "%PDF-1.7");
+				await c.process(scan);
+				expect(JSON.stringify(c.model.at(-1))).toContain("application/pdf");
+				await c.press(c.button("キャンセル"));
+				expect((await linePanel.spending("2024-01")).current.version).toBe(0);
+				await c.file("13", "image", "image");
+				await c.process('{"statement":true,"complete":false,"rows":[]}');
+				expect(c.latest()?.text).not.toContain('"statement"');
+				expect(c.latest()?.quickReply).toBeUndefined();
+				await c.file("14", "image", "image");
+				await c.process(scan);
+				await c.press(c.button("登録する"));
+				expect((await linePanel.spending("2024-01")).current.entries[0]?.yen).toBe(450);
+				// The expired button produces a generic reply, never a statement transcript.
+				expect(
+					JSON.stringify(state.storage.sql.exec("SELECT * FROM family_messages").toArray()),
+				).not.toMatch(/テスト店|PayPay|450円|statement/);
+			});
+		},
+	);
+});
+it("confirms natural household, balance and allocation updates with versions and calculated feedback", async () => {
+	const now = new Date(Date.now() + 32400000).toISOString().slice(0, 7);
+	const last = shiftMonth(now, -1);
+	const id = crypto.randomUUID();
+	const fund = crypto.randomUUID();
+	expect(
+		await linePanel.change("owner", {
+			type: "create",
+			id,
+			name: "生活口座",
+			profile: { ...profile, category: "預貯金", liquid: "すぐ使える", plan: "通常" },
+		}),
+	).toBe("ok");
+	expect(
+		await linePanel.change("owner", {
+			type: "fund",
+			version: 0,
+			asOf: now,
+			goal: { id: fund, name: "教育費", month: shiftMonth(now, 12), yen: 500000, shares: [] },
+			close: false,
+			targets: [],
+		}),
+	).toBe("ok");
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent, state) => {
+			await lineHarness(agent, async (c) => {
+				await c.text("くろちゃん、先月の手取りは40万円、支出は32万円");
+				expect(c.latest()?.text).toContain("400,000円");
+				await c.press(c.button("登録する"));
+				expect(c.latest()?.text).toContain("80,000円");
+				await c.text("先月の支出は35万円");
+				const stale = c.button("登録する");
+				await linePanel.change("owner", {
+					type: "household",
+					month: last,
+					version: 1,
+					income: 440000,
+					consumption: 340000,
+				});
+				await c.press(stale);
+				expect(c.latest()?.text).toContain("別の更新");
+				await c.text("生活口座の残高を15万円に更新");
+				await c.press(c.button("登録する"));
+				expect((await linePanel.load()).accounts[0]?.history[0]?.yen).toBe(150000);
+				await c.text("生活口座から教育費に2万円積み立てて");
+				await c.press(c.button("登録する"));
+				expect((await linePanel.web()).funds.goals[0]?.status?.held).toBe(20000);
+				expect(c.model).toHaveLength(0);
+				expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(0);
+			});
+		},
+	);
+});
+
+import { decode } from "../../shared/card-file";
+it("decodes Shift JIS statement headers in the Worker", async () => {
+	const data = new Uint8Array([
+		151, 152, 151, 112, 147, 250, 44, 151, 152, 151, 112, 147, 88, 150, 188, 44, 151, 152, 151, 112,
+		139, 224, 138, 122,
+	]);
+	expect(await decode({ size: data.length, arrayBuffer: async () => data.buffer })).toBe(
+		"利用日,利用店名,利用金額",
+	);
+});
+
+it("uses the existing monthly review after registering a complete statement without changing household income", async () => {
+	const last = shiftMonth(new Date(Date.now() + 32400000).toISOString().slice(0, 7), -1);
+	for (const by of [-3, -2, -1]) {
+		const month = shiftMonth(last, by);
+		expect(
+			await linePanel.saveSpending({
+				month,
+				version: 0,
+				complete: true,
+				source: "PayPayカード",
+				entries: [{ shop: "架空書店", yen: 100, day: `${month}-02`, key: "a".repeat(64) }],
+			}),
+		).toBe("ok");
+	}
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				await c.file(
+					"19",
+					"paypay.csv",
+					`利用日,利用店名,利用金額\n${last}-02,架空書店,500\n${last}-03,架空書店,400`,
+				);
+				await c.process();
+				await c.press(c.button("月末まで確認して登録"));
+				expect(c.latest()?.text).toContain("架空書店の利用");
+				expect(c.latest()?.text).toContain("900円");
+				expect((await linePanel.web()).household[0]?.consumption).toBeNull();
+				expect(c.model).toHaveLength(0);
+			});
+		},
+	);
+});
+
+it("discards expired previews and does not run OCR after a PDF was withdrawn", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent, state) => {
+			await lineHarness(agent, async (c) => {
+				await c.file("52", "statement.pdf", "%PDF-1.7");
+				await c.unsend("52");
+				await c.process();
+				expect(c.model).toHaveLength(0);
+				await c.file("53", "paypay.csv", csv);
+				await c.process();
+				const confirm = c.button("登録する");
+				state.storage.sql.exec("UPDATE finance_inbox SET expires=0");
+				await c.press(confirm);
+				expect((await linePanel.spending("2024-01")).current.entries).toHaveLength(0);
+				await c.file("54", "other.pdf", "%PDF-1.7");
+				const count = c.replies.length;
+				await c.process('{"statement":false}');
+				expect(c.replies).toHaveLength(count);
+			});
+		},
+	);
 });

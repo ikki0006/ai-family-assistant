@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
+import { preview, purchases } from "../../shared/card";
 import { shiftMonth, spendingView } from "../../src/domain/assets/spending";
-import { preview, purchases } from "../../web/src/application/spending";
 it("reads quoted Japanese usage dates across statements without guessing malformed rows", () => {
 	const header = "ご利用日,ご利用店名・商品名,ご利用金額（円）\r\n";
 	const rows = purchases(

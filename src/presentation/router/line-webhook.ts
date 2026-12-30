@@ -46,7 +46,13 @@ export function parseWebhook(body: string): IncomingText[] | null {
 }
 
 function parseEvent(event: unknown): IncomingText[] {
-	return parsePostback(event) ?? parseUnsend(event) ?? parsePhoto(event) ?? parseText(event);
+	return (
+		parsePostback(event) ??
+		parseUnsend(event) ??
+		parseFile(event) ??
+		parsePhoto(event) ??
+		parseText(event)
+	);
 }
 
 function parsePostback(event: unknown): IncomingText[] | null {
@@ -115,6 +121,49 @@ function parseUnsend(event: unknown): IncomingText[] | null {
 	return null;
 }
 
+function parseFile(event: unknown): IncomingText[] | null {
+	const parsed = z
+		.object({
+			type: z.literal("message"),
+			mode: z.enum(["active", "standby"]).optional(),
+			replyToken: z.string().min(1),
+			webhookEventId: z.string().min(1).max(128),
+			timestamp: z.number().int().nonnegative(),
+			source: z.object({
+				type: z.literal("group"),
+				groupId: z.string().min(1),
+				userId: z.string().min(1),
+			}),
+			message: z.object({
+				type: z.literal("file"),
+				id: z.string().regex(/^[0-9]{1,64}$/),
+				fileName: z.string().max(512),
+				fileSize: z.int().positive(),
+			}),
+		})
+		.safeParse(event);
+	if (!parsed.success) return null;
+	const { message: m, mode, source, webhookEventId, timestamp, replyToken } = parsed.data;
+	if (mode === "standby" || !/\.(csv|pdf)$/i.test(m.fileName)) return [];
+	return [
+		{
+			eventId: webhookEventId,
+			occurredAt: timestamp,
+			messageId: m.id,
+			groupId: source.groupId,
+			chatType: "group",
+			speaker: source.userId,
+			replyToken,
+			mentioned: false,
+			text: "",
+			file: {
+				size: m.fileSize,
+				kind: /\.csv$/i.test(m.fileName) ? "csv" : "pdf",
+				paypay: /paypay|ペイペイ/i.test(m.fileName),
+			},
+		},
+	];
+}
 function parsePhoto(event: unknown): IncomingText[] | null {
 	const photo = z
 		.object({
@@ -123,7 +172,11 @@ function parsePhoto(event: unknown): IncomingText[] | null {
 			mode: z.enum(["active", "standby"]).optional(),
 			webhookEventId: z.string().min(1).max(128),
 			timestamp: z.number().int().nonnegative(),
-			source: z.object({ type: z.literal("group"), groupId: z.string().min(1) }),
+			source: z.object({
+				type: z.literal("group"),
+				groupId: z.string().min(1),
+				userId: z.string().optional(),
+			}),
 			message: z.object({
 				type: z.literal("image"),
 				id: z.string().regex(/^[0-9]{1,64}$/),
@@ -145,6 +198,7 @@ function parsePhoto(event: unknown): IncomingText[] | null {
 				text: "",
 				replyToken: v.replyToken,
 				image: true,
+				...(v.source.userId ? { speaker: v.source.userId } : {}),
 			},
 		];
 	}

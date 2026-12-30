@@ -10,6 +10,7 @@ import { parseReplyChoices } from "./reply-choices";
 export interface IncomingText {
 	eventId?: string;
 	image?: boolean;
+	file?: { kind: "csv" | "pdf"; size: number; paypay: boolean };
 	postback?: string;
 	quotedMessageId?: string;
 	passive?: boolean;

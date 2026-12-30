@@ -877,29 +877,42 @@ it("catches up a missed mid-month review once even after announcing the net wort
 		await prepareWeekly(group);
 		await deliver(monday);
 		expect(messages[0]).toContain("目標期限は今月");
-		await assetStore(db, group).saveFunds(
-			{
-				version: 0,
-				goals: [
-					{
-						id: "sample",
-						name: "教育費",
-						start: "2030-01",
-						month: "2030-07",
-						initial: 0,
-						yen: 120000,
-						closed: false,
-						confirmed: "2030-03",
-						shares: [],
-					},
-				],
-			},
-			[],
-		);
+		await delayedFund(group);
 		await deliver(monday + 2 * week);
 		await deliver(monday + 3 * week);
 		expect(messages[1]).toContain("計画より遅れている");
 		expect(messages[1]).not.toMatch(/教育費|円/);
 		expect(messages[2]).not.toContain("計画より遅れている");
+	});
+});
+async function delayedFund(group: string) {
+	await assetStore(db, group).saveFunds(
+		{
+			version: 0,
+			goals: [
+				{
+					id: "sample",
+					name: "教育費",
+					start: "2030-01",
+					month: "2030-07",
+					initial: 0,
+					yen: 120000,
+					closed: false,
+					confirmed: "2030-03",
+					shares: [],
+				},
+			],
+		},
+		[],
+	);
+}
+it("resumes deadline reminders after a catch-up if the goal has not been announced", async () => {
+	await withMondays(async ({ group, deliver, messages }) => {
+		await prepareWeekly(group);
+		await delayedFund(group);
+		await deliver(monday + 2 * week);
+		await deliver(monday + 3 * week);
+		expect(messages[0]).toContain("計画より遅れている");
+		expect(messages[1]).toContain("目標期限は今月");
 	});
 });

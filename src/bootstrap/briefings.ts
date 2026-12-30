@@ -318,6 +318,14 @@ function subjectOf(item?: Candidate | WeatherAdvice) {
 		...(prep ? { occurrence: prep.occurrence, changed: prep.changed, moment: prep.moment } : {}),
 	};
 }
+async function needsReview(log: FamilyDeliveries, monday: string | undefined, tick: number) {
+	if (!monday || monday.slice(8) <= "15") return false;
+	const month = monday.slice(0, 7);
+	return (
+		!log.hadMorning(`${month}-15`) &&
+		log.eligible(await fingerprint(`weekly/review/${month}`), tick)
+	);
+}
 async function prepareFinance(ctx: Context, p: Preferences, slot: Slot, result: Selection) {
 	const { db, env, group, tick, log } = ctx;
 	const morning = slot.kind === "morning" && !quiet(p, tick);
@@ -329,7 +337,7 @@ async function prepareFinance(ctx: Context, p: Preferences, slot: Slot, result: 
 		result.decision,
 	);
 	const monday = morning && fallback && new Date(slot.day).getUTCDay() === 1 ? slot.day : undefined;
-	const catchUp = !!monday && monday.slice(8) > "15" && !log.hadMorning(`${monday.slice(0, 7)}-15`);
+	const catchUp = await needsReview(log, monday, tick);
 	const source = assetBriefing(db, group);
 	const read = () =>
 		source

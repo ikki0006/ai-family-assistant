@@ -4,6 +4,7 @@ export interface CollectionRule {
 	weeks?: number[];
 }
 export interface GarbageSchedule {
+	closureYear?: number;
 	validFrom: string;
 	validThrough: string;
 	rules: CollectionRule[];

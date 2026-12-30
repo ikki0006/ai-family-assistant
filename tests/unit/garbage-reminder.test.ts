@@ -115,3 +115,85 @@ it("rejects malformed database configuration", () => {
 	])
 		expect(garbageScheduleSchema.safeParse(value).success).toBe(false);
 });
+
+import {
+	applyClosure,
+	collectionOpportunity,
+	districtClosed,
+} from "../../src/application/reminder/collection-check";
+it("requires all district rows, both periods, year and weekday to match", () => {
+	const title =
+		"令和８年度 年末年始の資源回収・ごみ収集日一覧（〒176地区） 年内最終日 年始開始日 可燃 不燃 古紙 プラスチック びん・缶 ペットボトル";
+	const line = `名${"12/30(水)".repeat(5)}名${"1/4(月)".repeat(5)}`;
+	const all = [title, ...Array.from({ length: 23 }, (_, i) => `地区${i}${line}`)].join("\n");
+	expect(districtClosed(all, "176", 2026)).toBe(true);
+	expect(districtClosed(all, "176", 2025)).toBe(false);
+	expect(districtClosed(all, "179", 2026)).toBe(false);
+	for (const bad of [
+		all.replace("12/30(水)", "12/31(木)"),
+		all.replace("1/4(月)", "1/4(火)"),
+		all.slice(0, -5),
+		all.replace("地区1名", "地区0名"),
+		all.replace("可燃", ""),
+		`${all}\n訂正 1月2日は収集します`,
+	])
+		expect(districtClosed(bad, "176", 2026)).toBe(false);
+});
+it("skips routine weeks, preserves manual changes and groups holiday warnings", () => {
+	const time = at("2026-12-30T14:00Z");
+	expect(collectionOpportunity(at("2026-07-03"), null)).toBeUndefined();
+	const state = {
+		scope: "2026",
+		window: "week",
+		next: 0,
+		attempts: 1,
+		revision: 2,
+		status: "ready" as const,
+		evidence: { checked: time, expires: time + 5 * 86400000, value: "closed" },
+	};
+	expect(collectionOpportunity(time, state)).toBeUndefined();
+	const confirmed = applyClosure(
+		{ ...schedule, overrides: { "2027-01-02": ["振替"] } },
+		state,
+		time,
+	);
+	expect(confirmed.overrides["2027-01-02"]).toEqual(["振替"]);
+	expect(confirmed.overrides["2027-01-01"]).toEqual([]);
+	expect(schedule.overrides).toEqual({});
+	const morning = time + 9 * 3600000;
+	expect(planGarbageReminder(schedule, time)?.key).toBe(
+		planGarbageReminder(schedule, morning)?.key,
+	);
+	const note = planGarbageReminder(confirmed, time);
+	expect(note?.text).toContain("個別設定");
+	const changed = { ...confirmed, overrides: { ...confirmed.overrides, "2026-12-31": ["手動"] } };
+	expect(planGarbageReminder(changed, time)?.text).toContain("手動");
+	const pending = {
+		...state,
+		window: "2026-12-30",
+		status: "unpublished" as const,
+		evidence: undefined,
+	};
+	const { evidence: _unused, ...noData } = pending;
+	const manual = collectionOpportunity(time, noData, true);
+	expect(manual?.window).not.toBe(noData.window);
+	expect(collectionOpportunity(time, { ...noData, window: manual?.window ?? "" })?.window).toBe(
+		manual?.window,
+	);
+	expect(note?.key).not.toBe(planGarbageReminder(schedule, time)?.key);
+	expect(note?.key).toBe(planGarbageReminder(confirmed, morning)?.key);
+});
+
+it("delivers the normal collection even when the expiry warning fails", async () => {
+	const time = at("2026-10-05T23:00:00Z");
+	const push = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error("offline"));
+	const dependencies = {
+		store: { load: async () => ({ ...schedule, validThrough: "2026-10-10" }) },
+		ledger: { wasSent: async () => false, markSent: vi.fn() },
+		sender: { push },
+		groupId: "test",
+	};
+	await expect(sendGarbageReminder(dependencies, time, time)).rejects.toThrow("offline");
+	expect(push.mock.calls[0]?.[1]).toContain("品目A");
+	expect(dependencies.ledger.markSent).toHaveBeenCalledOnce();
+});

@@ -9,11 +9,11 @@ import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
 import { assetPanel } from "./assets";
 import { calendarSettings } from "./calendar-settings";
+import { collectionStore } from "./collection-check";
 
 export interface WebBindings extends CalendarBindings {
 	ASSETS?: Pick<Fetcher, "fetch">;
@@ -94,7 +94,7 @@ export function createWeb(
 		recurring: () => listFamilyReminders(repo, group, true),
 		tasks: () => familyTasks(createFamilyTasks(DB), group, Date.now()),
 		lists: () => familyLists(createFamilyLists(DB), group),
-		collections: () => familyCollections(createGarbageScheduleStore(DB), Date.now()),
+		collections: () => familyCollections(collectionStore(DB, group), Date.now()),
 		asset: (url) => ASSETS.fetch(url),
 	};
 }

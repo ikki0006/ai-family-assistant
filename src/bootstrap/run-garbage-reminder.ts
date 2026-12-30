@@ -1,10 +1,8 @@
 import { sendGarbageReminder } from "../application/reminder/garbage-reminder";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
-import {
-	createGarbageScheduleStore,
-	createReminderLedger,
-} from "../infrastructure/persistence/d1/garbage-schedule";
+import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
+import { collectionStore } from "./collection-check";
 import type { Bindings } from "./create-app";
 
 export async function runGarbageReminder(
@@ -20,7 +18,7 @@ export async function runGarbageReminder(
 			throw new Error("Reminder configuration missing");
 		await sendGarbageReminder(
 			{
-				store: createGarbageScheduleStore(env.DB),
+				store: collectionStore(env.DB, groupId),
 				ledger: createReminderLedger(env.DB),
 				sender: createLinePushSender(
 					token,

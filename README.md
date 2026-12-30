@@ -173,19 +173,19 @@ Workerの配備とdotの接続確認は別々に行う。
 
 ### 家族の資産
 
-既存D1の未適用分（0010、0016、0019を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
+既存D1の未適用分（0010、0016、0019、0020を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
 
 | ツール | 引数・結果 |
 | --- | --- |
 | `create_account` | `display_name`、任意の `profile` と `moneytree`、再送用の `idempotency_key` → 内部UUID。実口座番号・ログイン情報は入力しない |
-| `list_accounts` | 引数なし → 家族の口座一覧。分類・名義・version・Moneytreeの対応を含む |
+| `list_accounts` | 引数なし → 家族の口座一覧。分類・名義・version・Moneytree口座IDと金融機関キーの対応を含む |
 | `set_moneytree_link` | `account_id`, `version`, `moneytree` → 対応の設定・解除（null） |
 | `sync_moneytree_balances` | `observed_at`, `entries` → 紐づけ済みの円口座を最大20件同期、口座ごとの結果を返す |
 | `record_balance` | `account_id`, `balance_yen`, `as_of`, `idempotency_key` → 保存記録 |
 | `list_balance_history` | `account_id`, `from`, `to`, `limit`（既定50、最大100）。期間両端を含み、基準日時の降順 |
 | `get_balance_summary` | 引数なし → 集計対象口座ごとの最新記録、純資産の合計。未記録と符号不一致（invalid=true）は除外。complete=false の場合は注記も確認 |
 
-[Moneytreeの初回設定とdots用の定期同期プロンプト](docs/family-assets.md#moneytree同期)。Workerに銀行やMoneytreeの認証情報を登録する必要はない。
+[Moneytreeの初回設定とdots用の定期同期プロンプト](docs/family-assets.md#moneytree同期)。Workerに銀行やMoneytreeの認証情報を登録する必要はない。MCP v2では、Moneytreeの口座ごとの `id` を `moneytree_account_id` に渡す。口座番号や愛称を渡さない。
 
 「接続確認用口座を登録」→「その口座の2026年11月3日9時（日本時間）の残高は123,456円。保存して」→「最新記録と合計」→「11月1日から4日までの履歴」で確認する。年・時刻・タイムゾーンが不明ならdotに確認させる。`as_of`例は`2026-11-03T09:00:00+09:00`。
 

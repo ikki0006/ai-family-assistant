@@ -144,9 +144,10 @@ Workerでは `wrangler.jsonc` の `BROWSER` と `BROWSER_CHECK_LIMIT` を使う�
 
 ### 初回の準備
 
-1. D1に `0019_moneytree.sql` を適用して配備する。mainのWorkers Buildsでは自動適用される。ChatGPTのMoneytreeと家族MCPを有効にし、ツール一覧を更新する。両方のプラグインを同じdotで利用できることを確認する。
-2. [Moneytreeの口座一覧](https://mcp.getmoneytree.com/docs/tools/list-accounts)の `institution_entity_key` は金融機関を識別する。同じ金融機関の口座には家族内で重複しない愛称を本人が設定する。口座番号や既定の口座名をそのまま愛称に使わない。別口座への愛称の使い回しは検出できない。
+1. D1に `0020_moneytree_account_id.sql` まで適用して配備する。mainのWorkers Buildsでは自動適用される。ChatGPTのMoneytreeと家族MCPを有効にし、ツール一覧を更新する。両方のプラグインを同じdotで利用できることを確認する。
+2. [Moneytreeの口座一覧](https://mcp.getmoneytree.com/docs/tools/list-accounts)の各口座の `id`（正の安全な整数）と `institution_entity_key` を取得する。家族内で同一のMoneytree口座IDを複数の口座に割り当てることはできない。同期時には金融機関キーも一致する必要がある。機関の合計、口座番号、愛称を照合には使わない。再接続等でIDが変わった場合は同一口座と推定せず本人に再確認する。
 3. 初回に本人が対応を確認する。新規口座は `create_account` に `moneytree` と必要に応じてWebと同じ `profile`（bank、holder、category、plan、liquid、included）を渡す。既存口座は `list_accounts` の id と version を `set_moneytree_link` に渡す。対応変更時も本人が確認し、解除時は `moneytree` を null にする。解除しても履歴は残る。競合時は一覧を取り直す。
+4. 旧形式の愛称はIDに自動変換しない。`moneytree_relink_required: true` がある口座は本人確認後に再連携するまで同期対象外。既存の残高履歴は維持する。旧ツール定義を保持するChatGPT接続に限り、移行用に旧入力欄で `moneytree:id:<正の整数>` を受け付け、保存前にIDへ変換する。ツール更新で当該接続がv2に移行したらこの入力変換を撤去する。
 
 ### dotsに渡す指示例
 
@@ -155,10 +156,10 @@ Moneytreeとai-family-assistantの両方の公式接続を使い、家族の資�
 まず読み取りだけ行い、Moneytreeの銀行・証券口座と家族MCPのlist_accountsを照合してください。
 新規登録、紐づけ、分類の案を私に見せ、承認後にcreate_accountまたはset_moneytree_linkで保存してください。
 create_accountは操作ごとに新しいidempotency_keyを発行し、応答不明時だけ同じキーと同じ引数で再送してください。
-同じ金融機関の愛称が重複する場合、愛称が未設定の場合、口座番号を含む場合は止めて確認してください。
+Moneytreeの各口座のidをmoneytree_account_idに、金融機関キーをinstitution_entity_keyに指定します。口座番号・愛称は渡さないでください。
 
-初回同期を検証し、成功したら毎朝7時（日本時間）に以下の作業を1回実行する定期タスクを設定してください。
-毎回両方の一覧を取り直し、金融機関キーと愛称が一意に一致する承認済みの円口座だけを対象にします。
+まず以下の手順で初回同期と照合を行い、週1回の定期実行は本人が依頼した時だけ設定してください。
+毎回両方の一覧を取り直し、Moneytree口座IDと金融機関キーが一意に一致する承認済みの円口座だけを対象にします。
 取得元の通貨がJPYで金額が確定している整数円残高だけをsync_moneytree_balancesで記録してください。
 証券口座の評価額とその内訳は重複計上しないでください。取得失敗をゼロで補わないでください。
 金融機関の更新日時が不明ならsource_updated_atは省略してください。毎回の取得日時をobserved_atに指定してください。
@@ -176,7 +177,7 @@ statusがpartialまたはerrorなら、口座ごとの結果とcountsを確認�
   "entries": [
     {
       "account_id": "924b8503-efd0-40b0-9718-d69adcb01fe1",
-      "moneytree": { "institution_entity_key": "example_bank", "account_nickname": "生活費" },
+      "moneytree": { "institution_entity_key": "example_bank", "moneytree_account_id": 101 },
       "account_currency": "JPY",
       "balance_yen": 12345
     }
@@ -184,8 +185,8 @@ statusがpartialまたはerrorなら、口座ごとの結果とcountsを確認�
 }
 ```
 
-- `create_account` の `idempotency_key` は英数字・ハイフン・アンダースコアの8〜128文字。同じ家族・認証主体・キーの再送では既存の口座を返す。現在の名前・分類・対応が異なると競合になる。キーを送れない旧クライアントは、未連携なら同一の名前・プロフィールの登録を一つにまとめ、連携済みなら金融機関キーと愛称の一意制約で重複を拒否する。既存口座との照合には必ず `list_accounts` を使う。
-- 1回1〜20件。金融機関キーと愛称は取得元から、口座IDは家族MCPから渡す。重複したID・対応、日時の不整合、通貨や入力形式の誤りは一括で拒否する。
+- `create_account` の `idempotency_key` は英数字・ハイフン・アンダースコアの8〜128文字。同じ家族・認証主体・キーの再送では既存の口座を返す。現在の名前・分類・対応が異なると競合になる。キーを送れない旧クライアントは、未連携なら同一の名前・プロフィールの登録を一つにまとめ、連携済みなら家族内のMoneytree口座IDの一意制約で重複を拒否する。既存口座との照合には必ず `list_accounts` を使う。
+- 1回1〜20件。金融機関キーと `moneytree_account_id` は取得元から、`account_id` は家族MCPから渡す。重複したID・対応、日時の不整合、通貨や入力形式の誤りは一括で拒否する。
 - `observed_at` は取得日時、各項目の任意の `source_updated_at` は金融機関の更新日時、`recorded_at` はサーバーの保存日時。基準日時は更新日時、なければ取得日時を使う。実残高の鮮度は保証しない。
 - 日本時間の取得日と口座ごとに最初の1件を保存する（saved）。同日で同額・同じ更新日時の再送は保存済みの記録を返す（already_saved）。異なる場合は conflict とし、既存値を維持する。
 - 未登録・不一致（unmatched）、符号不一致（invalid_amount）、既存の最新記録以前の基準日時や処理中の口座変更（stale）は追記しない。他の正常な口座は保存される。失敗時は履歴を確認し、再送では元の取得日時を使う。

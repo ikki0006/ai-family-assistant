@@ -7,6 +7,7 @@ import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
+import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -17,10 +18,12 @@ import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
+	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
+	await db.exec("DELETE FROM family_asset_funds");
 	await db.exec("DELETE FROM family_asset_settings");
 	await db.exec("DELETE FROM private_balance_records");
 	await db.exec("DELETE FROM private_balance_accounts");
@@ -319,4 +322,82 @@ it("persists the weekly opt-in per family and resets it with the master switch",
 	expect((await assetPanel(db, "elsewhere").load()).settings.weekly).toBe(false);
 	expect((await post({ ...settings, version: 1, report: false })).status).toBe(200);
 	expect((await panel.load()).settings.weekly).toBe(false);
+});
+
+it("shares earmarks across the family but never overbooks deposits or changes net worth", async () => {
+	const id = crypto.randomUUID();
+	const cash = { category: "預貯金", liquid: "すぐ使える", plan: "通常" };
+	expect(
+		(await post({ type: "create", id, name: "架空預金", profile: { ...profile, ...cash } })).status,
+	).toBe(200);
+	const at = new Date().toISOString();
+	const save = (head: number, yen: number) =>
+		post({
+			type: "record",
+			id,
+			head,
+			version: 1,
+			key: crypto.randomUUID(),
+			yen,
+			at,
+			details: { parts: [{ ...cash, yen }], fx: null },
+		});
+	expect((await save(0, 5000000)).status).toBe(200);
+	const data = await panel.web();
+	const head = data.accounts[0]?.head;
+	const goal = {
+		name: "進学",
+		month: "2099-04",
+		id: crypto.randomUUID(),
+		yen: 6000000,
+		shares: [{ id, yen: 3000000 }],
+	};
+	const cmd = {
+		type: "fund",
+		version: 0,
+		asOf: data.funds.month,
+		close: false,
+		goal,
+		targets: [{ id, head, version: 1 }],
+	};
+	expect((await post(cmd, "https://example.org")).status).toBe(403);
+	const other = { ...goal, id: crypto.randomUUID(), name: "修繕" };
+	const race = await Promise.all([post(cmd), post({ ...cmd, goal: other })]);
+	expect(race.map((r) => r.status).sort()).toEqual([200, 409]);
+	const current = await panel.web();
+	const first = current.funds.goals[0];
+	const second = first?.id === goal.id ? other : goal;
+	expect((await post({ ...cmd, version: 1, goal: second })).status).toBe(400);
+	expect(
+		(await post({ ...cmd, version: 1, goal: { ...second, shares: [{ id, yen: 1000000 }] } }))
+			.status,
+	).toBe(200);
+	expect((await panel.web()).funds.deposits[0]?.free).toBe(1000000);
+	expect((await panel.load()).summary.total).toBe("5000000");
+	expect((await assetPanel(db, "other").web()).funds.goals).toEqual([]);
+	const selected = first?.id === goal.id ? goal : other;
+	const batch = {
+		...cmd,
+		version: 2,
+		goal: { ...selected, shares: [{ id, yen: 4000000 }] },
+		others: [{ id: second.id, shares: [{ id, yen: 1000000 }] }],
+	};
+	expect((await post({ ...batch, goal: second })).status).toBe(400);
+	expect((await post(batch)).status).toBe(200);
+	expect((await panel.web()).funds.deposits[0]?.free).toBe(0);
+	expect((await save(head ?? 0, 2000000)).status).toBe(200);
+	const reduced = await panel.web();
+	expect(reduced.funds.monthly).toBeNull();
+	const close = {
+		...cmd,
+		version: 3,
+		close: true,
+		goal: { ...(first?.id === goal.id ? goal : other), shares: [] },
+	};
+	expect((await post(close)).status).toBe(409);
+	expect(
+		(await post({ ...close, targets: [{ id, head: reduced.accounts[0]?.head, version: 1 }] }))
+			.status,
+	).toBe(200);
+	expect((await panel.web()).funds.deposits[0]?.free).toBe(1000000);
 });

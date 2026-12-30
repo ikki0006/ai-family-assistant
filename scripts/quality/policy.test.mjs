@@ -80,6 +80,10 @@ test("static assets must pass through the authenticated Worker, including naviga
 	assert.equal(config.assets.html_handling, "none");
 });
 test("keeps raw personal balance queries out of family features", () => {
+	assert.throws(
+		() => checkPolicy("src/bootstrap/web.ts", "SELECT * FROM family_asset_funds"),
+		/Balance SQL/,
+	);
 	const sql = "SELECT * FROM private_balance_records";
 	assert.throws(() => checkPolicy("src/infrastructure/memory/history.ts", sql), /Balance SQL/);
 	checkPolicy("src/infrastructure/persistence/d1/assets.ts", sql);

@@ -32,7 +32,7 @@ export type WebData = {
 			stats: Awaited<ReturnType<BriefingPanel["stats"]>>;
 		};
 		calendar: AccountSettings;
-		assets: Awaited<ReturnType<AssetPanel["load"]>> & {
+		assets: Awaited<ReturnType<AssetPanel["web"]>> & {
 			viewer: string;
 			categories: Label["category"][];
 			plans: Label["plan"][];

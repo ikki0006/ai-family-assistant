@@ -3,6 +3,7 @@ import type { AssetApi, Portfolio } from "../application/assets";
 import { Updates } from "./asset-editor";
 import { Funds } from "./asset-funds";
 import { FamilyGoal } from "./asset-goal";
+import { Household } from "./asset-household";
 import { Spending } from "./asset-spending";
 import { Dashboard } from "./asset-summary";
 import { BrowserTest } from "./browser-test";
@@ -137,6 +138,14 @@ export function Assets({ api }: { api: AssetApi }) {
 									history={(account) => <History account={account} />}
 								>
 									{data.funds && <Spending key={data.viewer} api={api} today={data.funds.month} />}
+									{data.household && (
+										<Household
+											key={data.viewer}
+											data={data}
+											api={api}
+											refresh={() => reload((n) => n + 1)}
+										/>
+									)}
 									<FamilyGoal
 										key={data.viewer + data.settings.version}
 										data={data}

@@ -487,3 +487,47 @@ test("previews monthly CSV locally before sharing selected rows", async ({ page 
 			entries: [{ day: "2025-12-10", shop: "架空店", yen: 350 }],
 		});
 });
+test("saves family totals independently of card spending", async ({ page }) => {
+	let sent: unknown;
+	await page.route("**/api/assets", (r) => {
+		if (r.request().method() === "POST") {
+			sent = r.request().postDataJSON();
+			return r.fulfill({ json: { ok: true } });
+		}
+		const row = sent
+			? {
+					income: 400000,
+					consumption: 340000,
+					version: 1,
+					result: { savings: 60000, rate: "15.0" },
+					difference: null,
+				}
+			: { income: null, consumption: null, version: 0, result: null, difference: null };
+		return r.fulfill({
+			json: {
+				viewer: "a",
+				categories: [],
+				plans: [],
+				liquidity: [],
+				settings: { version: 0, goal: null },
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2026-01", version: 0, deposits: [], goals: [], monthly: "0" },
+				household: [{ ...row, month: "2025-12" }],
+			},
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await page.getByText("家族の手取りと消費支出を確認・入力").click();
+	await page.getByLabel("手取り収入（円）").fill("400,000");
+	await page.getByLabel("消費支出（円）").fill("340000");
+	await page.getByText("家計収支を保存").click();
+	await expect(page.getByText(/貯蓄率.*15.0%/)).toBeVisible();
+	expect(sent).toEqual({
+		type: "household",
+		month: "2025-12",
+		version: 0,
+		income: 400000,
+		consumption: 340000,
+	});
+});

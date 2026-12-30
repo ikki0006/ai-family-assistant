@@ -1,14 +1,18 @@
 import { fundView } from "../../domain/assets/funds";
+import { householdView } from "../../domain/assets/household";
 import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
-import { type Entry, validEntry, validLabel } from "../../domain/assets/value";
+import { type Account, type Entry, validEntry, validLabel } from "../../domain/assets/value";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 import { editFund } from "./funds";
 
 export async function portfolio(store: AssetStore, at: number, settings: AssetSettings) {
 	const now = new Date(at).toISOString();
 	const accounts = await store.accounts(now);
-	const summary = summarize(accounts, now);
+	return summaryFor(accounts, at, settings);
+}
+function summaryFor(accounts: Account[], at: number, settings: AssetSettings) {
+	const summary = summarize(accounts, new Date(at).toISOString());
 	return {
 		settings,
 		progress: goalProgress(settings.goal, summary.trend[0]),
@@ -36,16 +40,29 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			return outcome(await store.saveSpending(value));
 		},
 		async web() {
-			const data = await this.load();
+			const now = clock();
+			const accounts = await store.accounts(new Date(now).toISOString());
+			const data = summaryFor(accounts, now, await store.settings());
+			const funds = fundView(
+				await store.funds(),
+				data.accounts,
+				data.summary.trend[0]?.month ?? "",
+			);
 			return {
 				...data,
-				funds: fundView(await store.funds(), data.accounts, data.summary.trend[0]?.month ?? ""),
+				funds,
+				household: householdView(await store.household(), funds, accounts),
 			};
 		},
 		async load() {
 			return portfolio(store, clock(), await store.settings());
 		},
 		async change(owner, change) {
+			if (change.type === "household") {
+				if (change.month >= new Date(clock() + 9 * 3600000).toISOString().slice(0, 7))
+					return "invalid";
+				return outcome(await store.saveHousehold(change));
+			}
 			if (change.type === "fund") return editFund(store, change, clock());
 			if (change.type === "settings") return outcome(await store.saveSettings(change));
 			if (change.type === "record") return record(store, change, clock());

@@ -32,6 +32,29 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		async household() {
+			const rows = await db
+				.prepare(
+					"SELECT month,version,income,consumption FROM family_asset_household WHERE group_id=? ORDER BY month DESC",
+				)
+				.bind(group)
+				.all<{
+					month: string;
+					version: number;
+					income: number | null;
+					consumption: number | null;
+				}>();
+			return rows.results;
+		},
+		async saveHousehold(row) {
+			const result = await db
+				.prepare(`INSERT INTO family_asset_household(group_id,month,version,income,consumption)
+ SELECT ?1,?2,?3+1,?4,?5 WHERE COALESCE((SELECT version FROM family_asset_household WHERE group_id=?1 AND month=?2),0)=?3
+ ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption`)
+				.bind(group, row.month, row.version, row.income, row.consumption)
+				.run();
+			return result.meta.changes === 1;
+		},
 		async spending(from, to) {
 			const rows = await db
 				.prepare(

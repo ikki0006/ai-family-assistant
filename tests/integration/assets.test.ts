@@ -9,6 +9,7 @@ import balanceVersion from "../../migrations/0021_balance_account_version.sql?ra
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
 import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
+import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -19,12 +20,14 @@ import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
+	await db.exec(householdMigration.replaceAll("\n", " "));
 	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
+	await db.exec("DELETE FROM family_asset_household");
 	await db.exec("DELETE FROM family_asset_funds");
 	await db.exec("DELETE FROM family_asset_settings");
 	await db.exec("DELETE FROM private_balance_records");
@@ -425,4 +428,25 @@ it("keeps monthly spending web-only and rejects replay, wrong dates and cross-or
 	});
 	expect((await assetPanel(db, "other").spending(month)).current.entries).toEqual([]);
 	expect(JSON.stringify(await panel.web())).not.toContain("架空カード");
+});
+it("keeps monthly household totals separate from imports, mixed identities and stale changes", async () => {
+	const cmd = {
+		type: "household",
+		month: "2024-01",
+		version: 0,
+		income: 400000,
+		consumption: 340000,
+	};
+	expect((await post({ ...cmd, month: "2999-01" })).status).toBe(400);
+	expect((await post({ ...cmd, income: -1 })).status).toBe(400);
+	expect((await post(cmd)).status).toBe(200);
+	expect((await post(cmd)).status).toBe(409);
+	const data = await panel.web();
+	expect(data.household.find((r) => r.month === cmd.month)?.result?.savings).toBe(60000);
+	expect(await panel.load()).not.toHaveProperty("household");
+	expect((await assetPanel(db, "other").web()).household.some((r) => r.income !== null)).toBe(
+		false,
+	);
+	expect((await post({ ...cmd, version: 1, income: null })).status).toBe(200);
+	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.result).toBeNull();
 });

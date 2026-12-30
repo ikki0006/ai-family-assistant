@@ -11,10 +11,20 @@ export function shiftMonth(month: string, by: number) {
 		.toISOString()
 		.slice(0, 7);
 }
-function grouped(rows: Purchase[]) {
+export type SpendingSummary = Pick<Spending, "month" | "source" | "complete"> & {
+	totals: { shop: string; count: number; yen: number; refund: number }[];
+};
+function grouped(period: Spending | SpendingSummary) {
 	const shops = new Map<string, { count: number; yen: number; refund: boolean }>();
 	let total = 0;
-	for (const r of rows) {
+	if ("totals" in period) {
+		for (const { shop, count, yen, refund } of period.totals) {
+			shops.set(shop, { count, yen, refund: !!refund });
+			total += yen;
+		}
+		return { shops, total };
+	}
+	for (const r of period.entries) {
 		const s = shops.get(r.shop) ?? { count: 0, yen: 0, refund: false };
 		s.yen += r.yen;
 		if (r.yen < 0) s.refund = true;
@@ -57,7 +67,11 @@ function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof gr
 		})
 		.sort((a, b) => b.yen - a.yen);
 }
-export function spendingView(rows: Spending[], month: string, today: string) {
+export function spendingView<T extends Spending | SpendingSummary>(
+	rows: T[],
+	month: string,
+	today: string,
+) {
 	const current = rows.find((r) => r.month === month) ?? {
 		month,
 		version: 0,
@@ -65,13 +79,13 @@ export function spendingView(rows: Spending[], month: string, today: string) {
 		complete: false,
 		entries: [],
 	};
-	const stats = grouped(current.entries);
+	const stats = grouped(current);
 	const past = [];
 	if (current.complete && month < today) {
 		for (let i = 1; i <= 3; i++) {
 			const old = rows.find((r) => r.month === shiftMonth(month, -i));
 			if (!old?.complete || old.source !== current.source) break;
-			past.push(grouped(old.entries));
+			past.push(grouped(old));
 		}
 	}
 	const shops = compare(stats, past);

@@ -87,6 +87,11 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 	).toHaveText(["概要", "家計", "将来", "口座"]);
 	await expect(page.getByText("家族の純資産")).toBeVisible();
 	await tab(page, "口座");
+	const history = page.getByText("履歴（直近100件まで）");
+	await history.click();
+	await expect(page.locator("details time")).toHaveCount(1);
+	await history.click();
+	await expect(page.locator("details time")).toHaveCount(0);
 	await expect(page.getByText("Moneytree連携分の週次比較")).toBeVisible();
 	await expect(page.getByText(/最終取得 08:00/)).toBeVisible();
 	await expect(page.getByText("比較待ち")).toBeVisible();

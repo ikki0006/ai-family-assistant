@@ -40,17 +40,15 @@ function capacity(rows: Household, month: string) {
 		action: "臨時の支出があったかを確認し、今の積立額を続けられるか話し合いませんか？",
 	};
 }
-export function monthlyReview(
-	funds: Plans,
-	household: Household,
-	spending: ReturnType<typeof spendingView>,
-) {
+export function planReview(funds: Plans, household: Household) {
 	const month = shiftMonth(funds.month, -1);
 	const plan = delayed(funds);
 	if (plan) return plan;
 	const pressure =
 		funds.monthly !== null && BigInt(funds.monthly) > 0n && capacity(household, month);
-	if (pressure) return pressure;
+	return pressure || null;
+}
+export function spendingReview(month: string, spending: ReturnType<typeof spendingView>) {
 	const item = spending.suggestion;
 	if (spending.current.month !== month || !item || item.frequency === null || item.average === null)
 		return null;

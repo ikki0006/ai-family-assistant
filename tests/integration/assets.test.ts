@@ -13,6 +13,7 @@ import householdMigration from "../../migrations/0025_family_asset_household.sql
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
+import { spendingView } from "../../src/domain/assets/spending";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
 import { assetRouter } from "../../src/presentation/router/assets";
 import type { WebContext } from "../../src/presentation/router/calendar";
@@ -482,6 +483,12 @@ it("limits the web review to the family's first topic each JST month and hides r
 		shares: [],
 	};
 	expect(await store.saveFunds({ version: 0, goals: [goal] }, [])).toBe(true);
+	const summary = await store.spendingSummary("2025-11", "2026-02");
+	expect(summary.find((s) => s.month === "2026-02")?.totals).toEqual([
+		{ shop: "架空商店", count: 2, yen: 1000, refund: 0 },
+	]);
+	expect(JSON.stringify(summary)).not.toMatch(/"day"|"key"|"entries"/);
+	expect(await assetStore(db, "other").spendingSummary("2025-11", "2026-02")).toEqual([]);
 	const first = (await web.web()).review;
 	expect(first?.title).toContain("架空商店");
 	expect(first).not.toHaveProperty("key");
@@ -489,7 +496,19 @@ it("limits the web review to the family's first topic each JST month and hides r
 	expect(
 		await store.saveFunds({ version: 1, goals: [{ ...goal, confirmed: "2026-03" }] }, []),
 	).toBe(true);
-	expect((await web.web()).review?.title).toBe("入学資金");
+	const noCard = familyAssets(
+		{
+			...store,
+			spendingSummary: async () => {
+				throw Error("unexpected summary");
+			},
+			spending: async () => {
+				throw Error("unexpected details");
+			},
+		},
+		() => Date.parse("2026-02-28T15:00:00Z"),
+	);
+	expect((await noCard.web()).review?.title).toBe("入学資金");
 	expect(await store.saveFunds({ version: 2, goals: [{ ...goal, closed: true }] }, [])).toBe(true);
 	expect((await web.web()).review).toEqual(first);
 	expect(await db.prepare("SELECT count(*) AS n FROM family_asset_review").first("n")).toBe(0);
@@ -508,4 +527,44 @@ it("limits the web review to the family's first topic each JST month and hides r
 		}),
 	).toBe("ok");
 	expect((await web.web()).review).toBeNull();
+	expect(await store.spendingSummary("2025-11", "2026-02")).toEqual([]);
+});
+
+it("matches card details and summary across refunds, ties and an empty month", async () => {
+	const store = assetStore(db, "family");
+	const periods = ["2025-11", "2025-12", "2026-01", "2026-02"];
+	for (const month of periods) {
+		const amounts =
+			month === "2025-12"
+				? []
+				: month === "2026-02"
+					? [400, 400, 400, 400, 3200, -50, 1000]
+					: [300, 300, 350];
+		const entries = amounts.map((yen, i) => ({
+			day: `${month}-12`,
+			key: String(i),
+			shop: i > 3 || (i === 2 && amounts.length === 3) ? "返金" : i % 2 === 0 ? "Z" : "A",
+			yen,
+		}));
+		expect(
+			await store.saveSpending({ month, version: 0, complete: true, source: "テスト", entries }),
+		).toBe(true);
+	}
+	const snapshot = await store.spendingSummary("2025-11", "2026-02");
+	const summary = spendingView(snapshot, "2026-02", "2026-03");
+	const details = spendingView(await store.spending("2025-11", "2026-02"), "2026-02", "2026-03");
+	expect(summary.shops).toEqual(details.shops);
+	expect(summary.suggestion).toEqual(details.suggestion);
+	expect(summary.suggestion?.shop).toBe("Z");
+	expect(summary.shops.find((s) => s.shop === "返金")?.candidate).toBe(false);
+	expect(
+		await store.saveSpending({
+			month: "2025-12",
+			source: "別",
+			version: 1,
+			complete: true,
+			entries: [],
+		}),
+	).toBe(true);
+	expect(await store.spendingSummary("2025-11", "2026-02")).toEqual([]);
 });

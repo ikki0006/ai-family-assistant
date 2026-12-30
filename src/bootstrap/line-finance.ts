@@ -156,6 +156,22 @@ export class LineFinance {
 			fetch,
 			diagnostics,
 		);
+		const prior = this.inbox.find("owner", owner);
+		if (result.draft && prior && prior.source !== id) {
+			const pending = this.service().resume(draft(prior));
+			return this.show(
+				prior,
+				{
+					...pending,
+					text: [
+						"前の操作が確認待ちです。登録かキャンセル後に、今回のファイルを再送してください。",
+						pending.text,
+					].join("\n"),
+				},
+				job.replyToken,
+				sender,
+			);
+		}
 		await this.show(
 			{ owner, source: id, request: id, expires: Date.now() + ttl },
 			result,

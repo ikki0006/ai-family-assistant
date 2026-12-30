@@ -6,6 +6,11 @@ export type Spending = {
 	complete: boolean;
 	entries: Purchase[];
 };
+export function cardName(source: string) {
+	return /^paypay(?:カード|card)?$/i.test(source.normalize("NFKC").trim().replaceAll(" ", ""))
+		? "PayPayカード"
+		: source;
+}
 export function shiftMonth(month: string, by: number) {
 	return new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + by, 1))
 		.toISOString()
@@ -84,7 +89,7 @@ export function spendingView<T extends Spending | SpendingSummary>(
 	if (current.complete && month < today) {
 		for (let i = 1; i <= 3; i++) {
 			const old = rows.find((r) => r.month === shiftMonth(month, -i));
-			if (!old?.complete || old.source !== current.source) break;
+			if (!old?.complete || cardName(old.source) !== cardName(current.source)) break;
 			past.push(grouped(old));
 		}
 	}

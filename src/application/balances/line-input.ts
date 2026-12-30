@@ -15,6 +15,8 @@ export function financeText(raw: string, mentioned: boolean) {
 	if (call) text = text.slice(call.length).replace(/^[、,!?:\s]+/, "");
 	text = text.replace(/[。!]+$/, "").trim();
 	const name = /^カード名(?:は|:)\s*(.{1,40})$/.exec(text)?.[1];
+	if (/^先月の明細(?:はこれで全部|を確定して)$/.test(text))
+		return { kind: "finish" as const, text };
 	if (name) return { kind: "name" as const, text: name.trim() };
 	if (/^(?:家計の入力|明細の取り込み|.*の明細を取り込んで|家計の登録方法)$/.test(text))
 		return { kind: "help" as const, text };

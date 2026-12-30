@@ -1,4 +1,5 @@
 import type { AssetStore } from "../../../application/ports/assets";
+import { cardName } from "../../../domain/assets/spending";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
 
 const head =
@@ -73,10 +74,11 @@ export function assetStore(db: D1Database, group: string): AssetStore {
  sum(json_extract(value,'$.yen')>0) uses,max(json_extract(value,'$.yen')<0) refund
  FROM json_each(s.entries) GROUP BY shop ORDER BY min(key))) totals
  FROM family_asset_spending s WHERE group_id=?1 AND month BETWEEN ?2 AND ?3
- AND (SELECT count(*)=4 AND min(complete)=1 AND count(DISTINCT source)=1
+ AND (SELECT count(*)=4 AND min(complete)=1
  FROM family_asset_spending WHERE group_id=?1 AND month BETWEEN ?2 AND ?3)`)
 				.bind(group, from, to)
 				.all<{ month: string; source: string; totals: string }>();
+			if (new Set(rows.results.map((r) => cardName(r.source))).size > 1) return [];
 			return rows.results.map((r) => ({ ...r, complete: true, totals: JSON.parse(r.totals) }));
 		},
 		async spending(from, to) {

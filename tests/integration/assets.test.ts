@@ -891,6 +891,34 @@ it("uses the existing monthly review after registering a complete statement with
 	);
 });
 
+it("keeps pending scans and confirms existing rows after a replay without double counting", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				const sample = "利用日,利用店名,利用金額\n2024-03-11,例,1200";
+				await c.file("61", "paypay.csv", sample);
+				await c.process();
+				await c.file("62", "paypay.csv", sample.replace("1200", "9999"));
+				await c.process();
+				expect(c.latest()?.text).toContain("確認待ち");
+				await c.press(c.button("登録する"));
+				await c.file("63", "other.csv", sample);
+				await c.process();
+				await c.text("カード名はPayPay");
+				expect(c.latest()?.text).toContain("1,200");
+				const finish = c.button("この月を確認済みにする");
+				await c.press(finish, "b");
+				expect((await linePanel.spending("2024-03")).current.complete).toBe(false);
+				await c.press(finish);
+				expect((await linePanel.spending("2024-03")).current).toMatchObject({
+					complete: true,
+					entries: [{ yen: 1200 }],
+				});
+			});
+		},
+	);
+});
 it("discards expired previews and does not run OCR after a PDF was withdrawn", async () => {
 	await runInDurableObject(
 		namespace.get(namespace.idFromName(crypto.randomUUID())),

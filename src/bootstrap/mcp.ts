@@ -54,6 +54,7 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 	return {
 		resource,
 		authenticate,
+		observe: (metrics) => console.info(JSON.stringify({ event: "mcp_request", ...metrics })),
 		server: ({ owner }) => {
 			const server = familyServer();
 			const agent = () => conversations.get(conversations.idFromName(group));

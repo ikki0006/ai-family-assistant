@@ -470,21 +470,23 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 	const publicKeys = {
 		keys: [{ ...(await exportJWK(keys.publicKey)), kid: "fake-key", alg: "RS256" }],
 	};
+	const info = vi.spyOn(console, "info").mockImplementation(() => {});
 	const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
 		expect(String(url)).toBe(`${issuer}/cdn-cgi/access/certs`);
 		return Response.json(publicKeys);
 	});
 	try {
-		const router = createApp({
-			DB: db,
-			LINE_ALLOWED_GROUP_ID: group,
-			CONVERSATIONS: { idFromName: vi.fn(), get: vi.fn() },
-			MCP_RESOURCE: resource,
-			MCP_ACCESS_TEAM: "fictional",
-			MCP_ACCESS_AUD: config.audience,
-			MCP_ACCESS_EMAIL: config.email,
-		});
-		const response = await router.request(resource, {
+		const router = () =>
+			createApp({
+				DB: db,
+				LINE_ALLOWED_GROUP_ID: group,
+				CONVERSATIONS: { idFromName: vi.fn(), get: vi.fn() },
+				MCP_RESOURCE: resource,
+				MCP_ACCESS_TEAM: "fictional",
+				MCP_ACCESS_AUD: config.audience,
+				MCP_ACCESS_EMAIL: config.email,
+			});
+		const response = await router().request(resource, {
 			method: "POST",
 			headers: {
 				"Cf-Access-Jwt-Assertion": await token(),
@@ -499,7 +501,7 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 				(t) => t.name,
 			),
 		).toEqual(expect.arrayContaining(["list_accounts", "list_tasks", "get_balance_summary"]));
-		const discovery = await router.request(resource, {
+		const discovery = await router().request(resource, {
 			method: "POST",
 			headers: {
 				"Cf-Access-Jwt-Assertion": await token(),
@@ -522,8 +524,60 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 			},
 		});
 		expect(network).toHaveBeenCalledOnce();
+		expect(info).toHaveBeenCalledTimes(2);
+		expect(JSON.parse(info.mock.calls[1]?.[0])).toEqual({
+			event: "mcp_request",
+			method: "tools/list",
+			httpStatus: 200,
+			outcome: "success",
+			schemaVersion: "1.1.0",
+			toolCount: 25,
+			elapsedMs: expect.any(Number),
+		});
+		const wrong = await router().request(resource, {
+			method: "POST",
+			headers: { "Cf-Access-Jwt-Assertion": await token({ audience: "web" }) },
+		});
+		expect(wrong.status).toBe(401);
+		expect(JSON.parse(info.mock.calls[2]?.[0])).toMatchObject({
+			outcome: "auth_error",
+			httpStatus: 401,
+		});
+		for (const [method, outcome] of [
+			["tools/call", "tool_error"],
+			["PRIVATE_METHOD", "rpc_error"],
+		] as const) {
+			const response = await router().request(resource, {
+				method: "POST",
+				headers: {
+					"Cf-Access-Jwt-Assertion": await token(),
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: "PRIVATE_REQUEST_ID",
+					method,
+					params: {
+						name: "record_balance",
+						arguments: { ...input, account_id: crypto.randomUUID() },
+					},
+				}),
+			});
+			expect(response.status).toBe(200);
+			expect(JSON.parse(info.mock.calls.at(-1)?.[0])).toEqual({
+				event: "mcp_request",
+				method: method === "tools/call" ? method : "other",
+				httpStatus: 200,
+				outcome,
+				schemaVersion: "1.1.0",
+				elapsedMs: expect.any(Number),
+			});
+		}
+		expect(network).toHaveBeenCalledOnce();
 	} finally {
 		network.mockRestore();
+		info.mockRestore();
 	}
 });
 

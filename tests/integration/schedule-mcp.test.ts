@@ -317,6 +317,38 @@ it("publishes portable tool schemas and still rejects control and format charact
 		expect(tools.map((t) => t.name)).toEqual(
 			expect.arrayContaining(["plan_job", "create_agent_job", "sync_moneytree_balances"]),
 		);
+		expect(tools.map((t) => t.name).sort()).toEqual([
+			"cancel_agent_job",
+			"change_reminder",
+			"change_task",
+			"create_account",
+			"create_agent_job",
+			"create_reminder",
+			"create_task",
+			"get_balance_summary",
+			"get_garbage_schedule",
+			"get_thread",
+			"list_accounts",
+			"list_agent_jobs",
+			"list_balance_history",
+			"list_collections",
+			"list_reminders",
+			"list_spaces",
+			"list_tasks",
+			"list_threads",
+			"manage_collection",
+			"plan_job",
+			"read_saved_document",
+			"record_balance",
+			"set_moneytree_link",
+			"sync_moneytree_balances",
+			"update_reminder",
+		]);
+		for (const tool of tools) {
+			expect(tool.inputSchema.type).toBe("object");
+			expect(tool._meta?.securitySchemes).toEqual([{ type: "oauth2" }]);
+			expect(tool.annotations?.readOnlyHint).toBe(/^(list_|get_|read_)/.test(tool.name));
+		}
 		for (const tool of tools) {
 			expect(JSON.stringify(tool.inputSchema), tool.name).not.toMatch(/\\[pP]\{/);
 		}

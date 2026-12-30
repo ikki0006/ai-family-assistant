@@ -499,6 +499,28 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 				(t) => t.name,
 			),
 		).toEqual(expect.arrayContaining(["list_accounts", "list_tasks", "get_balance_summary"]));
+		const discovery = await router.request(resource, {
+			method: "POST",
+			headers: {
+				"Cf-Access-Jwt-Assertion": await token(),
+				"Content-Type": "application/json",
+				"MCP-Protocol-Version": "2025-11-25",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+		});
+		expect(discovery.status).toBe(200);
+		expect(await discovery.json()).toMatchObject({
+			jsonrpc: "2.0",
+			id: 1,
+			result: {
+				tools: expect.arrayContaining(
+					["plan_job", "create_agent_job", "sync_moneytree_balances"].map((name) =>
+						expect.objectContaining({ name }),
+					),
+				),
+			},
+		});
 		expect(network).toHaveBeenCalledOnce();
 	} finally {
 		network.mockRestore();

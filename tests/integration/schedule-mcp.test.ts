@@ -272,6 +272,33 @@ it("requires a linked LINE identity for self and completion, and rejects ambiguo
 	}
 });
 
+it("publishes portable tool schemas and still rejects control and format characters before creating jobs", async () => {
+	const c = await connect({ linked: false, research: true });
+	try {
+		const { tools } = await c.listTools();
+		expect(tools.map((t) => t.name)).toEqual(
+			expect.arrayContaining(["plan_job", "create_agent_job", "sync_moneytree_balances"]),
+		);
+		for (const tool of tools) {
+			expect(JSON.stringify(tool.inputSchema), tool.name).not.toMatch(/\\[pP]\{/);
+		}
+		const base = { goal: "架空の依頼", key: "portable_schema_01" };
+		const planned = await c.callTool({
+			name: "plan_job",
+			arguments: { ...base, steps: [{ kind: "search", query: "テス\u200Bト" }] },
+		});
+		expect(planned.isError).toBe(true);
+		const scheduled = await c.callTool({
+			name: "create_agent_job",
+			arguments: { ...base, at, query: "テス\u0001ト", days: 1 },
+		});
+		expect(scheduled.isError).toBe(true);
+		expect(JSON.parse(await call(c, "list_threads", { query: base.goal }))).toEqual([]);
+	} finally {
+		await c.close();
+	}
+});
+
 it("requires opt-in and write permission for research and shares only thread summaries and job projections", async () => {
 	const reader = await connect();
 	try {

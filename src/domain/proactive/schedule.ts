@@ -38,6 +38,9 @@ export function quiet(p: Preferences, at: number) {
 export function dayStart(day: string) {
 	return Date.parse(`${day}T00:00:00+09:00`);
 }
+export function suggestionsEnabled(p: Preferences) {
+	return p.preparation || p.conversations;
+}
 export function slots(p: Preferences, tick: number): Slot[] {
 	const stamp = formatJst(tick);
 	const day = stamp.slice(0, 10);
@@ -48,7 +51,7 @@ export function slots(p: Preferences, tick: number): Slot[] {
 		const elapsed = tick - Date.parse(date);
 		if (elapsed >= 0 && elapsed < 10 * 60000) due.push({ day, kind, key: `${day}/${kind}` });
 	}
-	if (due.length || !canSuggest(p, tick) || (!p.preparation && !p.conversations)) return due;
+	if (due.length || !canSuggest(p, tick) || !suggestionsEnabled(p)) return due;
 	const cadence = p.level === "active" ? 30 : 60;
 	if (Math.floor((tick - dayStart(day)) / 60000) % cadence === 0)
 		due.push({ day, kind: "extra", key: `${stamp}/extra` });

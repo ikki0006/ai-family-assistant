@@ -26,6 +26,13 @@ const details = z.strictObject({
 const shares = z.array(z.strictObject({ id: z.uuid(), yen: z.int().positive() })).max(150);
 const command = z.discriminatedUnion("type", [
 	z.strictObject({
+		type: z.literal("household"),
+		version: z.int().nonnegative(),
+		month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
+		income: z.int().nonnegative().nullable(),
+		consumption: z.int().nonnegative().nullable(),
+	}),
+	z.strictObject({
 		type: z.literal("fund"),
 		version: z.int().nonnegative(),
 		asOf: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),

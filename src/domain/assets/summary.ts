@@ -54,7 +54,7 @@ function current(accounts: Account[]) {
 function mismatch(account: Account, item: Snapshot) {
 	return !matchesBalance(account.profile, item.yen);
 }
-function month(accounts: Account[], key: string) {
+export function month(accounts: Account[], key: string) {
 	let net = 0n;
 	let count = 0;
 	let confirmed = 0;

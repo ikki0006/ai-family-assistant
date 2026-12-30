@@ -71,7 +71,9 @@ export function checkPolicy(path, content, original) {
 	if (
 		path.startsWith("src/") &&
 		!/^src\/infrastructure\/persistence\/d1\/(assets|balances)\.ts$/.test(path) &&
-		/private_balance_(accounts|records)|family_asset_(settings|funds|spending)/i.test(content)
+		/private_balance_(accounts|records)|family_asset_(settings|funds|spending|household)/i.test(
+			content,
+		)
 	)
 		throw new Error("Balance SQL must stay in the dedicated D1 adapters");
 

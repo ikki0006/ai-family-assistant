@@ -16,7 +16,7 @@ import { processGenerationBatch } from "../../src/bootstrap/process-generation-b
 import { createWeb } from "../../src/bootstrap/web";
 import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
-import { registerBalanceTools } from "../../src/presentation/router/balance-mcp";
+import { registerBalanceTools } from "../../src/presentation/mcp/assets";
 import { createRouter } from "../../src/presentation/router/create-router";
 
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -82,7 +82,7 @@ function app() {
 		mcp: {
 			resource,
 			server: ({ owner }) =>
-				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner),
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, group),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -361,7 +361,7 @@ it("does not send financial operations to LINE, AI or diagnostics", async () => 
 		mcp: {
 			resource,
 			server: ({ owner }) =>
-				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner),
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, group),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -470,21 +470,23 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 	const publicKeys = {
 		keys: [{ ...(await exportJWK(keys.publicKey)), kid: "fake-key", alg: "RS256" }],
 	};
+	const info = vi.spyOn(console, "info").mockImplementation(() => {});
 	const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
 		expect(String(url)).toBe(`${issuer}/cdn-cgi/access/certs`);
 		return Response.json(publicKeys);
 	});
 	try {
-		const router = createApp({
-			DB: db,
-			LINE_ALLOWED_GROUP_ID: group,
-			CONVERSATIONS: { idFromName: vi.fn(), get: vi.fn() },
-			MCP_RESOURCE: resource,
-			MCP_ACCESS_TEAM: "fictional",
-			MCP_ACCESS_AUD: config.audience,
-			MCP_ACCESS_EMAIL: config.email,
-		});
-		const response = await router.request(resource, {
+		const router = () =>
+			createApp({
+				DB: db,
+				LINE_ALLOWED_GROUP_ID: group,
+				CONVERSATIONS: { idFromName: vi.fn(), get: vi.fn() },
+				MCP_RESOURCE: resource,
+				MCP_ACCESS_TEAM: "fictional",
+				MCP_ACCESS_AUD: config.audience,
+				MCP_ACCESS_EMAIL: config.email,
+			});
+		const response = await router().request(resource, {
 			method: "POST",
 			headers: {
 				"Cf-Access-Jwt-Assertion": await token(),
@@ -499,7 +501,7 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 				(t) => t.name,
 			),
 		).toEqual(expect.arrayContaining(["list_accounts", "list_tasks", "get_balance_summary"]));
-		const discovery = await router.request(resource, {
+		const discovery = await router().request(resource, {
 			method: "POST",
 			headers: {
 				"Cf-Access-Jwt-Assertion": await token(),
@@ -522,8 +524,60 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 			},
 		});
 		expect(network).toHaveBeenCalledOnce();
+		expect(info).toHaveBeenCalledTimes(2);
+		expect(JSON.parse(info.mock.calls[1]?.[0])).toEqual({
+			event: "mcp_request",
+			method: "tools/list",
+			httpStatus: 200,
+			outcome: "success",
+			schemaVersion: "1.1.0",
+			toolCount: 25,
+			elapsedMs: expect.any(Number),
+		});
+		const wrong = await router().request(resource, {
+			method: "POST",
+			headers: { "Cf-Access-Jwt-Assertion": await token({ audience: "web" }) },
+		});
+		expect(wrong.status).toBe(401);
+		expect(JSON.parse(info.mock.calls[2]?.[0])).toMatchObject({
+			outcome: "auth_error",
+			httpStatus: 401,
+		});
+		for (const [method, outcome] of [
+			["tools/call", "tool_error"],
+			["PRIVATE_METHOD", "rpc_error"],
+		] as const) {
+			const response = await router().request(resource, {
+				method: "POST",
+				headers: {
+					"Cf-Access-Jwt-Assertion": await token(),
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: "PRIVATE_REQUEST_ID",
+					method,
+					params: {
+						name: "record_balance",
+						arguments: { ...input, account_id: crypto.randomUUID() },
+					},
+				}),
+			});
+			expect(response.status).toBe(200);
+			expect(JSON.parse(info.mock.calls.at(-1)?.[0])).toEqual({
+				event: "mcp_request",
+				method: method === "tools/call" ? method : "other",
+				httpStatus: 200,
+				outcome,
+				schemaVersion: "1.1.0",
+				elapsedMs: expect.any(Number),
+			});
+		}
+		expect(network).toHaveBeenCalledOnce();
 	} finally {
 		network.mockRestore();
+		info.mockRestore();
 	}
 });
 
@@ -713,15 +767,25 @@ it("links new and existing accounts through MCP and persists daily observations 
 			{ status: "already_saved" },
 			{ status: "already_saved" },
 		]);
-		expect(data(await sync("2026-11-02T15:00:00Z"))).toMatchObject([
-			{ status: "stale" },
-			{ status: "saved" },
-		]);
+		const partial = await sync("2026-11-02T15:00:00Z");
+		expect(partial.structuredContent).toMatchObject({
+			ok: false,
+			status: "partial",
+			counts: { saved: 1, already_saved: 0, rejected: 1 },
+		});
+		expect(data(partial)).toMatchObject([{ status: "stale" }, { status: "saved" }]);
 		expect(data(await link(null, 1))).toMatchObject({ moneytree: null, version: 2 });
-		expect(data(await sync("2026-11-03T07:00:00+09:00"))).toMatchObject([
-			{ status: "stale" },
-			{ status: "unmatched" },
-		]);
+		const rejected = await sync("2026-11-03T07:00:00+09:00");
+		expect(rejected.isError).toBe(true);
+		expect(rejected.structuredContent).toMatchObject({
+			ok: false,
+			status: "error",
+			code: "sync_incomplete",
+			counts: { rejected: 2 },
+		});
+		expect(rejected.structuredContent).toMatchObject({
+			data: [{ status: "stale" }, { status: "unmatched" }],
+		});
 	} finally {
 		await client.close();
 	}
@@ -809,5 +873,35 @@ it("rejects unsafe link labels, credentials and invalid account classifications"
 		expect(await service.listAccounts()).toEqual([]);
 	} finally {
 		await client.close();
+	}
+});
+
+it("deduplicates simultaneous account creation across MCP connections and rejects key reuse for another payload", async () => {
+	const a = await connect();
+	const b = await connect();
+	try {
+		const create = (client: Client, args: Record<string, unknown>) =>
+			client.callTool({ name: "create_account", arguments: args });
+		const legacy = { display_name: "架空の預金" };
+		const [one, two] = await Promise.all([create(a, legacy), create(b, legacy)]);
+		expect(data(one)).toEqual(data(two));
+		const request = { ...legacy, profile, idempotency_key: "account_0001" };
+		const first = data(await create(a, request));
+		expect(first.id).not.toBe(data(one).id);
+		expect(data(await create(b, request))).toEqual(first);
+		const conflict = await create(b, { ...request, display_name: "別の預金" });
+		expect(conflict.isError).toBe(true);
+		expect(conflict.structuredContent).toMatchObject({ code: "idempotency_conflict" });
+		const linked = { ...request, idempotency_key: "account_0002", moneytree };
+		expect(data(await create(a, linked))).toEqual(data(await create(b, linked)));
+		expect(await service.listAccounts()).toHaveLength(3);
+		expect(
+			data(
+				await a.callTool({ name: "record_balance", arguments: { account_id: first.id, ...input } }),
+			),
+		).toMatchObject({ balance_yen: input.balance_yen });
+	} finally {
+		await a.close();
+		await b.close();
 	}
 });

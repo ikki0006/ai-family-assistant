@@ -100,7 +100,17 @@ pnpm run deploy
 
 予定ツールの日時は日本時間。タスク担当はLINEで確定した呼び名を使い、同名や未確定なら登録しない。変更前は一覧からIDとversionを取得し、書き込みごとに一意のkeyを発行する。同じ操作の再送に限り同じkeyを使う。通知は既存の5分CronとLINE Pushに任せる。dotsへの定期送信はない。
 
-予定操作の結果は日本語の本文と `structuredContent` に返る。業務上の拒否は `ok: false` と `code` を確認する。リスト・資料の変更前にはMCPクライアントで利用者に確認する。
+ツールの実行結果は従来の本文と `structuredContent` で返る。まずMCPの `isError` を確認し、実行結果の `status` を判定する。SDKによる入力拒否などでは構造化結果がないこともある。
+
+| status | ok | isError | 扱い |
+| --- | --- | --- | --- |
+| success | true | false | 成功。予定一覧は `data.rows` にID・版・日時を含む |
+| partial | false | false | 一部保存済み。口座ごとの `data` と `counts` を確認し、成功分は再送しない |
+| error | false | true | 操作が拒否された。理由の `code` や本文を確認する |
+
+リスト・資料の変更前にはMCPクライアントで利用者に確認する。共有リストは同じ版・同じ引数の再送に `replayed: true` を返す。再送結果の版は操作時点のもの。次の変更前に最新の一覧を取得する。
+
+接続の調査にはWorkerログの `mcp_request` を使う。`method=tools/list` で `outcome=success` かつ `toolCount=25`（LINE本人連携時は26）なら一覧の生成に成功している。HTTP 200でも `rpc_error`、`tool_error`、`partial` は区別する。診断には固定のメソッド分類・HTTP状態・結果分類・ツール数・スキーマ版・経過時間だけを残す。Accessの公開鍵は発行元ごとにWorker内で再利用し、署名・有効期限・対象アプリ・許可メールは毎回検証する。
 
 ### 設定と認証
 
@@ -167,7 +177,7 @@ Workerの配備とdotの接続確認は別々に行う。
 
 | ツール | 引数・結果 |
 | --- | --- |
-| `create_account` | `display_name`、任意の `profile` と `moneytree` → 内部UUID。実口座番号・ログイン情報は入力しない。応答不明時はlist_accountsで確認してから再登録 |
+| `create_account` | `display_name`、任意の `profile` と `moneytree`、再送用の `idempotency_key` → 内部UUID。実口座番号・ログイン情報は入力しない |
 | `list_accounts` | 引数なし → 家族の口座一覧。分類・名義・version・Moneytreeの対応を含む |
 | `set_moneytree_link` | `account_id`, `version`, `moneytree` → 対応の設定・解除（null） |
 | `sync_moneytree_balances` | `observed_at`, `entries` → 紐づけ済みの円口座を最大20件同期、口座ごとの結果を返す |

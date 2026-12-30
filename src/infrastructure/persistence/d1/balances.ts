@@ -126,20 +126,27 @@ export function createBalanceRepository(
 		return { profile: JSON.parse(row.profile) as Profile, version: row.version };
 	}
 	return {
-		async create(owner, name, profile, moneytree) {
-			const row = await db
-				.prepare(`INSERT INTO private_balance_accounts(id,owner_id,display_name,family_group,profile,moneytree)
- VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING ${columns}`)
-				.bind(
-					crypto.randomUUID(),
-					owner,
-					name,
-					group,
-					JSON.stringify(profile ?? registered),
-					linkValue(moneytree ?? null),
-				)
-				.first<AccountRow>();
-			return linked(row);
+		async create(owner, name, profile, moneytree, id = crypto.randomUUID()) {
+			const json = JSON.stringify(profile ?? registered);
+			const link = linkValue(moneytree ?? null);
+			const [insert, read] = await db.batch<AccountRow>([
+				db
+					.prepare(`INSERT INTO private_balance_accounts(id,owner_id,display_name,family_group,profile,moneytree)
+ VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
+					.bind(id, owner, name, group, json, link),
+				db
+					.prepare(`SELECT ${columns} FROM private_balance_accounts
+ WHERE id=? AND owner_id=? AND family_group=?`)
+					.bind(id, owner, group),
+			]);
+			const row = read?.results[0];
+			if (!row) throw new BalanceError("link_conflict");
+			if (
+				!insert?.meta.changes &&
+				(row.display_name !== name || row.profile !== json || row.moneytree !== link)
+			)
+				throw new BalanceError("idempotency_conflict");
+			return accountView(row);
 		},
 		async link(id, version, moneytree) {
 			const row = await db

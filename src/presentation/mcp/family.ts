@@ -4,7 +4,9 @@ import { collectionRows, manageLists, parseListAction } from "../../application/
 import type { FamilyLists } from "../../application/ports/family-lists";
 import type { JobPage, LibraryQuery, SpacePage } from "../../application/ports/library";
 import { collection } from "../tools/list-input";
-import { options } from "./research-mcp";
+import { options } from "./contract";
+import { operationId } from "./operation";
+import { failure, jsonResult, result as toolResult } from "./result";
 
 interface Family {
 	group: string;
@@ -13,14 +15,11 @@ interface Family {
 	spaces(query: LibraryQuery): Promise<SpacePage>;
 	jobs(query: LibraryQuery): Promise<JobPage>;
 }
-function response(text: string, isError = false) {
-	return { content: [{ type: "text" as const, text }], isError };
-}
 async function read(load: () => Promise<unknown>) {
 	try {
-		return response(JSON.stringify(await load()));
+		return jsonResult(await load());
 	} catch {
-		return response("取得できませんでした。設定と対象を確認してください。", true);
+		return failure("read_failed", "取得できませんでした。設定と対象を確認してください。");
 	}
 }
 export function registerFamilyTools(server: McpServer, family: Family) {
@@ -42,7 +41,7 @@ export function registerFamilyTools(server: McpServer, family: Family) {
 		{
 			...options(
 				"共有リストの作成・項目追加はcreate/add。先にlist_collectionsでversionとIDを取得。rename/delete/edit/removeは変更点を示して本人の了承を得てからconfirmedNameに現在のリスト名（項目なら現在の本文）を指定する。",
-				true,
+				"destructive",
 			),
 			inputSchema: collection.omit({ page: true }).extend({
 				op: collection.shape.op.exclude(["show"]),
@@ -54,18 +53,30 @@ export function registerFamilyTools(server: McpServer, family: Family) {
 			try {
 				const overwrite = args.op !== "create" && args.op !== "add";
 				if (overwrite && !confirmedName)
-					return response("変更・削除の対象名を本人に確認してください。", true);
+					return failure("confirmation_required", "変更・削除の対象名を本人に確認してください。");
+				// One state version admits exactly one edit. Only the same edit and confirmation can replay it.
+				const event = `mcp:list:${await operationId(["list", group, version, args, confirmedName])}`;
 				const result = await manageLists(
 					lists,
 					group,
-					`mcp:list:${crypto.randomUUID()}`,
+					event,
 					parseListAction(args),
 					version,
 					overwrite && confirmedName ? { name: confirmedName } : false,
 				);
-				return response(result.text, !result.ok);
+				if (!result.ok && (await lists.applied(group, event)))
+					return toolResult({
+						text: "このリスト操作は反映済みです。",
+						data: { version: version + 1, replayed: true },
+					});
+				return result.ok
+					? toolResult({ text: result.text, data: { version: version + 1 } })
+					: failure("collection_rejected", result.text);
 			} catch {
-				return response("共有リストを操作できませんでした。最新の一覧を確認してください。", true);
+				return failure(
+					"collection_failed",
+					"共有リストを操作できませんでした。最新の一覧を確認してください。",
+				);
 			}
 		},
 	);

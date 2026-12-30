@@ -1,13 +1,25 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { AuthenticateMcp, McpIdentity } from "../../application/ports/mcp-auth";
+import { FamilyTransport } from "../mcp/transport";
 
 export interface McpDependencies {
 	authenticate: AuthenticateMcp;
 	resource: string;
 	server: (identity: McpIdentity) => McpServer;
+	observe?: (metrics: ReturnType<FamilyTransport["metrics"]>) => void;
 }
+
 export async function handleMcp(request: Request, deps: McpDependencies): Promise<Response> {
+	const transport = new FamilyTransport();
+	const response = await dispatch(request, deps, transport).catch(() =>
+		Response.json({ error: "mcp_request_failed" }, { status: 500 }),
+	);
+	response.headers.set("Cache-Control", "no-store");
+	deps.observe?.(transport.metrics(response.status));
+	return response;
+}
+
+async function dispatch(request: Request, deps: McpDependencies, transport: FamilyTransport) {
 	const origin = request.headers.get("origin");
 	if (origin && origin !== new URL(deps.resource).origin)
 		return new Response(null, { status: 403 });
@@ -20,19 +32,12 @@ export async function handleMcp(request: Request, deps: McpDependencies): Promis
 		identity = await deps.authenticate(assertion);
 	} catch {
 		// Managed OAuth discovery and challenges belong to Access at the edge.
-		return new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } });
+		return new Response(null, { status: 401 });
 	}
 	const server = deps.server(identity);
-	const transport = new WebStandardStreamableHTTPServerTransport({
-		enableJsonResponse: true,
-	});
 	try {
 		await server.connect(transport);
-		const response = await transport.handleRequest(request);
-		response.headers.set("Cache-Control", "no-store");
-		return response;
-	} catch {
-		return Response.json({ error: "mcp_request_failed" }, { status: 500 });
+		return await transport.handleRequest(request);
 	} finally {
 		await server.close();
 	}

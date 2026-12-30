@@ -1,9 +1,15 @@
 import type { ScheduleCommand } from "../application/ports/schedule-command";
+import { familyCollections } from "../application/schedules/family-overview";
 import { createMcpAuthenticator } from "../infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../infrastructure/persistence/d1/balances";
-import { registerBalanceTools } from "../presentation/router/balance-mcp";
+import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
+import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
+import { registerBalanceTools } from "../presentation/mcp/assets";
+import { familyServer } from "../presentation/mcp/contract";
+import { registerFamilyTools } from "../presentation/mcp/family";
+import { registerResearch } from "../presentation/mcp/jobs";
+import { registerSchedules } from "../presentation/mcp/schedules";
 import type { McpDependencies } from "../presentation/router/mcp";
-import { scheduleServer } from "../presentation/router/schedule-mcp";
 
 export interface McpBindings {
 	MCP_RESOURCE?: string;
@@ -12,10 +18,7 @@ export interface McpBindings {
 	MCP_ACCESS_EMAIL?: string;
 	MCP_LINE_USER_ID?: string;
 }
-import { familyCollections } from "../application/schedules/family-overview";
-import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
-import { registerFamilyTools } from "../presentation/router/family-mcp";
+
 interface Dependencies extends McpBindings {
 	WEB_ACCESS_AUD?: string;
 	DB?: D1Database;
@@ -52,17 +55,16 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 	return {
 		resource,
 		authenticate,
+		observe: (metrics) => console.info(JSON.stringify({ event: "mcp_request", ...metrics })),
 		server: ({ owner }) => {
-			const server = scheduleServer(
-				(command) => conversations.get(conversations.idFromName(group)).schedule(command),
-				linked,
-				async (command) => {
-					const agent = conversations.get(conversations.idFromName(group));
-					if (!agent.research) throw new Error("Unavailable");
-					return agent.research(command);
-				},
-			);
+			const server = familyServer();
 			const agent = () => conversations.get(conversations.idFromName(group));
+			registerSchedules(server, (command) => agent().schedule(command), linked);
+			registerResearch(server, async (command) => {
+				const a = agent();
+				if (!a.research) throw new Error("Unavailable");
+				return a.research(command);
+			});
 			registerFamilyTools(server, {
 				group,
 				lists: createFamilyLists(db),
@@ -78,7 +80,7 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return a.webJobs(query);
 				},
 			});
-			return registerBalanceTools(server, createBalanceRepository(db, group), owner);
+			return registerBalanceTools(server, createBalanceRepository(db, group), owner, group);
 		},
 	};
 }

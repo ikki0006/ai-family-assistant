@@ -27,20 +27,21 @@ export type TaskAction = {
 	day?: number;
 	month?: number;
 };
+export function taskView(t: FamilyTask, now: number) {
+	const open = t.occurrences.filter((o) => o.doneAt === null);
+	const pending = open.slice(0, 8).map((o) => ({
+		assignee: t.members.find((m) => m.speaker === o.speaker)?.name ?? "担当者",
+		due: formatJst(o.dueAt),
+		dueNow: o.dueAt <= now,
+	}));
+	const remaining = open.length - pending.length;
+	const lines = pending.map((o) => `${o.assignee}: ${o.due}${o.dueNow ? "・未完了" : "・予定"}`);
+	const details = `${t.title}［${t.status === "paused" ? "停止中" : "有効"}］\n${lines.join("\n") || "現在の未完了分はありません。"}${remaining ? `\nほか${remaining}件` : ""}${t.nextAt !== null ? `\n次の周期: ${formatJst(t.nextAt)}` : ""}`;
+	return { pending, remaining, details };
+}
 export function taskInventory(state: TaskState, now: number): string {
 	if (!state.tasks.length) return "登録されたタスクはありません。";
-	return state.tasks
-		.map((t) => {
-			const open = t.occurrences.filter((o) => o.doneAt === null);
-			const lines = open
-				.slice(0, 8)
-				.map(
-					(o) =>
-						`${t.members.find((m) => m.speaker === o.speaker)?.name ?? "担当者"}: ${formatJst(o.dueAt)}${o.dueAt <= now ? "・未完了" : "・予定"}`,
-				);
-			return `${t.title}［${t.status === "paused" ? "停止中" : "有効"}］\n${lines.join("\n") || "現在の未完了分はありません。"}${open.length > 8 ? `\nほか${open.length - 8}件` : ""}${t.nextAt !== null ? `\n次の周期: ${formatJst(t.nextAt)}` : ""}`;
-		})
-		.join("\n\n");
+	return state.tasks.map((t) => taskView(t, now).details).join("\n\n");
 }
 export async function manageTasks(...args: Parameters<typeof executeTask>) {
 	return (await executeTask(...args)).text;

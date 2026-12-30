@@ -24,11 +24,11 @@ export function balanceDate(value: string): string {
 export function manageBalances(repo: BalanceRepository, owner: string) {
 	if (!owner) throw new BalanceError("unauthorized");
 	return {
-		createAccount(name: string, profile?: Profile, moneytree?: MoneytreeLink) {
+		createAccount(name: string, profile?: Profile, moneytree?: MoneytreeLink, id?: string) {
 			const display = name.trim();
 			if (!display || display.length > 80) throw new BalanceError("invalid_display_name");
 			if (profile && !validLabel(profile)) throw new BalanceError("invalid_profile");
-			return repo.create(owner, display, profile, moneytree);
+			return repo.create(owner, display, profile, moneytree, id);
 		},
 		setMoneytreeLink: (id: string, version: number, link: MoneytreeLink | null) =>
 			repo.link(id, version, link),

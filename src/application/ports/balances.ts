@@ -45,6 +45,7 @@ export interface BalanceRepository {
 		name: string,
 		profile?: Profile,
 		moneytree?: MoneytreeLink,
+		id?: string,
 	): Promise<BalanceAccount>;
 	link(id: string, version: number, moneytree: MoneytreeLink | null): Promise<BalanceAccount>;
 	sync(observed: string, entries: MoneytreeEntry[]): Promise<SyncResult[]>;

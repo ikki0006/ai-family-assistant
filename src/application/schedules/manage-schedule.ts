@@ -5,7 +5,7 @@ import type { ReminderRepository } from "../ports/reminder-repository";
 import type { ScheduleCommand } from "../ports/schedule-command";
 import { createReminder, executeReminder, registrationResult } from "../reminders/manage-reminders";
 import { executeTask } from "../tasks/manage-tasks";
-import { type ToolResult, rejected, success } from "../tools/result";
+import { type ToolResult, rejected } from "../tools/result";
 
 import { reminderRows, taskRows } from "./inventory";
 
@@ -106,16 +106,21 @@ export async function executeSchedule(
 		case "tasks": {
 			const { rows, version } = await taskRows(tasks, group, now);
 			const lines = rows.map((row) => `ID: ${row.id}\n${row.details}`);
-			return success(
-				`version: ${version}（日本時間）\n${lines.join("\n\n") || "登録されたタスクはありません。"}`,
-			);
+			return {
+				ok: true,
+				data: { version, rows },
+				text: `version: ${version}（日本時間）\n${lines.join("\n\n") || "登録されたタスクはありません。"}`,
+			};
 		}
 		case "reminders": {
 			const rows = await reminderRows(reminders, group);
-			return success(
-				rows.map((r) => `ID: ${r.id} version: ${r.version}\n${r.details}`).join("\n\n") ||
+			return {
+				ok: true,
+				data: { rows },
+				text:
+					rows.map((r) => `ID: ${r.id} version: ${r.version}\n${r.details}`).join("\n\n") ||
 					"登録されたリマインドはありません。",
-			);
+			};
 		}
 		case "create_task":
 		case "complete_task":

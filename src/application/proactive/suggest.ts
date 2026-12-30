@@ -7,6 +7,7 @@ import { briefingPrompt, budgetHint, investigationHint } from "../prompts/briefi
 
 export type Topic = OpenAction & {
 	occurrenceRef?: string | null;
+	sourceEvent?: string;
 	reminderAt?: number;
 	revision?: import("../../domain/jobs/workflow").DocumentRef;
 	preparation?: {

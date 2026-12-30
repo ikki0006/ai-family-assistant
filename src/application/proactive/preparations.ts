@@ -10,7 +10,7 @@ type Evidence = {
 		id: string,
 		moment: string,
 	): { changed: boolean; sequence: number } | undefined;
-	recent(thread: string): { goal: string; id: string; version?: number }[];
+	recent(thread: string): { goal: string; id: string; source?: string | null; version?: number }[];
 	fingerprint(value: string): Promise<string>;
 };
 // A shared date or a similar title alone is not an identity.
@@ -33,19 +33,32 @@ function refers(topic: Topic, event: CalendarEvent) {
 // Leave the one responsible notification with the task, including after completion.
 export function coveredByTask(topic: Topic, tasks: FamilyTask[], now: number) {
 	if (topic.reminderAt || topic.revisionTitle) return false;
-	const dates = topic.action.match(/\d{4}-\d{2}-\d{2}/g);
-	if (dates?.length !== 1 || !dates[0]) return false;
-	const day = topic.preparation?.start.slice(0, 10) ?? dates[0];
+	const dates = topic.action.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
+	if (dates.length > 1 || topic.preparation?.currentTitle) return false;
+	const origin = topic.sourceEvent && tasks.find((t) => t.id === `task:${topic.sourceEvent}`);
+	const day =
+		dates[0] ??
+		(origin && origin.schedule.kind === "once"
+			? formatJst(origin.schedule.at).slice(0, 10)
+			: undefined);
+	if (!day || (!origin && !topic.owner)) return false;
+	const title = topic.action.replace(day, "").trim();
+	const possible = origin
+		? [origin]
+		: tasks.filter((t) => t.title === title || t.title === topic.action);
+	return uniqueTask(possible, topic.owner, day, now);
+}
+function uniqueTask(tasks: FamilyTask[], owner: string | null, day: string, now: number) {
 	const end = Date.parse(`${day}T23:59:59+09:00`);
 	if (!Number.isFinite(end) || Math.abs(end - now) > 31 * 86400000) return false;
-	const title = topic.action.replace(dates[0], "").trim();
+
 	const hits = tasks
-		.filter((t) => t.status === "active" && (t.title === title || t.title === topic.action))
+		.filter((t) => t.status === "active")
 		.flatMap((t) =>
 			taskAt(t, end).occurrences.filter(
 				(o) =>
 					formatJst(o.dueAt).startsWith(day) &&
-					(!topic.owner || o.speaker === topic.owner) &&
+					(!owner || o.speaker === owner) &&
 					t.members.some((m) => m.speaker === o.speaker),
 			),
 		);
@@ -60,7 +73,9 @@ async function attach(
 	const moment = await proof.fingerprint(`${id}:${event.start}`);
 	const seen = proof.observe(topic, id, moment);
 	if (!seen) return;
-	const jobs = proof.recent(topic.thread).filter((j) => matches(j.goal, event));
+	const recent = proof.recent(topic.thread);
+	const direct = recent.filter((j) => j.source === topic.source);
+	const jobs = direct.length ? direct : recent.filter((j) => matches(j.goal, event));
 	const work = jobs.length === 1 ? jobs[0] : undefined;
 	return {
 		...topic,

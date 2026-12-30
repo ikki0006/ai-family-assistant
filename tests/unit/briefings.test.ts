@@ -339,6 +339,14 @@ it("pairs a unique dated action with a shared occurrence and prior work without 
 	);
 	expect(updated.topics[0]?.preparation?.start).toBe(moved.start);
 	expect(updated.events).toEqual([replacement]);
+	const job = await linkPreparations([t], [event], defaults, slot, morning, {
+		...proof,
+		recent: () => [
+			{ id: "match", goal: "きっぷの予約", source: "u", version: 2 },
+			{ id: "other", goal: action, source: "other" },
+		],
+	});
+	expect(job.topics[0]?.preparation).toMatchObject({ work: "match", workVersion: 2 });
 	expect(candidates(defaults, slot, morning, updated.topics, [])[0]?.text).toBe(moved.title);
 	for (const list of [[], [replacement], [{ ...event, title: "家族・非公開" }]]) {
 		expect((await linkPreparations([prior], list, defaults, slot, morning, proof)).topics).toEqual(
@@ -484,6 +492,38 @@ it("leaves matching preparations with the assigned task, without changing other 
 	};
 	expect(coveredByTask(topic, [task], morning)).toBe(true);
 	expect(task.occurrences).toEqual([]);
+	expect(coveredByTask({ ...topic, owner: null }, [task], morning)).toBe(false);
+	expect(
+		coveredByTask(
+			{ ...topic, owner: null, sourceEvent: "event", action: "きっぷを受け取る" },
+			[{ ...task, id: "task:event", schedule: { at: morning, kind: "once" } }],
+			morning,
+		),
+	).toBe(true);
+	expect(
+		coveredByTask(
+			{ ...topic, sourceEvent: "event", action: "きっぷを受け取る" },
+			[{ ...task, id: "task:event" }],
+			morning,
+		),
+	).toBe(false);
+	expect(
+		coveredByTask(
+			{
+				...topic,
+				preparation: {
+					moment: "m",
+					occurrence: "o",
+					changed: true,
+					currentTitle: "変更",
+					sequence: 1,
+					start: "2030-03-01 12:00",
+				},
+			},
+			[task],
+			morning,
+		),
+	).toBe(false);
 	expect(coveredByTask({ ...topic, owner: "B" }, [task], morning)).toBe(false);
 	expect(coveredByTask(topic, [task, task], morning)).toBe(false);
 	expect(coveredByTask(topic, [{ ...task, nextAt: morning + 86400000 }], morning)).toBe(false);

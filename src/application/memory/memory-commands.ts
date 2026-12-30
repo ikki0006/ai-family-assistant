@@ -11,13 +11,9 @@ export type MemoryCommand =
 	| { type: "clear" };
 export function memoryCommand(text: string): MemoryCommand | null {
 	const t = text.trim().replace(/[？?。！!]+$/, "");
-	const list =
-		/^(?:記憶一覧|何を覚えて(?:る|いる)(?:の)?|今何を記憶して(?:る|いる))(?:\s+(\d+))?$/.exec(t);
+	const list = /^記憶一覧(?:\s+(\d+))?$/.exec(t);
 	if (list) return { type: "list", page: Math.max(1, Number(list[1] ?? 1)) };
-	const schedules =
-		/^(?:予定一覧|スケジュール一覧|今の予定(?:は)?|何がスケジュールに(?:ある|入ってる))(?:\s+(\d+))?$/.exec(
-			t,
-		);
+	const schedules = /^予定一覧\s+(\d+)$/.exec(t);
 	if (schedules) return { type: "schedules", page: Math.max(1, Number(schedules[1] ?? 1)) };
 	const remember = /^覚えて[:：]\s*([\s\S]+)$/.exec(t);
 	if (remember?.[1]) return { type: "remember", text: remember[1] };

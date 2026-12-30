@@ -267,7 +267,7 @@ it("serves memory inventory and explicit save/delete from persisted data without
 				eventId: "list",
 				messageId: "list",
 				occurredAt: time + 1,
-				text: "何を覚えてる？",
+				text: "記憶一覧",
 			});
 			expect(responses.at(-1)).toContain("朝は紅茶が好き");
 			const fact = (await repo.list("g", time))[0];

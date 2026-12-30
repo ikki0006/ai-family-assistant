@@ -661,7 +661,7 @@ function client(agent: FamilyConversationAgent) {
 									should_participate: no,
 									schedule_read: no,
 									thread: { choice: "new", confidence: 1 },
-									finance_read: { choice: finance, confidence: 0.98 },
+									intent: { choice: finance, confidence: 0.98 },
 								},
 							});
 						}
@@ -985,7 +985,7 @@ it("reviews just the available card data directly in family LINE even without a 
 				expect(c.model).toHaveLength(0);
 				expect(c.decisions).toHaveLength(4);
 				expect(c.decisions[0]).toMatchObject({
-					query: { questions: { finance_read: { type: "choice" } } },
+					query: { questions: { intent: { type: "choice" } } },
 				});
 				expect(JSON.stringify(c.decisions)).not.toMatch(/架空カード|架空店|4,850|書店/);
 				expect((await linePanel.spending(month)).current.version).toBe(2);

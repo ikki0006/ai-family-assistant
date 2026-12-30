@@ -2,6 +2,7 @@ import { type Row, preview } from "../../../shared/card";
 import { cardName, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
 import type { FinanceButton } from "../ports/quick-reply";
+import { householdAnswer } from "./consult";
 import { type Proposal, example, proposal } from "./line-input";
 
 type Input = { rows: Row[]; card: string; ocr: boolean };
@@ -157,12 +158,7 @@ async function advice(panel: AssetPanel, manual = false) {
 	const data = await panel.web();
 	const review = data.review;
 	if (review) return `今月の振り返り・${review.title}\n${review.reason}\n${review.action}`;
-	const last = data.household.find((r) => r.month === shiftMonth(data.funds.month, -1))?.result;
-	if (!last)
-		return manual
-			? "先月の手取りと消費支出を教えてください。家計の収支と積み立ての余裕を確認できます。"
-			: "";
-	return `先月の家計収支は${last.savings.toLocaleString("ja-JP")}円です。${last.rate === null ? "" : `貯蓄率は${last.rate}%です。`}`;
+	return manual || data.household[0]?.result ? householdAnswer(data) : "";
 }
 async function save(panel: AssetPanel, draft: Proposal | Batch, actor: string, complete: boolean) {
 	if (draft.type === "change") return panel.change(actor, draft.change);

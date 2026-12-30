@@ -29,6 +29,21 @@ async function record(store: AssetStore, change: Entry, now: number) {
 	if (!profile || !validEntry(change, profile, now)) return "invalid" as const;
 	return outcome(await store.save(change, new Date(now).toISOString()));
 }
+export async function reviewFor(store: AssetStore, accounts: Account[], month: string) {
+	const [plans, rows] = await Promise.all([store.funds(), store.household()]);
+	const funds = fundView(plans, accounts, month);
+	const household = householdView(rows, funds, accounts);
+	const review = planReview(funds, household) ?? (await cardReview(store, month)).review;
+	return { funds, household, review };
+}
+async function cardReview(store: AssetStore, today: string) {
+	const month = shiftMonth(today, -1);
+	const totals = await store.spendingSummary(shiftMonth(month, -3), month);
+	return {
+		complete: totals.length === 4,
+		review: spendingReview(month, spendingView(totals, month, today)),
+	};
+}
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
 		async spending(month) {
@@ -40,27 +55,17 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				return "invalid";
 			return outcome(await store.saveSpending(value));
 		},
+		cardReview() {
+			return cardReview(store, new Date(clock() + 32400000).toISOString().slice(0, 7));
+		},
 		async web() {
 			const now = clock();
-			const [accounts, settings, plans, rows] = await Promise.all([
+			const [accounts, settings] = await Promise.all([
 				store.accounts(new Date(now).toISOString()),
 				store.settings(),
-				store.funds(),
-				store.household(),
 			]);
 			const data = summaryFor(accounts, now, settings);
-			const funds = fundView(plans, data.accounts, data.summary.trend[0]?.month ?? "");
-			const household = householdView(rows, funds, accounts);
-			let review: ReturnType<typeof planReview | typeof spendingReview> = planReview(
-				funds,
-				household,
-			);
-			if (!review) {
-				const month = shiftMonth(funds.month, -1);
-				const totals = await store.spendingSummary(shiftMonth(month, -3), month);
-				if (totals.length) review = spendingReview(month, spendingView(totals, month, funds.month));
-			}
-			return { ...data, funds, household, review };
+			return { ...data, ...(await reviewFor(store, accounts, data.summary.trend[0]?.month ?? "")) };
 		},
 		async load() {
 			return portfolio(store, clock(), await store.settings());

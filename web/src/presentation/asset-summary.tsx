@@ -24,6 +24,13 @@ function Monthly({ data }: { data: Portfolio }) {
 							{result.rate === null ? "算出対象外" : `${result.rate}%`}
 						</strong>
 					</p>
+					<p className="col-span-2 border-t pt-2">
+						元本返済後の積立余力　
+						<strong>{row.available == null ? "返済額を確認" : yen(row.available)}</strong>
+						{row.difference != null && BigInt(row.difference) < 0 && (
+							<span className="block">毎月の目安まであと{yen(-BigInt(row.difference))}</span>
+						)}
+					</p>
 				</div>
 			) : (
 				<p className="text-sm">手取りと消費支出を入力して、残せたお金を確認</p>

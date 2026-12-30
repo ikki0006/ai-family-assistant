@@ -1,5 +1,5 @@
 import { monthIndex, project } from "../../../shared/life-plan";
-import { spendingReview } from "../../domain/assets/review";
+
 import { shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
 import { money } from "./line-input";
@@ -134,14 +134,15 @@ function scenario(
 	}
 }
 export async function consult(panel: AssetPanel, view: (typeof questions)[number], latest: string) {
-	const data = await panel.web();
-	if (view === "household") return householdAnswer(data);
-	if (view !== "spending") return simulate(data, view, latest.normalize("NFKC"));
-	const month = shiftMonth(data.funds.month, -1);
-	const details = await panel.spending(month);
-	const review = spendingReview(month, details);
+	if (view !== "spending") {
+		const data = await panel.web();
+		return view === "household"
+			? householdAnswer(data)
+			: simulate(data, view, latest.normalize("NFKC"));
+	}
+	const { review, complete } = await panel.cardReview();
 	if (review) return [review.title, review.reason, review.action].join("\n");
-	return details.periods < 3
+	return !complete
 		? "比較には先月まで同じカードで4か月分の明細確認が必要です。"
 		: "先月のカード利用で見直し候補になる増加はありませんでした。";
 }

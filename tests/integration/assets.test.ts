@@ -14,7 +14,7 @@ import spendingMigration from "../../migrations/0024_family_asset_spending.sql?r
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
-import { assetQuery } from "../../src/application/balances/asset-report";
+import { assetQuery, reportSource } from "../../src/application/balances/asset-report";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
@@ -1009,4 +1009,44 @@ it("selects private plan answers after routing and never writes a hypothetical a
 	expect(await ask("extra", "教育費の積立を月1万円か3万円増やしたら？")).toContain("1つ");
 	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
 	expect(await p.web()).toEqual(before);
+});
+
+it("shares a review topic on the opted-in 15th without exposing the goal or its amount", async () => {
+	const store = assetStore(db, "family");
+	const clock = () => Date.parse("2026-03-15");
+	const web = familyAssets(store, clock);
+	const feed = reportSource(store, clock);
+	await post({ type: "create", id: crypto.randomUUID(), name: "架空証券", profile });
+	await store.saveFunds(
+		{
+			version: 0,
+			goals: [
+				{
+					id: "g",
+					name: "非公開の目的",
+					start: "2026-01",
+					month: "2026-05",
+					initial: 0,
+					yen: 123456,
+					closed: false,
+					confirmed: "2026-03",
+					shares: [],
+				},
+			],
+		},
+		[],
+	);
+	expect((await web.web()).review?.topic).toBe("fund");
+	expect((await feed.notes("2026-03-15", false)).report).toBe("");
+	await web.change("family", {
+		type: "settings",
+		weekly: false,
+		report: true,
+		goal: null,
+		version: 0,
+	});
+	const report = (await feed.notes("2026-03-15", false)).report;
+	expect(report).toContain("計画より遅れている");
+	expect(report).not.toMatch(/非公開の目的|123,?456/);
+	expect((await feed.notes("2026-03-01", false)).report).not.toContain("計画より");
 });

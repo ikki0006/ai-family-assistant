@@ -1,7 +1,7 @@
 import { monthlyDelta } from "../../domain/assets/summary";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 import type { ReadTool } from "../ports/read-tools";
-import { portfolio } from "./assets";
+import { portfolio, reviewFor } from "./assets";
 import { consult, questions } from "./consult";
 type Data = Awaited<ReturnType<AssetPanel["load"]>>;
 const views = ["summary", "weekly", "updates", "goal", "liquidity", "breakdown"] as const;
@@ -164,6 +164,23 @@ type AssetNotes = {
 	goalReported?: boolean;
 };
 
+// The opt-in push only includes a topic, never a shop, goal name or a transaction.
+async function monthlyBrief(store: AssetStore, data: Data, day?: string) {
+	if (!day) return "";
+	const report = monthlyReport(data, day);
+	if (!day.endsWith("-15") || !report) return report;
+	const { review, funds } = await reviewFor(store, data.accounts, day.slice(0, 7));
+	if (!review)
+		return funds.monthly === null
+			? [report, "未確認の積み立てがあります。今月の配分を確認しませんか？"].join("\n")
+			: report;
+	const messages = {
+		fund: "計画より遅れている積み立てがあります。期限と月額を見直しませんか？",
+		capacity: "直近2か月は積立余力が目安を下回りました。無理なく続けられる金額を確認しませんか？",
+		spending: "先月のカード利用に増えた支出があります。予定どおりか振り返りませんか？",
+	};
+	return [report, messages[review.topic]].join("\n");
+}
 export function reportSource(store: AssetStore, clock = Date.now) {
 	return {
 		async enabled() {
@@ -175,9 +192,9 @@ export function reportSource(store: AssetStore, clock = Date.now) {
 			const settings = await store.settings();
 			if (!settings.report || (!day && !budget && !settings.weekly)) return empty;
 			const data = await portfolio(store, clock(), settings);
-			if (!data.summary.count || (await store.settings()).version !== settings.version)
-				return empty;
-			const report = day ? monthlyReport(data, day) : "";
+			if (!data.summary.count) return empty;
+			const report = await monthlyBrief(store, data, day);
+			if ((await store.settings()).version !== settings.version) return empty;
 			// Used in memory only to reject edits between selection and delivery.
 			const revision = JSON.stringify([
 				settings.version,

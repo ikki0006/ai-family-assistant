@@ -137,11 +137,7 @@ export function Assets({ api }: { api: AssetApi }) {
 								<Dashboard
 									funds={
 										<Funds
-											key={
-												data.viewer +
-												data.funds?.version +
-												JSON.stringify(data.accounts.map((a) => [a.id, a.head, a.version]))
-											}
+											key={data.viewer}
 											data={data}
 											api={api}
 											refresh={() => reload((n) => n + 1)}

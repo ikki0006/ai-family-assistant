@@ -232,8 +232,13 @@ function Editor({
 	);
 }
 export function Funds(props: Props) {
-	const [id, edit] = useState("");
-	const f = props.data.funds;
+	const [draft, setDraft] = useState<{ id: string; data: Portfolio }>();
+	const id = draft?.id;
+	const data = draft?.data ?? props.data;
+	function edit(id: string) {
+		setDraft(id ? { id, data } : undefined);
+	}
+	const f = data.funds;
 	if (!f) return null;
 	return (
 		<section className="space-y-3 rounded-2xl border bg-card p-4">
@@ -252,7 +257,12 @@ export function Funds(props: Props) {
 			) : (
 				<p className="text-sm">教育費や修繕費を、今ある預金から目的別に確保できます。</p>
 			)}
-			{id === "new" && <Editor {...props} done={() => edit("")} />}
+			{draft && (f.version !== props.data.funds.version || f.month !== props.data.funds.month) && (
+				<p role="alert">
+					編集中に積み立ての情報が変わりました。入力を控え、閉じてから開き直してください。
+				</p>
+			)}
+			{id === "new" && <Editor {...props} data={data} done={() => edit("")} />}
 			{f.goals.map((g) => (
 				<div key={g.id} className="space-y-2 border-t pt-3">
 					<div className="flex flex-wrap items-center justify-between gap-1">
@@ -265,7 +275,7 @@ export function Funds(props: Props) {
 						</Button>
 					</div>
 					<FundStatus goal={g} />
-					{id === g.id && <Editor {...props} goal={g} done={() => edit("")} />}
+					{id === g.id && <Editor {...props} data={data} goal={g} done={() => edit("")} />}
 				</div>
 			))}
 		</section>

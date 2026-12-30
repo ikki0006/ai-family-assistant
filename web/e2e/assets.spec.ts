@@ -396,6 +396,7 @@ test("bank checks are manual and simulated operation is on a separate tab", asyn
 
 test("sets aside funds without posting a balance", async ({ page }) => {
 	let sent: unknown;
+	let version = 0;
 	await page.route("**/api/assets", (r) => {
 		if (r.request().method() === "POST") {
 			sent = r.request().postDataJSON();
@@ -411,7 +412,7 @@ test("sets aside funds without posting a balance", async ({ page }) => {
 				progress: null,
 				accounts: [],
 				summary: { invalid: [], trend: [], count: 0, pending: [], delta: null },
-				funds: { month: "2026-01", version: 0, deposits: [], goals: [] },
+				funds: { month: "2026-01", version, deposits: [], goals: [] },
 			},
 		});
 	});
@@ -420,11 +421,16 @@ test("sets aside funds without posting a balance", async ({ page }) => {
 	await page.getByLabel("目的", { exact: true }).fill("外壁修繕");
 	await page.getByLabel("目標額（円）", { exact: true }).first().fill("2000000");
 	await page.getByLabel("積み立て完了月").fill("2030-02");
+	version++;
+	await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	await expect(page.getByText(/編集中に積み立て/)).toBeVisible();
+	await expect(page.getByLabel("目的", { exact: true })).toHaveValue("外壁修繕");
 	await page.getByText("今月分を確定").click();
 	await expect
 		.poll(() => sent)
 		.toMatchObject({
 			type: "fund",
+			version: 0,
 			goal: { name: "外壁修繕", yen: 2000000, month: "2030-02", shares: [] },
 		});
 });

@@ -45,7 +45,7 @@ it("prioritizes the nearest confirmed delayed goal over a shortfall and higher s
 });
 it("only suggests revisiting positive contributions after two consecutive shortfalls", () => {
 	const start = { ...goal, start: now };
-	expect(check([start])?.key).toBe("capacity");
+	expect(check([start])?.title).toBe("積み立ての負担");
 	expect(check([start], rows.slice(1), [])).toBeNull();
 	expect(
 		check(

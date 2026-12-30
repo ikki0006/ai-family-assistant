@@ -56,11 +56,7 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				month,
 				funds.month,
 			);
-			const pick = monthlyReview(funds, household, spending);
-			const review =
-				pick && (await store.selectReview(funds.month, pick.key))
-					? { title: pick.title, reason: pick.reason, action: pick.action }
-					: null;
+			const review = monthlyReview(funds, household, spending);
 			return { ...data, funds, household, review };
 		},
 		async load() {

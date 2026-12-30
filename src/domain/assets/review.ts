@@ -14,7 +14,6 @@ function delayed(funds: Plans) {
 	const { planned, held, monthly } = goal.status;
 	const gap = (planned - held).toLocaleString("ja-JP");
 	return {
-		key: `fund:${goal.id}`,
 		title: goal.name,
 		reason:
 			monthly === null
@@ -34,7 +33,6 @@ function capacity(rows: Household, month: string) {
 	)
 		return null;
 	return {
-		key: "capacity",
 		title: "積み立ての負担",
 		reason: "直近2か月の家計収支は、どちらも今後の月の積立目安を下回っています。",
 		action: "臨時の支出があったかを確認し、今の積立額を続けられるか話し合いませんか？",
@@ -56,7 +54,6 @@ export function monthlyReview(
 		return null;
 	const saving = Math.round(item.yen / item.count);
 	return {
-		key: JSON.stringify(["shop", spending.current.source, item.shop]),
 		title: `${item.shop}の利用`,
 		reason: `${spending.current.source}で、直前3か月平均の月${item.frequency.toFixed(1)}回・${item.average.toLocaleString("ja-JP")}円から、先月は${item.count}回・${item.yen.toLocaleString("ja-JP")}円に増えました。`,
 		action: `役立った利用でしたか？ 同じ単価で1回減らすと約${saving.toLocaleString("ja-JP")}円の差です。`,

@@ -455,6 +455,7 @@ it("keeps monthly household totals separate from imports, mixed identities and s
 	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.result).toBeNull();
 });
 
+// First by priority at each visit, not by order of entry.
 it("limits the web review to the family's first topic each JST month and hides resolved advice", async () => {
 	const store = assetStore(db, "family");
 	const web = familyAssets(store, () => Date.parse("2026-02-28T15:00:00Z"));
@@ -469,10 +470,29 @@ it("limits the web review to the family's first topic each JST month and hides r
 			await web.saveSpending({ month, version: 0, source: "架空カード", entries, complete: true }),
 		).toBe("ok");
 	}
+	const goal = {
+		id: "fund",
+		name: "入学資金",
+		start: "2026-01",
+		month: "2027-01",
+		initial: 0,
+		yen: 120000,
+		closed: false,
+		confirmed: "2026-02",
+		shares: [],
+	};
+	expect(await store.saveFunds({ version: 0, goals: [goal] }, [])).toBe(true);
 	const first = (await web.web()).review;
 	expect(first?.title).toContain("架空商店");
 	expect(first).not.toHaveProperty("key");
 	expect((await web.web()).review).toEqual(first);
+	expect(
+		await store.saveFunds({ version: 1, goals: [{ ...goal, confirmed: "2026-03" }] }, []),
+	).toBe(true);
+	expect((await web.web()).review?.title).toBe("入学資金");
+	expect(await store.saveFunds({ version: 2, goals: [{ ...goal, closed: true }] }, [])).toBe(true);
+	expect((await web.web()).review).toEqual(first);
+	expect(await db.prepare("SELECT count(*) AS n FROM family_asset_review").first("n")).toBe(0);
 	expect(await web.load()).not.toHaveProperty("review");
 	expect(JSON.stringify(await web.load())).not.toContain("架空商店");
 	expect(
@@ -488,8 +508,4 @@ it("limits the web review to the family's first topic each JST month and hides r
 		}),
 	).toBe("ok");
 	expect((await web.web()).review).toBeNull();
-	expect(await store.selectReview("2026-03", "capacity")).toBe(false);
-	expect(await assetStore(db, "other").selectReview("2026-03", "capacity")).toBe(true);
-	expect(await store.selectReview("2026-04", "capacity")).toBe(true);
-	expect(await store.selectReview("2026-03", "capacity")).toBe(false);
 });

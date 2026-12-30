@@ -710,7 +710,7 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 		const run = vi.fn(async ({ endpoint, query }) => {
 			if (endpoint === "v1beta/decisions") {
 				decisions++;
-				if (decisions === 4) return new Response(null, { status: 429 });
+				if (decisions === 5) return new Response(null, { status: 429 });
 				return Response.json({
 					answers: {
 						directed_to_bot: decisions === 3 ? yes : no,
@@ -775,12 +775,12 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 			expect(prompts[1]).toContain("functionResponse");
 			expect(await repo.list(group)).toEqual([]);
 			await turn("four", "さっきの続き", "reply-1");
-			expect(decisions).toBe(3);
+			expect(decisions).toBe(4);
 			expect(sent[1]).toContain("架空の回答");
 			expect(sent).toHaveLength(2);
 			expect(prompts.at(-1)).toContain("架空の公園");
 			await turn("five", "家族の雑談");
-			expect(decisions).toBe(4);
+			expect(decisions).toBe(5);
 			expect(sent).toHaveLength(2);
 			expect(
 				state.storage.sql.exec("SELECT * FROM thread_members").toArray().length,

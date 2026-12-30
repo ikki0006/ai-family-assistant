@@ -2,7 +2,7 @@ import { formatJst } from "../../domain/reminders/recurrence";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { ReminderRepository } from "../ports/reminder-repository";
 import { describeReminder } from "../reminders/manage-reminders";
-import { taskInventory } from "../tasks/manage-tasks";
+import { taskView } from "../tasks/manage-tasks";
 
 export async function taskRows(repo: FamilyTasks, group: string, now: number) {
 	const { tasks, version } = await repo.load(group);
@@ -12,15 +12,8 @@ export async function taskRows(repo: FamilyTasks, group: string, now: number) {
 			id: t.id,
 			title: t.title,
 			status: t.status,
-			pending: t.occurrences
-				.filter((o) => o.doneAt === null)
-				.slice(0, 8)
-				.map((o) => ({
-					assignee: t.members.find((m) => m.speaker === o.speaker)?.name ?? "担当者",
-					due: formatJst(o.dueAt),
-				})),
 			version,
-			details: taskInventory({ version, tasks: [t] }, now),
+			...taskView(t, now),
 		})),
 	};
 }

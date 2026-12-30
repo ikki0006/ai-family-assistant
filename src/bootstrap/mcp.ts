@@ -1,8 +1,12 @@
 import type { ScheduleCommand } from "../application/ports/schedule-command";
+import { familyCollections } from "../application/schedules/family-overview";
 import { createMcpAuthenticator } from "../infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../infrastructure/persistence/d1/balances";
+import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
+import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { registerBalanceTools } from "../presentation/mcp/assets";
 import { familyServer } from "../presentation/mcp/contract";
+import { registerFamilyTools } from "../presentation/mcp/family";
 import { registerResearch } from "../presentation/mcp/jobs";
 import { registerSchedules } from "../presentation/mcp/schedules";
 import type { McpDependencies } from "../presentation/router/mcp";
@@ -14,10 +18,7 @@ export interface McpBindings {
 	MCP_ACCESS_EMAIL?: string;
 	MCP_LINE_USER_ID?: string;
 }
-import { familyCollections } from "../application/schedules/family-overview";
-import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
-import { registerFamilyTools } from "../presentation/mcp/family";
+
 interface Dependencies extends McpBindings {
 	WEB_ACCESS_AUD?: string;
 	DB?: D1Database;

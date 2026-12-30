@@ -48,3 +48,10 @@ it("rounds the first annual increase and keeps repayments fixed", () => {
 	expect(project(scenario, settings).years.at(-1)?.end).toBe(-1);
 	expect(project(scenario, { ...settings, living: 0, fixed: 200050 }).first).toBe("");
 });
+it("rounds exact half-yen costs at 1.5 percent without floating point drift", () => {
+	const scenario = { ...funds, goals: [goal("2027-01", 239236)] };
+	expect(
+		project(scenario, { ...input, living: 200100, income: 220000, inflation: 1.5 }).years.at(-1)
+			?.end,
+	).toBe(-1);
+});

@@ -45,6 +45,14 @@ function factor(percent: number) {
 		throw Error("年率は−20〜20%で入力してください。");
 	return 1 + percent / 100;
 }
+// Whole-year costs can land exactly on half a yen. Round the decimal rate once, in tenths of a percent.
+function livingCost(input: Assumptions, prices: number, months: number) {
+	if (months % 12 !== 0) return safe(Math.round(input.living * prices ** (months / 12)));
+	const years = BigInt(months / 12);
+	const denominator = 1000n ** years;
+	const numerator = BigInt(input.living) * BigInt(1000 + Math.round(input.inflation * 10)) ** years;
+	return safe(Number((numerator + denominator / 2n) / denominator));
+}
 // Existing allocations are reserved for their own deadlines. Only future surplus earns returns.
 export function project(funds: Funds, input: Assumptions) {
 	const due = sumDue(funds);
@@ -59,7 +67,7 @@ export function project(funds: Funds, input: Assumptions) {
 		const year = Math.floor((now + i) / 12);
 		const month = ((now + i) % 12) + 1;
 		if (i > 0) {
-			const living = safe(Math.round(input.living * prices ** ((i - 1) / 12)));
+			const living = livingCost(input, prices, i - 1);
 			const base = balance > 0 ? safe(Math.round(balance * growth)) : balance;
 			balance = safe(base + safe(input.income - safe(living + input.fixed)));
 		}

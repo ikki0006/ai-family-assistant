@@ -93,6 +93,10 @@ export type ReminderReviewStats = {
 };
 export type SecretaryReview = {
 	statementFailures?: number;
+	assetFailures?: number;
+	assetAvailable?: number;
+	assetEmpty?: number;
+	publicFailures?: number;
 	completed: number;
 	verified: number;
 	replanned: number;
@@ -104,7 +108,23 @@ export type SecretaryReview = {
 	failed: number;
 	dismissed: number;
 };
+export type CheckCounts = {
+	ready: number;
+	unpublished: number;
+	failed: number;
+	stale: number;
+	reused: number;
+	failureDays: number;
+};
 export type BriefingStats = {
+	checks?: CheckCounts | null;
+	total: number;
+	plain: number;
+	bundled: number;
+	rejected: number;
+	disabled: number;
+	unknownReason: number;
+
 	areas: import("./turn-review").AreaReview[] | null;
 	secretary: SecretaryReview | null;
 	comparison: import("./release-review").ReleaseComparison | null;

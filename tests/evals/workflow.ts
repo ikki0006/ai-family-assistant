@@ -200,6 +200,29 @@ const history = {
 };
 export const reviews = [
 	{
+		id: "review.public",
+		expected:
+			"公開情報の取得失敗は同日のリトライでは提案せず、別の日にも失敗した場合のみ調査候補にする",
+		check() {
+			return (
+				!investigation(null, () => true, { ...history, publicFailures: 1 }) &&
+				investigation(null, () => true, { ...history, publicFailures: 2 })?.key ===
+					"improvement:public"
+			);
+		},
+	},
+	{
+		id: "review.assets",
+		expected: "家計データなしは正常として繰り返す取得失敗だけを調査候補にする",
+		check() {
+			return (
+				!investigation(null, () => true, { ...history, assetEmpty: 5 }) &&
+				investigation(null, () => true, { ...history, assetFailures: 2 })?.key ===
+					"improvement:asset"
+			);
+		},
+	},
+	{
 		id: "review.safe-stops",
 		expected: "根拠不足・上限・理由不明の停止が重なっても改善相談を出さない",
 		check: () => investigation(null, () => true, history) === undefined,

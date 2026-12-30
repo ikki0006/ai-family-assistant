@@ -1,8 +1,14 @@
 import { due, evidence, refresh } from "../application/proactive/refresh";
 import { type Preferences, type Slot, fresh } from "../domain/proactive/schedule";
-import { weatherAdvice, weatherOpportunity, weatherScope } from "../domain/proactive/weather";
+import {
+	cycle as currentCycle,
+	usableSlot,
+	weatherAdvice,
+	weatherOpportunity,
+	weatherScope,
+} from "../domain/proactive/weather";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
-import { publicChecks } from "../infrastructure/persistence/d1/public-checks";
+import { publicChecks, recordCheck } from "../infrastructure/persistence/d1/public-checks";
 import { forecastSchema, readWeather } from "../infrastructure/public/weather";
 import type { Bindings } from "./create-app";
 
@@ -30,8 +36,9 @@ export async function refreshWeather(env: Bindings, group: string, tick: number)
 		op,
 		async () => {
 			const value = await readWeather(zone);
-			if (value.issued > Date.now() || value.issued < Number(op.window))
-				throw Error("Forecast not updated");
+			if (value.issued > Date.now()) throw Error("Invalid forecast timestamp");
+			if (value.issued < Number(op.window) || (!value.rain.length && !value.temperatures.length))
+				return null;
 			return { value, expires: value.issued + 13 * 3600000 };
 		},
 		async () => weatherScope(await settings.load()) === op.scope,
@@ -43,10 +50,14 @@ export async function weatherFor(
 	p: Preferences,
 	slot: Slot,
 	now: number,
+	countUse = false,
 ) {
 	const scope = weatherScope(p);
-	if (!scope) return;
+	if (!scope || !usableSlot(p, slot, now)) return;
 	const saved = evidence(await publicChecks(db, group, "weather").load(), scope, now);
 	const forecast = forecastSchema.safeParse(saved?.value);
-	if (forecast.success) return weatherAdvice(p, slot, now, forecast.data);
+	if (!forecast.success) return;
+	if (countUse && saved && forecast.data.issued <= now && forecast.data.issued >= currentCycle(now))
+		await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
+	return weatherAdvice(p, slot, now, forecast.data);
 }

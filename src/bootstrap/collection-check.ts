@@ -7,25 +7,42 @@ import {
 	holidayUrl,
 	holidays,
 } from "../application/reminder/collection-check";
+import { collectionTarget } from "../application/reminder/garbage-reminder";
 import { fresh } from "../domain/proactive/schedule";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
-import { publicChecks } from "../infrastructure/persistence/d1/public-checks";
+import { publicChecks, recordCheck } from "../infrastructure/persistence/d1/public-checks";
 import { nerimaTables } from "../infrastructure/public/nerima";
 type Bindings = { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; JOBS_QUEUE?: Queue };
 
-export function collectionStore(db: D1Database, group: string) {
+export function collectionStore(db: D1Database, group: string, scheduled?: number) {
 	return {
 		async load() {
 			const schedule = await createGarbageScheduleStore(db).load();
 			if (!schedule) return null;
 			if (!collectionOpportunity(Date.now(), null)) return schedule;
-			return applyClosure(
+			const result = applyClosure(
 				schedule,
 				await publicChecks(db, group, "collection")
 					.load()
 					.catch(() => null),
 				Date.now(),
 			);
+			const target = scheduled && collectionTarget(scheduled);
+			if (
+				result.closureYear &&
+				scheduled &&
+				target &&
+				holidays(result.closureYear).includes(target.date)
+			)
+				await recordCheck(
+					db,
+					group,
+					"collection",
+					`use/${Math.floor(scheduled / 3600000)}`,
+					"reused",
+					Date.now(),
+				);
+			return result;
 		},
 	};
 }
@@ -43,7 +60,19 @@ export async function checkCollection(
 	const store = publicChecks(db, group, "collection");
 	const state = await store.load();
 	const op = collectionOpportunity(tick, state, explicit);
-	if (!op || !due(state, op, tick)) return;
+	if (!op) {
+		if (explicit)
+			await recordCheck(
+				db,
+				group,
+				"collection",
+				`request/${Math.floor(tick / 3600000)}`,
+				"reused",
+				tick,
+			);
+		return;
+	}
+	if (!due(state, op, tick)) return;
 	const source = createGarbageScheduleStore(db);
 	const baseline = await source.load();
 	if (

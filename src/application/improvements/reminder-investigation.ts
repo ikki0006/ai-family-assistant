@@ -8,6 +8,22 @@ const symptoms = [
 
 const secretaryIssues = [
 	{
+		field: "publicFailures",
+		key: "improvement:public",
+		minimum: 2,
+		text: "別の日にも公開情報を取得できなかった",
+		subject: "天気や収集日程の自主確認",
+		test: "合成した予報・自治体資料で、取得失敗時も予定を届け、未掲載や正常な静観を障害として扱わないこと",
+	},
+	{
+		field: "assetFailures",
+		key: "improvement:asset",
+		minimum: 2,
+		text: "家計の集計結果を取得できなかった",
+		subject: "家計の照会",
+		test: "架空のデータで未登録と照会失敗を区別し、口座や取引情報をモデルやログに渡さないこと",
+	},
+	{
 		field: "statementFailures",
 		key: "improvement:statement",
 		minimum: 2,
@@ -47,6 +63,8 @@ function secretaryInvestigation(
 	if (!stats) return;
 	const counts = {
 		...stats,
+		publicFailures: stats.publicFailures ?? 0,
+		assetFailures: stats.assetFailures ?? 0,
 		statementFailures: stats.statementFailures ?? 0,
 		verificationErrors: stats.malformed + stats.disallowed,
 	};

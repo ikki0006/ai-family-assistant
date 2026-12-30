@@ -916,3 +916,174 @@ it("resumes deadline reminders after a catch-up if the goal has not been announc
 		expect(messages[1]).toContain("目標期限は今月");
 	});
 });
+
+import activityMigration from "../../migrations/0030_public_check_activity.sql?raw";
+import { trackFailure } from "../../src/bootstrap/briefings";
+import { LineReplyError } from "../../src/infrastructure/line/reply-sender";
+import { checkCounts, recordCheck } from "../../src/infrastructure/persistence/d1/public-checks";
+it("partitions each recorded slot and assigns exactly one reason per omission", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const now = Date.now();
+		const slot = { kind: "morning", day: "2030-01-01", key: "one" } as const;
+		log.reserve(slot, now, undefined, "empty");
+		log.sent(slot);
+		const bundled = { ...slot, key: "two" };
+		log.reserve(bundled, now, "a", "selected");
+		log.sent(bundled);
+		const extra = { ...slot, key: "three", kind: "extra" as const };
+		log.reserve(extra, now);
+		log.sent(extra);
+		log.skip({ ...extra, key: "four" }, now, "declined");
+		log.skip({ ...extra, key: "five" }, now);
+		const denied = { ...extra, key: "six" };
+		log.reserve(denied, now, "b", "selected");
+		expect(() => trackFailure(log, denied, new LineReplyError(403))).toThrow();
+		const timedOut = { ...extra, key: "seven" };
+		log.reserve(timedOut, now, "c", "selected");
+		expect(() => trackFailure(log, timedOut, new Error("timeout"))).toThrow();
+		log.skip({ ...extra, key: "eight" }, now, "failed");
+		log.skip({ ...extra, key: "old" }, now - 31 * 86400000, "filtered");
+		const s = log.stats(now);
+		expect(s).toMatchObject({
+			total: 8,
+			plain: 1,
+			bundled: 1,
+			extra: 1,
+			proposals: 1,
+			rejected: 1,
+			uncertain: 1,
+			skipped: 3,
+			empty: 1,
+			unknownReason: 1,
+			declined: 1,
+			failed: 1,
+			filtered: 0,
+		});
+		expect(s.plain + s.bundled + s.extra + s.skipped + s.rejected + s.uncertain).toBe(s.total);
+		expect(s.empty + s.declined + s.unknownReason + s.failed).toBe(s.plain + s.skipped);
+	});
+});
+it("records public checks separately by family and counts retries on the same JST day once for escalation", async () => {
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	const now = Date.parse("2030-03-02T00:01:00+09:00");
+	const note = (id: string, at: number) => recordCheck(db, "demo", "weather", id, "failed", at);
+	await note("expired", now - 31 * 86400000);
+	await note("a", now - 100000);
+	await note("b", now - 90000);
+	await note("c", now);
+	await note("c", now);
+	await recordCheck(db, "demo", "weather", "use/am", "reused", now);
+	await recordCheck(db, "demo", "collection", "a", "unpublished", now);
+	await recordCheck(db, "other", "weather", "x", "failed", now);
+	expect(await checkCounts(db, "demo", now)).toEqual({
+		ready: 0,
+		unpublished: 1,
+		stale: 0,
+		failed: 3,
+		failureDays: 2,
+		reused: 1,
+	});
+});
+
+it("keeps a late forecast separate from errors and limits the follow-up to one", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	const group = "late";
+	await briefingSettings(db, group).save({ ...defaults, weather: "tokyo" });
+	const time = Date.parse("2030-01-01T07:30:00+09:00");
+	const clock = vi.spyOn(Date, "now");
+	const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+		Response.json([
+			{
+				reportDatetime: "2029-12-31T17:00:00+09:00",
+				timeSeries: [
+					{
+						timeDefines: ["2030-01-01T18:00:00+09:00"],
+						areas: [{ area: { code: "130010" }, pops: ["80"] }],
+					},
+				],
+			},
+		]),
+	);
+	try {
+		for (const min of [0, 1, 5, 10]) {
+			const tick = time + min * 60000;
+			clock.mockReturnValue(tick);
+			await refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+		}
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(await checkCounts(db, group, time + 600000)).toMatchObject({
+			failed: 0,
+			unpublished: 2,
+			ready: 0,
+			failureDays: 0,
+		});
+	} finally {
+		vi.restoreAllMocks();
+	}
+});
+
+it("counts rain, quiet skies and a public outage apart from the scheduled deliveries", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	await withMondays(async ({ group, deliver, messages, run, sql }) => {
+		await briefingSettings(db, group).save({
+			...defaults,
+			weather: "tokyo",
+			preparation: false,
+			conversations: false,
+		});
+		const send = globalThis.fetch;
+		let reads = 0;
+		for (const i of [0, 1, 2]) {
+			const morning = monday + i * 86400000;
+			const tick = morning - 1800000;
+			vi.mocked(Date.now).mockReturnValue(tick);
+			globalThis.fetch = async () => {
+				reads++;
+				if (i === 2) throw Error("unavailable");
+				return Response.json([
+					{
+						reportDatetime: new Date(morning - 3 * 3600000).toISOString(),
+						timeSeries: [
+							{
+								timeDefines: [new Date(morning + 10 * 3600000).toISOString()],
+								areas: [{ area: { code: "130010" }, pops: [i ? "0" : "70"] }],
+							},
+						],
+					},
+				]);
+			};
+			const refreshOnce = () =>
+				refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+			await refreshOnce();
+			await refreshOnce();
+			globalThis.fetch = send;
+			await deliver(morning);
+			await deliver(morning);
+			await deliver(morning + 3600000);
+		}
+		expect(reads).toBe(3);
+		expect(run).not.toHaveBeenCalled();
+		expect(messages).toHaveLength(3);
+		expect(messages[0]).toContain("傘");
+		expect(messages.slice(1).join("")).not.toContain("傘");
+		expect(new FamilyDeliveries(sql).stats(Date.now())).toMatchObject({
+			total: 6,
+			plain: 2,
+			bundled: 1,
+			extra: 0,
+			skipped: 3,
+			proposals: 1,
+		});
+		expect(await checkCounts(db, group, Date.now())).toMatchObject({
+			ready: 2,
+			failed: 1,
+			reused: 4,
+		});
+	});
+});

@@ -38,6 +38,12 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 						exhausted: 0,
 						dismissed: 0,
 					},
+					total: 11,
+					plain: 3,
+					bundled: 1,
+					disabled: 0,
+					rejected: 0,
+					unknownReason: 0,
 					scheduled: 4,
 					extra: 2,
 					proposals: 3,
@@ -116,6 +122,8 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByText("声かけ設定を保存").click();
 	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
 	await expect(panel.getByText("反応ボタン付きの提案 3件")).toBeVisible();
+	await expect(panel).toContainText("まとめに提案を同梱 1通");
+	await expect(panel).toContainText("反応率 67%");
 	await panel.getByText("提案を見送った理由").click();
 	await expect(panel).toContainText("重複・間隔などの制限 2回");
 	await expect(panel).toContainText("予定と話題を照合した3回のうち、関連付けできたのは1回");

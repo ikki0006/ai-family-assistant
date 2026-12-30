@@ -18,7 +18,7 @@ export async function runGarbageReminder(
 			throw new Error("Reminder configuration missing");
 		await sendGarbageReminder(
 			{
-				store: collectionStore(env.DB, groupId),
+				store: collectionStore(env.DB, groupId, scheduledTime),
 				ledger: createReminderLedger(env.DB),
 				sender: createLinePushSender(
 					token,

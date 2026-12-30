@@ -26,6 +26,7 @@ import { threadCommand } from "../application/threads/manage-threads";
 import { scheduleHelp } from "../application/tools/registry";
 import { providers } from "../infrastructure/google-calendar/oauth";
 import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
+import { trackFailure } from "./briefings";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { ConversationMemory } from "./conversation-memory";
 import { FamilyNotifications } from "./family-notifications";
@@ -391,7 +392,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const slot = this.reserveSuggestion(routed, proposalButtons);
 			if (slot === false) return false;
 			this.store.reviews.sending(messageId);
-			await sender.reply(job.replyToken, text, proposalButtons ?? buttons);
+			await sender
+				.reply(job.replyToken, text, proposalButtons ?? buttons)
+				.catch((error) => trackFailure(this.deliveries, slot, error));
 			if (slot) this.deliveries.sent(slot);
 			return true;
 		};

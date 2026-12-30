@@ -19,11 +19,13 @@ import { type Preferences, type Slot, quiet, slots } from "../domain/proactive/s
 import { formatJst } from "../domain/reminders/recurrence";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
+import { LineReplyError } from "../infrastructure/line/reply-sender";
 import type { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
+import { checkCounts } from "../infrastructure/persistence/d1/public-checks";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { Bindings } from "./create-app";
 import { reminderReviews } from "./reminder-reviews";
@@ -67,12 +69,15 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 	const reviews = await reminderReviews(ctx.store, ctx.db, ctx.group, now);
 	if (!reviews || reviews.length || slot.kind === "extra" || !ctx.env.GH_IMPROVEMENT_TOKEN?.trim())
 		return { reviews: reviews ?? [] };
+	const secretary = ctx.store.reviews.secretary(now);
+	if (secretary)
+		secretary.publicFailures = (await checkCounts(ctx.db, ctx.group, now))?.failureDays ?? 0;
 	return {
 		reviews,
 		proposal: investigation(
 			ctx.store.reviews.stats(now),
 			(key) => ctx.log.disposition(key, now) === "new",
-			ctx.store.reviews.secretary(now),
+			secretary,
 			ctx.store.reviews.areas(now),
 		),
 	};
@@ -212,6 +217,17 @@ function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: S
 	return agenda
 		? `${agendaDay(slot)}の家族の予定・通知・タスクを案内しました。`
 		: "共有予定の準備を提案しました。";
+}
+export function trackFailure(log: FamilyDeliveries, slot: Slot | undefined, error: unknown): never {
+	if (
+		slot &&
+		error instanceof LineReplyError &&
+		error.status >= 400 &&
+		error.status < 500 &&
+		![408, 409].includes(error.status)
+	)
+		log.rejected(slot);
+	throw error;
 }
 async function send(
 	ctx: Context,
@@ -389,7 +405,9 @@ async function selectAction(
 ): Promise<Selection> {
 	if (!suggestionsEnabled(p)) return { decision: "disabled" };
 	if (ctx.log.recentSuggestion(ctx.tick)) return { decision: "suppressed" };
-	const weather = await weatherFor(ctx.db, ctx.group, p, slot, ctx.tick).catch(() => undefined);
+	const weather = await weatherFor(ctx.db, ctx.group, p, slot, ctx.tick, true).catch(
+		() => undefined,
+	);
 	const useful = weather && ctx.log.eligible(weather.key, ctx.tick);
 	const result: Selection = await select(ctx, p, slot, calendar).catch(() => ({
 		decision: "failed" as const,
@@ -473,7 +491,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 				selected ? choice : undefined,
 				finance.budget,
 				selected,
-			);
+			).catch((error) => trackFailure(ctx.log, slot, error));
 			if (reported) ctx.log.markGoalReport(slot);
 		},
 	};

@@ -264,6 +264,9 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
  count(*) FILTER (WHERE notice='disallowed') AS disallowed,
  count(*) FILTER (WHERE notice='exhausted') AS exhausted,
  count(*) FILTER (WHERE status='failed' AND NOT stopped) AS failed,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='failed') AS assetFailures,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='available') AS assetAvailable,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='empty') AS assetEmpty,
  (SELECT count(DISTINCT candidate) FROM family_deliveries WHERE status='sent'
  AND at BETWEEN ?1 AND ?2 AND reaction='dismiss' AND candidate NOT LIKE 'improvement:%') AS dismissed
  FROM classified`,

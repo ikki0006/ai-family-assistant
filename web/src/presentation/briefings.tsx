@@ -236,14 +236,37 @@ export function Briefings({ api }: { api: BriefingApi }) {
 }
 
 function Results({ stats: s }: { stats: BriefingStats }) {
+	const reacted = s.helpful + s.later + s.dismiss;
+	const rate = s.proposals ? Math.round((reacted * 100) / s.proposals) : null;
+	const checks = s.checks;
 	return (
 		<section className="space-y-3 border-t pt-4 text-sm">
 			<h2 className="font-bold">声かけの記録（過去30日）</h2>
+			<p>記録した配信枠 {s.total}回</p>
 			<p>
-				朝・夜のまとめ {s.scheduled}通　追加の提案 {s.extra}通
+				まとめのみ {s.plain}通　まとめに提案を同梱 {s.bundled}通　追加の提案 {s.extra}通
+			</p>
+			<p>
+				送信なし {s.skipped}回　送信失敗 {s.rejected}回　送信結果不明 {s.uncertain}回
 			</p>
 			<p>反応ボタン付きの提案 {s.proposals}件</p>
-			{s.skipped > 0 && <p>追加提案の対象なし・失効など {s.skipped}回</p>}
+			{rate !== null && (
+				<p>
+					反応率 {rate}%（{reacted}件）　反応なし {s.proposals - reacted}件は未評価
+				</p>
+			)}
+			{checks && (
+				<p>
+					公開情報の確認　取得成功 {checks.ready}回　未掲載 {checks.unpublished}回　取得失敗{" "}
+					{checks.failed}回　失効 {checks.stale}回　保存済み情報の参照 {checks.reused}回
+				</p>
+			)}
+			{s.secretary?.assetAvailable !== undefined && (
+				<p>
+					家計・支出の照会　集計あり {s.secretary.assetAvailable}件　データなし{" "}
+					{s.secretary.assetEmpty}件　照会失敗 {s.secretary.assetFailures}件
+				</p>
+			)}
 			<Counts
 				items={[
 					["役立った", s.helpful],
@@ -266,7 +289,11 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 						AI未設定 {s.unavailable}回　送信前に対象外 {s.stale}回
 					</p>
 					<p>
-						朝・夜のまとめだけを送った場合も含め、理由が分かる分を表示します。1日の上限などで判定しなかった分は含みません。
+						提案オフ {s.disabled}回　理由不明 {s.unknownReason}回
+					</p>
+					<p>
+						まとめのみと送信なしの計{s.plain + s.skipped}
+						回が対象です。上限などで判定前に除外した枠は含みません。
 					</p>
 				</div>
 			</details>
@@ -276,7 +303,6 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 					回です。
 				</p>
 			)}
-			{s.uncertain > 0 && <p>送信結果不明 {s.uncertain}通</p>}
 		</section>
 	);
 }

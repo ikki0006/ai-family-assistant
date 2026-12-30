@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { isBareUrl, messageUrls } from "../../src/application/conversation/message-url";
-import { isQuestionReply, readLink } from "../../src/application/conversation/read-link";
+import { readLink } from "../../src/application/conversation/read-link";
+import { relationRoute } from "../../src/application/decisions/route-conversation";
 import { PageReadError } from "../../src/application/ports/web-page-reader";
 import { publicPageUrl } from "../../src/infrastructure/search/page-url";
 import { createTavilyPageReader } from "../../src/infrastructure/search/tavily-page-reader";
@@ -73,14 +74,16 @@ it("supplies extracted data for read-only confirmation, retaining actual source"
 	expect(generator.generate.mock.calls[0]?.[0].system).toContain("実行していない");
 });
 it("fails closed on ambiguous or malformed followup classifications", async () => {
-	const generate = vi.fn().mockResolvedValue('{"reply":false}');
-	expect(await isQuestionReply("何時？", "別の話", { generate })).toBe(false);
-	generate.mockResolvedValue('{"reply":true}');
-	expect(await isQuestionReply("何時？", "18時", { generate })).toBe(true);
-	generate.mockResolvedValue('{"reply":"true"}');
-	expect(await isQuestionReply("何時？", "18時", { generate })).toBe(false);
-	generate.mockRejectedValue(new Error());
-	expect(await isQuestionReply("何時？", "18時", { generate })).toBe(false);
+	const input = {
+		passive: true,
+		recent: [],
+		candidates: [],
+		pending: { text: "何時？", thread: "t", improvement: false },
+	};
+	expect(relationRoute(input, { choice: "unclear", confidence: 1 })).toEqual({ mode: "observe" });
+	expect(relationRoute(input, { choice: "answer", confidence: 1 })?.answered).toBe(true);
+	expect(relationRoute(input, { choice: "answer", confidence: 0.4 })?.mode).toBe("observe");
+	expect(relationRoute(input)?.mode).toBe("observe");
 });
 
 it("reports safe failure categories without leaking provider errors or URLs", async () => {

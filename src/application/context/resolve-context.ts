@@ -35,7 +35,8 @@ export async function resolveContext(
 			...matches,
 			...candidates.filter((t) => !matches.some((m) => m.id === t.id)),
 		].slice(0, 12);
-		const next = await routeConversation({ ...input, candidates, passive: false }, engine);
+		const { pending: _pending, previous: _previous, ...topic } = input;
+		const next = await routeConversation({ ...topic, candidates, passive: false }, engine);
 		if (!next.lookup || next.thread) best = next;
 		if (!next.lookup) break;
 	}

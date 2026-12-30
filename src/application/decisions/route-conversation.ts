@@ -1,6 +1,7 @@
+import { clarification } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
-import { financeCriteria, routingQuestions } from "../prompts/decisions";
+import { financeCriteria, relationQuestion, routingQuestions } from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
@@ -16,10 +17,15 @@ export interface RoutingInput {
 	candidates: ThreadCandidate[];
 	passive: boolean;
 	quotedThread?: string;
+	pending?: { text: string; improvement: boolean; thread: string };
+	previous?: string;
 	photos?: { id: string; at: number }[];
 }
 export type Route = {
 	mode: ConversationMode;
+	answered?: boolean;
+	continued?: boolean;
+	clarification?: string | undefined;
 	thread?: string;
 	start?: boolean;
 	proposeJob?: boolean;
@@ -35,6 +41,8 @@ export function decisionRequest({
 	recent,
 	candidates,
 	photos = [],
+	pending,
+	previous,
 }: RoutingInput): DecisionRequest {
 	const speakers = new Map<string, number>();
 	function excerpt(m: ConversationMessage) {
@@ -69,11 +77,13 @@ export function decisionRequest({
 	return {
 		input: JSON.stringify({
 			assistant: assistantNames,
+			...(pending ? { pending: { text: pending.text, improvement: pending.improvement } } : {}),
 			threads,
 			recent: recent.slice(-5, -1).map(excerpt),
 			latest: { ...excerpt(latest), text: latest.text.slice(0, 2000) },
 		}),
 		questions: {
+			...(pending || previous ? { relation: relationQuestion } : {}),
 			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 			improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
@@ -103,9 +113,16 @@ export async function routeConversation(
 	engine: DecisionEngine | undefined,
 ): Promise<Route> {
 	if (input.quotedThread && !input.passive) return { mode: "respond", thread: input.quotedThread };
+	if (!engine) return fallbackRoute(input.passive || !!input.pending);
+	return classify(input, await engine.decide(decisionRequest(input)));
+}
+function classify(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+): Route {
 	const fallback = fallbackRoute(input.passive);
-	if (!engine) return fallback;
 	const {
+		relation,
 		directed_to_bot: direct,
 		should_participate: suggest,
 		schedule_read: read,
@@ -114,9 +131,11 @@ export async function routeConversation(
 		improvement_request: improvement,
 		needs_history,
 		thread,
-	} = await engine.decide(decisionRequest(input));
-	const match = matchThread(input, thread, needs_history);
+	} = answers;
 	const response = responseRoute(read, improvement, finance);
+	const linked = relationRoute(input, relation, response);
+	if (linked) return linked;
+	const match = matchThread(input, thread, needs_history);
 	if (!input.passive || (certain(direct) && !certain(suggest))) return { ...response, ...match };
 	if (certain(direct, 0.6, 0.6))
 		return {
@@ -167,4 +186,42 @@ function matchThread(
 }
 function fallbackRoute(passive: boolean): Route {
 	return { mode: passive ? "observe" : "respond" };
+}
+
+export function relationRoute(
+	input: RoutingInput,
+	relation?: { choice: string; confidence: number },
+	response: Route = { mode: "respond" },
+): Route | undefined {
+	const choice = relation && relation.confidence >= 0.9 ? relation.choice : "";
+	const previous = ["departure", "relative", "continuation"].includes(choice)
+		? input.previous
+		: undefined;
+	if (choice === "independent") return;
+	if (input.pending && (choice === "answer" || choice === "history"))
+		return {
+			mode: choice === "history" ? "read" : "respond",
+			thread: input.pending.thread,
+			answered: true,
+		};
+	if (input.pending && (input.pending.improvement || !previous)) return { mode: "observe" };
+	if (!previous) return;
+	return continuedRoute(input.recent, previous, choice, response);
+}
+function continuedRoute(
+	recent: ConversationMessage[],
+	thread: string,
+	choice: string,
+	response: Route,
+): Route | undefined {
+	const prior = recent.at(-2);
+	const latest = recent.at(-1);
+	if (!prior || !latest) return;
+	return {
+		...response,
+		thread,
+		approval: true,
+		continued: true,
+		clarification: clarification(latest.text, prior.text, choice),
+	};
 }

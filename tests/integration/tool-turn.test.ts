@@ -97,6 +97,7 @@ async function withAgent(
 	threadChoices: string[] = [],
 	propose = false,
 	improvement: number | number[] = 0,
+	relations: string[] = [],
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -106,22 +107,27 @@ async function withAgent(
 		const buttons: string[][] = [];
 		const ai = {
 			gateway: () => ({
-				run: (request: { endpoint: string }) =>
-					request.endpoint === "v1beta/decisions"
-						? Response.json({
-								answers: {
-									thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
-									directed_to_bot: { noul: directed, confidence: 1 },
-									schedule_read: { noul: 0, confidence: 1 },
-									should_propose_job: { noul: Number(propose), confidence: 1 },
-									improvement_request: {
-										noul: Array.isArray(improvement) ? (improvement.shift() ?? 0) : improvement,
-										confidence: 1,
-									},
-									should_participate: { noul: 0, confidence: 1 },
-								},
-							})
-						: run(request),
+				run: (request: { endpoint: string; query: { questions?: { relation?: unknown } } }) => {
+					if (request.endpoint !== "v1beta/decisions") return run(request);
+					const choice = request.query.questions?.relation
+						? (relations.shift() ?? "independent")
+						: "independent";
+					if (choice === "timeout") throw new Error("timeout");
+					return Response.json({
+						answers: {
+							relation: { choice, confidence: 1 },
+							thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
+							directed_to_bot: { noul: directed, confidence: 1 },
+							schedule_read: { noul: 0, confidence: 1 },
+							should_propose_job: { noul: Number(propose), confidence: 1 },
+							improvement_request: {
+								noul: Array.isArray(improvement) ? (improvement.shift() ?? 0) : improvement,
+								confidence: 1,
+							},
+							should_participate: { noul: 0, confidence: 1 },
+						},
+					});
+				},
 			}),
 		};
 		Object.defineProperty(instance, "env", {
@@ -492,18 +498,23 @@ it("answers an alias even with low routing scores and leaves third-person refere
 });
 
 it("treats a history correction to a pending question as a read, never an approval", async () => {
-	await withAgent(async (_, run, send, answers) => {
-		run.mockResolvedValueOnce(modelText("何時に通知しますか？"));
-		await send("図書の返却を通知して");
-		run
-			.mockResolvedValueOnce(modelText(JSON.stringify({ reply: "history" })))
-			.mockResolvedValueOnce(modelText("指定は午後です。"));
-		await send("前のやり取りに書いたよ", false);
-		expect(answers.at(-1)).toBe("指定は午後です。");
-		const tools = JSON.stringify(run.mock.calls[2]?.[0].query.tools);
-		expect(tools).toContain("search_conversations");
-		expect(tools).not.toContain("create_reminder");
-	});
+	await withAgent(
+		async (_, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("何時に通知しますか？"));
+			await send("図書の返却を通知して");
+			run.mockResolvedValueOnce(modelText("指定は午後です。"));
+			await send("前のやり取りに書いたよ", false);
+			expect(answers.at(-1)).toBe("指定は午後です。");
+			const tools = JSON.stringify(run.mock.calls[1]?.[0].query.tools);
+			expect(tools).toContain("search_conversations");
+			expect(tools).not.toContain("create_reminder");
+		},
+		1,
+		[],
+		false,
+		0,
+		["history"],
+	);
 });
 
 it("does not commit a declined proposal even when its approval button is replayed", async () => {
@@ -538,24 +549,31 @@ it("sends one question and four LINE buttons when the model rewrites its closing
 });
 
 it("passes the complete prior model turn once after an unmentioned short reply", async () => {
-	await withAgent(async (_, run, send, answers) => {
-		const question = `${"架空の展示について。".repeat(145)}別の候補も探しましょうか？`;
-		run
-			.mockResolvedValueOnce(modelText(question))
-			.mockResolvedValueOnce(modelText('{"reply":true}'))
-			.mockResolvedValueOnce(modelText("もう一つの候補です。"));
-		await send("展示の候補を教えて");
-		await send("お願い", false);
-		expect(answers.at(-1)).toBe("もう一つの候補です。");
-		const contents = run.mock.calls.at(-1)?.[0].query.contents;
-		expect(JSON.stringify(contents).split("別の候補も探しましょうか？")).toHaveLength(2);
-		expect(contents.at(-2).role).toBe("model");
-		expect(JSON.parse(contents.at(-2).parts[0].text)).toMatchObject({
-			text: question,
-			quotedBotMessage: true,
-		});
-		expect(JSON.parse(contents.at(-1).parts[0].text).text).toBe("お願い");
-	});
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			const question = `${"架空の展示について。".repeat(145)}別の候補も探しましょうか？`;
+			run
+				.mockResolvedValueOnce(modelText(question))
+				.mockResolvedValueOnce(modelText("もう一つの候補です。"));
+			await send("展示の候補を教えて");
+			for (let i = 0; i < 4; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
+			await send("お願い", false);
+			expect(answers.at(-1)).toBe("もう一つの候補です。");
+			const contents = run.mock.calls.at(-1)?.[0].query.contents;
+			expect(JSON.stringify(contents).split("別の候補も探しましょうか？")).toHaveLength(2);
+			expect(contents.at(-2).role).toBe("model");
+			expect(JSON.parse(contents.at(-2).parts[0].text)).toMatchObject({
+				text: question,
+				quotedBotMessage: true,
+			});
+			expect(JSON.parse(contents.at(-1).parts[0].text).text).toBe("お願い");
+		},
+		1,
+		[],
+		false,
+		0,
+		["answer"],
+	);
 });
 
 it("requires one visible approval before scheduling a research run and anchors its push", async () => {
@@ -922,59 +940,71 @@ it("links the approved document and revises it only in the original thread after
 });
 
 it("clarifies a departure range before a relative reminder even when Decisions would observe", async () => {
-	await withAgent(async (_, run, send, answers, buttons, click, sql) => {
-		const repo = createReminderRepository(db);
-		const before = await repo.list(group);
-		run.mockResolvedValueOnce(
-			modelText("開場は11時です。9時15分〜9時30分ごろに家を出ると安心です。"),
-		);
-		await send("展示会には何時に出ればいい？");
-		await send("家出る20分前にリマインドして", false);
-		expect(answers).toHaveLength(2);
-		expect(answers[1]).toContain("出発時刻");
-		expect(run).toHaveBeenCalledTimes(1);
-		expect(buttons.at(-1)).toEqual([]);
-		expect(await repo.list(group)).toEqual(before);
-		const reminder = {
-			title: "展示会へ出かける準備をしましょう。",
-			kind: "once",
-			at: at.replace(/T.*$/, "T08:55:00+09:00"),
-		};
-		run
-			.mockResolvedValueOnce(modelText('{"reply":true}'))
-			.mockResolvedValueOnce(response("create_reminder", reminder));
-		await send("明日の9時15分", false);
-		expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain("家出る20分前");
-		expect(answers.at(-1)).toContain("登録しますか");
-		expect(await repo.list(group)).toEqual(before);
-		const ok = buttons.at(-1)?.[0];
-		if (!ok) throw Error("missing confirmation");
-		expect(
-			sql.exec("SELECT effect FROM turn_reviews ORDER BY rowid DESC LIMIT 1").one().effect,
-		).toBe("question");
-		await click(ok);
-		expect(
-			sql.exec("SELECT effect FROM turn_reviews ORDER BY rowid DESC LIMIT 1").one().effect,
-		).toBe("registered");
-		expect(await repo.list(group)).toHaveLength(before.length + 1);
-	}, 0);
+	await withAgent(
+		async (_, run, send, answers, buttons, click, sql) => {
+			const repo = createReminderRepository(db);
+			const before = await repo.list(group);
+			run.mockResolvedValueOnce(
+				modelText("開場は11時です。9時15分〜9時30分ごろに家を出ると安心です。通知しますか？"),
+			);
+			await send("展示会には何時に出ればいい？");
+			await send("家出る20分前にリマインドして", false);
+			expect(answers).toHaveLength(2);
+			expect(answers[1]).toContain("出発時刻");
+			expect(run).toHaveBeenCalledTimes(1);
+			expect(buttons.at(-1)).toEqual([]);
+			expect(await repo.list(group)).toEqual(before);
+			const reminder = {
+				title: "展示会へ出かける準備をしましょう。",
+				kind: "once",
+				at: at.replace(/T.*$/, "T08:55:00+09:00"),
+			};
+			run.mockResolvedValueOnce(response("create_reminder", reminder));
+			await send("明日の9時15分", false);
+			expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain("家出る20分前");
+			expect(answers.at(-1)).toContain("登録しますか");
+			expect(await repo.list(group)).toEqual(before);
+			const ok = buttons.at(-1)?.[0];
+			if (!ok) throw Error("missing confirmation");
+			expect(
+				sql.exec("SELECT effect FROM turn_reviews ORDER BY rowid DESC LIMIT 1").one().effect,
+			).toBe("question");
+			await click(ok);
+			expect(
+				sql.exec("SELECT effect FROM turn_reviews ORDER BY rowid DESC LIMIT 1").one().effect,
+			).toBe("registered");
+			expect(await repo.list(group)).toHaveLength(before.length + 1);
+		},
+		0,
+		[],
+		false,
+		0,
+		["departure", "answer"],
+	);
 });
 
 it("keeps the preceding answer and requires approval for a relative reminder", async () => {
-	await withAgent(async (_, run, send, answers, buttons) => {
-		const repo = createReminderRepository(db);
-		const before = await repo.list(group);
-		const prior = "明日は9時15分に家を出ましょう。";
-		run
-			.mockResolvedValueOnce(modelText(prior))
-			.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
-		await send("展示会には何時に出ればいい？");
-		await send("出発する２０分前に通知して", false);
-		expect(answers).toHaveLength(2);
-		expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain(prior);
-		expect(buttons.at(-1)).toHaveLength(2);
-		expect(await repo.list(group)).toEqual(before);
-	}, 0);
+	await withAgent(
+		async (_, run, send, answers, buttons) => {
+			const repo = createReminderRepository(db);
+			const before = await repo.list(group);
+			const prior = "明日は9時15分に家を出ましょう。";
+			run
+				.mockResolvedValueOnce(modelText(prior))
+				.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
+			await send("展示会には何時に出ればいい？");
+			await send("出発する２０分前に通知して", false);
+			expect(answers).toHaveLength(2);
+			expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain(prior);
+			expect(buttons.at(-1)).toHaveLength(2);
+			expect(await repo.list(group)).toEqual(before);
+		},
+		0,
+		[],
+		false,
+		0,
+		["departure"],
+	);
 });
 
 async function spaceMessage(instance: FamilyConversationAgent, text: string) {
@@ -2040,23 +2070,28 @@ it("links first-turn inference usage to the Worker version and leaves unknown ca
 });
 
 it("corrects a fabricated success without a second generation or write", async () => {
-	await withAgent(async (_, run, send, answers, buttons, _click, sql) => {
-		const repo = createReminderRepository(db);
-		const before = await repo.list(group);
-		run.mockResolvedValueOnce(modelText("通知を登録しました。"));
-		await send("明日9時に通知して");
-		expect(answers[0]).toContain("まだ通知の登録を確認できていません");
-		expect(buttons[0]).toEqual([]);
-		expect(run).toHaveBeenCalledOnce();
-		expect(sql.exec("SELECT effect FROM turn_reviews").one().effect).toBe("question");
-		run
-			.mockResolvedValueOnce(modelText('{"reply":true}'))
-			.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
-		await send("明日の9時でお願い", false);
-		expect(answers.at(-1)).toContain("登録しますか");
-		expect(buttons.at(-1)).toHaveLength(2);
-		expect(await repo.list(group)).toEqual(before);
-	});
+	await withAgent(
+		async (_, run, send, answers, buttons, _click, sql) => {
+			const repo = createReminderRepository(db);
+			const before = await repo.list(group);
+			run.mockResolvedValueOnce(modelText("通知を登録しました。"));
+			await send("明日9時に通知して");
+			expect(answers[0]).toContain("まだ通知の登録を確認できていません");
+			expect(buttons[0]).toEqual([]);
+			expect(run).toHaveBeenCalledOnce();
+			expect(sql.exec("SELECT effect FROM turn_reviews").one().effect).toBe("question");
+			run.mockResolvedValueOnce(response("create_reminder", { ...entry, kind: "once" }));
+			await send("明日の9時でお願い", false);
+			expect(answers.at(-1)).toContain("登録しますか");
+			expect(buttons.at(-1)).toHaveLength(2);
+			expect(await repo.list(group)).toEqual(before);
+		},
+		1,
+		[],
+		false,
+		0,
+		["answer"],
+	);
 });
 
 it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", "dismissed"])(
@@ -2372,27 +2407,34 @@ function mockImprovementSource(instance: FamilyConversationAgent) {
 	return dispatch;
 }
 it("takes a short unmentioned correction about the last bot reply to a proposal, never dispatch", async () => {
-	await withAgent(async (instance, run, send, answers) => {
-		const dispatch = mockImprovementSource(instance);
-		run
-			.mockResolvedValueOnce(modelText("検索の対象を教えてください。"))
-			.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
-			.mockResolvedValueOnce(
-				modelText('{"action":"improve","specification":"検索の対象を引き継ぐ"}'),
-			);
-		await send("架空のお店を探して");
-		await send("なぜ調べてくれないの？ 改善して", false);
-		expect(JSON.stringify(run.mock.calls[1]?.[0])).toContain("架空のお店");
-		expect(answers).toHaveLength(2);
-		expect(dispatch).not.toHaveBeenCalled();
-		const row = await db
-			.prepare(
-				"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
-			)
-			.bind(group)
-			.first();
-		expect(row?.specification).toContain("検索の対象を引き継ぐ");
-	});
+	await withAgent(
+		async (instance, run, send, answers) => {
+			const dispatch = mockImprovementSource(instance);
+			run
+				.mockResolvedValueOnce(modelText("検索の対象を教えてください。"))
+				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
+				.mockResolvedValueOnce(
+					modelText('{"action":"improve","specification":"検索の対象を引き継ぐ"}'),
+				);
+			await send("架空のお店を探して");
+			await send("なぜ調べてくれないの？ 改善して", false);
+			expect(JSON.stringify(run.mock.calls[1]?.[0])).toContain("架空のお店");
+			expect(answers).toHaveLength(2);
+			expect(dispatch).not.toHaveBeenCalled();
+			const row = await db
+				.prepare(
+					"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
+				)
+				.bind(group)
+				.first();
+			expect(row?.specification).toContain("検索の対象を引き継ぐ");
+		},
+		1,
+		[],
+		false,
+		0,
+		["continuation"],
+	);
 });
 it("does not count an unavailable or quota-blocked search as a missed tool", async () => {
 	await withAgent(async (instance, run, send, answers, _buttons, _click, sql) => {
@@ -2423,9 +2465,7 @@ it("routes an independent feature request while another question is open and con
 			const dispatch = mockImprovementSource(instance);
 			run
 				.mockResolvedValueOnce(modelText("架空の旅行先はどこですか？"))
-				.mockResolvedValueOnce(modelText('{"reply":"improvement"}'))
 				.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの一覧ですか？"}'))
-				.mockResolvedValueOnce(modelText('{"reply":true}'))
 				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
 				.mockResolvedValueOnce(
 					modelText(
@@ -2462,6 +2502,7 @@ it("routes an independent feature request while another question is open and con
 		[],
 		false,
 		[0, 1, 1, 1],
+		["independent", "answer"],
 	);
 });
 it("asks about uncertain feedback before source access and stops when declined", async () => {
@@ -2482,33 +2523,39 @@ it("asks about uncertain feedback before source access and stops when declined",
 });
 
 it("resumes mentioned answers and reminder examples but releases unrelated direct requests", async () => {
-	await withAgent(async (instance, run, send, answers) => {
-		const dispatch = mockImprovementSource(instance);
-		run
-			.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの機能ですか？"}'))
-			.mockResolvedValueOnce(modelText('{"reply":true}'))
-			.mockResolvedValueOnce(
-				modelText('{"action":"clarify","question":"どんな文で依頼しますか？"}'),
-			)
-			.mockRejectedValueOnce(new Error("timeout"))
-			.mockResolvedValueOnce(modelText('{"reply":true}'))
-			.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの部分を変えますか？"}'))
-			.mockResolvedValueOnce(modelText('{"reply":false}'))
-			.mockResolvedValueOnce(modelText("架空の草花です。"));
-		await send("改善: 依頼の解釈を変えてほしい");
-		await send(`${assistantConfig.name}、出発前の通知`, false);
-		expect(answers[1]).toBe("どんな文で依頼しますか？");
-		expect(JSON.stringify(run.mock.calls[2])).toContain("依頼の解釈");
-		await send("出発の10分前に通知して", false);
-		expect(answers).toHaveLength(2);
-		expect(run).toHaveBeenCalledTimes(4);
-		await send("出発の20分前に通知して", false);
-		expect(answers[2]).toBe("どの部分を変えますか？");
-		expect(JSON.stringify(run.mock.calls[5])).toContain("依頼の解釈");
-		await send("別件で架空の花について教えて");
-		expect(answers[3]).toBe("架空の草花です。");
-		expect(dispatch).not.toHaveBeenCalled();
-	});
+	await withAgent(
+		async (instance, run, send, answers) => {
+			const dispatch = mockImprovementSource(instance);
+			run
+				.mockResolvedValueOnce(modelText('{"action":"clarify","question":"どの機能ですか？"}'))
+				.mockResolvedValueOnce(
+					modelText('{"action":"clarify","question":"どんな文で依頼しますか？"}'),
+				)
+
+				.mockResolvedValueOnce(
+					modelText('{"action":"clarify","question":"どの部分を変えますか？"}'),
+				)
+				.mockResolvedValueOnce(modelText("架空の草花です。"));
+			await send("改善: 依頼の解釈を変えてほしい");
+			await send(`${assistantConfig.name}、出発前の通知`, false);
+			expect(answers[1]).toBe("どんな文で依頼しますか？");
+			expect(JSON.stringify(run.mock.calls[1])).toContain("依頼の解釈");
+			await send("出発の10分前に通知して", false);
+			expect(answers).toHaveLength(2);
+			expect(run).toHaveBeenCalledTimes(2);
+			await send("出発の20分前に通知して", false);
+			expect(answers[2]).toBe("どの部分を変えますか？");
+			expect(JSON.stringify(run.mock.calls[2])).toContain("依頼の解釈");
+			await send("別件で架空の花について教えて");
+			expect(answers[3]).toBe("架空の草花です。");
+			expect(dispatch).not.toHaveBeenCalled();
+		},
+		1,
+		[],
+		false,
+		0,
+		["answer", "timeout", "answer", "independent"],
+	);
 });
 
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";

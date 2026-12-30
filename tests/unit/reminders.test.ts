@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explicitReminderRequest } from "../../src/application/conversation/participation";
+import { routeConversation } from "../../src/application/decisions/route-conversation";
 
 import { nextOccurrence, parseJst } from "../../src/domain/reminders/recurrence";
 import { parseWebhook } from "../../src/presentation/router/line-webhook";
@@ -21,9 +21,25 @@ describe("reminder rules", () => {
 		])
 			expect(() => parseJst(value)).toThrow();
 	});
-	it("finds deadlines but distinguishes an explicit request", () => {
-		expect(explicitReminderRequest("明日までに提出しなきゃ")).toBe(false);
-		expect(explicitReminderRequest("18時に夕飯をリマインドして")).toBe(true);
+	it("finds deadlines but distinguishes an explicit request", async () => {
+		const classify = (text: string, direct: number) =>
+			routeConversation(
+				{
+					passive: true,
+					recent: [{ id: "t", role: "user", speaker: "u", text, day: "", occurredAt: 0 }],
+					candidates: [],
+				},
+				{
+					decide: async () => ({
+						directed_to_bot: { noul: direct, confidence: 1 },
+						should_participate: { noul: 1 - direct, confidence: 1 },
+						schedule_read: { noul: 0, confidence: 1 },
+						thread: { choice: "new", confidence: 1 },
+					}),
+				},
+			);
+		expect((await classify("明日までに提出しなきゃ", 0)).mode).toBe("suggest");
+		expect((await classify("18時に夕飯をリマインドして", 1)).mode).toBe("respond");
 	});
 	it("ignores all stickers including quoted and mentioned stickers", () => {
 		const events = Array.from({ length: 50 }, (_, i) => ({

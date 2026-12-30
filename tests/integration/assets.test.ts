@@ -656,6 +656,7 @@ function client(agent: FamilyConversationAgent) {
 							const no = { noul: 0, confidence: 1 };
 							return Response.json({
 								answers: {
+									relation: { choice: "independent", confidence: 1 },
 									directed_to_bot: { noul: Number(direct), confidence: 1 },
 									should_participate: no,
 									schedule_read: no,
@@ -1220,6 +1221,24 @@ it("proposes an investigation only for repeated failed imports, without statemen
 				const reduced = (await agent.briefingStats()).secretary;
 				expect(reduced?.statementFailures).toBe(1);
 				expect(investigation(null, () => true, reduced)).toBeUndefined();
+			});
+		},
+	);
+});
+
+it("routes an unrelated household request while waiting for an answer in one Decisions call", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				await c.text("くろちゃん、旅行の相談");
+				await c.process("行き先はどこですか？");
+				await c.text("前の月の家計をまとめて");
+				expect(c.jobs[0]?.followupId).toBeDefined();
+				await c.process("", "household");
+				expect(c.decisions).toHaveLength(2);
+				expect(c.model).toHaveLength(1);
+				expect(c.latest()?.text).toContain("先月");
 			});
 		},
 	);

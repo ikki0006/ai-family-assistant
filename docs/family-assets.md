@@ -140,13 +140,13 @@ Workerでは `wrangler.jsonc` の `BROWSER` と `BROWSER_CHECK_LIMIT` を使う�
 
 ## Moneytree同期
 
-[週次分析と家族への声かけの設計案](weekly-asset-briefing.md)に、同期後の集計と提案のルールをまとめた。週次のLINE提案は実装前。
+[週次分析と家族への声かけ](weekly-asset-briefing.md)に、同期後の集計と提案のルールをまとめた。週次のLINE提案は実装前。
 
 [Moneytreeの公式MCP](https://mcp.getmoneytree.com/docs/concepts)からの読み取りと定期実行はChatGPT側のdotsが担当する。くろひつじは認証済みの家族MCPで受け取ったスナップショットを既存の口座に追記する。WorkerからMoneytreeや銀行にログインしない。家族はWebから履歴とグラフを参照できる。MCPの記録に内訳は付かない。
 
 ### 初回の準備
 
-1. D1に `0020_moneytree_account_id.sql` まで適用して配備する。mainのWorkers Buildsでは自動適用される。ChatGPTのMoneytreeと家族MCPを有効にし、ツール一覧を更新する。両方のプラグインを同じdotで利用できることを確認する。
+1. D1に `0021_balance_account_version.sql` まで適用して配備する。mainのWorkers Buildsでは自動適用される。ChatGPTのMoneytreeと家族MCPを有効にし、ツール一覧を更新する。両方のプラグインを同じdotで利用できることを確認する。
 2. [Moneytreeの口座一覧](https://mcp.getmoneytree.com/docs/tools/list-accounts)の各口座の `id`（正の安全な整数）と `institution_entity_key` を取得する。家族内で同一のMoneytree口座IDを複数の口座に割り当てることはできない。同期時には金融機関キーも一致する必要がある。機関の合計、口座番号、愛称を照合には使わない。再接続等でIDが変わった場合は同一口座と推定せず本人に再確認する。
 3. 初回に本人が対応を確認する。新規口座は `create_account` に `moneytree` と必要に応じてWebと同じ `profile`（bank、holder、category、plan、liquid、included）を渡す。既存口座は `list_accounts` の id と version を `set_moneytree_link` に渡す。対応変更時も本人が確認し、解除時は `moneytree` を null にする。解除しても履歴は残る。競合時は一覧を取り直す。
 4. 旧形式の愛称はIDに自動変換しない。`moneytree_relink_required: true` がある口座は本人確認後に再連携するまで同期対象外。既存の残高履歴は維持する。旧ツール定義を保持するChatGPT接続に限り、移行用に旧入力欄で `moneytree:id:<正の整数>` を受け付け、保存前にIDへ変換する。ツール更新で当該接続がv2に移行したらこの入力変換を撤去する。

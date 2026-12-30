@@ -70,6 +70,7 @@ export function Dashboard({
 					)}
 				</div>
 			</section>
+			{s.weekly && <Weekly week={s.weekly} />}
 			{s.count > 0 && (
 				<div className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2">
 					<Trend data={data} />
@@ -90,5 +91,48 @@ export function Dashboard({
 				</div>
 			))}
 		</div>
+	);
+}
+
+function Weekly({ week: w }: { week: NonNullable<Portfolio["summary"]["weekly"]> }) {
+	const { current: c, previous: p, delta } = w;
+	const time =
+		c.observed &&
+		new Date(c.observed).toLocaleTimeString("ja-JP", {
+			timeZone: "Asia/Tokyo",
+			hour: "2-digit",
+			minute: "2-digit",
+		});
+	return (
+		<section className="space-y-3 rounded-3xl border bg-card p-5 sm:px-7">
+			<h2 className="font-bold">Moneytree連携分の週次比較</h2>
+			<p className="text-sm">
+				{c.day}（日）{time && ` 最終取得 ${time}（日本時間）`}
+				<br />
+				取得済み {c.count} / {w.count} 口座　未確認 {c.missing}　対象外 {w.excluded}
+			</p>
+			<dl className="grid gap-2 sm:grid-cols-3">
+				{[
+					[`連携分の合計${c.missing ? "（取得分）" : ""}`, yen(c.net)],
+					[`すぐ使える額${c.unknown || c.missing ? "（既知分）" : ""}`, yen(c.ready)],
+					["前週差", delta === null ? "比較待ち" : (BigInt(delta) > 0 ? "+" : "") + yen(delta)],
+				].map(([label, value]) => (
+					<div key={label} className="flex justify-between sm:block">
+						<dt className="text-sm text-muted-foreground">{label}</dt>
+						<dd className="font-bold">{value}</dd>
+					</div>
+				))}
+			</dl>
+			<div className="space-y-1 text-sm text-muted-foreground">
+				<p>現在の対象口座で比較（前週 {p.day}）</p>
+				{delta === null && (
+					<p>同じ口座設定で両週の記録がそろうと比較できます。前週の未確認は{p.missing}件です。</p>
+				)}
+				{c.unknown > 0 && <p>流動性が未確認の口座が{c.unknown}件あります。</p>}
+				{c.unverified > 0 && (
+					<p>金融機関の更新日時が不明な{c.unverified}件は取得時点の記録です。</p>
+				)}
+			</div>
+		</section>
 	);
 }

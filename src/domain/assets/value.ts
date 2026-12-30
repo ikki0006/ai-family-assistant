@@ -37,8 +37,15 @@ export type Profile = Label & { bank: string; holder: string; included: boolean 
 export type Part = Label & { yen: number };
 export type Quote = { usd: string; rate: string; at: string };
 export type Details = { parts: Part[]; fx: Quote | null };
-export type Snapshot = { seq: number; yen: number; at: string; details: Details | null };
+export type Snapshot = {
+	sync?: { observed: string; updated: string | null; version: number | null };
+	seq: number;
+	yen: number;
+	at: string;
+	details: Details | null;
+};
 export type Account = {
+	linked?: boolean;
 	id: string;
 	name: string;
 	profile: Profile;
@@ -86,4 +93,35 @@ export function validEntry(
 	if (fx && (Date.parse(fx.at) > now || converted(fx) !== BigInt(Math.abs(yen)))) return false;
 	if (parts.some((p) => invalidPart(p, profile))) return false;
 	return parts.reduce((sum, p) => sum + BigInt(p.yen), 0n) === BigInt(yen);
+}
+
+export function parts(record: Snapshot, a: Account): Part[] {
+	if (
+		!record.details &&
+		record.sync?.version === a.version &&
+		a.profile.category !== "未分類" &&
+		validLabel(a.profile)
+	) {
+		const { category, plan, liquid } = a.profile;
+		const ready = category === "預貯金" || category === "現金";
+		return [
+			{
+				category,
+				plan,
+				liquid: liquid === "すぐ使える" && !ready ? "未確認" : liquid,
+				yen: record.yen,
+			},
+		];
+	}
+	if (pension(a.profile)) {
+		const plan = a.profile.plan;
+		return (record.details?.parts ?? [{ category: "未分類" as const, yen: record.yen }]).map(
+			(p) => ({ ...p, plan, liquid: "引き出し制限あり" }),
+		);
+	}
+	return (
+		record.details?.parts ?? [
+			{ category: "未分類", plan: "未確認", liquid: "未確認", yen: record.yen },
+		]
+	);
 }

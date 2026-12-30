@@ -2,6 +2,9 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it, vi } from "vitest";
 import migration from "../../migrations/0015_family_briefings.sql?raw";
+import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
+import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
+import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -16,7 +19,13 @@ import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
-	for (const sql of [balanceSchema, assetSchema])
+	for (const sql of [
+		balanceSchema,
+		assetSchema,
+		moneytreeMigration,
+		moneytreeIdMigration,
+		balanceVersion,
+	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(migration.replaceAll("\n", " "));
 });

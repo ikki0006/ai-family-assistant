@@ -178,3 +178,85 @@ it("keeps the displayed allocation at 100% across rounding ties without inventin
 	expect([...shares.values()]).toEqual([33.4, 33.3, 33.3]);
 	expect(allocationShares([{ name: "a", yen: "0" }]).size).toBe(0);
 });
+
+const monday = "2027-01-04T00:00:00.000Z";
+function linked(part: Part, values: number[]) {
+	const a = account(part);
+	a.linked = true;
+	a.history = values.map((yen, i) => {
+		const at = new Date(Date.parse("2027-01-02T15:00:00Z") - i * 604800000).toISOString();
+		return {
+			yen,
+			seq: 4 - i,
+			at,
+			details: null,
+			sync: { version: a.version, observed: at, updated: null },
+		};
+	});
+	return a;
+}
+it("compares only consecutive JST Sundays and separates net changes from accessible funds", () => {
+	const cash = linked(bank, [27, 28, 29, 30]);
+	const funds = linked(fund, [66, 64, 62, 60]);
+	const unknown = linked({ ...bank, liquid: "未確認" }, [10, 10, 10, 10]);
+	const excluded = linked(bank, [8]);
+	excluded.profile.included = false;
+	const rows = [cash, funds, unknown, excluded, account(bank)];
+	expect(summarize(rows, monday).weekly).toMatchObject({
+		count: 3,
+		excluded: 2,
+		current: { day: "2027-01-03", net: "103", ready: "27", unknown: 1 },
+		previous: { day: "2026-12-27" },
+		delta: "1",
+		declining: false,
+	});
+	expect(summarize([cash, funds], monday)).toMatchObject({
+		ready: "27",
+		weekly: { declining: true },
+	});
+	cash.history.splice(1, 1);
+	expect(summarize(rows, monday).weekly).toMatchObject({
+		delta: null,
+		previous: { missing: 1 },
+		declining: false,
+	});
+});
+it("does not assign old, unknown, weekday, or wrong-sign balances to the current scope", () => {
+	const cash = linked(bank, [0, 1, 2, 3]);
+	const manual = account(bank);
+	const legacy = linked(bank, [4]);
+	const first = legacy.history[0];
+	if (!first?.sync) throw Error();
+	first.sync.version = null;
+	const weekday = linked(bank, [2]);
+	const item = weekday.history[0];
+	if (!item?.sync) throw Error();
+	item.sync.observed = monday;
+	expect(
+		summarize([cash, manual, legacy, weekday, linked(bank, [-2])], monday).weekly,
+	).toMatchObject({ current: { count: 1, ready: "0", missing: 3 }, delta: null });
+	cash.version++;
+	expect(summarize([cash], monday)).toMatchObject({
+		ready: null,
+		weekly: { current: { net: null }, delta: null },
+	});
+});
+it("retains precision and ignores prior allocations for synced totals", () => {
+	const large = linked(bank, [Number.MAX_SAFE_INTEGER, 0]);
+	const second = linked(bank, [10, 0]);
+	expect(summarize([large, second], monday).weekly?.delta).toBe("9007199254741001");
+	expect(
+		summarize([linked({ ...fund, liquid: "すぐ使える" }, [900])], monday).weekly?.current.ready,
+	).toBeNull();
+});
+it("does not turn unknown liquidity into zero when a liability is present", () => {
+	const liability = linked({ ...bank, category: "カード未払", liquid: "対象外" }, [-1]);
+	const unknown = linked({ ...bank, liquid: "未確認" }, [100]);
+	expect(summarize([liability, unknown], monday).weekly?.current).toMatchObject({
+		net: "99",
+		ready: null,
+		unknown: 1,
+	});
+	const negative = linked({ ...bank, category: "未分類", liquid: "未確認" }, [-1, -2, -3, -4]);
+	expect(summarize([linked(bank, [1, 2, 3, 4]), negative], monday).weekly?.declining).toBe(true);
+});

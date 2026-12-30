@@ -11,6 +11,22 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 		included: true,
 	};
 	const summary = {
+		weekly: {
+			count: 1,
+			excluded: 0,
+			current: {
+				day: "2026-01-04",
+				observed: "2026-01-03T23:00:00Z",
+				missing: 0,
+				count: 1,
+				unknown: 0,
+				unverified: 1,
+				net: "10000",
+				ready: "0",
+			},
+			previous: { day: "2025-12-28", missing: 1 },
+			delta: null,
+		},
 		count: 1,
 		invalid: [],
 		delta: null,
@@ -61,6 +77,9 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 	await expect(assets).toHaveAttribute("aria-current", /page|true/);
 	await expect(page.getByRole("navigation")).toHaveCount(1);
 	await expect(page.getByText("家族の純資産")).toBeVisible();
+	await expect(page.getByText("Moneytree連携分の週次比較")).toBeVisible();
+	await expect(page.getByText(/最終取得 08:00/)).toBeVisible();
+	await expect(page.getByText("比較待ち")).toBeVisible();
 	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
 	await page.getByText("残高を更新", { exact: true }).click();
 	await page.getByLabel("残高・評価額").fill("１２，０００");
@@ -108,6 +127,7 @@ test("keeps pre-family records outside the family view until sharing is confirme
 	});
 	await page.goto("/app/?view=assets");
 	await expect(page.getByText("家族の純資産")).toBeVisible();
+	await expect(page.getByText("Moneytree連携分の週次比較")).toHaveCount(0);
 	await expect(page.getByText(/以前MCPで登録した口座/)).toHaveCount(0);
 	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
 	await expect(page.getByText("口座はまだありません。")).toBeVisible();

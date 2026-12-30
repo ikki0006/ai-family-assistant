@@ -5,6 +5,7 @@ import accounts from "../../migrations/0010_private_balances.sql?raw";
 import assets from "../../migrations/0016_assets.sql?raw";
 import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
+import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -14,7 +15,7 @@ const db = (env as unknown as { DB: D1Database }).DB;
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
-	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration])
+	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
@@ -231,4 +232,62 @@ it("shares one goal and report preference per family with versioned edits and ex
 	).toBe("ok");
 	expect((await post({ ...save, version: 1 })).status).toBe(409);
 	expect((await panel.load()).settings).toEqual({ version: 2, goal: null, report: true });
+});
+
+import { familyAssets } from "../../src/application/balances/assets";
+import { assetStore } from "../../src/infrastructure/persistence/d1/assets";
+it("indexes Sunday observations beyond the Web history limit and retains sync version", async () => {
+	const clock = () => Date.parse("2027-01-04T00:00:00Z");
+	const repo = createBalanceRepository(db, "family", clock);
+	const moneytree = { institution_entity_key: "sample", moneytree_account_id: 123456 };
+	const a = await repo.create("example", "架空投信", profile, moneytree);
+	const entry = {
+		account_id: a.id,
+		moneytree,
+		balance_yen: 100,
+		source_updated_at: "2026-12-24T00:00:00.000Z",
+	};
+	const prior = "2026-12-26T23:00:00.000Z";
+	const latest = "2027-01-02T23:00:00.000Z";
+	expect(await repo.sync(prior, [entry])).toMatchObject([{ status: "saved" }]);
+	expect(await repo.sync(prior, [entry])).toMatchObject([{ status: "already_saved" }]);
+	expect(await repo.sync(latest, [entry])).toMatchObject([{ status: "stale" }]);
+	const panel = familyAssets(assetStore(db, "family"), clock);
+	expect((await panel.load()).summary.weekly).toMatchObject({
+		current: { missing: 1 },
+		delta: null,
+	});
+	expect(
+		await repo.sync(latest, [
+			{ ...entry, source_updated_at: "2027-01-01T02:00:00.000Z", balance_yen: 120 },
+		]),
+	).toMatchObject([{ status: "saved" }]);
+	await db
+		.prepare(`INSERT INTO private_balance_records(owner_id,account_id,balance_yen,as_of,recorded_at,idempotency_key)
+ WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<101)
+ SELECT 'example',?,8,?,?,'fixture'||i FROM n`)
+		.bind(a.id, latest, latest)
+		.run();
+	const data = await panel.load();
+	expect(data.accounts[0]?.history).toHaveLength(100);
+	expect(data.summary.weekly).toMatchObject({
+		current: { observed: latest, unverified: 0, ready: "0" },
+		delta: "20",
+	});
+	expect(JSON.stringify(data)).not.toContain("moneytree_account_id");
+	await repo.link(a.id, a.version, { ...moneytree, moneytree_account_id: 2 });
+	expect(
+		await repo.sync(latest, [
+			{
+				...entry,
+				moneytree: { ...moneytree, moneytree_account_id: 2 },
+				source_updated_at: "2027-01-01T02:00:00.000Z",
+				balance_yen: 120,
+			},
+		]),
+	).toMatchObject([{ status: "stale" }]);
+	expect((await panel.load()).summary.weekly).toMatchObject({
+		current: { missing: 1 },
+		delta: null,
+	});
 });

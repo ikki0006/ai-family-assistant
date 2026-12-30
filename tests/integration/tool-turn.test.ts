@@ -10,6 +10,9 @@ import lists from "../../migrations/0008_family_lists.sql?raw";
 import tasks from "../../migrations/0009_family_tasks.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import briefingMigration from "../../migrations/0015_family_briefings.sql?raw";
+import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
+import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
+import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -42,7 +45,13 @@ beforeAll(async () => {
 	await db.exec(improvements.replaceAll("\n", " "));
 	await db.exec(improvementNotifications.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
-	for (const sql of [balanceSchema, assetSchema])
+	for (const sql of [
+		balanceSchema,
+		assetSchema,
+		moneytreeMigration,
+		moneytreeIdMigration,
+		balanceVersion,
+	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(briefingMigration.replaceAll("\n", " "));
 	await briefingSettings(db, group).save({ ...defaults, quietTo: defaults.quietFrom });

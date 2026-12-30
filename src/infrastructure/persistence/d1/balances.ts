@@ -63,8 +63,8 @@ function syncStatements(
 	const at = updated ?? observed;
 	return [
 		db
-			.prepare(`INSERT INTO private_balance_records(owner_id,account_id,balance_yen,as_of,recorded_at,idempotency_key,source,observed_at,source_updated_at)
- SELECT a.owner_id,a.id,?,?,?,?,'moneytree',?,? FROM private_balance_accounts a
+			.prepare(`INSERT INTO private_balance_records(owner_id,account_id,balance_yen,as_of,recorded_at,idempotency_key,source,observed_at,source_updated_at,account_version)
+ SELECT a.owner_id,a.id,?,?,?,?,'moneytree',?,?,a.version FROM private_balance_accounts a
  WHERE a.family_group=? AND a.id=? AND a.version=? AND a.moneytree=?
  AND NOT EXISTS (SELECT 1 FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id AND r.as_of>=?)
  ON CONFLICT(owner_id,idempotency_key) DO NOTHING`)
@@ -83,7 +83,7 @@ function syncStatements(
 			),
 		db
 			.prepare(
-				`SELECT ${fields} ${join} WHERE a.family_group=? AND a.id=? AND a.version=? AND r.idempotency_key=?`,
+				`SELECT ${fields} ${join} WHERE a.family_group=? AND a.id=? AND a.version=? AND r.account_version=a.version AND r.idempotency_key=?`,
 			)
 			.bind(group, id, version, key),
 	];

@@ -5,7 +5,8 @@ const field = z
 	.trim()
 	.min(1)
 	.max(140)
-	.regex(/^[^\p{Cc}\p{Cf}]+$/u);
+	// JSON Schema has no JS regex flags. Keep Unicode property checks in the Worker.
+	.refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value));
 export const researchPlan = z.strictObject({
 	goal: field,
 	query: field,

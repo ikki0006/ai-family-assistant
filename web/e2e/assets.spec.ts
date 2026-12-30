@@ -531,3 +531,41 @@ test("saves family totals independently of card spending", async ({ page }) => {
 		consumption: 340000,
 	});
 });
+
+test("previews overlapping goals without writing balances or assumptions", async ({ page }) => {
+	let writes = 0;
+	const goals = ["入学", "修繕"].map((name, i) => ({
+		name,
+		id: String(i),
+		month: "2026-04",
+		yen: 100000,
+		shares: [],
+		status: { planned: 0, held: 0, monthly: 25000, missing: 100000 },
+	}));
+	await page.route("**/api/assets", (r) => {
+		if (r.request().method() === "POST") writes++;
+		return r.fulfill({
+			json: {
+				viewer: "a",
+				settings: { version: 0, goal: null },
+				categories: [],
+				plans: [],
+				liquidity: [],
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2025-12", version: 1, goals, deposits: [], monthly: "50000" },
+			},
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await page.getByText("ライフプラン・将来の試算").click();
+	await expect(page.getByText(/合計 200,000円/)).toBeVisible();
+	await page.getByLabel("月の手取り（円）").fill("340000");
+	await page.getByLabel("月の生活費（円）").fill("300000");
+	await page.getByText("期限まで試算").click();
+	await expect(page.getByText(/2026年4月に初めて不足/)).toBeVisible();
+	await page.getByLabel("月の手取り（円）").fill("350000");
+	await page.getByText("期限まで試算").click();
+	await expect(page.getByText(/最後の期限まで不足はありません/)).toBeVisible();
+	expect(writes).toBe(0);
+});

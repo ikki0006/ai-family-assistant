@@ -4,6 +4,7 @@ import { Updates } from "./asset-editor";
 import { Funds } from "./asset-funds";
 import { FamilyGoal } from "./asset-goal";
 import { Household } from "./asset-household";
+import { LifePlan } from "./asset-life-plan";
 import { Spending } from "./asset-spending";
 import { Dashboard } from "./asset-summary";
 import { BrowserTest } from "./browser-test";
@@ -137,6 +138,7 @@ export function Assets({ api }: { api: AssetApi }) {
 									data={data}
 									history={(account) => <History account={account} />}
 								>
+									{data.funds && <LifePlan key={data.viewer} funds={data.funds} />}
 									{data.funds && <Spending key={data.viewer} api={api} today={data.funds.month} />}
 									{data.household && (
 										<Household

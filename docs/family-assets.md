@@ -140,6 +140,8 @@ Workerでは `wrangler.jsonc` の `BROWSER` と `BROWSER_CHECK_LIMIT` を使う�
 
 ## Moneytree同期
 
+[週次分析と家族への声かけの設計案](weekly-asset-briefing.md)に、同期後の集計と提案のルールをまとめた。週次のLINE提案は実装前。
+
 [Moneytreeの公式MCP](https://mcp.getmoneytree.com/docs/concepts)からの読み取りと定期実行はChatGPT側のdotsが担当する。くろひつじは認証済みの家族MCPで受け取ったスナップショットを既存の口座に追記する。WorkerからMoneytreeや銀行にログインしない。家族はWebから履歴とグラフを参照できる。MCPの記録に内訳は付かない。
 
 ### 初回の準備

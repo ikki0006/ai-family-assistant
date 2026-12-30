@@ -21,14 +21,15 @@ export class ResearchJobs {
 	readonly library: WebLibrary;
 	readonly watches: DocumentWatches;
 	readonly spaces: SpaceStore;
-	recentWork(thread: string, since: number) {
+	recentWork(thread: string, since: number, source: string) {
 		return this.sql
 			.exec<{ id: string; goal: string; version: number; source: string | null }>(
 				`SELECT id,goal,version,source FROM research_jobs
  WHERE thread=? AND status='completed' AND checked>=? AND workflow IS NOT NULL
- AND json_extract(workflow,'$.notice') IS NULL ORDER BY checked DESC LIMIT 4`,
+ AND json_extract(workflow,'$.notice') IS NULL ORDER BY CASE WHEN source=? THEN 0 ELSE 1 END,checked DESC,id LIMIT 5`,
 				thread,
 				since,
+				source,
 			)
 			.toArray();
 	}

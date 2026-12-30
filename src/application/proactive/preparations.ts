@@ -10,7 +10,10 @@ type Evidence = {
 		id: string,
 		moment: string,
 	): { changed: boolean; sequence: number } | undefined;
-	recent(thread: string): { goal: string; id: string; source?: string | null; version?: number }[];
+	recent(
+		thread: string,
+		source: string,
+	): { goal: string; id: string; source?: string | null; version?: number }[];
 	fingerprint(value: string): Promise<string>;
 };
 // A shared date or a similar title alone is not an identity.
@@ -73,9 +76,13 @@ async function attach(
 	const moment = await proof.fingerprint(`${id}:${event.start}`);
 	const seen = proof.observe(topic, id, moment);
 	if (!seen) return;
-	const recent = proof.recent(topic.thread);
+	const recent = proof.recent(topic.thread, topic.source);
 	const direct = recent.filter((j) => j.source === topic.source);
-	const jobs = direct.length ? direct : recent.filter((j) => matches(j.goal, event));
+	const jobs = direct.length
+		? direct
+		: recent.length >= 5
+			? []
+			: recent.filter((j) => matches(j.goal, event));
 	const work = jobs.length === 1 ? jobs[0] : undefined;
 	return {
 		...topic,

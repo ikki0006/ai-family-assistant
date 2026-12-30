@@ -110,7 +110,7 @@ async function select(
 		: [];
 	const linked = await linkPreparations(topics, events, p, slot, tick, {
 		observe: (t, id, moment) => store.threads.observeAction(t, id, moment),
-		recent: (thread) => store.threads.jobs.recentWork(thread, tick - 14 * 86400000),
+		recent: (thread, source) => store.threads.jobs.recentWork(thread, tick - 14 * 86400000, source),
 		fingerprint,
 	});
 	for (const topic of linked.topics) {
@@ -190,7 +190,7 @@ function topicCurrent(ctx: Context, topic: Topic, now: number, reviewed: boolean
 		(prep.start <= formatJst(now) ||
 			(prep.work &&
 				!ctx.store.threads.jobs
-					.recentWork(topic.thread, now - 14 * 86400000)
+					.recentWork(topic.thread, now - 14 * 86400000, topic.source)
 					.some((j) => j.id === prep.work && j.version === prep.workVersion)))
 	)
 		return false;

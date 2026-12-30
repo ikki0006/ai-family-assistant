@@ -25,9 +25,10 @@ export function assetPanel(db: D1Database, group: string) {
 export function familyAssetQuery(
 	db: D1Database,
 	group: string,
+	latest: string,
 	select: (fn: () => Promise<string>) => void,
 ) {
-	return assetQuery(assetPanel(db, group), select);
+	return assetQuery(assetPanel(db, group), select, latest);
 }
 export function assetBriefing(db: D1Database, group: string) {
 	return reportSource(assetStore(db, group));

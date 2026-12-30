@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { type Assumptions, project } from "../../../shared/life-plan";
 import { type Portfolio, amount } from "../application/assets";
-import { type Assumptions, project, timeline } from "../application/life-plan";
+import { timeline } from "../application/life-plan";
 import { monthLabel, yen } from "./asset-charts";
 import { Button } from "./ui/button";
 

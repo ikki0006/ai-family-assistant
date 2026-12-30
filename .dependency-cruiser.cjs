@@ -48,7 +48,7 @@ module.exports = {
 			name: "web-application-is-pure",
 			severity: "error",
 			from: { path: "^web/src/application/" },
-			to: { pathNot: "^(web/src/(application|domain)/|shared/card[.]ts$)" },
+			to: { pathNot: "^(web/src/(application|domain)/|shared/(card|life-plan)[.]ts$)" },
 		},
 		{
 			name: "web-ui-does-not-call-adapters",
@@ -106,7 +106,7 @@ module.exports = {
 			name: "application-depends-on-domain-and-core",
 			severity: "error",
 			from: { path: "^src/application/" },
-			to: { pathNot: "^(src/(application|core|domain)/|shared/card[.]ts$)" },
+			to: { pathNot: "^(src/(application|core|domain)/|shared/(card|life-plan)[.]ts$)" },
 		},
 		{
 			name: "tool-contracts-do-not-run-use-cases",

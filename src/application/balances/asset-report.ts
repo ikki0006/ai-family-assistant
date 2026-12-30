@@ -2,6 +2,7 @@ import { monthlyDelta } from "../../domain/assets/summary";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 import type { ReadTool } from "../ports/read-tools";
 import { portfolio } from "./assets";
+import { consult, questions } from "./consult";
 type Data = Awaited<ReturnType<AssetPanel["load"]>>;
 const views = ["summary", "weekly", "updates", "goal", "liquidity", "breakdown"] as const;
 type View = (typeof views)[number];
@@ -109,22 +110,26 @@ export function monthlyReport(data: Data, day: string) {
 export function assetQuery(
 	panel: AssetPanel,
 	select: (commit: () => Promise<string>) => void,
+	latest: string,
 ): ReadTool {
 	return {
 		name: "read_family_assets",
 		answerOnly: "direct",
 		description:
-			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。Moneytree連携分の前週差・週次比較はweekly。資産の話題が続いている場合の「先週からどう変わった？」もweekly。何の比較か曖昧なら呼ばずに聞き返す。金額を推測しない。この照会では更新しない。「家計の入力」でLINEの登録方法を案内。",
+			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。Moneytree連携分の前週差・週次比較はweekly。資産の話題が続いている場合の「先週からどう変わった？」もweekly。何の比較か曖昧なら呼ばずに聞き返す。金額を推測しない。教育費や修繕費など目的別の積立見通しはplan、家計全体はhousehold、支出の見直しや無駄遣いはspending。今回の発言に金額がある仮定の相談は、単発支出ならexpense、特定の積立を月いくら増やすかならextra。変更や登録には使わない。この照会では更新しない。「家計の入力」でLINEの登録方法を案内。",
 		parametersJsonSchema: {
 			type: "object",
-			properties: { view: { type: "string", enum: views } },
+			properties: { view: { type: "string", enum: [...views, ...questions] } },
 			required: ["view"],
 			additionalProperties: false,
 		},
 		async read(args) {
-			const view = views.find((v) => v === args?.view);
-			if (!view || !args || Object.keys(args).length !== 1) throw Error("Invalid asset view");
-			select(async () => assetAnswer(await panel.load(), view));
+			if (!args || Object.keys(args).length !== 1) throw Error("Invalid asset view");
+			const view = views.find((v) => v === args.view);
+			const question = questions.find((v) => v === args.view);
+			if (view) select(async () => assetAnswer(await panel.load(), view));
+			else if (question) select(() => consult(panel, question, latest));
+			else throw Error("Invalid asset view");
 			return "家族の資産を確認します。";
 		},
 	};

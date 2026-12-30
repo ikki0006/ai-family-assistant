@@ -1,9 +1,7 @@
+import { monthIndex } from "../../../shared/life-plan";
 import type { AssetSettings, Period } from "./assets";
 
 type Point = Pick<Period, "month" | "net" | "complete">;
-export function monthIndex(month: string) {
-	return Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1;
-}
 function dateAfter(index: number) {
 	return `${Math.floor(index / 12)}年${(index % 12) + 1}月`;
 }

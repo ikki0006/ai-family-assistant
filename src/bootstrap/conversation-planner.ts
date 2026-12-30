@@ -383,7 +383,7 @@ export class ConversationPlanner {
 			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		) {
 			tools.push(
-				familyAssetQuery(this.env.DB, job.groupId, (commit) => {
+				familyAssetQuery(this.env.DB, job.groupId, latest.text, (commit) => {
 					this.assetCommit = commit;
 				}),
 			);

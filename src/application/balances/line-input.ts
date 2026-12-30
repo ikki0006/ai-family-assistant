@@ -22,7 +22,12 @@ export function financeText(raw: string, mentioned: boolean) {
 		return { kind: "help" as const, text };
 	if (/^(?:先月の)?家計(?:を|の)(?:振り返り|振り返って|見直して)$/.test(text))
 		return { kind: "review" as const, text };
-	if (/(?:[?？]|教えて|調べて|リマインド|通知して|予定に|場合|仮に)/.test(text)) return;
+	if (
+		/(?:[?？]|教えて|調べて|リマインド|通知して|予定に|場合|仮に|たら|なら|増やすと|使うと|間に合う)/.test(
+			text,
+		)
+	)
+		return;
 	if (
 		!/\d/.test(text) ||
 		!/(元本返済|手取り|消費支出|残高|積み立て|積立|家計|支出|から.+に.+確保)/.test(text)
@@ -39,7 +44,7 @@ export function financeText(raw: string, mentioned: boolean) {
 		return;
 	return { kind: "change" as const, text };
 }
-function money(raw: string) {
+export function money(raw: string) {
 	const value = raw.endsWith("万") ? `${raw}円` : raw;
 	const m = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,4}))?(万)?円$/.exec(value);
 	if (!m?.[1] || (m[2] && !m[3])) return;

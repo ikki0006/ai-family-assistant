@@ -14,6 +14,7 @@ import spendingMigration from "../../migrations/0024_family_asset_spending.sql?r
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
+import { assetQuery } from "../../src/application/balances/asset-report";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
@@ -955,4 +956,57 @@ it("discards expired previews and does not run OCR after a PDF was withdrawn", a
 			});
 		},
 	);
+});
+
+it("selects private plan answers after routing and never writes a hypothetical amount", async () => {
+	const store = assetStore(db, "family");
+	const p = familyAssets(store, () => Date.parse("2026-01-05"));
+	await store.saveHousehold({
+		month: "2025-12",
+		version: 0,
+		income: 400000,
+		consumption: 320000,
+		principal: 60000,
+	});
+	await store.saveFunds(
+		{
+			version: 0,
+			goals: [
+				{
+					id: "e",
+					name: "教育費",
+					start: "2026-01",
+					month: "2027-01",
+					yen: 480000,
+					initial: 0,
+					closed: false,
+					confirmed: "2026-01",
+					shares: [],
+				},
+			],
+		},
+		[],
+	);
+	const before = await p.web();
+	async function ask(view: string, text: string) {
+		let resolve = async () => "";
+		const tool = assetQuery(
+			p,
+			(f) => {
+				resolve = f;
+			},
+			text,
+		);
+		expect(await tool.read({ view })).toBe("家族の資産を確認します。");
+		return resolve();
+	}
+	expect(await ask("plan", "教育費は間に合う？")).toContain("240,000円不足");
+	expect(await ask("household", "余力は？")).toContain("20,000円");
+	expect(await ask("expense", "来月旅行に30万円使える？")).toContain(
+		"2026-02に初めて280,000円不足",
+	);
+	expect(await ask("extra", "教育費の積立を月1万円増やしたら？")).toContain("30,000円不足");
+	expect(await ask("extra", "教育費の積立を月1万円か3万円増やしたら？")).toContain("1つ");
+	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
+	expect(await p.web()).toEqual(before);
 });

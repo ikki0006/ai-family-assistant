@@ -3,11 +3,13 @@ import { Allocation, yen } from "./asset-charts";
 import { Trend } from "./asset-trend";
 import { Mascot } from "./mascot";
 export function Dashboard({
+	funds,
 	data,
 	children,
 	history,
 }: {
 	children: React.ReactNode;
+	funds: React.ReactNode;
 	data: Portfolio;
 	history: (a: Portfolio["accounts"][number]) => React.ReactNode;
 }) {
@@ -70,6 +72,7 @@ export function Dashboard({
 					)}
 				</div>
 			</section>
+			{funds}
 			{s.weekly && <Weekly week={s.weekly} />}
 			{s.count > 0 && (
 				<div className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2">

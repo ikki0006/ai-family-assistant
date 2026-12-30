@@ -1,6 +1,8 @@
+import { fundView } from "../../domain/assets/funds";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import { type Entry, validEntry, validLabel } from "../../domain/assets/value";
 import type { AssetPanel, AssetStore } from "../ports/assets";
+import { editFund } from "./funds";
 
 export async function portfolio(store: AssetStore, at: number, settings: AssetSettings) {
 	const now = new Date(at).toISOString();
@@ -23,10 +25,18 @@ async function record(store: AssetStore, change: Entry, now: number) {
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
+		async web() {
+			const data = await this.load();
+			return {
+				...data,
+				funds: fundView(await store.funds(), data.accounts, data.summary.trend[0]?.month ?? ""),
+			};
+		},
 		async load() {
 			return portfolio(store, clock(), await store.settings());
 		},
 		async change(owner, change) {
+			if (change.type === "fund") return editFund(store, change, clock());
 			if (change.type === "settings") return outcome(await store.saveSettings(change));
 			if (change.type === "record") return record(store, change, clock());
 			if (!validLabel(change.profile)) return "invalid";

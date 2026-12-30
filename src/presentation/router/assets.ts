@@ -23,7 +23,26 @@ const details = z.strictObject({
 		.max(40),
 	fx: fx.nullable(),
 });
+const shares = z.array(z.strictObject({ id: z.uuid(), yen: z.int().positive() })).max(150);
 const command = z.discriminatedUnion("type", [
+	z.strictObject({
+		type: z.literal("fund"),
+		version: z.int().nonnegative(),
+		asOf: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
+		close: z.boolean(),
+		others: z
+			.array(z.strictObject({ id: z.uuid(), shares }))
+			.max(50)
+			.optional(),
+		targets: z.array(z.strictObject(target)).max(150),
+		goal: z.strictObject({
+			id: z.uuid(),
+			name: name.min(1),
+			yen: z.int().positive(),
+			month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
+			shares,
+		}),
+	}),
 	z.strictObject({
 		type: z.literal("settings"),
 		version: z.int().nonnegative(),
@@ -65,7 +84,7 @@ export function assetRouter(panel?: AssetPanel, browserCheck?: BrowserCheck) {
 			if (!panel || !owner?.trim()) return c.json({ error: "forbidden" }, 403);
 			return c.json(
 				{
-					...(await panel.load()),
+					...(await panel.web()),
 					viewer: Array.from(
 						new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(owner))),
 						(b) => b.toString(16).padStart(2, "0"),

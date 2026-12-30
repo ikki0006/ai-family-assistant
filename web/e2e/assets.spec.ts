@@ -391,3 +391,38 @@ test("bank checks are manual and simulated operation is on a separate tab", asyn
 	await expect(link).toHaveCount(0);
 	expect(calls).toEqual([{ mode: "banks" }, { mode: "demo" }, { mode: "demo" }]);
 });
+
+test("sets aside funds without posting a balance", async ({ page }) => {
+	let sent: unknown;
+	await page.route("**/api/assets", (r) => {
+		if (r.request().method() === "POST") {
+			sent = r.request().postDataJSON();
+			return r.fulfill({ json: { ok: true } });
+		}
+		return r.fulfill({
+			json: {
+				viewer: "me",
+				categories: ["未分類"],
+				plans: ["未確認"],
+				liquidity: ["未確認"],
+				settings: { version: 0, goal: null },
+				progress: null,
+				accounts: [],
+				summary: { invalid: [], trend: [], count: 0, pending: [], delta: null },
+				funds: { month: "2026-01", version: 0, deposits: [], goals: [] },
+			},
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await page.getByRole("button", { name: "目的を追加" }).click();
+	await page.getByLabel("目的", { exact: true }).fill("外壁修繕");
+	await page.getByLabel("目標額（円）", { exact: true }).first().fill("2000000");
+	await page.getByLabel("積み立て完了月").fill("2030-02");
+	await page.getByText("今月分を確定").click();
+	await expect
+		.poll(() => sent)
+		.toMatchObject({
+			type: "fund",
+			goal: { name: "外壁修繕", yen: 2000000, month: "2030-02", shares: [] },
+		});
+});

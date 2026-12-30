@@ -32,6 +32,27 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		async funds() {
+			const row = await db
+				.prepare("SELECT version, goals FROM family_asset_funds WHERE group_id=?")
+				.bind(group)
+				.first<{ version: number; goals: string }>();
+			return row
+				? { version: row.version, goals: JSON.parse(row.goals) }
+				: { version: 0, goals: [] };
+		},
+		async saveFunds({ version, goals }, targets) {
+			const result = await db
+				.prepare(`INSERT INTO family_asset_funds(group_id,version,goals)
+ SELECT ?1,?2+1,?3 WHERE COALESCE((SELECT version FROM family_asset_funds WHERE group_id=?1),0)=?2
+ AND NOT EXISTS(SELECT 1 FROM json_each(?4) x
+ LEFT JOIN private_balance_accounts a ON a.id=json_extract(x.value,'$.id') AND a.family_group=?1
+ WHERE a.id IS NULL OR a.version<>json_extract(x.value,'$.version') OR ${head}<>json_extract(x.value,'$.head'))
+ ON CONFLICT(group_id) DO UPDATE SET version=excluded.version,goals=excluded.goals`)
+				.bind(group, version, JSON.stringify(goals), JSON.stringify(targets))
+				.run();
+			return result.meta.changes === 1;
+		},
 		async settings() {
 			const row = await db
 				.prepare(

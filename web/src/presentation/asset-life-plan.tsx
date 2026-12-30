@@ -50,11 +50,19 @@ function Outlook({ funds, input }: { funds: Funds; input: Assumptions }) {
 		</div>
 	);
 }
-function Scenario({ funds }: { funds: Funds }) {
+type Previous = Portfolio["household"][number] | undefined;
+function Scenario({ funds, previous }: { funds: Funds; previous: Previous }) {
+	const [values, change] = useState<{ income: string; living: string }>();
+	const base = previous?.result ? previous : null;
+	const current = values ?? {
+		income: String(base?.income ?? ""),
+		living: String(base?.consumption ?? ""),
+	};
 	const [input, set] = useState<Assumptions>();
 	const [error, warn] = useState("");
 	function calculate(data: FormData) {
 		try {
+			change(current);
 			set({
 				income: amount(String(data.get("income"))),
 				fixed: amount(String(data.get("fixed"))),
@@ -84,14 +92,46 @@ function Scenario({ funds }: { funds: Funds }) {
 					calculate(new FormData(e.currentTarget));
 				}}
 			>
+				{base && (
+					<p className="rounded-lg bg-secondary p-3">
+						{monthLabel(base.month)}の家計を{values ? "再利用できます" : "初期値にしています"}
+						。臨時支出や固定返済と重なる利息は生活費から除いてください。
+						{values && (
+							<Button
+								variant="outline"
+								onClick={() => {
+									change(undefined);
+									set(undefined);
+									warn("");
+								}}
+							>
+								先月の実績に戻す
+							</Button>
+						)}
+					</p>
+				)}
 				<div className="grid gap-3 sm:grid-cols-2">
 					<label>
 						月の手取り（円）
-						<input className={field} required inputMode="numeric" name="income" />
+						<input
+							className={field}
+							required
+							inputMode="numeric"
+							name="income"
+							value={current.income}
+							onChange={(e) => change({ ...current, income: e.target.value })}
+						/>
 					</label>
 					<label>
 						月の生活費（円）
-						<input className={field} required inputMode="numeric" name="living" />
+						<input
+							className={field}
+							required
+							inputMode="numeric"
+							name="living"
+							value={current.living}
+							onChange={(e) => change({ ...current, living: e.target.value })}
+						/>
 					</label>
 					<label>
 						月の固定返済など（円）
@@ -140,7 +180,7 @@ function need(g: Funds["goals"][number]) {
 	const pace = g.status.monthly === null ? "期限到来" : `月${yen(String(g.status.monthly))}`;
 	return `あと${yen(String(g.status.missing))} ・ ${pace}`;
 }
-export function LifePlan({ funds }: { funds: Funds }) {
+export function LifePlan({ funds, previous }: { funds: Funds; previous: Previous }) {
 	if (!funds.goals.length) return null;
 	return (
 		<details className="min-w-0 rounded-2xl border bg-card p-4 text-sm">
@@ -172,7 +212,7 @@ export function LifePlan({ funds }: { funds: Funds }) {
 			{funds.monthly === null ? (
 				<p>各目的の今月分を確定すると試算できます。</p>
 			) : (
-				<Scenario funds={funds} />
+				<Scenario funds={funds} previous={previous} />
 			)}
 		</details>
 	);

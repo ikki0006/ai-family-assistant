@@ -123,7 +123,7 @@ export function Assets({
 								</div>
 								<div hidden={view !== "future"} className="space-y-4">
 									<Funds data={data} api={api} refresh={refreshData} />
-									{data.funds && <LifePlan funds={data.funds} />}
+									{data.funds && <LifePlan funds={data.funds} previous={data.household?.[0]} />}
 									<FamilyGoal
 										key={data.settings.version}
 										briefings={briefings}

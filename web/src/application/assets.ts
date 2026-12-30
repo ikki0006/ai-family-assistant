@@ -95,3 +95,25 @@ export function allocationShares(items: Bucket) {
 	);
 	return shares;
 }
+
+export function unchangedAllocation(data: Portfolio): Extract<Change, { type: "fund" }> | null {
+	const { month, version, goals, deposits } = data.funds;
+	const [first, ...remaining] = goals.filter((g) => g.confirmed !== month);
+	if (!first || remaining.length > 50) return null;
+	const ids = new Set([first, ...remaining].flatMap((g) => g.shares.map((s) => s.id)));
+	const valid = deposits.filter((d) => d.free !== null && d.free >= 0 && ids.has(d.id));
+	const targets = data.accounts.filter((a) => ids.has(a.id)).map(target);
+	if (valid.length !== ids.size || targets.length !== ids.size || targets.length > 150) return null;
+	const { id, name, month: deadline, yen, shares } = first;
+	const action = {
+		type: "fund" as const,
+		version,
+		asOf: month,
+		close: false,
+		goal: { id, name, month: deadline, yen, shares },
+		others: remaining.map(({ id, shares }) => ({ id, shares })),
+		targets,
+	};
+	// Larger edits can still be confirmed individually within the asset endpoint's body limit.
+	return new TextEncoder().encode(JSON.stringify(action)).length <= 32768 ? action : null;
+}

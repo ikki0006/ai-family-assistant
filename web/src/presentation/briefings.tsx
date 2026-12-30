@@ -97,7 +97,7 @@ function Form({
 						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
 					</p>
 					<p className="text-sm text-muted-foreground">
-						資産の月初の案内・金額の配信は「資産 → 目標とLINE配信を設定」で変更できます。
+						資産の月初の案内・金額の配信は「資産 → 将来 → 目標とLINE配信を設定」で変更できます。
 					</p>
 				</div>
 				<fieldset className="grid gap-2 border-t pt-3">

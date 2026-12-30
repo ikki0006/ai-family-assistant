@@ -21,9 +21,17 @@ import { Collections, Lists, Recurring, Tasks } from "./sections";
 import { Topics } from "./topics";
 import { Button } from "./ui/button";
 
-type View = Section | "assets";
+const finance = ["assets", "household", "future", "accounts"] as const;
+export type AssetView = (typeof finance)[number];
+type View = Section | AssetView;
+export function isAssetView(view: View): view is AssetView {
+	return finance.some((item) => item === view);
+}
 const sections = {
-	assets: { title: "資産", label: "資産" },
+	assets: { title: "資産", label: "概要" },
+	household: { title: "家計", label: "家計" },
+	future: { title: "将来の準備", label: "将来" },
+	accounts: { title: "家族の口座", label: "口座" },
 	reminders: { title: "リマインダー", label: "通知" },
 	recurring: { title: "定期通知", label: "定期通知" },
 	tasks: { title: "タスク", label: "タスク" },
@@ -33,10 +41,11 @@ const sections = {
 	lists: { title: "共有リスト", label: "リスト" },
 	collections: { title: "ごみ・資源", label: "ごみ" },
 };
+export const assetTitle = (view: AssetView) => sections[view].title;
 const groups = [
 	{ label: "予定", icon: CalendarDays, views: ["reminders", "recurring", "tasks"] },
 	{ label: "暮らし", icon: House, views: ["lists", "collections"] },
-	{ label: "資産", icon: Wallet, views: ["assets"] },
+	{ label: "資産", icon: Wallet, views: finance },
 	{ label: "くろひつじ", icon: MessagesSquare, views: ["spaces", "jobs", "topics"] },
 ] as const satisfies readonly { label: string; icon: typeof House; views: readonly View[] }[];
 const keys = groups.flatMap(({ views }) => views as readonly View[]);

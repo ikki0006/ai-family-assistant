@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { assetApi, briefingApi, calendarApi, loadPage } from "../infrastructure/api";
 import { Assets } from "../presentation/assets";
 import { SettingsDialog } from "../presentation/calendar";
-import { Portal, parseSection } from "../presentation/portal";
+import { Portal, isAssetView, parseSection } from "../presentation/portal";
 import "../presentation/theme.css";
 
 const root = createRootRoute();
@@ -22,8 +22,8 @@ function Home() {
 	const { view, settings } = home.useSearch();
 	return (
 		<>
-			{view === "assets" ? (
-				<Assets api={assetApi} briefings={briefingApi} />
+			{isAssetView(view) ? (
+				<Assets view={view} api={assetApi} briefings={briefingApi} />
 			) : (
 				<Portal load={loadPage} section={view} />
 			)}

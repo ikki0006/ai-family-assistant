@@ -3,7 +3,7 @@ import { cardName, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
 import type { FinanceButton } from "../ports/quick-reply";
 import { householdAnswer } from "./consult";
-import { type Proposal, example, previewHousehold, proposal } from "./line-input";
+import { type Proposal, example, invalidCardName, previewHousehold, proposal } from "./line-input";
 
 type Input = { rows: Row[]; card: string; ocr: boolean };
 type Batch = Input & {
@@ -199,8 +199,7 @@ async function handleText(
 			actions: [["save", "登録する"], cancel],
 		};
 	}
-	if (!text || /[\p{Cc}\p{Cf}]|\d{5}|(?:\d[ -]?){8}/u.test(text))
-		return { text: "カード番号を含まない短い呼び名で指定してください。" };
+	if (invalidCardName(text)) return { text: "カード番号を含まない短い呼び名で指定してください。" };
 	return old?.type === "name"
 		? batch(panel, { ...old, card: text })
 		: { text: "先に明細を送ってください。" };

@@ -11,6 +11,7 @@ import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval
 import { type Repositories, lineInventory } from "./line-tools";
 
 export type ConversationOperation =
+	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
 	| SourceConsultation

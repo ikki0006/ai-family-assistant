@@ -15,6 +15,7 @@ import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists
 import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
 import type { Bindings } from "./create-app";
 import { documentLink } from "./document-link";
+import type { LineFinance } from "./line-finance";
 
 interface OperationContext {
 	latestText: string;
@@ -30,6 +31,7 @@ export class LineOperations {
 		private bindings: () => Bindings,
 		private store: SessionConversationStore,
 		private quickReplies: QuickReplies,
+		private finance: LineFinance,
 	) {}
 	private get env() {
 		return this.bindings();
@@ -85,6 +87,11 @@ export class LineOperations {
 		if (!operation) return null;
 		const db = this.env.DB;
 		if (!db) return null;
+		if (operation.action === "finance_preview") {
+			const id = context.job.memory?.messageId;
+			if (!id || context.owner === "unknown") return null;
+			return this.finance.preview(operation.kind, context.owner, id);
+		}
 		if (operation.action === "research") return this.proposeResearch(operation.request, context);
 		if (operation.action === "confirm_change") {
 			const buttons = this.quickReplies.issue(

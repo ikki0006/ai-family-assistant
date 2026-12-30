@@ -71,13 +71,19 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		(fn) => this.locked(fn),
 		(timeout) => this.generator(timeout),
 	);
-	private readonly operations = new LineOperations(() => this.env, this.store, this.quickReplies);
+
 	private readonly finance = new LineFinance(
 		this.store.finance,
 		() => this.env,
 		this.ctx.storage,
 		this.quickReplies,
 		(fn) => this.locked(fn),
+	);
+	private readonly operations = new LineOperations(
+		() => this.env,
+		this.store,
+		this.quickReplies,
+		this.finance,
 	);
 	private readonly postbacks = new LinePostbacks(
 		() => this.env,

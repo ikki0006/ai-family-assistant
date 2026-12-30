@@ -173,6 +173,7 @@ export async function routeThread(
 			clarification: route.clarification,
 			improvement: route.improvement,
 			finance: route.finance,
+			preview: route.preview,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,

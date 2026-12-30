@@ -6,9 +6,13 @@ export const identityPrompt = `${role}${tone}あなたの名前と愛称は次�
 
 const calls = [name, ...aliases].map((value) => value.normalize("NFKC").trim()).filter(Boolean);
 
-export function isAssistantCall(text: string) {
+export function assistantPrefix(text: string) {
 	const input = text.normalize("NFKC").trim();
-	return calls.some(
+	return calls.find(
 		(call) => input.startsWith(call) && /^(?:$|[、,!?:\s])/u.test(input.slice(call.length)),
 	);
+}
+
+export function isAssistantCall(text: string) {
+	return !!assistantPrefix(text);
 }

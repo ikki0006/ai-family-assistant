@@ -14,7 +14,7 @@ import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
-import { decision, modelText, toolCall } from "./gemini-fixtures";
+import { decision, modelText, toolCall, withDecisions } from "./gemini-fixtures";
 const db = (env as unknown as { DB: D1Database }).DB;
 const group = `C${"1".repeat(32)}`;
 const repo = createReminderRepository(db);
@@ -468,7 +468,7 @@ it("loads collection rules only for the read-only inspect tool and includes them
 						DB: db,
 						LINE_ALLOWED_GROUP_ID: group,
 						LINE_CHANNEL_ACCESS_TOKEN: "test",
-						AI: { gateway: () => ({ run }) },
+						AI: withDecisions(run),
 						AI_GATEWAY_ID: "test",
 					},
 					configurable: true,
@@ -646,7 +646,7 @@ it("executes shared list requests through the conversation planner without creat
 				DB: db,
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
-				AI: { gateway: () => ({ run }) },
+				AI: withDecisions(run),
 				AI_GATEWAY_ID: "test",
 			},
 			configurable: true,

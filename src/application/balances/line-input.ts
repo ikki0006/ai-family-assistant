@@ -23,12 +23,6 @@ export function financeText(raw: string, mentioned: boolean) {
 	if (/^(?:家計の入力|明細の取り込み|.*の明細を取り込んで|家計の登録方法)$/.test(text))
 		return { kind: "help" as const, text };
 	if (
-		/^(?:先月の?)?家計[をの]?(?:振り返り|振り返って|見直して)(?:ください|お願い)?[?!。]*$/.test(
-			text.replace(/\s+/g, ""),
-		)
-	)
-		return { kind: "review" as const, text };
-	if (
 		/(?:[?？]|教えて|調べて|リマインド|通知して|予定に|場合|仮に|たら|なら|増やすと|使うと|間に合う)/.test(
 			text,
 		)

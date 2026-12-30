@@ -96,7 +96,7 @@ async function withAgent(
 	directed = 1,
 	threadChoices: string[] = [],
 	propose = false,
-	improvement = 0,
+	improvement: number | number[] = 0,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -114,7 +114,10 @@ async function withAgent(
 									directed_to_bot: { noul: directed, confidence: 1 },
 									schedule_read: { noul: 0, confidence: 1 },
 									should_propose_job: { noul: Number(propose), confidence: 1 },
-									improvement_request: { noul: improvement, confidence: 1 },
+									improvement_request: {
+										noul: Array.isArray(improvement) ? (improvement.shift() ?? 0) : improvement,
+										confidence: 1,
+									},
 									should_participate: { noul: 0, confidence: 1 },
 								},
 							})
@@ -425,7 +428,7 @@ it("keeps the preceding thread for explicit references and history corrections e
 			expect(answers.at(-1)).toBe("開始は14時でした。");
 		},
 		0.7,
-		["t0", "t0"],
+		["new", "t0", "t0"],
 	);
 });
 
@@ -1983,7 +1986,7 @@ it("distinguishes a verified passive continuation from group chat without forcin
 			);
 		},
 		0,
-		["t0"],
+		["new", "t0"],
 	);
 });
 
@@ -2028,7 +2031,7 @@ it("links first-turn inference usage to the Worker version and leaves unknown ca
 			release,
 			evaluated: 1,
 			missed: 1,
-			calls: 1,
+			calls: 2,
 			priced: 1,
 			nanoUsd: 225000,
 		});
@@ -2458,7 +2461,7 @@ it("routes an independent feature request while another question is open and con
 		1,
 		[],
 		false,
-		1,
+		[0, 1, 1, 1],
 	);
 });
 it("asks about uncertain feedback before source access and stops when declined", async () => {

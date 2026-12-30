@@ -631,6 +631,9 @@ function client(agent: FamilyConversationAgent) {
 	const jobs: GenerationJob[] = [];
 	const replies: Message[] = [];
 	const model: unknown[] = [];
+	const decisions: unknown[] = [];
+	let finance = "other";
+	let direct = true;
 	const files = new Map<string, string>();
 	let seq = 100;
 	let answer = "";
@@ -647,7 +650,20 @@ function client(agent: FamilyConversationAgent) {
 			},
 			AI: {
 				gateway: () => ({
-					run: async (req: unknown) => {
+					run: async (req: { endpoint: string }) => {
+						if (req.endpoint === "v1beta/decisions") {
+							decisions.push(req);
+							const no = { noul: 0, confidence: 1 };
+							return Response.json({
+								answers: {
+									directed_to_bot: { noul: Number(direct), confidence: 1 },
+									should_participate: no,
+									schedule_read: no,
+									thread: { choice: "new", confidence: 1 },
+									finance_read: { choice: finance, confidence: 0.98 },
+								},
+							});
+						}
 						model.push(req);
 						return Response.json({
 							candidates: [{ finishReason: "STOP", content: { parts: [{ text: answer }] } }],
@@ -699,6 +715,7 @@ function client(agent: FamilyConversationAgent) {
 		replies,
 		latest,
 		model,
+		decisions,
 		fetch,
 		button,
 		press,
@@ -719,7 +736,9 @@ function client(agent: FamilyConversationAgent) {
 		text: (text: string, id = String(seq + 1)) =>
 			send({ type: "message", message: { type: "text", id, text } }),
 		unsend: (id: string) => send({ type: "unsend", unsend: { messageId: id } }),
-		process: async (response = "") => {
+		process: async (response = "", intent = "other", addressed = true) => {
+			direct = addressed;
+			finance = intent;
 			answer = response;
 			const job = jobs.shift();
 			if (!job) throw Error("missing job");
@@ -940,7 +959,9 @@ it("reviews just the available card data directly in family LINE even without a 
 		namespace.get(namespace.idFromName(crypto.randomUUID())),
 		async (agent, state) => {
 			await lineHarness(agent, async (c) => {
+				expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(0);
 				await c.text("くろちゃん、先月の家計 振り返って！");
+				await c.process("", "household");
 				const reply = c.latest()?.text;
 				expect(reply).toContain("取込分のみ");
 				expect(reply).toContain("利用5回、合計4,850円（返金を反映）");
@@ -949,16 +970,30 @@ it("reviews just the available card data directly in family LINE even without a 
 				expect(reply).not.toMatch(/ほか|別家族|前月差|貯蓄率|前月店/);
 				expect(c.latest()?.quickReply).toBeUndefined();
 				await linePanel.saveSpending({ ...card, version: 1 });
-				await c.text("先月家計振り返ってください");
+				await c.text("この前のひと月、うちのお金の出入りどうだった？");
+				await c.process("", "household");
 				expect(c.latest()?.text).toContain("前月差 +4,000円");
 				expect(c.latest()?.text).toContain("確認済み");
 				await c.text("家計を振り返って");
+				await c.process("", "household");
 				expect(c.latest()?.text).toContain("4,850円");
+				await c.text("家計を振り返ってみたんだよね");
+				await c.process("", "other", false);
+				expect(c.replies).toHaveLength(3);
 				expect(c.jobs).toHaveLength(0);
 				expect(c.model).toHaveLength(0);
+				expect(c.decisions).toHaveLength(4);
+				expect(c.decisions[0]).toMatchObject({
+					query: { questions: { finance_read: { type: "choice" } } },
+				});
+				expect(JSON.stringify(c.decisions)).not.toMatch(/架空カード|架空店|4,850|書店/);
 				expect((await linePanel.spending(month)).current.version).toBe(2);
 				expect((await linePanel.web()).household[0]?.result).toBeNull();
-				expect(state.storage.sql.exec("SELECT * FROM family_messages").toArray()).toHaveLength(0);
+				const stored = JSON.stringify(
+					state.storage.sql.exec("SELECT text FROM family_outgoing").toArray(),
+				);
+				expect(stored).toContain("家族の資産を照会しました");
+				expect(stored).not.toMatch(/架空カード|架空店|4,850|書店/);
 			});
 		},
 	);

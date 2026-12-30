@@ -156,6 +156,7 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
+		if (route.finance && latest) return this.prepareFinance(job, latest, route.finance);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
@@ -372,22 +373,33 @@ export class ConversationPlanner {
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
+	private async prepareFinance(
+		job: GenerationJob,
+		latest: ConversationSnapshot["messages"][number],
+		view: NonNullable<Routed["finance"]>,
+	) {
+		const tool = this.assetTool(job, latest);
+		if (!tool) return;
+		await tool.read({ view });
+		if (this.assetCommit) return preparedTurn({ commit: this.assetCommit }, latest.speaker);
+	}
+	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
+		if (
+			!this.env.DB ||
+			latest.speaker === "unknown" ||
+			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
+		)
+			return;
+		return familyAssetQuery(this.env.DB, job.groupId, latest.text, (commit) => {
+			this.assetCommit = commit;
+		});
+	}
 	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
-		if (
-			!job.passive &&
-			latest.speaker !== "unknown" &&
-			this.env.DB &&
-			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
-		) {
-			tools.push(
-				familyAssetQuery(this.env.DB, job.groupId, latest.text, (commit) => {
-					this.assetCommit = commit;
-				}),
-			);
-		}
+		const asset = !job.passive && this.assetTool(job, latest);
+		if (asset) tools.push(asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
 		});

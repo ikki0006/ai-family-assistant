@@ -15,6 +15,7 @@ const result = z.object({
 		should_propose_job: binary.optional(),
 		improvement_request: binary.optional(),
 		needs_history: binary.optional(),
+		finance_read: z.object({ choice: z.string(), confidence: probability }).optional(),
 		thread: z.object({ choice: z.string(), confidence: probability }),
 	}),
 });

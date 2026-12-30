@@ -11,9 +11,15 @@
 - Before delivering executable changes, run `pnpm verify` when dependencies are available and report any unavailable checks.
 - Keep real conversations, credentials, Terraform state, and local environment files out of Git.
 
+## Natural-language features in LINE
+
+- For new or changed conversational features, route intent through the shared Gemini Decisions request in `src/application/decisions/route-conversation.ts`. Reuse an existing question or add a bounded choice in `src/application/prompts/decisions.ts`. Do not gate natural requests on exact phrases, keywords, particles or regexes, or add a separate model call just to classify one feature. Use the existing tool planner for detail selection and complex requests.
+- Keep structured inputs (signed postbacks, attachments, explicit commands and sensitive form fields), value parsing, authorization, validation, calculations and confirmation in code. Decisions selects intent only. Never send stored financial data to the model. A low-confidence or failed classification cannot authorize disclosure or a write.
+
 ## Self-review for Codex and improvement generation
 
 - In local Codex sessions, review the actual diff before delivery without waiting for a separate request. Include staged changes and relevant new files. Preserve unrelated edits. Compare behavior to the request, callers and tests. Fix concrete findings, rerun affected checks and review the resulting changes.
+- For feature additions and bug fixes, check the Decisions route with paraphrases, omitted words, unmentioned bot requests, family chatter, conflicting intents and classifier failure. Reject fixes that only add another trigger phrase. Exercise the actual LINE path and distinguish fixed classifier fixtures from live evaluations.
 - For LLM changes, inspect explicit and inferred requests, Decisions routing, thread isolation, recipient confidence thresholds, family handoff within the same group, independent LINE confirmation for deletion or overwrite, unsend before commit, target versions, user-message provenance and LINE/MCP identity boundaries. Keep personal balances and execution approval out of model tools. Check malformed outputs, timeouts and Gateway budgets.
 - For LLM or agent behavior changes, capture a local baseline before editing when practical, then compare using `pnpm eval:agent` as documented in docs/improvements.md. Report per-case regressions, fix the implementation and rerun. Never copy real messages, model outputs or credentials into evaluation cases.
 - Use synthetic regression cases with observable outcomes. Distinguish mocked checks from actual model evaluations. Report findings fixed, remaining issues and checks run. Local review uses the current session without triggering Actions or extra API calls. Actions uses the bounded loop in docs/improvements.md.

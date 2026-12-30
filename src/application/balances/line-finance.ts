@@ -2,7 +2,7 @@ import { type Row, preview } from "../../../shared/card";
 import { cardName, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
 import type { FinanceButton } from "../ports/quick-reply";
-import { consult, householdAnswer } from "./consult";
+import { householdAnswer } from "./consult";
 import { type Proposal, example, previewHousehold, proposal } from "./line-input";
 
 type Input = { rows: Row[]; card: string; ocr: boolean };
@@ -189,7 +189,6 @@ async function handleText(
 	if (kind === "finish")
 		return finish((await panel.spending(shiftMonth(jst().slice(0, 7), -1))).current);
 	if (kind === "help") return { text: help };
-	if (kind === "review") return { text: await consult(panel, "household", text) };
 	if (kind === "change" || kind === "draft") {
 		const data = await panel.web();
 		const draft = kind === "draft" ? previewHousehold(data) : proposal(text, data, key, Date.now());

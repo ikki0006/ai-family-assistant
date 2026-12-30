@@ -12,6 +12,7 @@ export function briefingSettings(db: D1Database, group: string): BriefingSetting
 				: { ...defaults };
 		},
 		async save({ version, ...settings }) {
+			if (settings.weather === "off") settings.weather = undefined;
 			const json = JSON.stringify(settings);
 			const query =
 				version === 0

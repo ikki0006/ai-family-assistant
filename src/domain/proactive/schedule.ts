@@ -39,6 +39,13 @@ export function quiet(p: Preferences, at: number) {
 export function dayStart(day: string) {
 	return Date.parse(`${day}T00:00:00+09:00`);
 }
+export function weatherSlot(p: Preferences, slot: Slot, now: number) {
+	if ([0, 6].includes(new Date(slot.day).getUTCDay())) return false;
+	if (slot.kind === "evening" || quiet(p, now)) return false;
+	if (slot.kind === "morning") return formatJst(now).slice(11) < "20:00";
+	const time = formatJst(now).slice(11);
+	return time >= "07:00" && time < "20:00" && (p.morning ? time > p.morningAt : time >= "11:00");
+}
 export function suggestionsEnabled(p: Preferences) {
 	return p.preparation || p.conversations || Boolean(p.weather && p.weather !== "off");
 }
@@ -54,8 +61,12 @@ export function slots(p: Preferences, tick: number): Slot[] {
 	}
 	if (due.length || !canSuggest(p, tick) || !suggestionsEnabled(p)) return due;
 	const cadence = p.level === "active" ? 30 : 60;
-	if (Math.floor((tick - dayStart(day)) / 60000) % cadence === 0)
-		due.push({ day, kind: "extra", key: `${stamp}/extra` });
+	const extra: Slot = { day, kind: "extra", key: `${stamp}/extra` };
+	if (
+		Math.floor((tick - dayStart(day)) / 60000) % cadence === 0 &&
+		(p.conversations || p.preparation || weatherSlot(p, extra, tick))
+	)
+		due.push(extra);
 	return due;
 }
 export function canSuggest(p: Preferences, now: number) {

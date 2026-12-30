@@ -1,8 +1,7 @@
 import { due, evidence, refresh } from "../application/proactive/refresh";
-import { type Preferences, type Slot, fresh } from "../domain/proactive/schedule";
+import { type Preferences, type Slot, fresh, weatherSlot } from "../domain/proactive/schedule";
 import {
-	cycle as currentCycle,
-	usableSlot,
+	currentForecast,
 	weatherAdvice,
 	weatherOpportunity,
 	weatherScope,
@@ -53,11 +52,11 @@ export async function weatherFor(
 	countUse = false,
 ) {
 	const scope = weatherScope(p);
-	if (!scope || !usableSlot(p, slot, now)) return;
+	if (!scope || !weatherSlot(p, slot, now)) return;
 	const saved = evidence(await publicChecks(db, group, "weather").load(), scope, now);
 	const forecast = forecastSchema.safeParse(saved?.value);
 	if (!forecast.success) return;
-	if (countUse && saved && forecast.data.issued <= now && forecast.data.issued >= currentCycle(now))
+	if (countUse && saved && currentForecast(forecast.data, now))
 		await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
 	return weatherAdvice(p, slot, now, forecast.data);
 }

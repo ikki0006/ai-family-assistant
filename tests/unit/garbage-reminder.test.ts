@@ -208,3 +208,49 @@ it("delivers the normal collection even when the expiry warning fails", async ()
 	expect(push.mock.calls[0]?.[1]).toContain("品目A");
 	expect(dependencies.ledger.markSent).toHaveBeenCalledOnce();
 });
+
+it("checks only delivery windows and corrects one warning exactly once across the new year", async () => {
+	const start = at("2026-12-29T00:00:00+09:00");
+	const sent = new Set<string>();
+	const push = vi.fn();
+	const load = vi.fn().mockResolvedValue(schedule);
+	const deps = {
+		store: { load },
+		sender: { push },
+		groupId: "example",
+		ledger: {
+			wasSent: async (key: string) => sent.has(key),
+			markSent: async (key: string) => {
+				sent.add(key);
+			},
+		},
+	};
+	for (let i = 0; i < 7 * 24 * 12; i++) {
+		const now = start + i * 300000;
+		if (i === 2 * 24 * 12 + 120) {
+			load.mockResolvedValue(
+				applyClosure(
+					schedule,
+					{
+						scope: "2026",
+						window: "2026-12-31",
+						revision: 2,
+						attempts: 1,
+						status: "ready",
+						next: now,
+						evidence: { value: "closed", checked: now, expires: now + 4 * 86400000 },
+					},
+					now,
+				),
+			);
+		}
+		await sendGarbageReminder(deps, now, now);
+		await sendGarbageReminder(deps, now, now);
+	}
+	expect(load).toHaveBeenCalledTimes(7 * 2 * 3 * 2);
+	const notes = push.mock.calls.map((c) => c[1]);
+	expect(notes.filter((text) => text.includes("特別日程は未確認"))).toHaveLength(1);
+	expect(notes.filter((text) => text.includes("収集がお休み"))).toHaveLength(1);
+	expect(notes.filter((text) => text.includes("品目B"))).toHaveLength(0);
+	expect(push).toHaveBeenCalledTimes(sent.size);
+});

@@ -73,3 +73,31 @@ it("fails closed for missing destination or corrupt schedule, without external c
 	await expect(runGarbageReminder(time, bindings, fetcher, time)).rejects.toThrow();
 	expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("records the actual holiday in a warning even if the seasonal dedup key points to December", async () => {
+	const at = Date.parse("2026-12-31T23:00:00+09:00");
+	await db
+		.prepare("UPDATE garbage_schedule SET config_json=? WHERE id=1")
+		.bind(
+			JSON.stringify({ ...config, overrides: { "2026-12-31": [] }, validThrough: "2027-03-31" }),
+		)
+		.run();
+	const recordSent = vi.fn();
+	const namespace = {
+		idFromName: () => bindings.LINE_ALLOWED_GROUP_ID,
+		get: () => ({ recordSent }),
+	};
+	const runtime = { ...bindings, CONVERSATIONS: namespace } as unknown as Parameters<
+		typeof runGarbageReminder
+	>[1];
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockImplementation(async () => Response.json({ sentMessages: [{ id: "m1" }] }));
+	await runGarbageReminder(at, runtime, fetcher, at);
+	await runGarbageReminder(at + 9 * 3600000, runtime, fetcher, at + 9 * 3600000);
+	expect(recordSent).toHaveBeenCalledExactlyOnceWith(
+		"m1",
+		expect.stringContaining("1/1"),
+		"2027-01-01",
+	);
+});

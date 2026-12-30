@@ -56,11 +56,15 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 		if (collection.labels.length)
 			return {
 				key,
-				text: `${title}\n家族の個別設定は${collection.labels.join("・")}です。区の公式案内では年末年始の休止期間なので、出す前に確認してください。\n${holidayUrl}`,
+				text: `${title}\n家族の個別設定　${collection.labels.join("・")}（区の公式日程は休止）\n${holidayUrl}`,
 			};
-		const conflict = holidays(year).flatMap((d) =>
-			schedule.overrides[d]?.length ? [`${d} ${schedule.overrides[d]?.join("・")}`] : [],
-		);
+		const conflict = holidays(year)
+			.filter((d) => d >= schedule.validFrom && d <= schedule.validThrough)
+			.flatMap((d) =>
+				schedule.overrides[d]?.length
+					? [`${d} ${schedule.overrides[d]?.join("・").slice(0, 240)}`]
+					: [],
+			);
 		return {
 			key: `garbage:${year}-12-31:closed`,
 			text: `練馬区の公式日程を確認しました。12月31日〜1月3日は資源回収・ごみ収集がお休みです。${conflict.length ? `家族の個別設定を優先して残していますが、公式案内と異なります。出す前に確認してください。\n${conflict.join("\n")}` : ""}\n${holidayUrl}`,
@@ -91,6 +95,7 @@ export async function sendGarbageReminder(
 	now: number,
 ) {
 	if (now < scheduledTime || now - scheduledTime > 15 * 60_000) return;
+	if (!collectionTarget(scheduledTime)) return;
 	const schedule = await dependencies.store.load();
 	if (!schedule) throw new Error("Garbage schedule missing");
 	const reminder = planGarbageReminder(schedule, scheduledTime);

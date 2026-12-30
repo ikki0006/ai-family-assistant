@@ -39,7 +39,14 @@ export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, ti
 	const p = await briefingSettings(env.DB, groupId).load();
 	if (slots(p, tick).some((s) => log.available(s, p, tick)))
 		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
-	await scheduleWeather(env.DB, env.JOBS_QUEUE, groupId, tick, p);
+	await scheduleWeather(
+		env.DB,
+		env.JOBS_QUEUE,
+		groupId,
+		tick,
+		p,
+		(slot, at) => log.available(slot, p, at) && !log.recentSuggestion(at),
+	);
 }
 type Context = {
 	replies: QuickReplies;

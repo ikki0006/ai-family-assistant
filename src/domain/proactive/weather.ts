@@ -22,18 +22,24 @@ function cycle(at: number) {
 	return start + (h >= 17 ? 17 : h >= 11 ? 11 : h >= 5 ? 5 : -7) * hour;
 }
 function usableSlot(p: Preferences, slot: Slot, now: number) {
+	if ([0, 6].includes(new Date(slot.day).getUTCDay())) return false;
 	if (slot.kind === "evening" || quiet(p, now)) return false;
 	if (slot.kind === "morning") return true;
 	const time = formatJst(now).slice(11);
-	return time >= (p.morning ? "07:00" : "11:00") && time < "20:00";
+	return time >= "07:00" && time < "20:00" && (p.morning ? time > p.morningAt : time >= "11:00");
 }
-export function weatherOpportunity(p: Preferences, tick: number) {
+export function weatherOpportunity(
+	p: Preferences,
+	tick: number,
+	available?: (slot: Slot, at: number) => boolean,
+) {
 	const scope = weatherScope(p);
 	if (!scope) return;
 	for (let minutes = 30; minutes >= 5; minutes -= 5) {
 		const at = tick + minutes * 60000;
 		const target = slots(p, at).find((slot) => slot.kind !== "evening");
 		if (!target || !usableSlot(p, target, at)) continue;
+		if (available && !available(target, at)) continue;
 		if (cycle(tick) !== cycle(at)) continue;
 		const issued = cycle(tick);
 		return { scope, window: String(issued), until: issued + 12 * hour };
@@ -63,7 +69,7 @@ export function weatherAdvice(
 		key: `weather/${slot.day}/${p.weather}/${action}`,
 		issued: forecast.issued,
 		until,
-		message: `${body}\n気象庁の予報（${formatJst(forecast.issued).slice(5)}発表）をもとに作成`,
+		message: `${body}\n気象庁の予報（${formatJst(forecast.issued).slice(5)}発表）をもとに作成\nhttps://www.jma.go.jp/bosai/forecast/`,
 	});
 	const rain = forecast.rain.find(
 		(r) =>

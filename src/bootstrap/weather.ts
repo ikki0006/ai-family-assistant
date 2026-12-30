@@ -12,8 +12,9 @@ export async function scheduleWeather(
 	groupId: string,
 	tick: number,
 	p: Preferences,
+	available: (slot: Slot, at: number) => boolean,
 ) {
-	const op = weatherOpportunity(p, tick);
+	const op = weatherOpportunity(p, tick, available);
 	if (op && due(await publicChecks(db, groupId, "weather").load(), op, tick))
 		await queue.send({ type: "weather-check", groupId, tick });
 }

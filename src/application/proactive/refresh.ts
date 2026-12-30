@@ -1,5 +1,10 @@
 import type { CheckState, PublicChecks } from "../ports/public-checks";
-export type Opportunity = { scope: string; window: string; until: number };
+export type Opportunity = {
+	scope: string;
+	window: string;
+	until: number;
+	retryUnpublished?: boolean;
+};
 export function evidence(state: CheckState | null, scope: string, now: number) {
 	if (
 		state?.scope === scope &&
@@ -15,7 +20,9 @@ export function due(state: CheckState | null, op: Opportunity, now: number) {
 	if (state.status === "active" && now < state.next) return false;
 	if (state.window !== op.window) return true;
 	return (
-		(state.status === "active" || state.status === "failed") &&
+		(state.status === "active" ||
+			state.status === "failed" ||
+			(op.retryUnpublished === true && state.status === "unpublished")) &&
 		state.attempts < 2 &&
 		now >= state.next
 	);
@@ -63,7 +70,7 @@ function finish(
 	if (result === undefined) return { ...row, status: "failed", next: now + 5 * 60_000 };
 	if (!result) {
 		const { evidence: _old, ...rest } = row;
-		return { ...rest, status: "unpublished" };
+		return { ...rest, status: "unpublished", next: now + 5 * 60_000 };
 	}
 	if (!Number.isSafeInteger(result.expires) || result.expires <= now)
 		return { ...row, status: "stale" };

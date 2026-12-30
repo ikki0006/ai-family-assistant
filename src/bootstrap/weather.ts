@@ -36,8 +36,9 @@ export async function refreshWeather(env: Bindings, group: string, tick: number)
 		op,
 		async () => {
 			const value = await readWeather(zone);
-			if (value.issued > Date.now() || value.issued < Number(op.window))
-				throw Error("Forecast not updated");
+			if (value.issued > Date.now()) throw Error("Invalid forecast timestamp");
+			if (value.issued < Number(op.window) || (!value.rain.length && !value.temperatures.length))
+				return null;
 			return { value, expires: value.issued + 13 * 3600000 };
 		},
 		async () => weatherScope(await settings.load()) === op.scope,

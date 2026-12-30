@@ -19,7 +19,9 @@ export async function recordCheck(
 			db
 				.prepare("INSERT OR IGNORE INTO public_check_activity VALUES(?,?,?,?,?)")
 				.bind(family, source, sample, now, outcome),
-			db.prepare("DELETE FROM public_check_activity WHERE at<?").bind(now - period),
+			db
+				.prepare("DELETE FROM public_check_activity WHERE family=? AND at<?")
+				.bind(family, now - period),
 		])
 		.catch(() => undefined);
 }

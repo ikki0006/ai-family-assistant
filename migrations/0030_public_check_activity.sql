@@ -6,4 +6,4 @@ CREATE TABLE IF NOT EXISTS public_check_activity (
  outcome TEXT NOT NULL,
  PRIMARY KEY(family, source, sample)
 );
-CREATE INDEX IF NOT EXISTS public_check_time ON public_check_activity(at);
+CREATE INDEX IF NOT EXISTS public_check_time ON public_check_activity(family,at);

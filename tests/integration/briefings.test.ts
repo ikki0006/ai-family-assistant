@@ -986,3 +986,104 @@ it("records public checks separately by family and counts retries on the same JS
 		reused: 1,
 	});
 });
+
+it("keeps a late forecast separate from errors and limits the follow-up to one", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	const group = "late";
+	await briefingSettings(db, group).save({ ...defaults, weather: "tokyo" });
+	const time = Date.parse("2030-01-01T07:30:00+09:00");
+	const clock = vi.spyOn(Date, "now");
+	const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+		Response.json([
+			{
+				reportDatetime: "2029-12-31T17:00:00+09:00",
+				timeSeries: [
+					{
+						timeDefines: ["2030-01-01T18:00:00+09:00"],
+						areas: [{ area: { code: "130010" }, pops: ["80"] }],
+					},
+				],
+			},
+		]),
+	);
+	try {
+		for (const min of [0, 1, 5, 10]) {
+			const tick = time + min * 60000;
+			clock.mockReturnValue(tick);
+			await refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+		}
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(await checkCounts(db, group, time + 600000)).toMatchObject({
+			failed: 0,
+			unpublished: 2,
+			ready: 0,
+			failureDays: 0,
+		});
+	} finally {
+		vi.restoreAllMocks();
+	}
+});
+
+it("counts rain, quiet skies and a public outage apart from the scheduled deliveries", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	await withMondays(async ({ group, deliver, messages, run, sql }) => {
+		await briefingSettings(db, group).save({
+			...defaults,
+			weather: "tokyo",
+			preparation: false,
+			conversations: false,
+		});
+		const send = globalThis.fetch;
+		let reads = 0;
+		for (const i of [0, 1, 2]) {
+			const morning = monday + i * 86400000;
+			const tick = morning - 1800000;
+			vi.mocked(Date.now).mockReturnValue(tick);
+			globalThis.fetch = async () => {
+				reads++;
+				if (i === 2) throw Error("unavailable");
+				return Response.json([
+					{
+						reportDatetime: new Date(morning - 3 * 3600000).toISOString(),
+						timeSeries: [
+							{
+								timeDefines: [new Date(morning + 10 * 3600000).toISOString()],
+								areas: [{ area: { code: "130010" }, pops: [i ? "0" : "70"] }],
+							},
+						],
+					},
+				]);
+			};
+			const refreshOnce = () =>
+				refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+			await refreshOnce();
+			await refreshOnce();
+			globalThis.fetch = send;
+			await deliver(morning);
+			await deliver(morning);
+			await deliver(morning + 3600000);
+		}
+		expect(reads).toBe(3);
+		expect(run).not.toHaveBeenCalled();
+		expect(messages).toHaveLength(3);
+		expect(messages[0]).toContain("傘");
+		expect(messages.slice(1).join("")).not.toContain("傘");
+		expect(new FamilyDeliveries(sql).stats(Date.now())).toMatchObject({
+			total: 6,
+			plain: 2,
+			bundled: 1,
+			extra: 0,
+			skipped: 3,
+			proposals: 1,
+		});
+		expect(await checkCounts(db, group, Date.now())).toMatchObject({
+			ready: 2,
+			failed: 1,
+			reused: 4,
+		});
+	});
+});

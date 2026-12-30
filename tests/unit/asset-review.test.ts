@@ -21,6 +21,7 @@ const rows = [1, 2].map((i) => ({
 	version: 1,
 	income: 100000,
 	consumption: 99000,
+	principal: 0,
 }));
 const card = [1, 2, 3, 4].map((i) => ({
 	month: shiftMonth(now, -i),

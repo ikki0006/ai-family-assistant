@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { fundView } from "../../src/domain/assets/funds";
 import { cashResult, householdView } from "../../src/domain/assets/household";
-const row = { month: "2025-12", version: 1, income: 400000, consumption: 340000 };
+const row = { month: "2025-12", version: 1, income: 400000, consumption: 340000, principal: 0 };
 it("does not treat missing inputs as zero, or assume a rate without income", () => {
 	expect(cashResult({ ...row, income: null })).toBeNull();
 	expect(cashResult({ ...row, consumption: null })).toBeNull();
@@ -28,6 +28,10 @@ it("separates the previous household surplus from future monthly requirements", 
 		difference: "20000",
 	});
 	expect(householdView([row], { ...view, monthly: null })[0]?.difference).toBeNull();
+	expect(householdView([{ ...row, principal: 60000, consumption: 320000 }], view)[0]).toMatchObject(
+		{ available: "20000", difference: "-20000" },
+	);
+	expect(householdView([{ ...row, principal: null }], view)[0]?.difference).toBeNull();
 	expect(result[1]?.result).toBeNull();
 });
 it("can show rising net worth beside a deficit for the same completed month", () => {

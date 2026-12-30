@@ -36,7 +36,7 @@ function capacity(rows: Household, month: string) {
 	return {
 		topic: "capacity" as const,
 		title: "積み立ての負担",
-		reason: "直近2か月の家計収支は、どちらも今後の月の積立目安を下回っています。",
+		reason: "直近2か月の元本返済後の積立余力は、どちらも今後の月の積立目安を下回っています。",
 		action: "臨時の支出があったかを確認し、今の積立額を続けられるか話し合いませんか？",
 	};
 }

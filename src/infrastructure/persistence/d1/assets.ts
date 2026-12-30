@@ -35,7 +35,7 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async household() {
 			const rows = await db
 				.prepare(
-					"SELECT month,version,income,consumption FROM family_asset_household WHERE group_id=? ORDER BY month DESC",
+					"SELECT month,version,income,consumption,principal FROM family_asset_household WHERE group_id=? ORDER BY month DESC",
 				)
 				.bind(group)
 				.all<{
@@ -43,15 +43,24 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 					version: number;
 					income: number | null;
 					consumption: number | null;
+					principal: number | null;
 				}>();
 			return rows.results;
 		},
 		async saveHousehold(row) {
 			const result = await db
-				.prepare(`INSERT INTO family_asset_household(group_id,month,version,income,consumption)
- SELECT ?1,?2,?3+1,?4,?5 WHERE COALESCE((SELECT version FROM family_asset_household WHERE group_id=?1 AND month=?2),0)=?3
- ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption`)
-				.bind(group, row.month, row.version, row.income, row.consumption)
+				.prepare(`INSERT INTO family_asset_household(group_id,month,version,income,consumption,principal)
+ SELECT ?1,?2,?3+1,?4,?5,?6 WHERE COALESCE((SELECT version FROM family_asset_household WHERE group_id=?1 AND month=?2),0)=?3
+ ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption,principal=CASE WHEN ?7 THEN excluded.principal ELSE family_asset_household.principal END`)
+				.bind(
+					group,
+					row.month,
+					row.version,
+					row.income,
+					row.consumption,
+					row.principal ?? null,
+					Number(row.principal !== undefined),
+				)
 				.run();
 			return result.meta.changes === 1;
 		},

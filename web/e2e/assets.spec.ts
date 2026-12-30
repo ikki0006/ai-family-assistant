@@ -587,6 +587,7 @@ test("saves family totals independently of card spending", async ({ page }) => {
 		version: 0,
 		income: 400000,
 		consumption: 340000,
+		principal: null,
 	});
 });
 
@@ -617,6 +618,7 @@ test("previews overlapping goals without writing balances or assumptions", async
 						version: 1,
 						income: 320000,
 						consumption: 290000,
+						principal: 0,
 						result: { savings: 30000, rate: "9.4" },
 						difference: "-20000",
 						netChange: null,

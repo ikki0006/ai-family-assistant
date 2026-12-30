@@ -13,6 +13,7 @@ import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
 import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
+import principalMigration from "../../migrations/0027_household_principal.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
@@ -28,6 +29,7 @@ beforeAll(async () => {
 	await db.exec(weeklySettings);
 	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
+	await db.exec(principalMigration);
 	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
@@ -447,16 +449,19 @@ it("keeps monthly household totals separate from imports, mixed identities and s
 		consumption: 340000,
 	};
 	expect((await post({ ...cmd, month: "2999-01" })).status).toBe(400);
+	expect((await post({ ...cmd, principal: -1 })).status).toBe(400);
 	expect((await post({ ...cmd, income: -1 })).status).toBe(400);
-	expect((await post(cmd)).status).toBe(200);
+	expect((await post({ ...cmd, principal: 20000 })).status).toBe(200);
 	expect((await post(cmd)).status).toBe(409);
 	const data = await panel.web();
 	expect(data.household.find((r) => r.month === cmd.month)?.result?.savings).toBe(60000);
+	expect(data.household.find((r) => r.month === cmd.month)?.available).toBe("40000");
 	expect(await panel.load()).not.toHaveProperty("household");
 	expect((await assetPanel(db, "other").web()).household.some((r) => r.income !== null)).toBe(
 		false,
 	);
 	expect((await post({ ...cmd, version: 1, income: null })).status).toBe(200);
+	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.principal).toBe(20000);
 	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.result).toBeNull();
 });
 

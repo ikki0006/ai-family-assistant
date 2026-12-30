@@ -52,11 +52,12 @@ function Outlook({ funds, input }: { funds: Funds; input: Assumptions }) {
 }
 type Previous = Portfolio["household"][number] | undefined;
 function Scenario({ funds, previous }: { funds: Funds; previous: Previous }) {
-	const [values, change] = useState<{ income: string; living: string }>();
+	const [values, change] = useState<{ income: string; living: string; fixed: string }>();
 	const base = previous?.result ? previous : null;
 	const current = values ?? {
 		income: String(base?.income ?? ""),
 		living: String(base?.consumption ?? ""),
+		fixed: String(base?.principal ?? ""),
 	};
 	const [input, set] = useState<Assumptions>();
 	const [error, warn] = useState("");
@@ -95,7 +96,7 @@ function Scenario({ funds, previous }: { funds: Funds; previous: Previous }) {
 				{base && (
 					<p className="rounded-lg bg-secondary p-3">
 						{monthLabel(base.month)}の家計を{values ? "再利用できます" : "初期値にしています"}
-						。臨時支出や固定返済と重なる利息は生活費から除いてください。
+						。利息は生活費に含め、臨時支出は除いてください。
 						{values && (
 							<Button
 								variant="outline"
@@ -134,8 +135,15 @@ function Scenario({ funds, previous }: { funds: Funds; previous: Previous }) {
 						/>
 					</label>
 					<label>
-						月の固定返済など（円）
-						<input className={field} required inputMode="numeric" name="fixed" defaultValue="0" />
+						月の元本返済（円、返済なしは0）
+						<input
+							className={field}
+							required
+							inputMode="numeric"
+							name="fixed"
+							value={current.fixed}
+							onChange={(e) => change({ ...current, fixed: e.target.value })}
+						/>
 					</label>
 					<label>
 						生活費の年上昇率（%）
@@ -165,7 +173,7 @@ function Scenario({ funds, previous }: { funds: Funds; previous: Previous }) {
 					</label>
 				</div>
 				<p>
-					固定返済には上昇率を適用しません。目標額と確保済みの額は固定。年率は月換算し、マイナス残高に金利は付きません。入力は保存されません。
+					元本返済には上昇率を適用しません。目標額と確保済みの額は固定。年率は月換算し、マイナス残高に金利は付きません。入力は保存されません。
 				</p>
 				{error && <p role="alert">{error}</p>}
 				<Button type="submit">期限まで試算</Button>

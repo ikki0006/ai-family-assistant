@@ -8,6 +8,7 @@ export type Household = {
 	version: number;
 	income: number | null;
 	consumption: number | null;
+	principal?: number | null | undefined;
 };
 export function cashResult(row: Household) {
 	const { income, consumption } = row;
@@ -31,13 +32,16 @@ export function householdView(
 			version: 0,
 			income: null,
 			consumption: null,
+			principal: null,
 		};
 		const result = cashResult(row);
+		const available =
+			result && row.principal != null ? BigInt(result.savings) - BigInt(row.principal) : null;
 		const difference =
-			result && current !== null ? String(BigInt(result.savings) - BigInt(current)) : null;
+			available !== null && current !== null ? String(available - BigInt(current)) : null;
 		const netChange = result
 			? monthlyDelta(balanceMonth(included, month), balanceMonth(included, shiftMonth(month, -1)))
 			: null;
-		return { ...row, result, difference, netChange };
+		return { ...row, available: available?.toString() ?? null, result, difference, netChange };
 	});
 }

@@ -4,7 +4,7 @@ import { collectionRows, manageLists, parseListAction } from "../../application/
 import type { FamilyLists } from "../../application/ports/family-lists";
 import type { JobPage, LibraryQuery, SpacePage } from "../../application/ports/library";
 import { collection } from "../tools/list-input";
-import { options } from "./research-mcp";
+import { options } from "./contract";
 
 interface Family {
 	group: string;
@@ -42,7 +42,7 @@ export function registerFamilyTools(server: McpServer, family: Family) {
 		{
 			...options(
 				"共有リストの作成・項目追加はcreate/add。先にlist_collectionsでversionとIDを取得。rename/delete/edit/removeは変更点を示して本人の了承を得てからconfirmedNameに現在のリスト名（項目なら現在の本文）を指定する。",
-				true,
+				"destructive",
 			),
 			inputSchema: collection.omit({ page: true }).extend({
 				op: collection.shape.op.exclude(["show"]),

@@ -73,7 +73,7 @@ module.exports = {
 			severity: "error",
 			from: {
 				pathNot:
-					"^src/(application/balances/|infrastructure/(persistence/d1/(balances|assets)\\.ts)|presentation/router/balance-mcp\\.ts|bootstrap/(mcp|assets)\\.ts)$|^src/application/balances/",
+					"^src/(application/balances/|infrastructure/(persistence/d1/(balances|assets)\\.ts)|presentation/mcp/assets\\.ts|bootstrap/(mcp|assets)\\.ts)$|^src/application/balances/",
 			},
 			to: {
 				path: "^src/(application/ports/balances\\.ts|application/balances/|infrastructure/(persistence/d1/(balances|assets)\\.ts))",

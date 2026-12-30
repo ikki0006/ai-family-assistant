@@ -16,7 +16,7 @@ import { processGenerationBatch } from "../../src/bootstrap/process-generation-b
 import { createWeb } from "../../src/bootstrap/web";
 import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
-import { registerBalanceTools } from "../../src/presentation/router/balance-mcp";
+import { registerBalanceTools } from "../../src/presentation/mcp/assets";
 import { createRouter } from "../../src/presentation/router/create-router";
 
 const db = (env as unknown as { DB: D1Database }).DB;

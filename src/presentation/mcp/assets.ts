@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { manageBalances } from "../../application/balances/manage-balances";
 import { BalanceError, type BalanceRepository } from "../../application/ports/balances";
-import { name, profile } from "./asset-profile";
+import { name, profile } from "../router/asset-profile";
 
 async function result(work: () => Promise<unknown>) {
 	try {
@@ -23,13 +23,7 @@ async function result(work: () => Promise<unknown>) {
 		};
 	}
 }
-function toolOptions(description: string, write = false, destructiveHint = false) {
-	return {
-		description,
-		annotations: { readOnlyHint: !write, destructiveHint, openWorldHint: false },
-		_meta: { securitySchemes: [{ type: "oauth2" }] },
-	};
-}
+import { options } from "./contract";
 export function registerBalanceTools(
 	server: McpServer,
 	repository: BalanceRepository,
@@ -58,9 +52,9 @@ export function registerBalanceTools(
 	server.registerTool(
 		"create_account",
 		{
-			...toolOptions(
+			...options(
 				`${scope}口座を登録する。任意でWebと共通のprofileと確認済みMoneytreeの対応を指定。再送前はlist_accountsで確認。実口座番号・銀行ログイン情報は入力しない。`,
-				true,
+				"write",
 			),
 			inputSchema: z
 				.object({
@@ -75,7 +69,7 @@ export function registerBalanceTools(
 	server.registerTool(
 		"list_accounts",
 		{
-			...toolOptions(`${scope}登録口座、分類、versionとMoneytreeの対応を一覧取得する。`),
+			...options(`${scope}登録口座、分類、versionとMoneytreeの対応を一覧取得する。`),
 			inputSchema: z.object({}).strict(),
 		},
 		() => result(() => service.listAccounts()),
@@ -83,9 +77,9 @@ export function registerBalanceTools(
 	server.registerTool(
 		"record_balance",
 		{
-			...toolOptions(
+			...options(
 				`${scope}口座に申告されたJPY残高を追記。負債は負の額。銀行確認済みとは扱わない。同一操作の再送には同じ冪等キー、訂正には新しいキーを使う。`,
-				true,
+				"write",
 			),
 			inputSchema: z
 				.object({
@@ -101,7 +95,7 @@ export function registerBalanceTools(
 	server.registerTool(
 		"list_balance_history",
 		{
-			...toolOptions(
+			...options(
 				"指定口座の基準日時による期間内の履歴。両端を含む。新しい順で最大100件、訂正も残る。",
 			),
 			inputSchema: z
@@ -118,7 +112,7 @@ export function registerBalanceTools(
 	server.registerTool(
 		"get_balance_summary",
 		{
-			...toolOptions(
+			...options(
 				`${scope}集計対象口座でas_ofが最新の記録を合計。同時刻は保存順序sequenceの大きい訂正を優先。未記録と符号不一致（invalid=true）は除外。complete=falseなら注記を伝える。合計は整数円の10進文字列、有効な記録がなければnull。現在の実残高ではない。`,
 			),
 			inputSchema: z.object({}).strict(),
@@ -128,10 +122,9 @@ export function registerBalanceTools(
 	server.registerTool(
 		"set_moneytree_link",
 		{
-			...toolOptions(
+			...options(
 				"家族口座とMoneytreeの対応を本人の承認後に設定。list_accountsのversionを使用。解除はmoneytreeをnullにする。競合時は再確認する。",
-				true,
-				true,
+				"destructive",
 			),
 			inputSchema: z.strictObject({
 				account_id: account,
@@ -145,9 +138,9 @@ export function registerBalanceTools(
 	server.registerTool(
 		"sync_moneytree_balances",
 		{
-			...toolOptions(
+			...options(
 				"Moneytreeで取得した家族口座の整数円残高を一括追記。observed_atは取得日時、source_updated_atは判明した更新日時のみ。登録済みの組だけ。日本時間の取得日ごとに1回。重複口座や曖昧な口座、取得失敗は送らない。口座ごとにsaved・already_saved以外は要確認。",
-				true,
+				"write",
 			),
 			inputSchema: z.strictObject({
 				observed_at: date,

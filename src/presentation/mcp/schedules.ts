@@ -1,28 +1,19 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ScheduleCommand } from "../../application/ports/schedule-command";
 import { type ScheduleTool, scheduleReads, scheduleTools } from "../../application/tools/registry";
-import { registerResearch } from "./research-mcp";
+import { options } from "./contract";
 
 import { type WriteName, key, scheduleCommand, scheduleInputs } from "../tools/schedule-input";
-function options(name: ScheduleTool) {
+function scheduleOptions(name: ScheduleTool) {
 	const { description, effect } = scheduleTools[name];
-	return {
-		description,
-		annotations: {
-			readOnlyHint: effect === "read",
-			destructiveHint: effect === "destructive",
-			openWorldHint: false,
-		},
-		_meta: { securitySchemes: [{ type: "oauth2" }] },
-	};
+	return options(description, effect);
 }
-export function scheduleServer(
+export function registerSchedules(
+	server: McpServer,
 	run: (command: ScheduleCommand) => Promise<import("../../application/tools/result").ToolResult>,
 	linked: boolean,
-	research?: import("../../application/ports/research").ResearchHandler,
 ) {
-	const server = new McpServer({ name: "family-schedules", version: "1.0.0" });
 	async function call(command: ScheduleCommand) {
 		try {
 			const outcome = await run(command);
@@ -42,17 +33,15 @@ export function scheduleServer(
 	for (const { name, command } of scheduleReads()) {
 		server.registerTool(
 			name,
-			{ ...options(name as ScheduleTool), inputSchema: z.object({}).strict() },
+			{ ...scheduleOptions(name as ScheduleTool), inputSchema: z.object({}).strict() },
 			() => call(command),
 		);
 	}
 	for (const name of Object.keys(scheduleInputs) as WriteName[]) {
 		if (name === "complete_task" && !linked) continue;
 		const inputSchema = z.strictObject({ ...scheduleInputs[name].shape, key });
-		server.registerTool(name, { ...options(name), inputSchema }, ({ key, ...args }) =>
+		server.registerTool(name, { ...scheduleOptions(name), inputSchema }, ({ key, ...args }) =>
 			call(scheduleCommand(name, args, key)),
 		);
 	}
-	if (research) registerResearch(server, research);
-	return server;
 }

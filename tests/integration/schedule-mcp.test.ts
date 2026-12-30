@@ -20,8 +20,10 @@ import type { FamilyConversationAgent } from "../../src/bootstrap/family-convers
 import { createMcp } from "../../src/bootstrap/mcp";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+import { familyServer } from "../../src/presentation/mcp/contract";
+import { registerResearch } from "../../src/presentation/mcp/jobs";
+import { registerSchedules } from "../../src/presentation/mcp/schedules";
 import { createRouter } from "../../src/presentation/router/create-router";
-import { scheduleServer } from "../../src/presentation/router/schedule-mcp";
 
 const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
@@ -107,11 +109,9 @@ async function call(c: Client, name: string, args: Record<string, unknown> = {})
 }
 it("keeps existing schedules installations operational without adding financial tools", async () => {
 	// Check the schedule module in isolation. The authenticated Worker composes both sets below.
-	const server = scheduleServer(
-		async (command) => ({ ok: true, text: command.type }),
-		true,
-		async (command) => command.type,
-	);
+	const server = familyServer();
+	registerSchedules(server, async (command) => ({ ok: true, text: command.type }), true);
+	registerResearch(server, async (command) => command.type);
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	const c = new Client({ name: "test", version: "1" });
 	await server.connect(serverTransport);

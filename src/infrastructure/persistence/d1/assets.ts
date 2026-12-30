@@ -35,28 +35,41 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async settings() {
 			const row = await db
 				.prepare(
-					"SELECT version,target_yen yen,target_month month,report FROM family_asset_settings WHERE group_id=?",
+					"SELECT version,target_yen yen,target_month month,report,weekly FROM family_asset_settings WHERE group_id=?",
 				)
 				.bind(group)
-				.first<{ version: number; yen: number | null; month: string | null; report: number }>();
+				.first<{
+					version: number;
+					yen: number | null;
+					month: string | null;
+					report: number;
+					weekly: number;
+				}>();
 			return {
 				version: row?.version ?? 0,
+				weekly: row?.weekly === 1,
 				report: row?.report === 1,
 				goal: row?.yen && row.month ? { yen: row.yen, month: row.month } : null,
 			};
 		},
-		async saveSettings({ version, goal, report }) {
-			const values = [goal?.yen ?? null, goal?.month ?? null, Number(report), group];
+		async saveSettings({ version, goal, report, weekly }) {
+			const values = [
+				goal?.yen ?? null,
+				goal?.month ?? null,
+				Number(report),
+				Number(report && weekly),
+				group,
+			];
 			const stmt =
 				version === 0
 					? db
 							.prepare(
-								"INSERT INTO family_asset_settings(target_yen,target_month,report,group_id,version) VALUES (?,?,?,?,1) ON CONFLICT(group_id) DO NOTHING",
+								"INSERT INTO family_asset_settings(target_yen,target_month,report,weekly,group_id,version) VALUES (?,?,?,?,?,1) ON CONFLICT(group_id) DO NOTHING",
 							)
 							.bind(...values)
 					: db
 							.prepare(
-								"UPDATE family_asset_settings SET target_yen=?,target_month=?,report=?,version=version+1 WHERE group_id=? AND version=?",
+								"UPDATE family_asset_settings SET target_yen=?,target_month=?,report=?,weekly=?,version=version+1 WHERE group_id=? AND version=?",
 							)
 							.bind(...values, version);
 			return (await stmt.run()).meta.changes === 1;

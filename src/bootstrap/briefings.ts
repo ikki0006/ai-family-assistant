@@ -203,12 +203,13 @@ async function send(
 	agenda: string,
 	choice: Suggestion | undefined,
 	budget: string,
+	selected: boolean,
 ) {
 	const { token, store, group } = ctx;
-	const buttons = choice
+	const buttons = selected
 		? ctx.replies.issue(
 				reactions
-					.filter((r) => choice.kind !== "improvement" || r.value !== "later")
+					.filter((r) => (choice && choice.kind !== "improvement") || r.value !== "later")
 					.map((r) => ({
 						label: r.label,
 						choice: { kind: "briefing" as const, slot: slot.key, reaction: r.value },
@@ -289,6 +290,59 @@ function subjectOf(item?: Candidate) {
 		...(prep ? { occurrence: prep.occurrence, changed: prep.changed, moment: prep.moment } : {}),
 	};
 }
+async function prepareFinance(ctx: Context, p: Preferences, slot: Slot, result: Selection) {
+	const { db, env, group, tick, log } = ctx;
+	const morning = slot.kind === "morning" && !quiet(p, tick);
+	const day =
+		morning && (/-(01|15)$/.test(slot.day) || (p.assetReminder && slot.day.endsWith("-25")))
+			? slot.day
+			: undefined;
+	const fallback = !["failed", "unavailable", "selected", "calendarMissing"].includes(
+		result.decision,
+	);
+	const monday = morning && fallback && new Date(slot.day).getUTCDay() === 1 ? slot.day : undefined;
+	const source = assetBriefing(db, group);
+	const read = () =>
+		source
+			.notes(day, !!result.choice?.budget, monday)
+			.catch((): Awaited<ReturnType<typeof source.notes>> => ({ report: "", budget: "" }));
+	const notes = await read();
+	const suggestion = notes.suggestion;
+	const key = suggestion ? await fingerprint(`weekly/${suggestion.key}`) : undefined;
+	function candidate(now: number) {
+		if (!key || log.recentSuggestion(now) || !log.eligible(key, now)) return;
+		if (suggestion?.key.startsWith("goal/") && log.reportedGoal(slot.day)) return;
+		return key;
+	}
+	const selected = candidate(tick);
+	const decision: Selection["decision"] = selected
+		? "selected"
+		: key
+			? "suppressed"
+			: result.decision;
+	let confirmed = false;
+	return {
+		decision,
+		budget: notes.budget,
+		async confirm() {
+			const fresh = await read();
+			confirmed =
+				!quiet(p, Date.now()) &&
+				fresh.revision === notes.revision &&
+				fresh.report === notes.report &&
+				fresh.budget === notes.budget &&
+				fresh.suggestion?.key === suggestion?.key;
+		},
+		allows: (item: Suggestion) => !item.budget || (confirmed && !!notes.budget),
+		candidate: () => (confirmed && selected ? candidate(Date.now()) : undefined),
+		suffix(selected: boolean) {
+			if (!confirmed) return "";
+			if (selected && suggestion) return `\n\n${suggestion.message}`;
+			return monthlyAssetNote(env, slot, p, tick, notes.report);
+		},
+		reported: () => confirmed && notes.goalReported,
+	};
+}
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;
 	const day = agendaDay(slot);
@@ -307,50 +361,48 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			calendar = latest;
 		}
 	}
-	const reportDay =
-		slot.kind === "morning" &&
-		!quiet(p, tick) &&
-		(/-(01|15)$/.test(slot.day) || (p.assetReminder && slot.day.endsWith("-25")))
-			? slot.day
-			: undefined;
-	const finance = assetBriefing(db, group);
-	const snapshot = async () => {
-		const notes = await finance
-			.notes(reportDay, !!choice?.budget)
-			.catch(() => ({ report: "", budget: "" }));
-		if (slot.kind === "extra") return { text: "", budget: notes.budget };
+	const finance = await prepareFinance(ctx, p, slot, result);
+	const agenda = async () => {
+		if (slot.kind === "extra") return "";
 		const [notifications, tasks] = await Promise.all([
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
 		]);
-		const agenda = renderAgenda(
+		return renderAgenda(
 			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
 			slot.kind === "evening",
 		);
-		const suffix = monthlyAssetNote(env, slot, p, tick, notes.report);
-		return { text: agenda + suffix, budget: notes.budget };
 	};
-	const { text, budget } = await snapshot();
+	const text = await agenda();
 	let reviewed = false;
 	return {
 		subject: subjectOf(choice),
-		decision: result.decision,
+		decision: finance.decision,
 		linked: result.linked,
 		candidate: () =>
-			choice && (!choice.budget || budget) && relevant(ctx, choice, reviewed)
-				? choice.key
-				: undefined,
+			choice
+				? finance.allows(choice) && relevant(ctx, choice, reviewed)
+					? choice.key
+					: undefined
+				: finance.candidate(),
 		current: async () => {
-			const fresh = await snapshot();
+			await finance.confirm();
 			reviewed = await currentReview(ctx, slot, p, choice);
 			return (
-				fresh.text === text &&
-				fresh.budget === budget &&
-				(await Promise.all(guards.map((fn) => fn()))).every(Boolean)
+				(await agenda()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean)
 			);
 		},
-		send: (_key: string, selected: boolean) =>
-			send(ctx, slot, text, selected ? choice : undefined, budget),
+		send: async (_key: string, selected: boolean) => {
+			await send(
+				ctx,
+				slot,
+				text + finance.suffix(selected),
+				selected ? choice : undefined,
+				finance.budget,
+				selected,
+			);
+			if (finance.reported()) ctx.log.markGoalReport(slot);
+		},
 	};
 }
 export async function runBriefings(

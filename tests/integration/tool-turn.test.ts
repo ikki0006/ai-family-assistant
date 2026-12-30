@@ -13,6 +13,7 @@ import briefingMigration from "../../migrations/0015_family_briefings.sql?raw";
 import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
+import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -45,6 +46,7 @@ beforeAll(async () => {
 	await db.exec(improvements.replaceAll("\n", " "));
 	await db.exec(improvementNotifications.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
+	await db.exec(weeklySettings);
 	for (const sql of [
 		balanceSchema,
 		assetSchema,

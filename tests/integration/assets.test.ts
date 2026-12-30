@@ -6,6 +6,7 @@ import assets from "../../migrations/0016_assets.sql?raw";
 import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
+import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -15,10 +16,12 @@ const db = (env as unknown as { DB: D1Database }).DB;
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
+	await db.exec(weeklySettings);
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
+	await db.exec("DELETE FROM family_asset_settings");
 	await db.exec("DELETE FROM private_balance_records");
 	await db.exec("DELETE FROM private_balance_accounts");
 });
@@ -214,24 +217,41 @@ it("distinguishes zero from missing balances and flags a misclassified liability
 
 it("shares one goal and report preference per family with versioned edits and explicit clearing", async () => {
 	const goal = { yen: 3200000, month: "2031-10" };
-	const save = { type: "settings", version: 0, report: true, goal };
-	expect((await panel.load()).settings).toEqual({ version: 0, report: false, goal: null });
+	const save = { type: "settings", version: 0, weekly: false, report: true, goal };
+	expect((await panel.load()).settings).toEqual({
+		version: 0,
+		weekly: false,
+		report: false,
+		goal: null,
+	});
 	expect((await post({ ...save, goal: { ...goal, month: "2031-13" } })).status).toBe(400);
 	expect((await post({ ...save, goal: { ...goal, yen: 0 } })).status).toBe(400);
 	expect((await post(save, "https://invalid.test")).status).toBe(403);
 	expect((await post(save)).status).toBe(200);
 	expect((await post(save)).status).toBe(409);
-	expect((await panel.load()).settings).toEqual({ version: 1, report: true, goal });
+	expect((await panel.load()).settings).toEqual({ version: 1, weekly: false, report: true, goal });
 	expect((await assetPanel(db, "elsewhere").load()).settings).toEqual({
 		version: 0,
+		weekly: false,
 		report: false,
 		goal: null,
 	});
 	expect(
-		await panel.change("another", { type: "settings", version: 1, goal: null, report: true }),
+		await panel.change("another", {
+			type: "settings",
+			version: 1,
+			goal: null,
+			weekly: false,
+			report: true,
+		}),
 	).toBe("ok");
 	expect((await post({ ...save, version: 1 })).status).toBe(409);
-	expect((await panel.load()).settings).toEqual({ version: 2, goal: null, report: true });
+	expect((await panel.load()).settings).toEqual({
+		version: 2,
+		goal: null,
+		weekly: false,
+		report: true,
+	});
 });
 
 import { familyAssets } from "../../src/application/balances/assets";
@@ -290,4 +310,13 @@ it("indexes Sunday observations beyond the Web history limit and retains sync ve
 		current: { missing: 1 },
 		delta: null,
 	});
+});
+
+it("persists the weekly opt-in per family and resets it with the master switch", async () => {
+	const settings = { type: "settings", version: 0, goal: null, report: true, weekly: true };
+	expect((await post(settings)).status).toBe(200);
+	expect((await panel.load()).settings.weekly).toBe(true);
+	expect((await assetPanel(db, "elsewhere").load()).settings.weekly).toBe(false);
+	expect((await post({ ...settings, version: 1, report: false })).status).toBe(200);
+	expect((await panel.load()).settings.weekly).toBe(false);
 });

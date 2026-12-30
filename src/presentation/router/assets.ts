@@ -28,6 +28,7 @@ const command = z.discriminatedUnion("type", [
 		type: z.literal("settings"),
 		version: z.int().nonnegative(),
 		report: z.boolean(),
+		weekly: z.boolean(),
 		goal: z
 			.strictObject({
 				yen: z.int().positive(),

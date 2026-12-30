@@ -3,7 +3,7 @@ export const briefingPrompt = `家族LINEでくろひつじが今声をかける
 出力は {"index":0,"hint":"discuss"} または {"index":null} のJSONだけ。`;
 
 export const budgetHint =
-	"旅行や引っ越しなど、家族で費用の準備が必要な具体的な予定・会話なら、予算の相談(budget)も選べます。金額や金融情報を含む候補は引き続き見送ります。";
+	"旅行や引っ越しなど、家族で費用の準備が必要な具体的な予定・会話なら、予算の相談(budget)も選べます。支払い済みなら見送ります。費用は推測しません。金額や金融情報を含む候補は引き続き見送ります。";
 
 export const investigationHint =
 	"improvement はくろひつじ自身の対応漏れ・おしごとの未達・声かけの頻度を見直すときの調査の提案です。急ぎの用件を優先し、調査を相談する価値があれば discuss を選べます。";

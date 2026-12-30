@@ -131,20 +131,67 @@ export function assetQuery(
 	};
 }
 
+function mondaySuggestion(data: Data, report: string, day?: string) {
+	if (!day || report || !data.settings.weekly) return;
+	const { summary, settings, progress } = data;
+	const week = summary.weekly;
+	if (week?.current.missing) return;
+	if (week?.declining)
+		return {
+			key: "liquidity",
+			message:
+				"Moneytree連携分で、すぐ使えるお金が3週続けて減っています。今週の引き落とし予定を確認しませんか？",
+		};
+	const month = day.slice(0, 7);
+	if (settings.goal?.month === month && progress && progress.remaining !== "0")
+		return {
+			key: `goal/${month}`,
+			message: "純資産の目標期限は今月です。次の大きな支払いも含めて、目標を見直しませんか？",
+		};
+}
+
+function reportsDeadline(data: Data, day?: string) {
+	return (
+		!!day?.endsWith("-15") &&
+		data.settings.goal?.month === day.slice(0, 7) &&
+		data.summary.trend[0]?.net != null
+	);
+}
+
+type AssetNotes = {
+	report: string;
+	budget: string;
+	revision?: string;
+	suggestion?: ReturnType<typeof mondaySuggestion>;
+	goalReported?: boolean;
+};
+
 export function reportSource(store: AssetStore, clock = Date.now) {
 	return {
 		async enabled() {
 			return (await store.settings()).report;
 		},
-		async notes(day: string | undefined, budget: boolean) {
+		async notes(day: string | undefined, budget: boolean, monday?: string): Promise<AssetNotes> {
 			const empty = { report: "", budget: "" };
-			if (!day && !budget) return empty;
+			if (!day && !budget && !monday) return empty;
 			const settings = await store.settings();
-			if (!settings.report) return empty;
+			if (!settings.report || (!day && !budget && !settings.weekly)) return empty;
 			const data = await portfolio(store, clock(), settings);
-			if (!data.summary.count) return empty;
+			if (!data.summary.count || (await store.settings()).version !== settings.version)
+				return empty;
 			const report = day ? monthlyReport(data, day) : "";
-			return { report, budget: budget ? liquidityNote(data) : "" };
+			// Used in memory only to reject edits between selection and delivery.
+			const revision = JSON.stringify([
+				settings.version,
+				data.accounts.map((a) => [a.id, a.version, a.head]),
+			]);
+			return {
+				report,
+				budget: budget ? liquidityNote(data) : "",
+				revision,
+				goalReported: reportsDeadline(data, day),
+				suggestion: mondaySuggestion(data, report, monday),
+			};
 		},
 	};
 }

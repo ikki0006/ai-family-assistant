@@ -57,7 +57,7 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 		return r.fulfill({
 			json: {
 				viewer: "a",
-				settings: { version: 0, report: false, goal: null },
+				settings: { version: 0, weekly: false, report: false, goal: null },
 				progress: null,
 				accounts: [account],
 				summary,
@@ -115,7 +115,7 @@ test("keeps pre-family records outside the family view until sharing is confirme
 		return r.fulfill({
 			json: {
 				viewer: "a",
-				settings: { version: 0, report: false, goal: null },
+				settings: { version: 0, weekly: false, report: false, goal: null },
 				progress: null,
 				accounts: [],
 				summary: { count: 0, invalid: [], trend: [], delta: null },
@@ -140,14 +140,23 @@ test("keeps pre-family records outside the family view until sharing is confirme
 test("shares a family goal and explicitly enables or disables priced LINE reports", async ({
 	page,
 }) => {
-	let settings: { version: number; goal: { month: string; yen: number } | null; report: boolean } =
-		{ version: 0, goal: null, report: false };
+	let settings: {
+		version: number;
+		goal: { month: string; yen: number } | null;
+		weekly: boolean;
+		report: boolean;
+	} = { version: 0, goal: null, weekly: false, report: false };
 	await page.route("**/api/assets", (r) => {
 		if (r.request().method() === "POST") {
 			const body = r.request().postDataJSON();
 			expect(body.type).toBe("settings");
 			expect(body.version).toBe(settings.version);
-			settings = { version: settings.version + 1, report: body.report, goal: body.goal };
+			settings = {
+				version: settings.version + 1,
+				weekly: body.weekly,
+				report: body.report,
+				goal: body.goal,
+			};
 			return r.fulfill({ json: { ok: true } });
 		}
 		return r.fulfill({
@@ -190,18 +199,29 @@ test("shares a family goal and explicitly enables or disables priced LINE report
 	await expect(report).not.toBeChecked();
 	await page.getByLabel("目標額（円）").fill("１００，０００");
 	await page.getByLabel("目標月").fill("2030-12");
+	const weekly = page.getByRole("checkbox", { name: /月曜の朝/ });
+	await expect(weekly).toBeDisabled();
 	await report.check();
+	await expect(weekly).not.toBeChecked();
+	await weekly.check();
 	const save = page.getByRole("button", { name: "設定を保存" });
 	await save.click();
 	await expect(page.getByText("あと 60,000円")).toBeVisible();
-	expect(settings).toEqual({ version: 1, report: true, goal: { month: "2030-12", yen: 100000 } });
+	expect(settings).toEqual({
+		version: 1,
+		weekly: true,
+		report: true,
+		goal: { month: "2030-12", yen: 100000 },
+	});
 	await edit.click();
+	await expect(weekly).toBeChecked();
 	await report.uncheck();
+	await expect(weekly).not.toBeChecked();
 	await page.getByLabel("目標額（円）").fill("");
 	await page.getByLabel("目標月").fill("");
 	await save.click();
 	await expect(page.getByText("LINE自動配信 オフ")).toBeVisible();
-	expect(settings).toEqual({ version: 2, report: false, goal: null });
+	expect(settings).toEqual({ version: 2, weekly: false, report: false, goal: null });
 });
 
 test("explores family totals, allocations, separate debt and target projections across months and years", async ({
@@ -274,7 +294,12 @@ test("explores family totals, allocations, separate debt and target projections 
 		plans: ["通常"],
 		liquidity: ["未確認"],
 		summary,
-		settings: { goal: { month: "2027-06", yen: 8000000 }, version: 1, report: false },
+		settings: {
+			goal: { month: "2027-06", yen: 8000000 },
+			version: 1,
+			weekly: false,
+			report: false,
+		},
 		progress: { percent: "90", remaining: "800000" },
 	};
 	await page.route("**/api/assets", (r) => r.fulfill({ json: data }));
@@ -312,7 +337,7 @@ test("bank checks are manual and simulated operation is on a separate tab", asyn
 			json: {
 				viewer: "a",
 				accounts: [],
-				settings: { version: 0, report: false, goal: null },
+				settings: { version: 0, weekly: false, report: false, goal: null },
 				progress: null,
 				summary: {
 					invalid: [],

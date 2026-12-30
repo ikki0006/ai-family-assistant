@@ -219,3 +219,30 @@ export function Trend({ data }: { data: Portfolio }) {
 		</section>
 	);
 }
+
+export function MiniTrend({ rows }: { rows: Period[] }) {
+	const items = rows.map((r) => point(r, "net", undefined)).reverse();
+	const axis = scale(items);
+	return (
+		<figure className="px-5 pt-3 sm:px-7">
+			<div className="flex h-12 text-primary" aria-hidden="true">
+				{items.map((item) => (
+					<svg
+						key={item.month}
+						aria-hidden="true"
+						className="min-w-0 flex-1"
+						viewBox="0 0 20 100"
+						preserveAspectRatio="none"
+						opacity={item.complete ? 1 : 0.35}
+					>
+						<Column item={item} axis={axis} color={() => "currentColor"} />
+					</svg>
+				))}
+			</div>
+			<figcaption className="flex justify-between mt-1 text-xs text-muted-foreground">
+				<span>純資産の推移（直近{rows.length}か月）</span>
+				<span>薄色は暫定</span>
+			</figcaption>
+		</figure>
+	);
+}

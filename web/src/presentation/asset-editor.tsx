@@ -405,7 +405,7 @@ export function Updates({
 			))}
 			{notice && <output>{notice}</output>}
 			{Object.keys(pending).length > 0 && (
-				<section className="space-y-3 rounded-2xl bg-secondary p-5">
+				<section className="sticky bottom-2 z-10 max-h-[45dvh] overflow-y-auto space-y-3 rounded-2xl border bg-secondary p-5 shadow-md">
 					<h2 className="font-bold">家族に共有する更新内容</h2>
 					{Object.values(pending).map((item) => {
 						const a = data.accounts.find((a) => a.id === item.id);

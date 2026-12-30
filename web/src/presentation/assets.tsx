@@ -7,25 +7,14 @@ import { FamilyGoal } from "./asset-goal";
 import { Household } from "./asset-household";
 import { LifePlan } from "./asset-life-plan";
 import { Spending } from "./asset-spending";
-import { Dashboard } from "./asset-summary";
-import { Header } from "./portal";
+import { AccountAnalysis, Dashboard } from "./asset-summary";
+import { type AssetView, Header, assetTitle } from "./portal";
 import { Button } from "./ui/button";
 const date = new Intl.DateTimeFormat("ja-JP", {
 	timeZone: "Asia/Tokyo",
 	dateStyle: "medium",
 	timeStyle: "short",
 });
-function Review({ review }: { review: Portfolio["review"] }) {
-	if (!review) return null;
-	return (
-		<section className="mb-4 space-y-2 break-all rounded-2xl border bg-secondary p-4">
-			<h2 className="font-bold">くろひつじから今月の提案</h2>
-			<h3 className="font-semibold">{review.title}</h3>
-			<p className="text-sm">{review.reason}</p>
-			<p className="text-sm font-semibold">{review.action}</p>
-		</section>
-	);
-}
 function History({ account }: { account: Portfolio["accounts"][number] }) {
 	const latest = account.history[0];
 	return (
@@ -64,13 +53,21 @@ function History({ account }: { account: Portfolio["accounts"][number] }) {
 		</article>
 	);
 }
-export function Assets({ api, briefings }: { api: AssetApi; briefings: BriefingApi }) {
+export function Assets({
+	api,
+	briefings,
+	view,
+}: { api: AssetApi; briefings: BriefingApi; view: AssetView }) {
 	const [data, set] = useState<Portfolio | null>();
 	const [loading, load] = useState(true);
-	const [edit, editing] = useState(false);
-	const [revision, reload] = useState(0);
+	const title = assetTitle(view);
 	useEffect(() => {
-		document.title = "資産 | くろひつじ";
+		document.title = `${title} | くろひつじ`;
+		window.scrollTo(0, 0);
+	}, [title]);
+	const [revision, reload] = useState(0);
+	const refreshData = () => reload((n) => n + 1);
+	useEffect(() => {
 		let id = revision;
 		const refresh = () => {
 			const current = ++id;
@@ -102,10 +99,10 @@ export function Assets({ api, briefings }: { api: AssetApi; briefings: BriefingA
 	}, [api, revision]);
 	return (
 		<>
-			<Header section="assets" />
+			<Header section={view} />
 			<main className="mx-auto max-w-4xl space-y-4 px-4 py-7 sm:px-8">
 				<div className="flex items-center justify-between">
-					<h1 className="text-2xl font-bold">資産</h1>
+					<h1 className="text-2xl font-bold">{title}</h1>
 					<Button variant="outline" onClick={() => reload((n) => n + 1)}>
 						更新
 					</Button>
@@ -116,74 +113,38 @@ export function Assets({ api, briefings }: { api: AssetApi; briefings: BriefingA
 						<p role="alert">資産を取得できませんでした。ログイン状態を確認してください。</p>
 					) : !data ? null : (
 						<>
-							<div className="mb-4 flex gap-2">
-								<Button
-									aria-pressed={!edit}
-									variant={edit ? "outline" : "default"}
-									onClick={() => editing(false)}
-								>
-									家族の資産
-								</Button>
-								<Button
-									aria-pressed={edit}
-									variant={edit ? "default" : "outline"}
-									onClick={() => editing(true)}
-								>
-									登録・まとめて更新
-								</Button>
-							</div>
-							<div hidden={edit}>
-								<Review review={data.review} />
-								<Dashboard
-									funds={
-										<Funds
-											key={data.viewer}
-											data={data}
-											api={api}
-											refresh={() => reload((n) => n + 1)}
-										/>
-									}
-									data={data}
-									history={(account) => <History account={account} />}
-								>
-									{data.funds && <LifePlan key={data.viewer} funds={data.funds} />}
+							{view === "assets" && <Dashboard data={data} />}
+							<div key={data.viewer}>
+								<div hidden={view !== "household"} className="space-y-4">
+									{data.household && <Household data={data} api={api} refresh={refreshData} />}
 									{data.funds && (
-										<Spending
-											refresh={() => reload((n) => n + 1)}
-											key={data.viewer}
-											api={api}
-											today={data.funds.month}
-										/>
+										<Spending api={api} today={data.funds.month} refresh={refreshData} />
 									)}
-									{data.household && (
-										<Household
-											key={data.viewer}
-											data={data}
-											api={api}
-											refresh={() => reload((n) => n + 1)}
-										/>
-									)}
+								</div>
+								<div hidden={view !== "future"} className="space-y-4">
+									<Funds data={data} api={api} refresh={refreshData} />
+									{data.funds && <LifePlan funds={data.funds} />}
 									<FamilyGoal
+										key={data.settings.version}
 										briefings={briefings}
-										key={data.viewer + data.settings.version}
 										data={data}
 										api={api}
-										refresh={() => reload((n) => n + 1)}
+										refresh={refreshData}
 									/>
-								</Dashboard>
-							</div>
-							<div hidden={!edit}>
-								<p className="mb-3 text-sm">
-									家族で登録した口座は、誰でも残高や内訳を更新できます。
-								</p>
-								{!data.accounts.length && <p>口座はまだありません。</p>}
-								<Updates
-									key={data.viewer}
-									data={data}
-									api={api}
-									refresh={() => reload((n) => n + 1)}
-									history={(account) => <History account={account} />}
-								/>
+								</div>
+								<div hidden={view !== "accounts"} className="space-y-4">
+									<p className="text-sm text-muted-foreground">
+										家族で登録した口座は、誰でも残高や内訳を更新できます。
+									</p>
+									{!data.accounts.length && <p>口座はまだありません。</p>}
+									<Updates
+										data={data}
+										api={api}
+										refresh={refreshData}
+										history={(account) => <History account={account} />}
+									/>
+									{view === "accounts" && <AccountAnalysis data={data} />}
+								</div>
 							</div>
 						</>
 					)}

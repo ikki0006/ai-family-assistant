@@ -1,4 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
+async function tab(page: Page, name: string) {
+	await page
+		.getByRole("navigation", { name: "資産", exact: true })
+		.getByRole("link", { name, exact: true })
+		.click();
+}
 test("family sees totals, editor keeps locked pension allocations and submits a reviewed update", async ({
 	page,
 }) => {
@@ -75,12 +81,16 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 	await assets.click();
 	await expect(page).toHaveURL(/\/app\/\?view=assets$/);
 	await expect(assets).toHaveAttribute("aria-current", /page|true/);
-	await expect(page.getByRole("navigation")).toHaveCount(1);
+	await expect(page.getByRole("navigation")).toHaveCount(2);
+	await expect(
+		page.getByRole("navigation", { name: "資産", exact: true }).getByRole("link"),
+	).toHaveText(["概要", "家計", "将来", "口座"]);
 	await expect(page.getByText("家族の純資産")).toBeVisible();
+	await tab(page, "口座");
 	await expect(page.getByText("Moneytree連携分の週次比較")).toBeVisible();
 	await expect(page.getByText(/最終取得 08:00/)).toBeVisible();
 	await expect(page.getByText("比較待ち")).toBeVisible();
-	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
+
 	await page.getByText("残高を更新", { exact: true }).click();
 	await page.getByLabel("残高・評価額").fill("１２，０００");
 	await page.getByRole("button", { name: "＋ 内訳を追加" }).click();
@@ -90,6 +100,7 @@ test("family sees totals, editor keeps locked pension allocations and submits a 
 	await row.getByLabel("金額（円）").fill("9000");
 	await page.getByText("確認一覧に追加").click();
 	await expect(page.getByText(/前回差/)).toBeVisible();
+	await expect(page.getByRole("button", { name: /まとめて保存/ })).toBeInViewport();
 	expect(sent).toBeUndefined();
 	await page.getByRole("button", { name: /まとめて保存/ }).click();
 	await expect(page.getByText("保存しました。")).toBeVisible();
@@ -129,7 +140,7 @@ test("keeps pre-family records outside the family view until sharing is confirme
 	await expect(page.getByText("家族の純資産")).toBeVisible();
 	await expect(page.getByText("Moneytree連携分の週次比較")).toHaveCount(0);
 	await expect(page.getByText(/以前MCPで登録した口座/)).toHaveCount(0);
-	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
+	await tab(page, "口座");
 	await expect(page.getByText("口座はまだありません。")).toBeVisible();
 	await expect(page.getByText("以前の記録を引き継ぐ")).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "履歴を含めて家族に共有する" })).toHaveCount(0);
@@ -205,6 +216,7 @@ test("shares a family goal and explicitly enables or disables priced LINE report
 			json: { settings: { assetReminder: link, version: 1, morning: true, morningAt: "08:00" } },
 		});
 	});
+	await tab(page, "将来");
 	const edit = page.getByText("目標とLINE配信を設定");
 	await edit.click();
 	await page.getByText("月初の案内を開始").click();
@@ -304,6 +316,33 @@ test("explores family totals, allocations, separate debt and target projections 
 	};
 	const data = {
 		viewer: "example",
+		funds: {
+			month: "2026-06",
+			version: 1,
+			monthly: "7100",
+			deposits: [],
+			goals: [
+				{
+					id: "g",
+					month: "2027-04",
+					name: "教育費",
+					yen: 100000,
+					shares: [],
+					status: { held: 29000, planned: 29000, missing: 71000, monthly: 7100 },
+				},
+			],
+		},
+		household: [
+			{
+				month: "2026-05",
+				income: 400000,
+				consumption: 340000,
+				version: 1,
+				result: { savings: 60000, rate: "15.0" },
+				difference: "52900",
+				netChange: "90000",
+			},
+		],
 		accounts,
 		categories,
 		plans: ["通常"],
@@ -319,9 +358,15 @@ test("explores family totals, allocations, separate debt and target projections 
 	};
 	await page.route("**/api/assets", (r) => r.fulfill({ json: data }));
 	await page.goto("/app/?view=assets");
+	await expect(page.getByText("29%", { exact: true })).toBeVisible();
+	await expect(page.getByText("15.0%", { exact: true })).toBeVisible();
+	expect(await page.evaluate(() => document.body.scrollHeight <= innerHeight * 2)).toBe(true);
+	await page.screenshot({ path: info.outputPath("overview.png"), fullPage: true });
+	await tab(page, "将来");
 	await expect(page.getByText("2027年3月に目標額に届くペースです。")).toBeVisible();
 	await expect(page.getByText("今月の達成率（速報）")).toBeVisible();
 	await expect(page.getByText("月 68,462円", { exact: true })).toBeVisible();
+	await tab(page, "口座");
 	await expect(page.getByText("58.5%")).toBeVisible();
 	await expect(page.getByText("41.5%")).toBeVisible();
 	await expect(page.locator("svg circle[stroke]").first()).not.toHaveCSS("stroke", "none");
@@ -379,7 +424,7 @@ test("bank checks are manual and simulated operation is on a separate tab", asyn
 	await page.goto("/app/?view=assets");
 	await expect(page.getByText("家族の純資産")).toBeVisible();
 	await expect(page.getByText("銀行の接続テスト")).toHaveCount(0);
-	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
+	await tab(page, "口座");
 	await expect(page.getByText("口座はまだありません。")).toBeVisible();
 	await expect(page.getByText(/口座・資産を追加/)).toBeVisible();
 	await expect(page.getByText("銀行の接続テスト")).toHaveCount(0);
@@ -413,6 +458,7 @@ test("sets aside funds without posting a balance", async ({ page }) => {
 		});
 	});
 	await page.goto("/app/?view=assets");
+	await tab(page, "将来");
 	await page.getByRole("button", { name: "目的を追加" }).click();
 	await page.getByLabel("目的", { exact: true }).fill("外壁修繕");
 	await page.getByLabel("目標額（円）", { exact: true }).first().fill("2000000");
@@ -465,6 +511,7 @@ test("previews monthly CSV locally before sharing selected rows", async ({ page 
 		});
 	});
 	await page.goto("/app/?view=assets");
+	await tab(page, "家計");
 	await page.getByRole("button", { name: /月別の支出/ }).click();
 	await page.getByLabel(/カードの呼び名/).fill("架空");
 	await page.getByLabel("利用明細CSV").setInputFiles({
@@ -476,8 +523,8 @@ test("previews monthly CSV locally before sharing selected rows", async ({ page 
 	});
 	await expect(page.getByText(/保存対象 1件/)).toBeVisible();
 	expect(sent).toBeUndefined();
-	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
-	await page.getByRole("button", { name: "家族の資産" }).click();
+	await tab(page, "口座");
+	await tab(page, "家計");
 	await expect(page.getByText(/保存対象 1件/)).toBeVisible();
 	await page.getByText(/月末までの利用/).click();
 	page.once("dialog", (d) => d.accept());
@@ -522,6 +569,7 @@ test("saves family totals independently of card spending", async ({ page }) => {
 		});
 	});
 	await page.goto("/app/?view=assets");
+	await tab(page, "家計");
 	await page.getByText("家族の手取りと消費支出を確認・入力").click();
 	await page.getByLabel("手取り収入（円）").fill("400,000");
 	await page.getByLabel("消費支出（円）").fill("340000");
@@ -562,6 +610,7 @@ test("previews overlapping goals without writing balances or assumptions", async
 		});
 	});
 	await page.goto("/app/?view=assets");
+	await tab(page, "将来");
 	await page.getByText("ライフプラン・将来の試算").click();
 	await expect(page.getByText(/合計 200,000円/)).toBeVisible();
 	await page.getByLabel("月の手取り（円）").fill("340000");
@@ -590,6 +639,7 @@ test("shows the monthly suggestion once and removes it when resolved", async ({ 
 				review: resolved
 					? null
 					: {
+							topic: "fund",
 							title: "修繕の積み立て",
 							reason: "計画に対して1万円遅れています。",
 							action: "期限を見直しませんか？",
@@ -601,6 +651,10 @@ test("shows the monthly suggestion once and removes it when resolved", async ({ 
 	const heading = page.getByRole("heading", { name: "くろひつじから今月の提案" });
 	await expect(heading).toBeVisible();
 	await expect(page.getByText("期限を見直しませんか？")).toBeVisible();
+	await page.getByRole("link", { name: /くろひつじから今月の提案/ }).click();
+	await expect(page).toHaveURL(/view=future/);
+	await page.goBack();
+	await expect(heading).toBeVisible();
 	resolved = true;
 	await page.getByRole("button", { name: "更新", exact: true }).click();
 	await expect(heading).toHaveCount(0);

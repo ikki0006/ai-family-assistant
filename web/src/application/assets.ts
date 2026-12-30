@@ -1,4 +1,4 @@
-import type { Command, Payload } from "../domain/api";
+import type { BrowserResult, Command, Payload } from "../domain/api";
 export type Portfolio = Payload["assets"];
 export type AssetSettings = Portfolio["settings"];
 export type Account = Portfolio["accounts"][number];
@@ -12,6 +12,7 @@ export type Period = Summary["trend"][number];
 export type Change = Command["assets"];
 export type Entry = Extract<Change, { type: "record" }>;
 export interface AssetApi {
+	check(mode: BrowserResult["type"]): Promise<BrowserResult>;
 	load(): Promise<Portfolio>;
 	change(value: Change): Promise<void>;
 }

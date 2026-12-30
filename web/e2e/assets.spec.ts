@@ -284,3 +284,65 @@ test("explores family totals, allocations, separate debt and target projections 
 	await expect(page.getByText("暫定 6,480,000円").first()).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("bank checks are manual and simulated operation is on a separate tab", async ({ page }) => {
+	const calls: unknown[] = [];
+	await page.route("**/api/assets", (route) =>
+		route.fulfill({
+			json: {
+				viewer: "a",
+				accounts: [],
+				settings: { version: 0, report: false, goal: null },
+				progress: null,
+				summary: {
+					invalid: [],
+					count: 0,
+					trend: [],
+					annual: [],
+					category: [],
+					liquid: [],
+					delta: null,
+				},
+				categories: ["未分類"],
+				plans: ["未確認"],
+				liquidity: ["未確認"],
+			},
+		}),
+	);
+	await page.route("**/api/assets/check", (route) => {
+		calls.push(route.request().postDataJSON());
+		if (calls.length === 1)
+			return route.fulfill({ json: { type: "banks", paypay: "login", resona: "homepage" } });
+		if (calls.length === 2) return route.fulfill({ status: 429, json: { error: "limited" } });
+		return route.fulfill({
+			json: { type: "demo", url: "https://live.browser.run/ui/view?mode=tab&wss=demo" },
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
+	await page.getByText("銀行の接続テスト", { exact: true }).click();
+	expect(calls).toEqual([]);
+	await page.getByRole("button", { name: "2行を確認" }).click();
+	await expect(page.getByText("ログイン画面まで確認", { exact: true })).toBeVisible();
+	await expect(page.getByText("トップページまで確認", { exact: true })).toBeVisible();
+	const demo = page.getByRole("button", { name: "操作デモを準備" });
+	await demo.click();
+	await expect(page.getByText(/1分後/)).toBeVisible();
+	await demo.click();
+	const link = page.getByRole("link", { name: /操作デモを開く/ });
+	await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+	await expect(link).toHaveAttribute("target", "_blank");
+	await page
+		.context()
+		.route("https://live.browser.run/**", (request) =>
+			request.fulfill({ body: "demo", contentType: "text/plain" }),
+		);
+	const [tab] = await Promise.all([
+		page.context().waitForEvent("page", { timeout: 5000 }),
+		link.click(),
+	]);
+	await expect(tab).toHaveURL(/^https:\/\/live\.browser\.run\/ui\/view/);
+	await tab.close();
+	await expect(link).toHaveCount(0);
+	expect(calls).toEqual([{ mode: "banks" }, { mode: "demo" }, { mode: "demo" }]);
+});

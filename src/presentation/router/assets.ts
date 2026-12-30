@@ -1,7 +1,8 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { AssetPanel } from "../../application/ports/assets";
+import type { BrowserCheck } from "../../application/ports/browser-check";
 import { categories, liquidity, plans } from "../../domain/assets/value";
 import type { WebContext } from "./calendar";
 const label = { category: z.enum(categories), plan: z.enum(plans), liquid: z.enum(liquidity) };
@@ -53,7 +54,16 @@ const command = z.discriminatedUnion("type", [
 ]);
 export type AssetInput = z.output<typeof command>;
 
-export function assetRouter(panel?: AssetPanel) {
+const check = z.strictObject({ mode: z.enum(["banks", "demo"]) });
+function validPost(c: Context<WebContext>) {
+	return (
+		c.get("owner")?.trim() &&
+		c.req.header("Origin") === new URL(c.req.url).origin &&
+		c.req.header("Content-Type") === "application/json" &&
+		c.req.header("X-Family-Request") === "1"
+	);
+}
+export function assetRouter(panel?: AssetPanel, browserCheck?: BrowserCheck) {
 	return new Hono<WebContext>()
 		.get("/api/assets", async (c) => {
 			const owner = c.get("owner");
@@ -72,16 +82,23 @@ export function assetRouter(panel?: AssetPanel) {
 				200,
 			);
 		})
+		.post(
+			"/api/assets/check",
+			bodyLimit({ maxSize: 128, onError: (c) => c.json({ error: "payload_too_large" }, 413) }),
+			async (c) => {
+				if (!panel || !validPost(c)) return c.json({ error: "forbidden" }, 403);
+				if (!browserCheck) return c.json({ error: "unavailable" }, 503);
+				const value = check.safeParse(await c.req.json().catch(() => null));
+				if (!value.success) return c.json({ error: "invalid" }, 400);
+				const result = await browserCheck(value.data.mode);
+				if (result.type === "limited") return c.json({ error: "limited" }, 429);
+				if (result.type === "failed") return c.json({ error: "failed" }, 502);
+				return c.json(result, 200);
+			},
+		)
 		.post("/api/assets", bodyLimit({ maxSize: 32768 }), async (c) => {
 			const owner = c.get("owner");
-			if (
-				!panel ||
-				!owner?.trim() ||
-				c.req.header("Origin") !== new URL(c.req.url).origin ||
-				c.req.header("Content-Type") !== "application/json" ||
-				c.req.header("X-Family-Request") !== "1"
-			)
-				return c.json({ error: "forbidden" }, 403);
+			if (!panel || !validPost(c)) return c.json({ error: "forbidden" }, 403);
 			const value = command.safeParse(await c.req.json().catch(() => null));
 			if (!value.success) return c.json({ error: "invalid" }, 400);
 			const result = await panel.change(owner, value.data);

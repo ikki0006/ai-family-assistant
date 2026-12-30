@@ -88,6 +88,15 @@ module.exports = {
 			},
 			to: { path: "^src/application/ports/assets\\.ts$" },
 		},
+		{
+			name: "browser-check-only-for-web",
+			severity: "error",
+			from: {
+				pathNot:
+					"^src/(bootstrap/web\\.ts$|presentation/router/(assets|web|web-data)\\.ts$|infrastructure/browser-run/)",
+			},
+			to: { path: "^src/(application/ports/browser-check\\.ts$|infrastructure/browser-run/)" },
+		},
 		{ name: "no-circular", severity: "error", from: {}, to: { circular: true } },
 		{
 			name: "no-unresolved",

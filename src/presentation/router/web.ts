@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AssetPanel } from "../../application/ports/assets";
+import type { BrowserCheck } from "../../application/ports/browser-check";
 import type { CalendarSettings } from "../../application/ports/calendar-accounts";
 import type {
 	JobPage,
@@ -69,6 +70,7 @@ function spaceQuery(headers: Headers): LibraryQuery | undefined {
 
 export interface WebDependencies {
 	assets?: AssetPanel;
+	browserCheck?: BrowserCheck;
 	briefings?: import("../../application/ports/briefings").BriefingPanel;
 	calendars?: CalendarSettings;
 	webJobs(query: LibraryQuery): Promise<JobPage>;
@@ -113,7 +115,7 @@ export function webRouter(web?: WebDependencies) {
 			}
 			await next();
 		})
-		.route("/", assetRouter(web?.assets))
+		.route("/", assetRouter(web?.assets, web?.browserCheck))
 		.route("/", briefingRouter(web?.briefings))
 		.route("/", calendarRouter(web?.calendars))
 		.get("/api/reminders", async (c) => {

@@ -683,3 +683,37 @@ it("measures a page of ten jobs with thirty runs each while LINE delivery holds 
 	expect(metrics.bytes).toBeLessThan(26000);
 	expect(metrics.elapsed).toBeGreaterThanOrEqual(0);
 });
+
+it("only accepts authenticated, same-origin, fixed Browser Run checks and never caches them", async () => {
+	const check = vi.fn(
+		async () => ({ type: "banks", paypay: "login", resona: "homepage" }) as const,
+	);
+	const app = createRouter({ getHealth, web: { ...web, verify, browserCheck: check } });
+	const path = "/app/api/assets/check";
+	const auth = await headers();
+	const request = (body: unknown, extra = {}) =>
+		app.request(path, {
+			method: "POST",
+			headers: {
+				...auth,
+				"Content-Type": "application/json",
+				Origin: "http://localhost",
+				"X-Family-Request": "1",
+				...extra,
+			},
+			body: JSON.stringify(body),
+		});
+	const mode = { mode: "banks" };
+	expect((await app.request(path, { method: "POST" })).status).toBe(401);
+	expect((await request(mode, await headers("other@example.test"))).status).toBe(403);
+	expect((await request(mode, { Origin: "https://other.test" })).status).toBe(403);
+	expect((await request(mode, { "X-Family-Request": "" })).status).toBe(403);
+	expect((await request({ ...mode, url: "https://other.test" })).status).toBe(400);
+	expect((await request({ mode: "login" })).status).toBe(400);
+	expect((await request({ ...mode, code: "a".repeat(200) })).status).toBe(413);
+	expect(check).not.toHaveBeenCalled();
+	const result = await request(mode);
+	expect(result.headers.get("Cache-Control")).toContain("no-store");
+	expect(await result.json()).toEqual({ type: "banks", paypay: "login", resona: "homepage" });
+	expect(check).toHaveBeenCalledWith("banks");
+});

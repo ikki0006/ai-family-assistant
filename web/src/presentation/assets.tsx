@@ -3,6 +3,7 @@ import type { AssetApi, Portfolio } from "../application/assets";
 import { Updates } from "./asset-editor";
 import { FamilyGoal } from "./asset-goal";
 import { Dashboard } from "./asset-summary";
+import { BrowserTest } from "./browser-test";
 import { Header } from "./portal";
 import { Button } from "./ui/button";
 const date = new Intl.DateTimeFormat("ja-JP", {
@@ -130,6 +131,7 @@ export function Assets({ api }: { api: AssetApi }) {
 								<p className="mb-3 text-sm">
 									家族で登録した口座は、誰でも残高や内訳を更新できます。
 								</p>
+								<BrowserTest api={api} key={data.viewer} />
 								{!data.accounts.length && <p>口座はまだありません。</p>}
 								<Updates
 									key={data.viewer}

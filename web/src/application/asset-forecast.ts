@@ -1,7 +1,7 @@
 import type { AssetSettings, Period } from "./assets";
 
 type Point = Pick<Period, "month" | "net" | "complete">;
-function monthIndex(month: string) {
+export function monthIndex(month: string) {
 	return Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1;
 }
 function dateAfter(index: number) {

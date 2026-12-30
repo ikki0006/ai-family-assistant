@@ -54,3 +54,27 @@ it("prefers usage over billing columns and flags overlapping amounts even with c
 	const row = { day: "2025-01-04", shop: "例", key: "a", yen: 100 };
 	expect(preview([], [row, { ...row, key: "b", shop: "例別名" }])[1]?.duplicate).toBe(true);
 });
+
+it("ranks meaningful increases, including flat-frequency price jumps, and respects feedback", () => {
+	const month = "2025-06";
+	const data = [0, 1, 2, 3].map((i) => ({
+		month: shiftMonth(month, -i),
+		version: 1,
+		complete: true,
+		source: i ? "PayPay" : "PayPayカード",
+		entries: [
+			{ key: "a", day: "", shop: "月額", yen: i ? 980 : 9800, necessary: false },
+			{ key: "b", day: "", shop: "外食", yen: i ? 5000 + i : 12000 },
+			{ key: "c", day: "", shop: "軽微", yen: i ? 100 : 50 },
+			...(i ? [] : [{ key: "d", day: "", shop: "軽微", yen: 51 }]),
+		],
+	}));
+	const read = () => spendingView(data, month, "2025-07");
+	expect(read().suggestion).toMatchObject({ shop: "月額", reason: "毎月同額だった支出の増加" });
+	expect(read().shops.find((s) => s.shop === "軽微")?.candidate).toBe(false);
+	const row = data[1]?.entries[0];
+	if (!row) throw Error();
+	row.necessary = true;
+	expect(read().suggestion?.shop).toBe("外食");
+	expect(read().total).toBe(21901);
+});

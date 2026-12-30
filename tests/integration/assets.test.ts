@@ -565,6 +565,20 @@ it("matches card details and summary across refunds, ties and an empty month", a
 	expect(summary.shops).toEqual(details.shops);
 	expect(summary.suggestion).toEqual(details.suggestion);
 	expect(summary.suggestion?.shop).toBe("Z");
+	const current = details.current;
+	expect(
+		await store.saveSpending({
+			...current,
+			entries: current.entries.map((r) => ({ ...r, necessary: r.shop === "Z" })),
+		}),
+	).toBe(true);
+	const muted = spendingView(
+		await store.spendingSummary("2025-11", "2026-02"),
+		"2026-02",
+		"2026-03",
+	);
+	expect(muted.suggestion?.shop).toBe("A");
+	expect(muted.total).toBe(details.total);
 	expect(summary.shops.find((s) => s.shop === "返金")?.candidate).toBe(false);
 	expect(
 		await store.saveSpending({

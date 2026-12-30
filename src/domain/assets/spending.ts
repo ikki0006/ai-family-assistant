@@ -1,4 +1,10 @@
-export type Purchase = { key: string; day: string; shop: string; yen: number };
+export type Purchase = {
+	key: string;
+	day: string;
+	shop: string;
+	yen: number;
+	necessary?: boolean | undefined;
+};
 export type Spending = {
 	month: string;
 	version: number;
@@ -17,27 +23,37 @@ export function shiftMonth(month: string, by: number) {
 		.slice(0, 7);
 }
 export type SpendingSummary = Pick<Spending, "month" | "source" | "complete"> & {
-	totals: { shop: string; count: number; yen: number; refund: number }[];
+	totals: { shop: string; count: number; yen: number; refund: number; necessary?: number }[];
 };
 function grouped(period: Spending | SpendingSummary) {
-	const shops = new Map<string, { count: number; yen: number; refund: boolean }>();
+	const shops = new Map<
+		string,
+		{ count: number; yen: number; refund: boolean; necessary: boolean }
+	>();
 	let total = 0;
 	if ("totals" in period) {
-		for (const { shop, count, yen, refund } of period.totals) {
-			shops.set(shop, { count, yen, refund: !!refund });
+		for (const { shop, count, yen, refund, necessary } of period.totals) {
+			shops.set(shop, { count, yen, refund: !!refund, necessary: !!necessary });
 			total += yen;
 		}
 		return { shops, total };
 	}
 	for (const r of period.entries) {
-		const s = shops.get(r.shop) ?? { count: 0, yen: 0, refund: false };
+		const s = shops.get(r.shop) ?? { count: 0, yen: 0, refund: false, necessary: false };
 		s.yen += r.yen;
+		s.necessary ||= !!r.necessary;
 		if (r.yen < 0) s.refund = true;
 		else s.count++;
 		shops.set(r.shop, s);
 		total += r.yen;
 	}
 	return { total, shops };
+}
+function reasonFor(increase: number, repeated: boolean, moreOften: boolean) {
+	if (increase < 300) return null;
+	if (repeated) return "毎月同額だった支出の増加";
+	if (moreOften) return "金額と回数が増えた利用先";
+	return increase >= 3000 ? "支出額の大きな増加" : null;
 }
 function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof grouped>[]) {
 	return [...current.shops]
@@ -47,23 +63,20 @@ function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof gr
 			const times = history.reduce((n, s) => n + (s?.count ?? 0), 0);
 			const delta = history.length === 3 ? item.yen * 3 - sum : 0;
 			const clean = !item.refund && !history.some((s) => s?.refund);
-			const candidate =
+			const repeated =
 				history.length === 3 &&
-				clean &&
-				times > 0 &&
-				item.count > 1 &&
-				item.count * 3 > times &&
-				delta > 0;
-			const recurring =
-				history.length === 3 &&
-				clean &&
-				history.every((s) => s?.yen === item.yen && s?.count === 1) &&
+				history.every((s) => s?.count === 1 && s.yen === history[0]?.yen) &&
 				item.count === 1;
+			const increase = delta / 3;
+			const reason = reasonFor(increase, repeated, item.count * 3 > times && times > 0);
+			const candidate = clean && !!reason && !item.necessary && !history.some((s) => s?.necessary);
+			const recurring = clean && repeated && history[0]?.yen === item.yen;
 			return {
 				shop,
 				...item,
 				previous: past.length ? (history[0]?.yen ?? 0) : null,
 				candidate,
+				reason,
 				recurring,
 				delta,
 				average: history.length === 3 ? Math.round(sum / 3) : null,

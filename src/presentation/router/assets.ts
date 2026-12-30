@@ -87,6 +87,7 @@ const spending = z.strictObject({
 				key: z.string().regex(/^[a-f0-9]{64}$/),
 				day: z.iso.date(),
 				shop: name.min(1),
+				necessary: z.boolean().optional(),
 				yen: z
 					.int()
 					.min(-1000000000)

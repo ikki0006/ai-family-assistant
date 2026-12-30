@@ -52,11 +52,11 @@ export function spendingReview(month: string, spending: ReturnType<typeof spendi
 	const item = spending.suggestion;
 	if (spending.current.month !== month || !item || item.frequency === null || item.average === null)
 		return null;
-	const saving = Math.round(item.yen / item.count);
+	const saving = item.yen - item.average;
 	return {
 		topic: "spending" as const,
 		title: `${item.shop}の利用`,
 		reason: `${spending.current.source}で、直前3か月平均の月${item.frequency.toFixed(1)}回・${item.average.toLocaleString("ja-JP")}円から、先月は${item.count}回・${item.yen.toLocaleString("ja-JP")}円に増えました。`,
-		action: `役立った利用でしたか？ 同じ単価で1回減らすと約${saving.toLocaleString("ja-JP")}円の差です。`,
+		action: `これまでの平均より${saving.toLocaleString("ja-JP")}円多く使いました。予定していた支出でしたか？`,
 	};
 }

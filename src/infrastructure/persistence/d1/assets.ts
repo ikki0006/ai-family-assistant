@@ -69,9 +69,9 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 			// Return shop totals only for a complete four-month window. Keep ties in CSV order.
 			const rows = await db
 				.prepare(`SELECT month,source,(
- SELECT json_group_array(json_object('shop',shop,'yen',yen,'count',uses,'refund',refund))
+ SELECT json_group_array(json_patch(json_object('shop',shop,'yen',yen,'count',uses,'refund',refund),json_object('necessary',necessary)))
  FROM (SELECT json_extract(value,'$.shop') shop,sum(json_extract(value,'$.yen')) yen,
- sum(json_extract(value,'$.yen')>0) uses,max(json_extract(value,'$.yen')<0) refund
+ sum(json_extract(value,'$.yen')>0) uses,max(json_extract(value,'$.yen')<0) refund,max(json_extract(value,'$.necessary')) necessary
  FROM json_each(s.entries) GROUP BY shop ORDER BY min(key))) totals
  FROM family_asset_spending s WHERE group_id=?1 AND month BETWEEN ?2 AND ?3
  AND (SELECT count(*)=4 AND min(complete)=1

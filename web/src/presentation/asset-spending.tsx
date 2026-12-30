@@ -29,7 +29,7 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			)}
 			{s && s.average !== null && s.frequency !== null && (
 				<p className="rounded-xl bg-highlight p-3 text-highlight-ink break-all">
-					金額と回数が増えた利用先　{s.shop}
+					{s.reason}　{s.shop}
 					<br />
 					直前3か月平均 {s.frequency.toFixed(1)}回・{money(s.average)} → 選択月 {s.count}回・
 					{money(s.yen)}。1回あたり約
@@ -117,6 +117,9 @@ function Importer({
 		set(next);
 		mark(false);
 	}
+	const marked = new Set(c.entries.filter((r) => r.necessary).map((r) => r.shop));
+	const [necessary, update] = useState(() => new Set(marked));
+	if (view.suggestion) marked.add(view.suggestion.shop);
 	async function save() {
 		if (
 			!window.confirm(
@@ -128,7 +131,13 @@ function Importer({
 			...c,
 			source,
 			complete,
-			entries: checked.map(({ key, shop, day, yen }) => ({ key, shop, day, yen })),
+			entries: checked.map(({ key, shop, day, yen }) => ({
+				key,
+				shop,
+				day,
+				yen,
+				...(necessary.has(shop) ? { necessary: true } : {}),
+			})),
 		});
 		refresh();
 	}
@@ -188,6 +197,22 @@ function Importer({
 					月末までの利用がすべてそろった（終了した月のみ）
 				</label>
 				{error && <p role="alert">{error}</p>}
+				{[...marked].map((shop) => (
+					<label key={shop} className="flex items-center gap-2 break-all">
+						<input
+							type="checkbox"
+							className="size-5 shrink-0"
+							checked={necessary.has(shop)}
+							onChange={(e) => {
+								const next = new Set(necessary);
+								if (e.target.checked) next.add(shop);
+								else next.delete(shop);
+								update(next);
+							}}
+						/>
+						{shop}は必要な支出（この月から4か月間、提案を休む）
+					</label>
+				))}
 				<Button disabled={!source.trim()} onClick={() => void run(save)}>
 					選択した明細を保存
 				</Button>

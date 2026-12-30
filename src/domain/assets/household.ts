@@ -11,7 +11,10 @@ export type Household = {
 	consumption: number | null;
 	principal?: number | null | undefined;
 };
-export type HouseholdRecord = Household & { draft?: HouseholdDraft };
+export type HouseholdRecord = Household & {
+	direct?: { name: string; yen: number }[];
+	draft?: HouseholdDraft;
+};
 export function cashResult(row: Household) {
 	const { income, consumption } = row;
 	if (income === null || consumption === null) return null;
@@ -36,14 +39,18 @@ export function householdView(
 			consumption: null,
 			principal: null,
 		};
-		const result = cashResult(row);
+		const auto = row.draft && !row.draft.needsReview ? row.draft : undefined;
+		const values = auto
+			? { ...row, income: auto.income, consumption: auto.consumption, principal: auto.principal }
+			: row;
+		const result = cashResult(values);
 		const available =
-			result && row.principal != null ? BigInt(result.savings) - BigInt(row.principal) : null;
+			result && values.principal != null ? BigInt(result.savings) - BigInt(values.principal) : null;
 		const difference =
 			available !== null && current !== null ? String(available - BigInt(current)) : null;
 		const netChange = result
 			? monthlyDelta(balanceMonth(included, month), balanceMonth(included, shiftMonth(month, -1)))
 			: null;
-		return { ...row, available: available?.toString() ?? null, result, difference, netChange };
+		return { ...values, available: available?.toString() ?? null, result, difference, netChange };
 	});
 }

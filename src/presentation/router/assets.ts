@@ -31,7 +31,7 @@ const command = z.discriminatedUnion("type", [
 		income: z.int().nonnegative().nullable(),
 		consumption: z.int().nonnegative().nullable(),
 		principal: z.int().nonnegative().nullable().optional(),
-		cardVersion: z.int().nonnegative().optional(),
+		fromBank: z.boolean().optional(),
 	}),
 	z.strictObject({
 		type: z.literal("fund"),

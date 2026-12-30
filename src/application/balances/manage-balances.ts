@@ -132,7 +132,13 @@ async function proposeHousehold(repo: BalanceRepository, input: MonthlyImport) {
 		input.summary_yen,
 	);
 	if (!totals) throw new BalanceError("invalid_transactions");
-	const state = await repo.propose(input.month, observed, totals, eligible);
+	const saved = await repo.propose(input.month, observed, totals, eligible);
+	const state =
+		totals.unresolved || saved === "already_recorded"
+			? saved
+			: saved === "pending"
+				? "calculated"
+				: "already_calculated";
 	return {
 		state,
 		month: input.month,

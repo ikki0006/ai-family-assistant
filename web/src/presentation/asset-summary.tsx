@@ -12,7 +12,12 @@ function Monthly({ data }: { data: Portfolio }) {
 			<h2 className="flex items-center justify-between font-bold">
 				先月の家計<span className="text-sm text-primary">家計を見る →</span>
 			</h2>
-			{row && <p className="text-xs text-muted-foreground">{monthLabel(row.month)}</p>}
+			{row && (
+				<p className="text-xs text-muted-foreground">
+					{monthLabel(row.month)}
+					{row.draft && result ? "・自動集計" : ""}
+				</p>
+			)}
 			{result ? (
 				<div className="grid grid-cols-2 gap-2 text-sm">
 					<p>
@@ -36,7 +41,7 @@ function Monthly({ data }: { data: Portfolio }) {
 				<p className="text-sm">
 					{row?.draft
 						? "Moneytreeの家計案を確認できます"
-						: "手取りと消費支出を入力して、残せたお金を確認"}
+						: "銀行の同期後に自動集計します。手入力もできます。"}
 				</p>
 			)}
 		</Link>

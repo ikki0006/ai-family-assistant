@@ -10,7 +10,24 @@ export const flowTypes = [
 	"card_payment",
 	"unknown",
 ] as const;
+export const purposes = [
+	"住居",
+	"水道光熱",
+	"通信",
+	"保険",
+	"食費",
+	"外食",
+	"日用品",
+	"交通",
+	"医療",
+	"教育・育児",
+	"娯楽",
+	"税・社会保険",
+	"その他",
+] as const;
+type Purpose = (typeof purposes)[number];
 export type Flow = {
+	purpose?: Purpose | undefined;
 	id: number;
 	day: string;
 	amount: number;
@@ -22,6 +39,7 @@ export type BankTotals = {
 	income: number;
 	salary: number;
 	living: number;
+	purposes?: Partial<Record<Purpose, number>>;
 	interest: number;
 	principal: number;
 	excluded: number;
@@ -32,11 +50,9 @@ export type BankTotals = {
 	summary: number | null;
 };
 export type HouseholdDraft = BankTotals & {
-	cardVersion: number;
 	needsReview: boolean;
 	summaryGap: number | null;
-	card: number | null;
-	consumption: number | null;
+	consumption: number;
 };
 
 export function bankTotals(
@@ -81,7 +97,13 @@ export function bankTotals(
 	}
 	return total;
 }
-function add(total: BankTotals, { kind, amount }: Flow) {
+function add(total: BankTotals, { kind, amount, purpose }: Flow) {
+	if (purpose !== undefined) {
+		if (kind !== "living" || !purposes.includes(purpose)) return false;
+		total.purposes ??= {};
+		const groups = total.purposes;
+		groups[purpose] = (groups[purpose] ?? 0) - amount;
+	}
 	switch (kind) {
 		case "income":
 		case "salary":
@@ -107,20 +129,19 @@ function add(total: BankTotals, { kind, amount }: Flow) {
 			return true;
 	}
 }
-export function householdDraft(
-	bank: BankTotals,
-	cardVersion: number,
-	card: number | null,
-): HouseholdDraft {
-	const subtotal = bank.living + bank.interest;
-	const combined = subtotal + (card ?? 0);
+// Bank payments use the posting month. The card ledger describes usage only.
+export function householdDraft(bank: BankTotals): HouseholdDraft {
+	const consumption = bank.living + bank.interest + bank.cardPayments;
 	return {
 		...bank,
-		needsReview:
-			bank.unresolved > 0 || (card === null && (bank.cardPayments > 0 || cardVersion > 0)),
-		summaryGap: bank.summary === null ? null : bank.summary - subtotal,
-		cardVersion,
-		card,
-		consumption: Number.isSafeInteger(combined) && combined >= 0 ? combined : null,
+		consumption,
+		needsReview: bank.unresolved > 0,
+		summaryGap: bank.summary === null ? null : bank.summary - consumption,
 	};
+}
+export function directSpending(bank: BankTotals) {
+	const groups = Object.entries(bank.purposes ?? {}).map(([name, yen]) => ({ name, yen }));
+	const rest = bank.living - groups.reduce((n, g) => n + g.yen, 0);
+	if (rest > 0) groups.push({ name: "用途情報なし", yen: rest });
+	return groups.sort((a, b) => b.yen - a.yen);
 }

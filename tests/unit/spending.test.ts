@@ -91,3 +91,28 @@ it("ranks meaningful increases, including flat-frequency price jumps, and respec
 	expect(read().suggestion?.shop).toBe("外食");
 	expect(read().total).toBe(21901);
 });
+
+it("estimates usage categories locally including refunds and only compares complete periods", () => {
+	const rows = [0, 1, 2, 3].map((i) => ({
+		month: shiftMonth("2026-10", -i),
+		version: 1,
+		complete: true,
+		source: "test",
+		entries: [
+			{ key: "1", day: "01", shop: "カフェＡ", yen: i ? 500 : 1000 },
+			{ key: "2", day: "02", shop: "カフェＡ", yen: -100 },
+			{ key: "3", day: "03", shop: "レストランB", yen: 200 },
+			{ key: "4", day: "04", shop: "EC", yen: 100 },
+		],
+	}));
+	const view = () => spendingView(rows, "2026-10", "2026-11");
+	expect(view().purposes).toEqual([
+		{ name: "外食", yen: 1100, average: 600 },
+		{ name: "用途不明", yen: 100, average: 100 },
+	]);
+	expect(view().total).toBe(1200);
+	const first = rows[0];
+	if (!first) throw Error();
+	first.complete = false;
+	expect(view().purposes[0]?.average).toBeNull();
+});

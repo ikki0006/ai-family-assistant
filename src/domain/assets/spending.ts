@@ -49,6 +49,41 @@ function grouped(period: Spending | SpendingSummary) {
 	}
 	return { total, shops };
 }
+// CSV stays local. Only estimate when the merchant gives a useful signal.
+const categories: [RegExp, string][] = [
+	[
+		/カフェ|コーヒー|スターバックス|ドトール|レストラン|マクドナルド|すき家|吉野家|サイゼリヤ|寿司|ラーメン|居酒屋/,
+		"外食",
+	],
+	[/スーパー|食料品|八百屋|まいばすけっと|西友|成城石井/, "食料品"],
+	[/セブン[・ー -]?イレブン|ローソン|ファミリーマート|ファミマ/, "コンビニ"],
+	[/鉄道|タクシー|新幹線|モバイルsuica|pasmo|えきねっと|高速道路|駐車場|ガソリン|eneos/i, "交通"],
+	[/クリニック|医院|病院|調剤薬局|歯科/, "医療"],
+	[/保育園|幼稚園|学習塾|ベビー用品|学童/, "教育・育児"],
+	[/電力|水道局|都市ガス|東京ガス/, "水道光熱"],
+	[/携帯電話|ドコモ料金|ソフトバンク利用料|楽天モバイル/, "通信"],
+	[/映画館|シネマ|netflix|spotify/i, "娯楽"],
+];
+function categoryTotals({ shops }: ReturnType<typeof grouped>) {
+	const totals = new Map<string, number>();
+	for (const [shop, { yen }] of shops) {
+		const label = shop.normalize("NFKC");
+		const name = categories.find(([pattern]) => pattern.test(label))?.[1] ?? "用途不明";
+		totals.set(name, (totals.get(name) ?? 0) + yen);
+	}
+	return totals;
+}
+function byPurpose(current: ReturnType<typeof grouped>, past: ReturnType<typeof grouped>[]) {
+	const prior = past.map(categoryTotals);
+	return Array.from(categoryTotals(current), ([name, yen]) => ({
+		name,
+		yen,
+		average:
+			prior.length === 3
+				? Math.round(prior.reduce((sum, p) => sum + (p.get(name) ?? 0), 0) / 3)
+				: null,
+	})).sort((a, b) => b.yen - a.yen);
+}
 function reasonFor(increase: number, repeated: boolean, moreOften: boolean) {
 	if (increase < 300) return null;
 	if (repeated) return "毎月同額だった支出の増加";
@@ -115,6 +150,7 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		periods: past.length,
 		average: past.length === 3 ? Math.round(past.reduce((n, r) => n + r.total, 0) / 3) : null,
 		shops,
+		purposes: byPurpose(stats, past),
 		suggestion,
 	};
 }

@@ -281,7 +281,7 @@ it("keeps symptoms independent and only accepts discussion of a known repeated s
 	expect((await choose()).choice?.message).toContain("説明だけ");
 });
 
-import { linkPreparations } from "../../src/application/proactive/preparations";
+import { coveredByTask, linkPreparations } from "../../src/application/proactive/preparations";
 import { topicKey } from "../../src/application/proactive/suggest";
 it("pairs a unique dated action with a shared occurrence and prior work without disclosing ids", async () => {
 	const action = "2030-03-02「架空列車」の発券";
@@ -326,6 +326,46 @@ it("pairs a unique dated action with a shared occurrence and prior work without 
 	const item = linked.topics[0];
 	if (!item) throw Error();
 	expect(topicKey(item)).toContain("change:");
+	const prior = { ...t, occurrenceRef: event.occurrence };
+	const moved = { ...event, start: "2030-03-01 12:00", title: "家族・変更後の遠足" };
+	const replacement = { ...event, occurrence: "other" };
+	const updated = await linkPreparations(
+		[prior],
+		[moved, replacement],
+		defaults,
+		slot,
+		morning,
+		proof,
+	);
+	expect(updated.topics[0]?.preparation?.start).toBe(moved.start);
+	expect(updated.events).toEqual([replacement]);
+	const job = await linkPreparations([t], [event], defaults, slot, morning, {
+		...proof,
+		recent: () => [
+			{ id: "match", goal: "きっぷの予約", source: "u", version: 2 },
+			{ id: "other", goal: action, source: "other" },
+		],
+	});
+	expect(job.topics[0]?.preparation).toMatchObject({ work: "match", workVersion: 2 });
+	expect(candidates(defaults, slot, morning, updated.topics, [])[0]?.text).toBe(moved.title);
+	for (const list of [[], [replacement], [{ ...event, title: "家族・非公開" }]]) {
+		expect((await linkPreparations([prior], list, defaults, slot, morning, proof)).topics).toEqual(
+			[],
+		);
+	}
+	expect(
+		(
+			await linkPreparations(
+				[prior],
+				[event],
+				{ ...defaults, preparation: false },
+				slot,
+				morning,
+				proof,
+			)
+		).topics,
+	).toEqual([]);
+
 	proof.observe.mockReturnValue({ changed: false, sequence: 1 });
 	const normal = await link([event]);
 	expect(normal.topics.map(topicKey)).toEqual([topicKey(item)]);
@@ -427,4 +467,77 @@ it("opens a category-specific investigation only for repeated gaps, without pass
 	expect(spec).toContain("Web検索");
 	expect(spec).not.toContain("private");
 	expect(investigationRequest(true, () => "improvement:area:private")).toBeUndefined();
+});
+
+it("leaves matching preparations with the assigned task, without changing other periods", () => {
+	const title = "「架空列車」の発券";
+	const topic = {
+		action: `2030-03-01${title}`,
+		source: "u",
+		owner: "A",
+		thread: "t",
+		at: morning,
+		version: 1,
+		revisitAt: null,
+	};
+	const task = {
+		id: "id",
+		title,
+		members: [{ name: "A", speaker: "A" }],
+		schedule: { at: morning, kind: "daily" as const },
+		nextAt: morning,
+		status: "active" as const,
+		occurrences: [],
+		notifiedDay: null,
+	};
+	expect(coveredByTask(topic, [task], morning)).toBe(true);
+	expect(task.occurrences).toEqual([]);
+	expect(coveredByTask({ ...topic, owner: null }, [task], morning)).toBe(false);
+	expect(
+		coveredByTask(
+			{ ...topic, owner: null, sourceEvent: "event", action: "きっぷを受け取る" },
+			[{ ...task, id: "task:event", schedule: { at: morning, kind: "once" } }],
+			morning,
+		),
+	).toBe(true);
+	expect(
+		coveredByTask(
+			{ ...topic, sourceEvent: "event", action: "きっぷを受け取る" },
+			[{ ...task, id: "task:event" }],
+			morning,
+		),
+	).toBe(false);
+	expect(
+		coveredByTask(
+			{
+				...topic,
+				preparation: {
+					moment: "m",
+					occurrence: "o",
+					changed: true,
+					currentTitle: "変更",
+					sequence: 1,
+					start: "2030-03-01 12:00",
+				},
+			},
+			[task],
+			morning,
+		),
+	).toBe(false);
+	expect(coveredByTask({ ...topic, owner: "B" }, [task], morning)).toBe(false);
+	expect(coveredByTask(topic, [task, task], morning)).toBe(false);
+	expect(coveredByTask(topic, [{ ...task, nextAt: morning + 86400000 }], morning)).toBe(false);
+	expect(
+		coveredByTask(
+			topic,
+			[
+				{
+					...task,
+					nextAt: null,
+					occurrences: [{ id: "A1", speaker: "A", dueAt: morning, doneAt: morning }],
+				},
+			],
+			morning,
+		),
+	).toBe(true);
 });

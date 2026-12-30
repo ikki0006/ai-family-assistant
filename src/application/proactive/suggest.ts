@@ -6,6 +6,8 @@ import type { TextGenerator } from "../ports/text-generator";
 import { briefingPrompt, budgetHint, investigationHint } from "../prompts/briefings";
 
 export type Topic = OpenAction & {
+	occurrenceRef?: string | null;
+	sourceEvent?: string;
 	reminderAt?: number;
 	revision?: import("../../domain/jobs/workflow").DocumentRef;
 	preparation?: {
@@ -15,6 +17,8 @@ export type Topic = OpenAction & {
 		start: string;
 		changed: boolean;
 		work?: string;
+		workVersion?: number;
+		currentTitle?: string;
 	};
 };
 export function topicKey(topic: Topic) {
@@ -39,7 +43,12 @@ export function candidates(
 	const result: Candidate[] = [];
 	for (const topic of p.conversations ? topics : []) {
 		if (!eligible(topic, now, p, slot, deferred.has(topic.source))) continue;
-		result.push({ kind: "topic", text: topic.action, topic, key: topicKey(topic) });
+		result.push({
+			kind: "topic",
+			text: topic.preparation?.currentTitle ?? topic.action,
+			topic,
+			key: topicKey(topic),
+		});
 	}
 	for (const event of p.preparation ? events : []) {
 		if (!upcoming(event, now, p, slot)) continue;
@@ -48,7 +57,7 @@ export function candidates(
 			start: event.start,
 			...(event.occurrence ? { occurrence: event.occurrence } : {}),
 			text: event.title,
-			key: `calendar:${event.start}:${event.title}`,
+			key: `calendar:${event.start}:${event.occurrence ?? event.title}`,
 		});
 	}
 	return result;
@@ -109,6 +118,7 @@ function calendarMessage(item: Extract<Candidate, { kind: "calendar" }>, hint: u
 }
 function preparationMessage(text: string, prep: NonNullable<Topic["preparation"]>) {
 	const when = prep.start.slice(5).replace("-", "/");
+	if (prep.currentTitle) return `${when}の「${text}」に向けて、前に相談した準備を見直しますか？`;
 	if (prep.changed)
 		return `予定の開始時刻が${when}に変わっています。「${text}」について、${prep.work ? "前のおしごとの結果も含めて" : ""}見直しますか？`;
 	return `${when}の予定に向けて、「${text}」はもう済みましたか？${prep.work ? "前のおしごとの結果も見直せます。" : ""}`;

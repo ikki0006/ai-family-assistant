@@ -133,7 +133,8 @@ export class ThreadRepository {
 	openActions(now: number) {
 		return this.sql
 			.exec<OpenAction>(
-				`SELECT a.*,t.version,m.at FROM thread_actions a JOIN threads t ON a.thread=t.id JOIN family_messages m ON a.source=m.id
+				`SELECT a.*,t.version,m.at,m.event_id AS sourceEvent,o.occurrence AS occurrenceRef FROM thread_actions a
+ LEFT JOIN action_occurrences o ON o.thread=a.thread AND o.source=a.source JOIN threads t ON a.thread=t.id JOIN family_messages m ON a.source=m.id
  WHERE t.status IN ('active','waiting') AND m.at>? AND m.at<=?
  AND NOT EXISTS (SELECT 1 FROM thread_sources s JOIN family_messages f ON s.message_id=f.id WHERE s.thread=t.id AND s.summarized=0 AND f.role='user' AND f.id NOT LIKE 'postback:%')
  ORDER BY a.revisitAt IS NULL,a.revisitAt,m.at DESC LIMIT 32`,

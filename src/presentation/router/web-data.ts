@@ -19,6 +19,7 @@ type Reminders = Awaited<ReturnType<typeof listFamilyReminders>>;
 export type WebData = {
 	browserCheck: BrowserResult;
 	read: JSONParsed<{
+		spending: Awaited<ReturnType<AssetPanel["spending"]>>;
 		reminders: { reminders: Reminders };
 		recurring: { recurring: Reminders };
 		tasks: { tasks: Awaited<ReturnType<typeof familyTasks>> };
@@ -40,6 +41,7 @@ export type WebData = {
 		};
 	}>;
 	write: {
+		spending: Parameters<AssetPanel["saveSpending"]>[0];
 		assets: AssetChange;
 		calendar: CalendarAction;
 		briefings: Awaited<ReturnType<BriefingPanel["load"]>>;

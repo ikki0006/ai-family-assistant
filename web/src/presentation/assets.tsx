@@ -3,6 +3,7 @@ import type { AssetApi, Portfolio } from "../application/assets";
 import { Updates } from "./asset-editor";
 import { Funds } from "./asset-funds";
 import { FamilyGoal } from "./asset-goal";
+import { Spending } from "./asset-spending";
 import { Dashboard } from "./asset-summary";
 import { BrowserTest } from "./browser-test";
 import { Header } from "./portal";
@@ -118,7 +119,7 @@ export function Assets({ api }: { api: AssetApi }) {
 									登録・まとめて更新
 								</Button>
 							</div>
-							{!edit && (
+							<div hidden={edit}>
 								<Dashboard
 									funds={
 										<Funds
@@ -135,6 +136,7 @@ export function Assets({ api }: { api: AssetApi }) {
 									data={data}
 									history={(account) => <History account={account} />}
 								>
+									{data.funds && <Spending key={data.viewer} api={api} today={data.funds.month} />}
 									<FamilyGoal
 										key={data.viewer + data.settings.version}
 										data={data}
@@ -142,7 +144,7 @@ export function Assets({ api }: { api: AssetApi }) {
 										refresh={() => reload((n) => n + 1)}
 									/>
 								</Dashboard>
-							)}
+							</div>
 							<div hidden={!edit}>
 								<p className="mb-3 text-sm">
 									家族で登録した口座は、誰でも残高や内訳を更新できます。

@@ -68,6 +68,27 @@ const command = z.discriminatedUnion("type", [
 ]);
 export type AssetInput = z.output<typeof command>;
 
+const period = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/);
+const spending = z.strictObject({
+	month: period,
+	version: z.int().nonnegative(),
+	source: name.min(1),
+	complete: z.boolean(),
+	entries: z
+		.array(
+			z.strictObject({
+				key: z.string().regex(/^[a-f0-9]{64}$/),
+				day: z.iso.date(),
+				shop: name.min(1),
+				yen: z
+					.int()
+					.min(-1000000000)
+					.max(1000000000)
+					.refine((n) => n !== 0),
+			}),
+		)
+		.max(1000),
+});
 const check = z.strictObject({ mode: z.enum(["banks", "demo"]) });
 function validPost(c: Context<WebContext>) {
 	return (
@@ -79,6 +100,20 @@ function validPost(c: Context<WebContext>) {
 }
 export function assetRouter(panel?: AssetPanel, browserCheck?: BrowserCheck) {
 	return new Hono<WebContext>()
+		.get("/api/spending", async (c) => {
+			if (!panel || !c.get("owner")?.trim()) return c.json({ error: "forbidden" }, 403);
+			const m = period.safeParse(c.req.header("X-Family-Month"));
+			if (!m.success) return c.json({ error: "invalid" }, 400);
+			return c.json(await panel.spending(m.data), 200);
+		})
+		.post("/api/spending", bodyLimit({ maxSize: 524288 }), async (c) => {
+			if (!panel || !validPost(c)) return c.json({ error: "forbidden" }, 403);
+			const parsed = spending.safeParse(await c.req.json().catch(() => null));
+			if (!parsed.success) return c.json({ error: "invalid" }, 400);
+			const outcome = await panel.saveSpending(parsed.data);
+			if (outcome !== "ok") return c.json({ error: outcome }, outcome === "conflict" ? 409 : 400);
+			return c.json({ ok: true }, 200);
+		})
 		.get("/api/assets", async (c) => {
 			const owner = c.get("owner");
 			if (!panel || !owner?.trim()) return c.json({ error: "forbidden" }, 403);

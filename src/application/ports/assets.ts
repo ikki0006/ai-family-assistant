@@ -1,4 +1,5 @@
 import type { FundEdit, Funds, fundView } from "../../domain/assets/funds";
+import type { Spending, spendingView } from "../../domain/assets/spending";
 import type { AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import type { Account, Entry, Profile, Target } from "../../domain/assets/value";
 export type AssetChange =
@@ -8,6 +9,8 @@ export type AssetChange =
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
+	spending(from: string, to: string): Promise<Spending[]>;
+	saveSpending(value: Spending): Promise<boolean>;
 	funds(): Promise<Funds>;
 	saveFunds(state: Funds, targets: Target[]): Promise<boolean>;
 	settings(): Promise<AssetSettings>;
@@ -19,6 +22,8 @@ export interface AssetStore {
 	save(entry: Entry, now: string): Promise<boolean>;
 }
 export interface AssetPanel {
+	spending(month: string): Promise<ReturnType<typeof spendingView>>;
+	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;
 	web(): Promise<Awaited<ReturnType<AssetPanel["load"]>> & { funds: ReturnType<typeof fundView> }>;
 	load(): Promise<{
 		settings: AssetSettings;

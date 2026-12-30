@@ -11,7 +11,14 @@ export type Bucket = Summary["category"];
 export type Period = Summary["trend"][number];
 export type Change = Command["assets"];
 export type Entry = Extract<Change, { type: "record" }>;
+export type SpendingView = Payload["spending"];
 export interface AssetApi {
+	cardCsv(
+		file: { size: number; arrayBuffer(): Promise<ArrayBuffer> },
+		month: string,
+	): Promise<{ rows: SpendingView["current"]["entries"]; skipped: number }>;
+	spending(month: string): Promise<SpendingView>;
+	saveSpending(value: Command["spending"]): Promise<void>;
 	check(mode: BrowserResult["type"]): Promise<BrowserResult>;
 	load(): Promise<Portfolio>;
 	change(value: Change): Promise<void>;

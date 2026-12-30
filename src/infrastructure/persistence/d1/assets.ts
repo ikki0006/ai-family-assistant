@@ -32,6 +32,34 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		async spending(from, to) {
+			const rows = await db
+				.prepare(
+					"SELECT month,source,complete,entries,version FROM family_asset_spending WHERE group_id=? AND month BETWEEN ? AND ?",
+				)
+				.bind(group, from, to)
+				.all<{
+					month: string;
+					version: number;
+					source: string;
+					complete: number;
+					entries: string;
+				}>();
+			return rows.results.map((r) => ({
+				...r,
+				complete: r.complete === 1,
+				entries: JSON.parse(r.entries),
+			}));
+		},
+		async saveSpending(s) {
+			const result = await db
+				.prepare(`INSERT INTO family_asset_spending(group_id,month,version,source,complete,entries)
+ SELECT ?1,?2,?3+1,?4,?5,?6 WHERE COALESCE((SELECT version FROM family_asset_spending WHERE group_id=?1 AND month=?2),0)=?3
+ ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,source=excluded.source,complete=excluded.complete,entries=excluded.entries WHERE family_asset_spending.source=excluded.source OR json_array_length(family_asset_spending.entries)=0`)
+				.bind(group, s.month, s.version, s.source, Number(s.complete), JSON.stringify(s.entries))
+				.run();
+			return result.meta.changes === 1;
+		},
 		async funds() {
 			const row = await db
 				.prepare("SELECT version, goals FROM family_asset_funds WHERE group_id=?")

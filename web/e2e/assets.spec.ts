@@ -426,3 +426,64 @@ test("sets aside funds without posting a balance", async ({ page }) => {
 			goal: { name: "外壁修繕", yen: 2000000, month: "2030-02", shares: [] },
 		});
 });
+
+test("previews monthly CSV locally before sharing selected rows", async ({ page }) => {
+	let sent: unknown;
+	await page.route("**/api/assets", (r) =>
+		r.fulfill({
+			json: {
+				viewer: "me",
+				categories: [],
+				plans: [],
+				liquidity: [],
+				settings: { version: 0, goal: null },
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2026-01", version: 0, deposits: [], goals: [] },
+			},
+		}),
+	);
+	await page.route("**/api/spending", (r) => {
+		if (r.request().method() === "POST") {
+			sent = r.request().postDataJSON();
+			return r.fulfill({ json: { ok: true } });
+		}
+		return r.fulfill({
+			json: {
+				current: {
+					month: r.request().headers()["x-family-month"],
+					entries: [],
+					version: 0,
+					source: "",
+					complete: false,
+				},
+			},
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await page.getByRole("button", { name: /月別の支出/ }).click();
+	await page.getByLabel(/カードの呼び名/).fill("架空");
+	await page.getByLabel("利用明細CSV").setInputFiles({
+		name: "test.csv",
+		mimeType: "text/csv",
+		buffer: Buffer.from(
+			"利用日,利用店名,利用金額\n2025/12/10,架空店,350\n2025/12/10,架空店,350\n2026/1/1,対象外,200",
+		),
+	});
+	await expect(page.getByText(/保存対象 1件/)).toBeVisible();
+	expect(sent).toBeUndefined();
+	await page.getByRole("button", { name: "登録・まとめて更新" }).click();
+	await page.getByRole("button", { name: "家族の資産" }).click();
+	await expect(page.getByText(/保存対象 1件/)).toBeVisible();
+	await page.getByText(/月末までの利用/).click();
+	page.once("dialog", (d) => d.accept());
+	await page.getByRole("button", { name: "選択した明細を保存" }).click();
+	await expect
+		.poll(() => sent)
+		.toMatchObject({
+			month: "2025-12",
+			source: "架空",
+			complete: true,
+			entries: [{ day: "2025-12-10", shop: "架空店", yen: 350 }],
+		});
+});

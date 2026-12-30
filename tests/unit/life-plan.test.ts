@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { project, timeline } from "../../web/src/application/life-plan";
+import { project } from "../../shared/life-plan";
+import { timeline } from "../../web/src/application/life-plan";
 function goal(month: string, missing: number) {
 	return {
 		month,

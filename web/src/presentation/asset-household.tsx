@@ -22,6 +22,11 @@ function Totals({ row, monthly }: { row: Row; monthly: string | null }) {
 				<span>貯蓄率　{rate === null ? "算出対象外" : `${rate}%`}</span>
 			</p>
 			<p className="text-sm">同月の純資産前月差　{yen(row.netChange)}（評価額の変化を含む）</p>
+			<p className="font-bold">
+				{row.available == null
+					? "元本返済額を入力すると積立余力が分かります。"
+					: `元本返済後の積立余力　${yen(row.available)}`}
+			</p>
 			{row.difference !== null && (
 				<p className="text-sm">
 					来月以降の積立目安 {yen(monthly)} と比べて {yen(row.difference)} の差（期限到来分を除く）
@@ -58,6 +63,7 @@ export function Household({
 				version: r.version,
 				income,
 				consumption,
+				principal: read(form, "principal"),
 			});
 			change(false);
 			refresh();
@@ -127,6 +133,15 @@ export function Household({
 								name="consumption"
 								inputMode="numeric"
 								defaultValue={row.consumption ?? ""}
+							/>
+						</label>
+						<label>
+							ローンの元本返済（円、返済なしは0）
+							<input
+								className={field}
+								name="principal"
+								inputMode="numeric"
+								defaultValue={row.principal ?? ""}
 							/>
 						</label>
 					</div>

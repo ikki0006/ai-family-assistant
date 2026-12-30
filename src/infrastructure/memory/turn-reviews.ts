@@ -13,6 +13,7 @@ import {
 import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
 import { type TurnUsage, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
+import type { FinanceInbox } from "./finance-inbox";
 import { installOnce } from "./schema-steps";
 
 // Silence and a plain reply are reviewable. A pending operation or uncertain delivery never is.
@@ -23,7 +24,10 @@ const validRelease = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
 export class TurnReviews {
-	constructor(private readonly sql: SqlStorage) {
+	constructor(
+		private readonly sql: SqlStorage,
+		private readonly finance: FinanceInbox,
+	) {
 		this.write(`CREATE TABLE IF NOT EXISTS turn_reviews(
 source TEXT PRIMARY KEY REFERENCES family_messages(id) ON DELETE CASCADE,
 proof TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
@@ -227,7 +231,7 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
 	}
 	secretary(now: number): import("../../domain/proactive/schedule").SecretaryReview | null {
 		try {
-			return this.sql
+			const stats = this.sql
 				.exec<import("../../domain/proactive/schedule").SecretaryReview>(
 					`WITH concluded AS (
  SELECT j.status,CASE WHEN j.checked IS NOT NULL THEN json_extract(j.workflow,'$.notice') END AS notice,
@@ -254,6 +258,7 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
 					now,
 				)
 				.one();
+			return { ...stats, statementFailures: this.finance.failures(now) };
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 			return null;

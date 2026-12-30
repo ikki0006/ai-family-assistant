@@ -587,6 +587,7 @@ test("saves family totals independently of card spending", async ({ page }) => {
 		version: 0,
 		income: 400000,
 		consumption: 340000,
+		principal: null,
 	});
 });
 
@@ -617,6 +618,7 @@ test("previews overlapping goals without writing balances or assumptions", async
 						version: 1,
 						income: 320000,
 						consumption: 290000,
+						principal: 8000,
 						result: { savings: 30000, rate: "9.4" },
 						difference: "-20000",
 						netChange: null,
@@ -632,9 +634,14 @@ test("previews overlapping goals without writing balances or assumptions", async
 	await expect(page.getByText(/合計 200,000円/)).toBeVisible();
 	await expect(page.getByLabel("月の手取り（円）")).toHaveValue("320000");
 	await expect(page.getByLabel("月の生活費（円）")).toHaveValue("290000");
+	const principal = page.getByLabel(/月の元本返済/);
+	await expect(principal).toHaveValue("8000");
+	await principal.fill("0");
 	await page.getByLabel("月の手取り（円）").fill("340000");
 	await page.getByText("先月の実績に戻す").click();
 	await expect(page.getByLabel("月の手取り（円）")).toHaveValue("320000");
+	await expect(principal).toHaveValue("8000");
+	await principal.fill("0");
 	await page.getByLabel("月の手取り（円）").fill("340000");
 	await page.getByLabel("月の生活費（円）").fill("300000");
 	await page.getByText("期限まで試算").click();

@@ -6,7 +6,7 @@ type Data = Awaited<ReturnType<AssetPanel["web"]>>;
 type Change = Extract<AssetChange, { type: "fund" | "record" | "household" }>;
 export type Proposal = { type: "change"; summary: string; change: Change };
 export const example =
-	"「先月の手取りは40万円、支出は32万円」「生活口座の残高を15万円に更新」「生活口座から教育費に2万円積み立てて」のように送ってください。";
+	"「先月の手取りは40万円、支出は32万円、元本返済は6万円」「生活口座の残高を15万円に更新」「生活口座から教育費に2万円積み立てて」のように送ってください。";
 export function financeText(raw: string, mentioned: boolean) {
 	let text = raw.normalize("NFKC").trim();
 	const call = [assistantNames.name, ...assistantNames.aliases].find(
@@ -15,15 +15,22 @@ export function financeText(raw: string, mentioned: boolean) {
 	if (call) text = text.slice(call.length).replace(/^[、,!?:\s]+/, "");
 	text = text.replace(/[。!]+$/, "").trim();
 	const name = /^カード名(?:は|:)\s*(.{1,40})$/.exec(text)?.[1];
+	if (/^先月の明細(?:はこれで全部|を確定して)$/.test(text))
+		return { kind: "finish" as const, text };
 	if (name) return { kind: "name" as const, text: name.trim() };
 	if (/^(?:家計の入力|明細の取り込み|.*の明細を取り込んで|家計の登録方法)$/.test(text))
 		return { kind: "help" as const, text };
 	if (/^(?:先月の)?家計(?:を|の)(?:振り返り|振り返って|見直して)$/.test(text))
 		return { kind: "review" as const, text };
-	if (/(?:[?？]|教えて|調べて|リマインド|通知して|予定に|場合|仮に)/.test(text)) return;
+	if (
+		/(?:[?？]|教えて|調べて|リマインド|通知して|予定に|場合|仮に|たら|なら|増やすと|使うと|間に合う)/.test(
+			text,
+		)
+	)
+		return;
 	if (
 		!/\d/.test(text) ||
-		!/(手取り|消費支出|残高|積み立て|積立|家計|支出|から.+に.+確保)/.test(text)
+		!/(元本返済|手取り|消費支出|残高|積み立て|積立|家計|支出|から.+に.+確保)/.test(text)
 	)
 		return;
 	if (
@@ -37,7 +44,7 @@ export function financeText(raw: string, mentioned: boolean) {
 		return;
 	return { kind: "change" as const, text };
 }
-function money(raw: string) {
+export function money(raw: string) {
 	const value = raw.endsWith("万") ? `${raw}円` : raw;
 	const m = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,4}))?(万)?円$/.exec(value);
 	if (!m?.[1] || (m[2] && !m[3])) return;
@@ -48,10 +55,10 @@ function money(raw: string) {
 const yen = (n: number | null) => (n === null ? "未入力" : `${n.toLocaleString("ja-JP")}円`);
 function household(text: string, d: Data): Proposal | string | undefined {
 	const m =
-		/^(?:家計[:、 ]*)?(先月|[12]\d{3}年(?:1[0-2]|0?[1-9])月)(?:の|は|[、 ]+)?(?:手取り(?:収入)?(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]+|で)?(?:(?:消費)?支出(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:を|で)?(?:記録して|登録して|記録|登録|だった)?$/.exec(
+		/^(?:家計[:、 ]*)?(先月|[12]\d{3}年(?:1[0-2]|0?[1-9])月)(?:の|は|[、 ]+)?(?:手取り(?:収入)?(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]+|で)?(?:(?:消費)?支出(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:[、, ]*(?:ローン)?元本返済(?:が|は|を)?([\d.,]+(?:万円?|円)))?(?:を|で)?(?:記録して|登録して|記録|登録|だった)?$/.exec(
 			text,
 		);
-	if (!m?.[1] || !(m[2] || m[3])) return;
+	if (!m?.[1] || !(m[2] || m[3] || m[4])) return;
 	const month =
 		m[1] === "先月"
 			? shiftMonth(d.funds.month, -1)
@@ -60,11 +67,12 @@ function household(text: string, d: Data): Proposal | string | undefined {
 	if (!old) return "終了した月を指定してください。過去の記録はWebの家計で確認できます。";
 	const income = m[2] ? money(m[2]) : old.income;
 	const consumption = m[3] ? money(m[3]) : old.consumption;
-	if (income === undefined || consumption === undefined) return example;
+	const principal = m[4] ? money(m[4]) : (old.principal ?? null);
+	if (income === undefined || consumption === undefined || principal === undefined) return example;
 	return {
 		type: "change",
-		summary: `${month}の家族全体の家計\n手取り ${yen(old.income)} → ${yen(income)}\n消費支出 ${yen(old.consumption)} → ${yen(consumption)}\nカード分は消費支出に含めてください。`,
-		change: { type: "household", month, version: old.version, income, consumption },
+		summary: `${month}の家族全体の家計\n手取り ${yen(old.income)} → ${yen(income)}\n消費支出 ${yen(old.consumption)} → ${yen(consumption)}\n元本返済 ${yen(old.principal ?? null)} → ${yen(principal)}\nカード分と利息は消費支出に含め、元本は除いてください。`,
+		change: { type: "household", month, version: old.version, income, consumption, principal },
 	};
 }
 function unique<T extends { name: string }>(rows: T[], name: string) {

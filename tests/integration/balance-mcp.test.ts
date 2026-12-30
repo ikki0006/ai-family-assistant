@@ -15,6 +15,7 @@ import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
 import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
+import principalMigration from "../../migrations/0027_household_principal.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { getHealth } from "../../src/application/health/get-health";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -54,6 +55,7 @@ beforeAll(async () => {
 	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
+	await db.exec(principalMigration);
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await db.exec(assetsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));

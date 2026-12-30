@@ -79,6 +79,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	);
 	private readonly operations = new LineOperations(() => this.env, this.store, this.quickReplies);
 	private readonly finance = new LineFinance(
+		this.store.finance,
 		() => this.env,
 		this.ctx.storage,
 		this.quickReplies,
@@ -582,7 +583,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		await this.locked(async () => {
 			if (!this.photos.valid(job.eventId, id, Date.now())) return;
-			if (/^(?:```(?:json)?\s*)?\{/.test(text.trim()) || /"statement"\s*:/.test(text)) {
+			if (this.finance.isStatementResponse(text)) {
 				this.photos.forget(id);
 				await this.finance.photo(job, id, text);
 				return;

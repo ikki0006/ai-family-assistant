@@ -6,6 +6,10 @@ import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
+import funds from "../../migrations/0023_family_asset_funds.sql?raw";
+import spending from "../../migrations/0024_family_asset_spending.sql?raw";
+import household from "../../migrations/0025_family_asset_household.sql?raw";
+import principal from "../../migrations/0027_household_principal.sql?raw";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -19,7 +23,17 @@ import balanceSchema from "../../migrations/0010_private_balances.sql?raw";
 import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
-	for (const sql of [reminders, recurrence, profiles, tasks, eventTime])
+	for (const sql of [
+		reminders,
+		recurrence,
+		profiles,
+		tasks,
+		eventTime,
+		funds,
+		spending,
+		household,
+		principal,
+	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);

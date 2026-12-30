@@ -1,7 +1,8 @@
 import { type Row, preview } from "../../../shared/card";
-import { shiftMonth } from "../../domain/assets/spending";
+import { cardName, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
 import type { FinanceButton } from "../ports/quick-reply";
+import { householdAnswer } from "./consult";
 import { type Proposal, example, proposal } from "./line-input";
 
 type Input = { rows: Row[]; card: string; ocr: boolean };
@@ -27,10 +28,9 @@ function display(b: Batch, detail = false): Result {
 	const actions: [Action, string][] = [];
 	const page = detail || b.ocr ? b.rows.slice(b.offset, b.offset + 20) : [];
 	const next = b.offset + page.length;
-	if (b.rows.length) {
-		if (!b.wasComplete) actions.push(["save", "登録する"]);
-		if (b.canComplete) actions.push(["complete", "月末まで確認して登録"]);
-	}
+	if (b.rows.length && !b.wasComplete) actions.push(["save", "登録する"]);
+	if (b.canComplete)
+		actions.push(["complete", b.rows.length ? "月末まで確認して登録" : "この月を確認済みにする"]);
 	if (next < b.rows.length) actions.push(["detail", page.length ? "続きを見る" : "詳細を見る"]);
 	if (b.rest.length) actions.push(["skip", "この月を飛ばす"]);
 	if (!actions.length) return { text: b.summary };
@@ -63,6 +63,34 @@ function validate(input: Input) {
 	)
 		return "日付・利用先・件数を確認してください。保存していません。";
 }
+function finish(current: Awaited<ReturnType<AssetPanel["spending"]>>["current"]): Result {
+	if (!current.entries.length || current.complete)
+		return { text: current.complete ? "すでに確認済みです。" : "登録済みの明細がありません。" };
+	return display({
+		type: "batch",
+		month: current.month,
+		card: current.source,
+		version: current.version,
+		rows: [],
+		offset: 0,
+		rest: [],
+		ocr: false,
+		wasComplete: false,
+		canComplete: true,
+		summary: registered(current),
+	});
+}
+function registered(current: Awaited<ReturnType<AssetPanel["spending"]>>["current"]) {
+	return [
+		current.month,
+		current.source,
+		"登録済み",
+		current.entries.length,
+		"件　合計",
+		current.entries.reduce((sum, r) => sum + r.yen, 0).toLocaleString("ja-JP"),
+		"円",
+	].join(" ");
+}
 async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 	const message = validate(input);
 	if (message) return { text: message };
@@ -80,13 +108,13 @@ async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 		type: "batch" as const,
 		month,
 		version: current.version,
-		card: input.card,
+		card: current.entries.length ? current.source : cardName(input.card),
 		ocr: input.ocr,
 		rest,
 		offset: 0,
 		wasComplete: current.complete,
 	};
-	if (current.entries.length && current.source !== input.card)
+	if (current.entries.length && cardName(current.source) !== cardName(input.card))
 		return display({
 			...base,
 			rows: [],
@@ -115,27 +143,33 @@ async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 		`登録済み・同一ID ${incoming.length - items.length}件、同日同額の候補 ${repeated}件を除外`,
 		repeated ? "重複候補はWebでCSVを開いて確認してください。" : "",
 		!rows.length ? "追加はありません。" : "",
+		!rows.length && !current.complete ? registered(current) : "",
 	]
 		.filter(Boolean)
 		.join("\n");
-	return display({ ...base, summary, rows, canComplete: month < jst().slice(0, 7) && !repeated });
+	return display({
+		...base,
+		summary,
+		rows,
+		canComplete: month < jst().slice(0, 7) && !repeated && (rows.length > 0 || !current.complete),
+	});
 }
 async function advice(panel: AssetPanel, manual = false) {
 	const data = await panel.web();
 	const review = data.review;
 	if (review) return `今月の振り返り・${review.title}\n${review.reason}\n${review.action}`;
-	const last = data.household.find((r) => r.month === shiftMonth(data.funds.month, -1))?.result;
-	if (!last)
-		return manual
-			? "先月の手取りと消費支出を教えてください。家計の収支と積み立ての余裕を確認できます。"
-			: "";
-	return `先月の家計収支は${last.savings.toLocaleString("ja-JP")}円です。${last.rate === null ? "" : `貯蓄率は${last.rate}%です。`}`;
+	return manual || data.household[0]?.result ? householdAnswer(data) : "";
 }
 async function save(panel: AssetPanel, draft: Proposal | Batch, actor: string, complete: boolean) {
 	if (draft.type === "change") return panel.change(actor, draft.change);
-	if (!draft.rows.length || (complete && !draft.canComplete)) return "invalid";
+	if ((!draft.rows.length && !complete) || (complete && !draft.canComplete)) return "invalid";
 	const { current } = await panel.spending(draft.month);
 	if (current.version !== draft.version) return "conflict";
+	if (
+		!draft.rows.length &&
+		(!current.entries.length || current.complete || current.source !== draft.card)
+	)
+		return "invalid";
 	return panel.saveSpending({
 		...current,
 		source: draft.card,
@@ -150,6 +184,8 @@ async function handleText(
 	old: Draft | undefined,
 	key: string,
 ): Promise<Result> {
+	if (kind === "finish")
+		return finish((await panel.spending(shiftMonth(jst().slice(0, 7), -1))).current);
 	if (kind === "help") return { text: help };
 	if (kind === "review") return { text: await advice(panel, true) };
 	if (kind === "change") {
@@ -207,6 +243,16 @@ async function afterSave(
 }
 export function lineFinance(panel: AssetPanel) {
 	return {
+		resume(old: Draft): Result {
+			if (old.type === "batch") return display({ ...old, offset: 0 });
+			if (old.type === "name")
+				return {
+					text: "前の明細のカード名を「カード名はPayPayカード」の形で指定してください。",
+					draft: old,
+					actions: [cancel],
+				};
+			return { text: old.summary, draft: old, actions: [["save", "登録する"], cancel] };
+		},
 		batch: (input: Input) => batch(panel, input),
 		text: (kind: string, text: string, old: Draft | undefined, key: string) =>
 			handleText(panel, kind, text, old, key),
@@ -216,7 +262,9 @@ export function lineFinance(panel: AssetPanel) {
 }
 
 function savedMessage(draft: Proposal | Batch, action: Action) {
+	if (draft.type === "batch" && !draft.rows.length)
+		return "登録済みの明細を月末まで確認済みにしました。";
 	return draft.type === "change"
 		? "登録しました。"
-		: `${draft.month}に${draft.rows.length}件を登録しました。${action === "complete" ? "月末まで確認済みです。" : "未確定です。"}`;
+		: `${draft.month}に${draft.rows.length}件を登録しました。${action === "complete" ? "月末まで確認済みです。" : "未確定です。先月分がそろったら「先月の明細はこれで全部」と送れます。"}`;
 }

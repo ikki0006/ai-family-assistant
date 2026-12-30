@@ -8,6 +8,14 @@ const symptoms = [
 
 const secretaryIssues = [
 	{
+		field: "statementFailures",
+		key: "improvement:statement",
+		minimum: 2,
+		text: "家計明細を複数回読み取れなかった",
+		subject: "家計明細の取り込み",
+		test: "合成した明細で読み取り・重複・取り消し・月末確認を確認し、不完全な読み取りや本人の承認がない場合は登録しないこと。金額や明細をログや改善依頼に含めないこと",
+	},
+	{
 		field: "verificationErrors",
 		key: "improvement:incomplete",
 		minimum: 2,
@@ -37,7 +45,11 @@ function secretaryInvestigation(
 	available: (key: string) => boolean,
 ) {
 	if (!stats) return;
-	const counts = { ...stats, verificationErrors: stats.malformed + stats.disallowed };
+	const counts = {
+		...stats,
+		statementFailures: stats.statementFailures ?? 0,
+		verificationErrors: stats.malformed + stats.disallowed,
+	};
 	const issue = secretaryIssues.find((i) => counts[i.field] >= i.minimum && available(i.key));
 	if (issue)
 		return {

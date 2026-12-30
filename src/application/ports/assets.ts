@@ -28,6 +28,7 @@ export interface AssetStore {
 	save(entry: Entry, now: string): Promise<boolean>;
 }
 export interface AssetPanel {
+	cardReview(): Promise<{ complete: boolean; review: ReturnType<typeof spendingReview> }>;
 	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;
 	web(): Promise<

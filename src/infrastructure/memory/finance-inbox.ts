@@ -10,7 +10,23 @@ export class FinanceInbox {
 		this.sql.exec("DELETE FROM finance_inbox WHERE expires<=?", now);
 		this.sql.exec("DELETE FROM finance_seen WHERE expires<=?", now);
 	}
+	recordFailure(id: string) {
+		if (!this.seen(`deleted:${id}`)) this.claim(`failed:${id}`);
+	}
+	failures(now: number) {
+		return this.sql
+			.exec<{ n: number }>(
+				"SELECT count(*) n FROM finance_seen WHERE id GLOB 'failed:*' AND expires>?",
+				now,
+			)
+			.one().n;
+	}
+	reset() {
+		this.sql.exec("DELETE FROM finance_seen WHERE id GLOB 'failed:*'");
+		this.sql.exec("DELETE FROM finance_inbox");
+	}
 	forget(id: string) {
+		this.sql.exec("DELETE FROM finance_seen WHERE id=?", `failed:${id}`);
 		this.sql.exec("DELETE FROM finance_inbox WHERE source=? OR request=?", id, id);
 		this.claim(id);
 		this.claim(`deleted:${id}`);

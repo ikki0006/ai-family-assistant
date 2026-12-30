@@ -13,7 +13,13 @@ import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
 import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
+import principalMigration from "../../migrations/0027_household_principal.sql?raw";
+import { assetQuery, reportSource } from "../../src/application/balances/asset-report";
 import { manageBalances } from "../../src/application/balances/manage-balances";
+import {
+	investigation,
+	investigationRequest,
+} from "../../src/application/improvements/reminder-investigation";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -28,6 +34,7 @@ beforeAll(async () => {
 	await db.exec(weeklySettings);
 	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
+	await db.exec(principalMigration);
 	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
@@ -447,16 +454,19 @@ it("keeps monthly household totals separate from imports, mixed identities and s
 		consumption: 340000,
 	};
 	expect((await post({ ...cmd, month: "2999-01" })).status).toBe(400);
+	expect((await post({ ...cmd, principal: -1 })).status).toBe(400);
 	expect((await post({ ...cmd, income: -1 })).status).toBe(400);
-	expect((await post(cmd)).status).toBe(200);
+	expect((await post({ ...cmd, principal: 20000 })).status).toBe(200);
 	expect((await post(cmd)).status).toBe(409);
 	const data = await panel.web();
 	expect(data.household.find((r) => r.month === cmd.month)?.result?.savings).toBe(60000);
+	expect(data.household.find((r) => r.month === cmd.month)?.available).toBe("40000");
 	expect(await panel.load()).not.toHaveProperty("household");
 	expect((await assetPanel(db, "other").web()).household.some((r) => r.income !== null)).toBe(
 		false,
 	);
 	expect((await post({ ...cmd, version: 1, income: null })).status).toBe(200);
+	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.principal).toBe(20000);
 	expect((await panel.web()).household.find((r) => r.month === cmd.month)?.result).toBeNull();
 });
 
@@ -560,6 +570,20 @@ it("matches card details and summary across refunds, ties and an empty month", a
 	expect(summary.shops).toEqual(details.shops);
 	expect(summary.suggestion).toEqual(details.suggestion);
 	expect(summary.suggestion?.shop).toBe("Z");
+	const current = details.current;
+	expect(
+		await store.saveSpending({
+			...current,
+			entries: current.entries.map((r) => ({ ...r, necessary: r.shop === "Z" })),
+		}),
+	).toBe(true);
+	const muted = spendingView(
+		await store.spendingSummary("2025-11", "2026-02"),
+		"2026-02",
+		"2026-03",
+	);
+	expect(muted.suggestion?.shop).toBe("A");
+	expect(muted.total).toBe(details.total);
 	expect(summary.shops.find((s) => s.shop === "返金")?.candidate).toBe(false);
 	expect(
 		await store.saveSpending({
@@ -828,6 +852,11 @@ it("confirms natural household, balance and allocation updates with versions and
 				});
 				await c.press(stale);
 				expect(c.latest()?.text).toContain("別の更新");
+				await c.text("先月の手取りは40万円、支出は32万円、元本返済は6万円");
+				expect(c.latest()?.text).toContain("60,000円");
+				await c.press(c.button("登録する"));
+				expect(c.latest()?.text).toContain("20,000円");
+				expect((await linePanel.web()).household[0]?.available).toBe("20000");
 				await c.text("生活口座の残高を15万円に更新");
 				await c.press(c.button("登録する"));
 				expect((await linePanel.load()).accounts[0]?.history[0]?.yen).toBe(150000);
@@ -886,6 +915,34 @@ it("uses the existing monthly review after registering a complete statement with
 	);
 });
 
+it("keeps pending scans and confirms existing rows after a replay without double counting", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				const sample = "利用日,利用店名,利用金額\n2024-03-11,例,1200";
+				await c.file("61", "paypay.csv", sample);
+				await c.process();
+				await c.file("62", "paypay.csv", sample.replace("1200", "9999"));
+				await c.process();
+				expect(c.latest()?.text).toContain("確認待ち");
+				await c.press(c.button("登録する"));
+				await c.file("63", "other.csv", sample);
+				await c.process();
+				await c.text("カード名はPayPay");
+				expect(c.latest()?.text).toContain("1,200");
+				const finish = c.button("この月を確認済みにする");
+				await c.press(finish, "b");
+				expect((await linePanel.spending("2024-03")).current.complete).toBe(false);
+				await c.press(finish);
+				expect((await linePanel.spending("2024-03")).current).toMatchObject({
+					complete: true,
+					entries: [{ yen: 1200 }],
+				});
+			});
+		},
+	);
+});
 it("discards expired previews and does not run OCR after a PDF was withdrawn", async () => {
 	await runInDurableObject(
 		namespace.get(namespace.idFromName(crypto.randomUUID())),
@@ -905,6 +962,126 @@ it("discards expired previews and does not run OCR after a PDF was withdrawn", a
 				const count = c.replies.length;
 				await c.process('{"statement":false}');
 				expect(c.replies).toHaveLength(count);
+			});
+		},
+	);
+});
+
+it("selects private plan answers after routing and never writes a hypothetical amount", async () => {
+	const store = assetStore(db, "family");
+	const p = familyAssets(store, () => Date.parse("2026-01-05"));
+	await store.saveHousehold({
+		month: "2025-12",
+		version: 0,
+		income: 400000,
+		consumption: 320000,
+		principal: 60000,
+	});
+	await store.saveFunds(
+		{
+			version: 0,
+			goals: [
+				{
+					id: "e",
+					name: "教育費",
+					start: "2026-01",
+					month: "2027-01",
+					yen: 480000,
+					initial: 0,
+					closed: false,
+					confirmed: "2026-01",
+					shares: [],
+				},
+			],
+		},
+		[],
+	);
+	const before = await p.web();
+	async function ask(view: string, text: string) {
+		let resolve = async () => "";
+		const tool = assetQuery(
+			p,
+			(f) => {
+				resolve = f;
+			},
+			text,
+		);
+		expect(await tool.read({ view })).toBe("家族の資産を確認します。");
+		return resolve();
+	}
+	expect(await ask("plan", "教育費は間に合う？")).toContain("240,000円不足");
+	expect(await ask("household", "余力は？")).toContain("20,000円");
+	expect(await ask("expense", "来月旅行に30万円使える？")).toContain(
+		"2026-02に初めて280,000円不足",
+	);
+	expect(await ask("extra", "教育費の積立を月1万円増やしたら？")).toContain("30,000円不足");
+	expect(await ask("extra", "教育費の積立を月1万円か3万円増やしたら？")).toContain("1つ");
+	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
+	expect(await p.web()).toEqual(before);
+});
+
+it("shares a review topic on the opted-in 15th without exposing the goal or its amount", async () => {
+	const store = assetStore(db, "family");
+	const clock = () => Date.parse("2026-03-15");
+	const web = familyAssets(store, clock);
+	const feed = reportSource(store, clock);
+	await post({ type: "create", id: crypto.randomUUID(), name: "架空証券", profile });
+	await store.saveFunds(
+		{
+			version: 0,
+			goals: [
+				{
+					id: "g",
+					name: "非公開の目的",
+					start: "2026-01",
+					month: "2026-05",
+					initial: 0,
+					yen: 123456,
+					closed: false,
+					confirmed: "2026-03",
+					shares: [],
+				},
+			],
+		},
+		[],
+	);
+	expect((await web.web()).review?.topic).toBe("fund");
+	expect((await feed.notes("2026-03-15", false)).report).toBe("");
+	await web.change("family", {
+		type: "settings",
+		weekly: false,
+		report: true,
+		goal: null,
+		version: 0,
+	});
+	const report = (await feed.notes("2026-03-15", false)).report;
+	expect(report).toContain("計画より遅れている");
+	expect(report).not.toMatch(/非公開の目的|123,?456/);
+	expect((await feed.notes("2026-03-01", false)).report).not.toContain("計画より");
+});
+
+it("proposes an investigation only for repeated failed imports, without statement data", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				for (const id of ["71", "72"]) {
+					await c.file(id, "paypay.csv", "malformed-private-content");
+					await c.process();
+				}
+				const stats = (await agent.briefingStats()).secretary;
+				expect(stats?.statementFailures).toBe(2);
+				const proposal = investigation(null, () => true, stats);
+				expect(proposal?.key).toBe("improvement:statement");
+				const request = investigationRequest("お願い", () => proposal?.key);
+				expect(request).toContain("合成した明細");
+				expect(JSON.stringify([stats, proposal, request])).not.toContain(
+					"malformed-private-content",
+				);
+				await c.unsend("71");
+				const reduced = (await agent.briefingStats()).secretary;
+				expect(reduced?.statementFailures).toBe(1);
+				expect(investigation(null, () => true, reduced)).toBeUndefined();
 			});
 		},
 	);

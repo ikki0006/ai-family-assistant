@@ -196,6 +196,12 @@ export function Briefings({ api }: { api: BriefingApi }) {
 							{query.data.stats && <Results stats={query.data.stats} />}
 							<AreaReviews rows={query.data.stats?.areas} />
 							<JobReview review={query.data.stats?.secretary} />
+							{query.data.stats?.secretary?.statementFailures ? (
+								<p className="mt-3 text-sm">
+									家計明細の読み取り失敗（過去24時間）　
+									{query.data.stats.secretary.statementFailures}件
+								</p>
+							) : null}
 							<ReminderReview review={query.data.stats?.review} />
 							{query.data.stats && <ReleaseReview comparison={query.data.stats.comparison} />}
 						</>

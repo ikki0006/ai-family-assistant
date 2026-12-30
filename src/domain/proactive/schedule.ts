@@ -88,6 +88,7 @@ export type ReminderReviewStats = {
 	registered: number;
 };
 export type SecretaryReview = {
+	statementFailures?: number;
 	completed: number;
 	verified: number;
 	replanned: number;

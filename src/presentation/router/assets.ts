@@ -30,6 +30,7 @@ const command = z.discriminatedUnion("type", [
 		month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
 		income: z.int().nonnegative().nullable(),
 		consumption: z.int().nonnegative().nullable(),
+		principal: z.int().nonnegative().nullable().optional(),
 	}),
 	z.strictObject({
 		type: z.literal("fund"),
@@ -86,6 +87,7 @@ const spending = z.strictObject({
 				key: z.string().regex(/^[a-f0-9]{64}$/),
 				day: z.iso.date(),
 				shop: name.min(1),
+				necessary: z.boolean().optional(),
 				yen: z
 					.int()
 					.min(-1000000000)

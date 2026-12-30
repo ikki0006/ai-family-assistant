@@ -11,6 +11,7 @@ import type { ConversationStore } from "../../application/ports/conversation-sto
 import type { SpaceChange } from "../../application/ports/spaces";
 import type { HistoryEntry, HistoryFilter } from "../../application/ports/thread-repository";
 import { type OpenStatus, rawLifetime } from "../../domain/threads/thread";
+import { FinanceInbox } from "./finance-inbox";
 import { TurnReviews } from "./turn-reviews";
 
 import { ThreadIndex } from "./thread-index";
@@ -31,6 +32,7 @@ type IndexRow = {
 export class SessionConversationStore implements ConversationStore {
 	readonly threads: ThreadIndex;
 	readonly reviews: TurnReviews;
+	readonly finance: FinanceInbox;
 	constructor(
 		private readonly sql: SqlStorage,
 		private readonly sessions: Sessions,
@@ -56,7 +58,8 @@ export class SessionConversationStore implements ConversationStore {
 			"CREATE TABLE IF NOT EXISTS thread_tombstones(id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
 		);
 		this.threads = new ThreadIndex(sql);
-		this.reviews = new TurnReviews(sql);
+		this.finance = new FinanceInbox(sql);
+		this.reviews = new TurnReviews(sql, this.finance);
 		sql.exec("CREATE INDEX IF NOT EXISTS family_messages_time ON family_messages(at)");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS family_tombstones (id TEXT PRIMARY KEY,at INTEGER NOT NULL)",
@@ -580,6 +583,7 @@ export class SessionConversationStore implements ConversationStore {
 		this.sql.exec("INSERT OR IGNORE INTO memory_deletions VALUES ('*')");
 		this.sql.exec("DELETE FROM threads");
 		this.threads.jobs.spaces.reset();
+		this.finance.reset();
 		this.sql.exec("DELETE FROM memory_processed");
 		this.sql.exec("DELETE FROM memory_lease");
 		this.sql.exec(

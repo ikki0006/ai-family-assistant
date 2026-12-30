@@ -15,7 +15,7 @@ import type { FamilyConversationAgent } from "../../src/bootstrap/family-convers
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { createFamilyProfiles } from "../../src/infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
-import { toolCall } from "./gemini-fixtures";
+import { toolCall, withDecisions } from "./gemini-fixtures";
 const db = (env as unknown as { DB: D1Database }).DB;
 const ns = (env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> })
 	.CONVERSATIONS;
@@ -126,7 +126,7 @@ it("routes natural requests into tasks without creating reminders, and keeps com
 				DB: db,
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
-				AI: { gateway: () => ({ run }) },
+				AI: withDecisions(run),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {

@@ -13,7 +13,7 @@ import { createLineImageReader } from "../../src/infrastructure/line/image-conte
 import { PendingQuestions } from "../../src/infrastructure/memory/pending-questions";
 import { createFamilyLists } from "../../src/infrastructure/persistence/d1/family-lists";
 import { createTavilyPageReader } from "../../src/infrastructure/search/tavily-page-reader";
-import { toolCall } from "./gemini-fixtures";
+import { toolCall, withDecisions } from "./gemini-fixtures";
 const ns = (env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> })
 	.CONVERSATIONS;
 const group = `C${"1".repeat(32)}`;
@@ -71,7 +71,7 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: { gateway: () => ({ run }) },
+				AI: withDecisions(run),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -171,7 +171,7 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: { gateway: () => ({ run }) },
+				AI: withDecisions(run),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {

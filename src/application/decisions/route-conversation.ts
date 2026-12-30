@@ -1,6 +1,6 @@
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
-import { routingQuestions } from "../prompts/decisions";
+import { financeCriteria, routingQuestions } from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
@@ -24,6 +24,7 @@ export type Route = {
 	start?: boolean;
 	proposeJob?: boolean;
 	improvement?: "ask" | "consult";
+	finance?: "household" | "spending";
 	lookup?: boolean;
 	approval?: boolean;
 	photo?: string;
@@ -77,6 +78,11 @@ export function decisionRequest({
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 			improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
 			should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
+			finance_read: {
+				type: "choice",
+				instructions: routingQuestions.finance_read,
+				criteria: financeCriteria,
+			},
 			schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
 			needs_history: { type: "noul", instructions: routingQuestions.needs_history },
 			thread: { type: "choice", instructions: routingQuestions.thread, criteria },
@@ -103,16 +109,21 @@ export async function routeConversation(
 		directed_to_bot: direct,
 		should_participate: suggest,
 		schedule_read: read,
+		finance_read: finance,
 		should_propose_job: propose,
 		improvement_request: improvement,
 		needs_history,
 		thread,
 	} = await engine.decide(decisionRequest(input));
 	const match = matchThread(input, thread, needs_history);
-	if (!input.passive || (certain(direct) && !certain(suggest)))
-		return { ...responseRoute(read, improvement), ...match };
+	const response = responseRoute(read, improvement, finance);
+	if (!input.passive || (certain(direct) && !certain(suggest))) return { ...response, ...match };
 	if (certain(direct, 0.6, 0.6))
-		return { mode: certain(read) ? "read" : "respond", approval: true, ...match };
+		return {
+			...(response.mode === "read" ? response : { mode: "respond" as const }),
+			approval: true,
+			...match,
+		};
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
@@ -122,10 +133,18 @@ export async function routeConversation(
 function responseRoute(
 	read: { noul: number; confidence: number },
 	improvement?: { noul: number; confidence: number },
+	finance?: { choice: string; confidence: number },
 ): Route {
 	if (certain(read)) return { mode: "read" };
-	if (!improvement || !certain(improvement, 0.6, 0.6)) return { mode: "respond" };
-	return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
+	if (improvement && certain(improvement, 0.6, 0.6))
+		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
+	if (
+		finance &&
+		finance.confidence >= 0.9 &&
+		(finance.choice === "household" || finance.choice === "spending")
+	)
+		return { mode: "read", finance: finance.choice };
+	return { mode: "respond" };
 }
 
 function matchThread(

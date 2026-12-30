@@ -154,13 +154,13 @@ async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 		canComplete: month < jst().slice(0, 7) && !repeated && (rows.length > 0 || !current.complete),
 	});
 }
-async function advice(panel: AssetPanel, manual = false) {
+async function advice(panel: AssetPanel) {
 	const data = await panel.web();
 	if (data.household[0]?.draft)
 		return "先月の家計案があります。「先月の家計案」と送ると、金額を確認できます。";
 	const review = data.review;
 	if (review) return `今月の振り返り・${review.title}\n${review.reason}\n${review.action}`;
-	return manual || data.household[0]?.result ? householdAnswer(data) : "";
+	return data.household[0]?.result ? householdAnswer(data) : "";
 }
 async function save(panel: AssetPanel, draft: Proposal | Batch, actor: string, complete: boolean) {
 	if (draft.type === "change") return panel.change(actor, draft.change);
@@ -189,7 +189,6 @@ async function handleText(
 	if (kind === "finish")
 		return finish((await panel.spending(shiftMonth(jst().slice(0, 7), -1))).current);
 	if (kind === "help") return { text: help };
-	if (kind === "review") return { text: await advice(panel, true) };
 	if (kind === "change" || kind === "draft") {
 		const data = await panel.web();
 		const draft = kind === "draft" ? previewHousehold(data) : proposal(text, data, key, Date.now());

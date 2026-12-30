@@ -20,3 +20,13 @@ export function decision(choice = "new", suggest = false) {
 		},
 	});
 }
+
+// Keep scripted tool responses independent of the shared routing call.
+export function withDecisions(generate: (input: { endpoint: string }) => unknown) {
+	return {
+		gateway: () => ({
+			run: (input: { endpoint: string }) =>
+				input.endpoint === "v1beta/decisions" ? decision() : generate(input),
+		}),
+	};
+}

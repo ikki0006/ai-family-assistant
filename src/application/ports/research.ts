@@ -6,4 +6,4 @@ export type ResearchCommand =
 	| { type: "create_agent_job"; key: string; thread?: string | undefined; plan: ResearchPlan }
 	| { type: "cancel_agent_job"; id: string; version: number };
 
-export type ResearchHandler = (command: ResearchCommand) => Promise<string>;
+export type ResearchHandler = (command: ResearchCommand) => Promise<unknown>;

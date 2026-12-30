@@ -5,20 +5,16 @@ import { documentTarget, researchPlan, workflowInput, workflowPlan } from "../to
 import { key } from "../tools/schedule-input";
 
 import { options } from "./contract";
+import { failure, jsonResult } from "./result";
 export function registerResearch(server: McpServer, run: ResearchHandler) {
 	async function call(cmd: ResearchCommand) {
 		try {
-			return { content: [{ type: "text" as const, text: await run(cmd) }] };
+			return jsonResult(await run(cmd));
 		} catch {
-			return {
-				isError: true,
-				content: [
-					{
-						type: "text" as const,
-						text: "調査の操作に失敗しました。設定、日時、上限、操作キーと最新の一覧を確認してください。",
-					},
-				],
-			};
+			return failure(
+				"job_failed",
+				"調査の操作に失敗しました。設定、日時、上限、操作キーと最新の一覧を確認してください。",
+			);
 		}
 	}
 	const thread = z.uuid().optional();
@@ -69,15 +65,10 @@ export function registerResearch(server: McpServer, run: ResearchHandler) {
 		},
 		({ thread, key, space, update, confirmed, ...input }) => {
 			if (update && (!confirmed || space))
-				return {
-					isError: true,
-					content: [
-						{
-							type: "text" as const,
-							text: "改訂には本人の確認が必要です。保存先は変更できません。",
-						},
-					],
-				};
+				return failure(
+					"confirmation_required",
+					"改訂には本人の確認が必要です。保存先は変更できません。",
+				);
 			return call({
 				type: "create_agent_job",
 				thread,

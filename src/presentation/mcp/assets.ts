@@ -1,29 +1,44 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { manageBalances } from "../../application/balances/manage-balances";
-import { BalanceError, type BalanceRepository } from "../../application/ports/balances";
+import {
+	BalanceError,
+	type BalanceRepository,
+	type SyncResult,
+} from "../../application/ports/balances";
 import { name, profile } from "../router/asset-profile";
 
-async function result(work: () => Promise<unknown>) {
+import { options } from "./contract";
+import { failure, result as toolResult } from "./result";
+
+function syncResult(data: SyncResult[]) {
+	const saved = data.filter((r) => r.status === "saved").length;
+	const already_saved = data.filter((r) => r.status === "already_saved").length;
+	const rejected = data.length - saved - already_saved;
+	const status = rejected === 0 ? "success" : rejected === data.length ? "error" : "partial";
+	return toolResult(
+		{
+			data,
+			bank_verified: false,
+			counts: { saved, already_saved, rejected },
+			...(rejected ? { code: "sync_incomplete" } : {}),
+		},
+		status,
+	);
+}
+
+async function result<T>(
+	work: () => Promise<T>,
+	format: (data: T) => ReturnType<typeof toolResult> = (data) =>
+		toolResult({ data, bank_verified: false }),
+) {
 	try {
-		const data = { data: await work(), bank_verified: false };
-		return {
-			content: [{ type: "text" as const, text: JSON.stringify(data) }],
-			structuredContent: data,
-		};
+		return format(await work());
 	} catch (error) {
-		return {
-			isError: true,
-			content: [
-				{
-					type: "text" as const,
-					text: error instanceof BalanceError ? error.message : "balance_operation_failed",
-				},
-			],
-		};
+		const code = error instanceof BalanceError ? error.message : "balance_operation_failed";
+		return failure(code, code);
 	}
 }
-import { options } from "./contract";
 export function registerBalanceTools(
 	server: McpServer,
 	repository: BalanceRepository,
@@ -139,7 +154,7 @@ export function registerBalanceTools(
 		"sync_moneytree_balances",
 		{
 			...options(
-				"Moneytreeで取得した家族口座の整数円残高を一括追記。observed_atは取得日時、source_updated_atは判明した更新日時のみ。登録済みの組だけ。日本時間の取得日ごとに1回。重複口座や曖昧な口座、取得失敗は送らない。口座ごとにsaved・already_saved以外は要確認。",
+				"Moneytreeで取得した家族口座の整数円残高を一括追記。observed_atは取得日時、source_updated_atは判明した更新日時のみ。登録済みの組だけ。日本時間の取得日ごとに1回。重複口座や曖昧な口座、取得失敗は送らない。partial・errorの場合は要確認。saved・already_savedは再送不要。",
 				"write",
 			),
 			inputSchema: z.strictObject({
@@ -160,7 +175,8 @@ export function registerBalanceTools(
 					.max(20),
 			}),
 		},
-		({ observed_at, entries }) => result(() => service.syncMoneytree(observed_at, entries)),
+		({ observed_at, entries }) =>
+			result(() => service.syncMoneytree(observed_at, entries), syncResult),
 	);
 	return server;
 }

@@ -713,15 +713,25 @@ it("links new and existing accounts through MCP and persists daily observations 
 			{ status: "already_saved" },
 			{ status: "already_saved" },
 		]);
-		expect(data(await sync("2026-11-02T15:00:00Z"))).toMatchObject([
-			{ status: "stale" },
-			{ status: "saved" },
-		]);
+		const partial = await sync("2026-11-02T15:00:00Z");
+		expect(partial.structuredContent).toMatchObject({
+			ok: false,
+			status: "partial",
+			counts: { saved: 1, already_saved: 0, rejected: 1 },
+		});
+		expect(data(partial)).toMatchObject([{ status: "stale" }, { status: "saved" }]);
 		expect(data(await link(null, 1))).toMatchObject({ moneytree: null, version: 2 });
-		expect(data(await sync("2026-11-03T07:00:00+09:00"))).toMatchObject([
-			{ status: "stale" },
-			{ status: "unmatched" },
-		]);
+		const rejected = await sync("2026-11-03T07:00:00+09:00");
+		expect(rejected.isError).toBe(true);
+		expect(rejected.structuredContent).toMatchObject({
+			ok: false,
+			status: "error",
+			code: "sync_incomplete",
+			counts: { rejected: 2 },
+		});
+		expect(rejected.structuredContent).toMatchObject({
+			data: [{ status: "stale" }, { status: "unmatched" }],
+		});
 	} finally {
 		await client.close();
 	}

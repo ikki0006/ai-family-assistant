@@ -30,7 +30,8 @@ export function lineInventory(ctx: Repositories, question: string) {
 			async read() {
 				const { rows } = await taskRows(ctx.tasks, group, now);
 				return JSON.stringify(
-					rows.map(({ title, ...row }) => {
+					rows.map(({ title, id, version, details }) => {
+						const row = { id, version, details };
 						tasks.set(row.id, { title, version: row.version });
 						return row;
 					}),
@@ -43,7 +44,8 @@ export function lineInventory(ctx: Repositories, question: string) {
 			async read() {
 				const rows = await reminderRows(ctx.reminders, group);
 				return JSON.stringify(
-					rows.map(({ title, ...row }) => {
+					rows.map(({ title, id, version, details }) => {
+						const row = { id, version, details };
 						reminders.set(row.id, { title, version: row.version });
 						return row;
 					}),

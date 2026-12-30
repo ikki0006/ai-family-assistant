@@ -605,7 +605,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			throw new Error("Missing research configuration");
 		return this.locked(async () =>
 			this.ctx.storage.transactionSync(() =>
-				JSON.stringify(manageResearch(this.store.threads, command, Date.now())),
+				manageResearch(this.store.threads, command, Date.now()),
 			),
 		);
 	}

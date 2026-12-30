@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ScheduleCommand } from "../../application/ports/schedule-command";
 import { type ScheduleTool, scheduleReads, scheduleTools } from "../../application/tools/registry";
 import { options } from "./contract";
+import { failure, result } from "./result";
 
 import { type WriteName, key, scheduleCommand, scheduleInputs } from "../tools/schedule-input";
 function scheduleOptions(name: ScheduleTool) {
@@ -17,17 +18,9 @@ export function registerSchedules(
 	async function call(command: ScheduleCommand) {
 		try {
 			const outcome = await run(command);
-			return {
-				structuredContent: outcome,
-				content: [{ type: "text" as const, text: outcome.text }],
-			};
+			return result(outcome, outcome.ok ? "success" : "error");
 		} catch {
-			return {
-				isError: true,
-				content: [
-					{ type: "text" as const, text: "予定を確認できませんでした。一覧を確認してください。" },
-				],
-			};
+			return failure("schedule_failed", "予定を確認できませんでした。一覧を確認してください。");
 		}
 	}
 	for (const { name, command } of scheduleReads()) {

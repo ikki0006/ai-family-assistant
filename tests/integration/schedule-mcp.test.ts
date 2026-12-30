@@ -102,16 +102,27 @@ async function connect({ linked = true, research = false } = {}) {
 	);
 	return client;
 }
-async function call(c: Client, name: string, args: Record<string, unknown> = {}) {
+async function call(
+	c: Client,
+	name: string,
+	args: Record<string, unknown> = {},
+	rejection?: string,
+) {
 	const result = await c.callTool({ name, arguments: args });
-	expect(result.isError).not.toBe(true);
+	if (rejection) {
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: false, status: "error", code: rejection });
+	} else {
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: true, status: "success" });
+	}
 	return (result.content as { text: string }[])[0]?.text ?? "";
 }
 it("keeps existing schedules installations operational without adding financial tools", async () => {
 	// Check the schedule module in isolation. The authenticated Worker composes both sets below.
 	const server = familyServer();
 	registerSchedules(server, async (command) => ({ ok: true, text: command.type }), true);
-	registerResearch(server, async (command) => command.type);
+	registerResearch(server, async (command) => ({ type: command.type }));
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	const c = new Client({ name: "test", version: "1" });
 	await server.connect(serverTransport);
@@ -124,7 +135,7 @@ it("keeps existing schedules installations operational without adding financial 
 		expect(names).not.toContain("list_accounts");
 		expect(names).not.toContain("record_balance");
 		expect(await call(c, "list_reminders")).toBe("reminders");
-		expect(await call(c, "list_threads")).toBe("list_threads");
+		expect(JSON.parse(await call(c, "list_threads"))).toEqual({ type: "list_threads" });
 	} finally {
 		await c.close();
 	}
@@ -184,7 +195,7 @@ it("shares LINE reminders, checks versions, and leaves scheduled delivery to the
 			await call(c, "update_reminder", { ...entry, ...target, key: "edit-item", title: "変更後" }),
 		).toContain("変更しました");
 		expect(
-			await call(c, "change_reminder", { ...target, key: "old-item", op: "delete" }),
+			await call(c, "change_reminder", { ...target, key: "old-item", op: "delete" }, "stale"),
 		).toContain("状態が変わりました");
 		const args = { ...entry, key: "new-item" };
 		await call(c, "create_reminder", args);
@@ -219,19 +230,41 @@ it("shares assigned tasks and completes only the linked user's specified occurre
 		expect(list).toContain("架空B");
 		expect(list).not.toContain(actor);
 		expect(list).not.toContain(other);
+		const { structuredContent } = await c.callTool({ name: "list_tasks", arguments: {} });
+		expect(JSON.stringify(structuredContent)).not.toContain(actor);
+		expect(JSON.stringify(structuredContent)).not.toContain(other);
+		expect(structuredContent).toMatchObject({
+			data: {
+				version: state.version,
+				rows: [
+					{
+						id: state.tasks[0]?.id,
+						pending: expect.arrayContaining([
+							expect.objectContaining({ due: at.slice(0, 16).replace("T", " ") }),
+						]),
+					},
+				],
+			},
+		});
+
 		const target = { id: state.tasks[0]?.id, version: state.version };
 		const due = at.slice(0, 16).replace("T", " ");
 		expect(
-			await call(c, "complete_task", { ...target, key: "incorrect", due: "2001-01-01 12:00" }),
+			await call(
+				c,
+				"complete_task",
+				{ ...target, key: "incorrect", due: "2001-01-01 12:00" },
+				"unresolved",
+			),
 		).toContain("ありません");
 		expect(await call(c, "complete_task", { ...target, key: "done-task", due })).toContain(
 			"残り: 架空B",
 		);
 		const updated = await taskRepo.load(group);
 		expect(updated.tasks[0]?.occurrences.map((o) => o.doneAt === null)).toEqual([false, true]);
-		expect(await call(c, "change_task", { ...target, key: "stale-task", op: "delete" })).toContain(
-			"更新されました",
-		);
+		expect(
+			await call(c, "change_task", { ...target, key: "stale-task", op: "delete" }, "stale"),
+		).toContain("更新されました");
 		await manageTasks(
 			taskRepo,
 			group,
@@ -264,7 +297,12 @@ it("requires a linked LINE identity for self and completion, and rejects ambiguo
 			.run();
 		for (const name of ["自分", "架空B", "不明"])
 			expect(
-				await call(c, "create_task", { ...entry, names: [name], key: "unknown-task" }),
+				await call(
+					c,
+					"create_task",
+					{ ...entry, names: [name], key: "unknown-task" },
+					"unresolved",
+				),
 			).toContain("特定できません");
 		expect((await taskRepo.load(group)).tasks).toHaveLength(0);
 	} finally {

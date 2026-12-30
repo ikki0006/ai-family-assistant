@@ -1,7 +1,7 @@
 import { clarification } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
-import { financeCriteria, relationQuestion, routingQuestions } from "../prompts/decisions";
+import { intentCriteria, relationQuestion, routingQuestions } from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
@@ -30,8 +30,7 @@ export type Route = {
 	start?: boolean;
 	proposeJob?: boolean;
 	improvement?: "ask" | "consult";
-	finance?: "household" | "spending";
-	preview?: "help" | "finish" | "draft";
+	intent?: Exclude<keyof typeof intentCriteria, "other">;
 	lookup?: boolean;
 	approval?: boolean;
 	photo?: string;
@@ -89,10 +88,10 @@ export function decisionRequest({
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 			improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
 			should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
-			finance_read: {
+			intent: {
 				type: "choice",
-				instructions: routingQuestions.finance_read,
-				criteria: financeCriteria,
+				instructions: routingQuestions.intent,
+				criteria: intentCriteria,
 			},
 			schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
 			needs_history: { type: "noul", instructions: routingQuestions.needs_history },
@@ -113,7 +112,12 @@ export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine | undefined,
 ): Promise<Route> {
-	if (input.quotedThread && !input.passive) return { mode: "respond", thread: input.quotedThread };
+	if (
+		input.quotedThread &&
+		!input.passive &&
+		(!engine || input.recent.at(-1)?.id.startsWith("postback:"))
+	)
+		return { mode: "respond", thread: input.quotedThread };
 	if (!engine) return fallbackRoute(input.passive || !!input.pending);
 	return classify(input, await engine.decide(decisionRequest(input)));
 }
@@ -127,13 +131,14 @@ function classify(
 		directed_to_bot: direct,
 		should_participate: suggest,
 		schedule_read: read,
-		finance_read: finance,
+		intent,
 		should_propose_job: propose,
 		improvement_request: improvement,
 		needs_history,
 		thread,
 	} = answers;
-	const response = responseRoute(read, improvement, finance);
+	const response = responseRoute(read, improvement, intent);
+	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
 	const linked = relationRoute(input, relation, response);
 	if (linked) return linked;
 	const match = matchThread(input, thread, needs_history);
@@ -153,16 +158,17 @@ function classify(
 function responseRoute(
 	read: { noul: number; confidence: number },
 	improvement?: { noul: number; confidence: number },
-	finance?: { choice: string; confidence: number },
+	intent?: { choice: string; confidence: number },
 ): Route {
 	if (certain(read)) return { mode: "read" };
 	if (improvement && certain(improvement, 0.6, 0.6))
 		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
-	if (!finance || finance.confidence < 0.9) return { mode: "respond" };
-	const { choice } = finance;
-	if (choice === "household" || choice === "spending") return { mode: "read", finance: choice };
-	if (choice === "help" || choice === "draft" || choice === "finish")
-		return { mode: "read", preview: choice };
+	if (intent && intent.confidence >= 0.9) {
+		const choice = Object.keys(intentCriteria).find(
+			(key): key is NonNullable<Route["intent"]> => key !== "other" && key === intent.choice,
+		);
+		if (choice) return { mode: choice === "remember" ? "respond" : "read", intent: choice };
+	}
 	return { mode: "respond" };
 }
 

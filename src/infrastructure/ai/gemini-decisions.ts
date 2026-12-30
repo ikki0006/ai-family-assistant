@@ -16,7 +16,7 @@ const result = z.object({
 		improvement_request: binary.optional(),
 		needs_history: binary.optional(),
 		relation: z.object({ choice: z.string(), confidence: probability }).optional(),
-		finance_read: z.object({ choice: z.string(), confidence: probability }).optional(),
+		intent: z.object({ choice: z.string(), confidence: probability }).optional(),
 		thread: z.object({ choice: z.string(), confidence: probability }),
 	}),
 });

@@ -41,13 +41,12 @@ export async function resolveContext(
 		if (!next.lookup) break;
 	}
 	// A lookup can refine the topic, never the authority or intent of the turn.
-	const { improvement: _ignored, finance: _finance, preview: _preview, ...resolved } = best;
+	const { improvement: _ignored, intent: _intent, ...resolved } = best;
 	return {
 		...resolved,
 		mode: initial.mode,
 		...(initial.improvement ? { improvement: initial.improvement } : {}),
-		...(initial.preview ? { preview: initial.preview } : {}),
-		...(initial.finance ? { finance: initial.finance } : {}),
+		...(initial.intent ? { intent: initial.intent } : {}),
 		rounds: tried.length,
 	};
 }

@@ -8,7 +8,7 @@ export interface DecisionRequest {
 		DecisionQuestion
 	> & {
 		relation?: DecisionQuestion;
-		finance_read?: DecisionQuestion;
+		intent?: DecisionQuestion;
 		should_propose_job?: DecisionQuestion;
 		improvement_request?: DecisionQuestion;
 	};
@@ -21,7 +21,7 @@ export interface DecisionEngine {
 		should_propose_job?: undefined | { noul: number; confidence: number };
 		needs_history?: undefined | { noul: number; confidence: number };
 		relation?: undefined | { choice: string; confidence: number };
-		finance_read?: undefined | { choice: string; confidence: number };
+		intent?: undefined | { choice: string; confidence: number };
 		schedule_read: { noul: number; confidence: number };
 		thread: { choice: string; confidence: number };
 	}>;

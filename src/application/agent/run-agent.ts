@@ -41,6 +41,7 @@ export interface AgentTurn {
 	input: GenerationInput;
 	historyTools?: ReadTool[];
 	requireApproval?: boolean;
+	allowRemember?: boolean;
 
 	search?: () => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
@@ -97,12 +98,7 @@ export async function runAgent(
 		}
 		case "remember": {
 			const { text } = selected;
-			if (
-				!latest.text.includes(text) ||
-				!/(?:覚えて|記憶して|記憶に残して)(?:おいて|て)?(?:ください|ほしい|ね|よ)?[！!。\s]*$/.test(
-					latest.text,
-				)
-			)
+			if (!turn.allowRemember || turn.requireApproval || !latest.text.includes(text))
 				return { answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
 			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 		}

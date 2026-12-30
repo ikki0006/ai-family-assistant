@@ -98,6 +98,7 @@ async function withAgent(
 	propose = false,
 	improvement: number | number[] = 0,
 	relations: string[] = [],
+	intents: string[] = [],
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -112,13 +113,15 @@ async function withAgent(
 					const choice = request.query.questions?.relation
 						? (relations.shift() ?? "independent")
 						: "independent";
-					if (choice === "timeout") throw new Error("timeout");
+					const intent = intents.shift();
+					if (choice === "timeout" || intent === "timeout") throw new Error("timeout");
 					return Response.json({
 						answers: {
 							relation: { choice, confidence: 1 },
 							thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
 							directed_to_bot: { noul: directed, confidence: 1 },
-							schedule_read: { noul: 0, confidence: 1 },
+							intent: { choice: intent ?? "other", confidence: 1 },
+							schedule_read: { noul: Number(intent === "schedule"), confidence: 1 },
 							should_propose_job: { noul: Number(propose), confidence: 1 },
 							improvement_request: {
 								noul: Array.isArray(improvement) ? (improvement.shift() ?? 0) : improvement,
@@ -234,35 +237,97 @@ it("requires an inventory and keeps whole-list deletion behind LINE confirmation
 	});
 });
 it("requires verbatim user provenance and suppresses a write after an unsend", async () => {
-	await withAgent(async (instance, run, send, answers) => {
-		const repo = createLongTermMemory(db);
-		run.mockResolvedValueOnce(response("remember", { text: "存在しない記憶" }));
-		await send("青い風船が好きと覚えて");
-		expect(await repo.list(group, Date.now())).toEqual([]);
-		run.mockResolvedValueOnce(response("remember", { text: "青い風船が好き" }));
-		await send("青い風船が好きと覚えて");
-		const fact = (await repo.list(group, Date.now()))[0];
-		expect(fact?.text).toBe("青い風船が好き");
-		expect(fact?.sourceIds).toHaveLength(1);
-		const before = (await createReminderRepository(db).list(group)).length;
-		run.mockImplementationOnce(async () => {
-			await instance.receive({
-				groupId: group,
-				chatType: "group",
-				messageId: fact?.sourceIds[0] ?? "",
-				eventId: "unsend",
-				unsend: true,
-				mentioned: false,
-				text: "",
-				replyToken: "r",
+	await withAgent(
+		async (instance, run, send, answers) => {
+			const repo = createLongTermMemory(db);
+			run.mockResolvedValueOnce(response("remember", { text: "存在しない記憶" }));
+			await send("青い風船が好きと覚えて");
+			expect(await repo.list(group, Date.now())).toEqual([]);
+			run.mockResolvedValueOnce(response("remember", { text: "青い風船が好き" }));
+			await send("覚えておいて、青い風船が好きなんだ");
+			const fact = (await repo.list(group, Date.now()))[0];
+			expect(fact?.text).toBe("青い風船が好き");
+			expect(fact?.sourceIds).toHaveLength(1);
+			const before = (await createReminderRepository(db).list(group)).length;
+			run.mockImplementationOnce(async () => {
+				await instance.receive({
+					groupId: group,
+					chatType: "group",
+					messageId: fact?.sourceIds[0] ?? "",
+					eventId: "unsend",
+					unsend: true,
+					mentioned: false,
+					text: "",
+					replyToken: "r",
+				});
+				return response("create_reminder", entry);
 			});
-			return response("create_reminder", entry);
-		});
-		await send("風船を準備する通知を追加して");
-		expect(answers).toHaveLength(2);
-		expect(await repo.list(group, Date.now())).toEqual([]);
-		expect(await createReminderRepository(db).list(group)).toHaveLength(before);
-	});
+			await send("風船を準備する通知を追加して");
+			expect(answers).toHaveLength(2);
+			expect(await repo.list(group, Date.now())).toEqual([]);
+			expect(await createReminderRepository(db).list(group)).toHaveLength(before);
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["remember", "remember"],
+	);
+});
+it("keeps quoted memory requests on their thread while classifying the new intent", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(modelText("こんにちは。"));
+			await send("こんにちは");
+			const quote = sql
+				.exec<{ line_id: string }>(
+					"SELECT line_id FROM thread_members WHERE line_id IS NOT NULL LIMIT 1",
+				)
+				.one().line_id;
+			run.mockResolvedValueOnce(response("remember", { text: "星が好き" }));
+			await send("覚えておいて、星が好き", false, quote);
+			expect(
+				(await createLongTermMemory(db).list(group, Date.now())).some((f) => f.text === "星が好き"),
+			).toBe(true);
+			await send("何を覚えてる？", false, quote);
+			expect(answers.at(-1)).toContain("星が好き");
+			expect(run).toHaveBeenCalledTimes(2);
+			const repo = createReminderRepository(db);
+			const before = await repo.list(group);
+			run.mockResolvedValueOnce(response("create_reminder", entry));
+			await send("毎週風船を準備するよう通知して", false, quote);
+			expect(await repo.list(group)).toEqual(before);
+			expect(_buttons.at(-1)?.length).toBeGreaterThan(0);
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["other", "remember", "memories", "timeout"],
+	);
+});
+it("routes natural inventories and schedule questions through a shared decision", async () => {
+	await withAgent(
+		async (_instance, run, send, answers) => {
+			await send("何を覚えてる？");
+			expect(answers.at(-1)).toContain("長期記憶");
+			await send("どんなことが頼めるの");
+			expect(answers.at(-1)).toContain("リマインダー");
+			expect(run).not.toHaveBeenCalled();
+			run.mockResolvedValueOnce(modelText("予定の確認結果です。"));
+			await send("今の予定は？");
+			expect(answers.at(-1)).toBe("予定の確認結果です。");
+			expect(JSON.stringify(run.mock.calls)).toContain("list_tasks");
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["memories", "tools", "schedule"],
+	);
 });
 it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
 	const search = vi.fn(async () => ({ text: "検索結果", choices: ["詳細"] }));

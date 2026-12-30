@@ -55,7 +55,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 					["plan_job", "schedule_research", "stop_research"].includes(tool.name)
 				)
 					return false;
-				if (tool.name === "remember") return !turn.requireApproval;
+				if (tool.name === "remember") return turn.allowRemember && !turn.requireApproval;
 				if (tool.name === "inspect_code" || tool.name === "propose_improvement")
 					return turn.allowImprovement ?? !turn.requireApproval;
 				return true;

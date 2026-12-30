@@ -27,10 +27,10 @@ async function decide(
 ): Promise<DecisionRoute> {
 	const { AI, AI_GATEWAY_ID } = env;
 	// Even the first explicit request needs intent routing when there is no thread to match.
-	if (input.quotedThread) return routeConversation(input, undefined);
+
 	const limited = () => input.passive && !store.threads.reserveScan(Date.now());
 	if (!AI || !AI_GATEWAY_ID || (!input.pending && limited()))
-		return { ...(await routeConversation(input, undefined)), unavailable: true };
+		return { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
 	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
 	const initial = await routeConversation(input, engine);
 	// A pending question has its own bounded scan budget. Charge ordinary turns only once identified.
@@ -140,7 +140,9 @@ export async function routeThread(
 		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
+		route = input.quotedThread
+			? { ...(await routeConversation(input, undefined)), approval: true, unavailable: true }
+			: { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
 	}
 	const effective = routedJob(job, input, route);
 	log.routing(
@@ -172,8 +174,7 @@ export async function routeThread(
 			job: effective,
 			clarification: route.clarification,
 			improvement: route.improvement,
-			finance: route.finance,
-			preview: route.preview,
+			intent: route.intent,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,

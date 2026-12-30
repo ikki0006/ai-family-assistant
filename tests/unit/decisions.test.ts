@@ -90,16 +90,16 @@ it("distinguishes direct and ambiguous requests and rejects untrusted thread IDs
 	expect(await routeConversation(input, { decide })).toEqual({ mode: "observe", start: true });
 });
 it("uses the same recipient rules for family finance and schedule reads", async () => {
-	const finance_read = { choice: "spending", confidence: 0.98 };
-	const answers = { ...result, finance_read, directed_to_bot: yes };
+	const intent = { choice: "spending", confidence: 0.98 };
+	const answers = { ...result, intent, directed_to_bot: yes };
 	const decide = vi.fn().mockResolvedValue(answers);
 	expect(await routeConversation(input, { decide })).toMatchObject({
 		mode: "read",
-		finance: "spending",
+		intent: "spending",
 	});
 	for (const directed_to_bot of [no, { noul: 0.8, confidence: 1 }, yes]) {
 		decide.mockResolvedValue({ ...answers, directed_to_bot });
-		const { finance, ...route } = await routeConversation(input, { decide });
+		const { intent: finance, ...route } = await routeConversation(input, { decide });
 		decide.mockResolvedValue({ ...result, directed_to_bot, schedule_read: yes });
 		expect(route).toEqual(await routeConversation(input, { decide }));
 		expect(finance).toBe(route.mode === "read" ? "spending" : undefined);
@@ -107,12 +107,12 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 	for (const override of [
 		{ improvement_request: yes },
 		{ schedule_read: yes },
-		{ finance_read: { ...finance_read, confidence: 0.3 } },
-		{ finance_read: { ...finance_read, choice: "other" } },
-		{ finance_read: { ...finance_read, choice: "save" } },
+		{ intent: { ...intent, confidence: 0.3 } },
+		{ intent: { ...intent, choice: "other" } },
+		{ intent: { ...intent, choice: "save" } },
 	]) {
 		decide.mockResolvedValue({ ...answers, ...override });
-		expect((await routeConversation(input, { decide })).finance).toBeUndefined();
+		expect((await routeConversation(input, { decide })).intent).toBeUndefined();
 	}
 	decide.mockResolvedValue(answers);
 	const reroute = await resolveContext(
@@ -122,14 +122,21 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 		{ generate: async () => "天気" },
 		async () => input.candidates,
 	);
-	expect(reroute.finance).toBeUndefined();
+	expect(reroute.intent).toBeUndefined();
 });
 it("follows explicit anchors without asking a model and isolates fallback turns", async () => {
 	const decide = vi.fn();
 	expect(
-		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
+		await routeConversation(
+			{ ...input, recent: [{ ...message, id: "postback:1" }], passive: false, quotedThread: "q" },
+			{ decide },
+		),
 	).toEqual({ mode: "respond", thread: "q" });
 	expect(decide).not.toHaveBeenCalled();
+	decide.mockResolvedValue({ ...result, intent: { choice: "remember", confidence: 1 } });
+	expect(
+		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
+	).toEqual({ thread: "q", mode: "respond", intent: "remember" });
 	expect(await routeConversation(input, undefined)).toEqual({ mode: "observe" });
 	expect(await routeConversation({ ...input, passive: false }, undefined)).toEqual({
 		mode: "respond",

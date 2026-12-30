@@ -59,7 +59,9 @@ it("extracts grounded facts and rejects bot-only, invented or mismatched sources
 	).rejects.toThrow();
 });
 it("handles inventory and explicit memory commands without model interpretation", () => {
-	expect(memoryCommand("何を覚えてる？")).toEqual({ type: "list", page: 1 });
+	for (const text of ["何を覚えてる？", "今の予定は？", "予定一覧", "スケジュール一覧"])
+		expect(memoryCommand(text)).toBeNull();
+	expect(memoryCommand("記憶一覧")).toEqual({ type: "list", page: 1 });
 	expect(memoryCommand("覚えて: 猫が好き")).toEqual({ type: "remember", text: "猫が好き" });
 	expect(memoryCommand("予定一覧 2")).toEqual({ type: "schedules", page: 2 });
 	expect(memoryInventory([], 1)).toContain("長期記憶：0件");

@@ -28,8 +28,10 @@ import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
-import { relevantMemories } from "../application/memory/memory-commands";
+import { memoryInventory, relevantMemories } from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
+import { scheduleHelp } from "../application/tools/registry";
+import { providers } from "../infrastructure/google-calendar/oauth";
 type BuildInput = (instructions: string[], spaces?: string[]) => GenerationInput;
 import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
@@ -80,6 +82,7 @@ export class ConversationPlanner {
 	}
 	private referenceOnly() {
 		return (
+			this.memoryRead ||
 			this.usedHistory ||
 			this.usedCalendar ||
 			this.calendarProposal ||
@@ -88,6 +91,7 @@ export class ConversationPlanner {
 			!!this.assetCommit
 		);
 	}
+	private memoryRead = false;
 	private preview = false;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
@@ -107,6 +111,7 @@ export class ConversationPlanner {
 	}
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
+		if (this.memoryRead) return "長期記憶を照会しました。";
 		if (this.preview || this.assetCommit)
 			return "家族の資産を照会しました。最新の状況は再確認してください。";
 		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
@@ -159,14 +164,8 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
-		if (route.preview && latest) {
-			this.preview = true;
-			return preparedTurn(
-				{ operation: { action: "finance_preview", kind: route.preview } },
-				latest.speaker,
-			);
-		}
-		if (route.finance && latest) return this.prepareFinance(job, latest, route.finance);
+		if (route.intent && route.intent !== "remember" && latest)
+			return this.prepareInquiry(job, latest, route.intent);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
@@ -236,6 +235,7 @@ export class ConversationPlanner {
 						deadline,
 						requireApproval,
 						mode === "suggest",
+						route.intent === "remember",
 					),
 					owner,
 				);
@@ -383,10 +383,50 @@ export class ConversationPlanner {
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
+	private prepareInquiry(
+		job: GenerationJob,
+		latest: ConversationSnapshot["messages"][number],
+		intent: Exclude<NonNullable<Routed["intent"]>, "remember">,
+	) {
+		const { DB: db } = this.env;
+		switch (intent) {
+			case "spending":
+			case "household":
+				return this.prepareFinance(job, latest, intent);
+			case "memories":
+				if (!db) return preparedTurn({ answer: "今は記憶を確認できません。" }, latest.speaker);
+				this.memoryRead = true;
+				return preparedTurn(
+					{
+						commit: async () =>
+							memoryInventory(await createLongTermMemory(db).list(job.groupId, Date.now()), 1),
+					},
+					latest.speaker,
+				);
+			case "tools":
+			case "schedule_tools":
+				return preparedTurn(
+					{
+						answer: scheduleHelp(
+							intent === "tools",
+							Boolean(this.env.TAVILY_API_KEY?.trim()),
+							Boolean(db && providers(this.env).google),
+						),
+					},
+					latest.speaker,
+				);
+			default:
+				this.preview = true;
+				return preparedTurn(
+					{ operation: { action: "finance_preview", kind: intent } },
+					latest.speaker,
+				);
+		}
+	}
 	private async prepareFinance(
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
-		view: NonNullable<Routed["finance"]>,
+		view: "household" | "spending",
 	) {
 		const tool = this.assetTool(job, latest);
 		if (!tool) return;
@@ -471,6 +511,7 @@ export class ConversationPlanner {
 		deadline: number,
 		requireApproval: boolean,
 		passiveSuggestion: boolean,
+		allowRemember: boolean,
 	): Promise<TurnPlan> {
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
@@ -499,6 +540,7 @@ export class ConversationPlanner {
 				: undefined,
 			passiveSuggestion,
 			requireApproval,
+			allowRemember,
 			historyTools: passiveSuggestion
 				? this.historyTools(snapshot, latest.occurredAt)
 				: this.referenceTools(snapshot, job),

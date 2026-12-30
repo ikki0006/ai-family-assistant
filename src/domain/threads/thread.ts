@@ -32,5 +32,6 @@ export type NextAction = {
 	action: string;
 	owner: string | null;
 	revisitAt: number | null;
+	revisionTitle?: string | null;
 };
 export type OpenAction = NextAction & { thread: string; version: number; at: number };

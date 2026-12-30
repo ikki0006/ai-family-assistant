@@ -69,15 +69,36 @@ function combine(
 	];
 }
 
+function quotedContext(
+	store: SessionConversationStore,
+	lineId: string | undefined,
+	quotedThread: string | undefined,
+	question?: { text: string; improvement: number },
+) {
+	if (!lineId) return quotedThread ? { quotedThread } : {};
+	if (quotedThread && question?.improvement)
+		return {
+			quotedThread,
+			pending: { text: question.text, improvement: true, thread: quotedThread },
+		};
+	const investigation = !!store.reviews.investigationKey(lineId, Date.now());
+	const quotedBot = investigation ? undefined : store.outgoing(lineId, Date.now());
+	return {
+		...(quotedThread ? { quotedThread } : {}),
+		investigation,
+		...(quotedBot ? { quotedBot } : {}),
+	};
+}
 function references(
 	store: SessionConversationStore,
 	job: GenerationJob,
 	snapshot: ConversationSnapshot,
 	question?: { text: string; improvement: number },
 ) {
-	if (job.quotedMessageId || snapshot.messages.at(-1)?.id.startsWith("postback:")) {
+	const button = snapshot.messages.at(-1)?.id.startsWith("postback:");
+	if (job.quotedMessageId || button) {
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
-		return quotedThread ? { quotedThread } : {};
+		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
 	const pair = job.passive && precedingExchange(snapshot.messages);
 	const previous = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
@@ -110,11 +131,11 @@ export async function routeThread(
 	if (!latest) return;
 	const passive = job.passive === true;
 	const threads = store.threads;
-	const input = await locked(async () => {
+	const input = await locked(async (): Promise<RoutingInput | undefined> => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
 
-		const refs = references(store, job, snapshot, question);
+		const refs: Partial<RoutingInput> | undefined = references(store, job, snapshot, question);
 		if (!refs) return;
 		const quotedThread = refs.quotedThread;
 		const candidates: RoutingInput["candidates"] = quotedThread
@@ -140,9 +161,7 @@ export async function routeThread(
 		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = input.quotedThread
-			? { ...(await routeConversation(input, undefined)), approval: true, unavailable: true }
-			: { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
+		route = { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
 	}
 	const effective = routedJob(job, input, route);
 	log.routing(

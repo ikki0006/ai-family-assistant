@@ -1212,7 +1212,7 @@ it("proposes an investigation only for repeated failed imports, without statemen
 				expect(stats?.statementFailures).toBe(2);
 				const proposal = investigation(null, () => true, stats);
 				expect(proposal?.key).toBe("improvement:statement");
-				const request = investigationRequest("お願い", () => proposal?.key);
+				const request = investigationRequest(true, () => proposal?.key);
 				expect(request).toContain("合成した明細");
 				expect(JSON.stringify([stats, proposal, request])).not.toContain(
 					"malformed-private-content",

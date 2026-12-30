@@ -95,13 +95,8 @@ export function investigation(
 	};
 }
 
-export function investigationRequest(text: string, quotedKey: () => string | undefined) {
-	if (
-		!/^(?:はい[、,\s]*)?(?:それで|調査を|調査と改善案を|改善案を)?(?:お願い(?:します)?|調べて(?:ください)?|進めて(?:ください)?)[。！!]*$/u.test(
-			text.trim(),
-		)
-	)
-		return;
+export function investigationRequest(accepted: boolean, quotedKey: () => string | undefined) {
+	if (!accepted) return;
 	const key = quotedKey();
 	const area = Object.entries(areas).find(([id]) => key === `improvement:area:${id}`);
 	if (area)

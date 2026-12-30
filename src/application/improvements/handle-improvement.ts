@@ -8,29 +8,8 @@ export function improvementSpecification(text: string): string | null {
 	const t = text.trim();
 	const command = /^(?:改善|改良|改修)[:：]\s*([\s\S]+)$/.exec(t.replace(/^「(.+)」$/su, "$1"));
 	if (command) return command[1]?.trim() ?? null;
-	// Proposals never dispatch. Ambiguous requests still get a confirmation first.
-	if (
-		/(?:改善|改良|改修|修正|実装|変更)(?:して|してください|してほしい)/.test(t) &&
-		/(?:プルリク(?:エスト)?|PR)(?:を)?(?:作|出|上げ|あげ)/i.test(t)
-	)
-		return t;
 	return null;
 }
-// A short correction needs a specific bot reply. Never treat this as approval.
-export function improvementFollowup(text: string) {
-	return /^(?:(?:あれ[？?、\s]*)?(?:なんで|なぜ|どうして)[^、,。！？!?\n]{0,35}[？?\n]\s*)?(?:それを?|そこを?|この動作を?)?(?:改善|改修)して(?:ください|ほしい)?[。！!\s]*$/u.test(
-		text.trim(),
-	);
-}
-// Only starts read-only consultation. The reply itself never authorizes dispatch.
-export function requestsImprovementProposal(text: string, quotedBotText?: string): boolean {
-	if (improvementSpecification(text)) return true;
-	if (!quotedBotText?.includes("承認してPR作成")) return false;
-	return /^(?:それで|その内容で|その方向で|この内容で)?(?:お願い(?:します|いたします)?|進めて(?:ください)?|やって(?:ください)?)(?:[、。！!\s]|$)/.test(
-		text.trim(),
-	);
-}
-
 export function isImprovementRequest(text: string): boolean {
 	return improvementSpecification(text) !== null || /^改善承認(?:\s|$)/.test(text.trim());
 }

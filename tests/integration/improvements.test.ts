@@ -82,7 +82,13 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				AI: {
 					gateway: () => ({
 						run: async ({ endpoint, query }: { endpoint: string; query: unknown }) => {
-							if (endpoint === "v1beta/decisions") return decision();
+							if (endpoint === "v1beta/decisions")
+								return decision(
+									"new",
+									false,
+									"independent",
+									Boolean(JSON.parse((query as { input: string }).input).quotedBot),
+								);
 							consultations.push(JSON.stringify(query));
 							switch (++aiCalls % 2) {
 								case 1:
@@ -183,7 +189,7 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 			expect(JSON.stringify(recorded)).not.toContain("改善承認 ");
 			store.recordOutgoing(
 				"bot-quote",
-				"架空の通知文を短くしますか？「承認してPR作成」で進めます。",
+				"架空の通知文を短くしますか？改善案を確認してください。",
 				Date.now(),
 			);
 			await instance.receive({

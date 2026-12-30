@@ -6,8 +6,7 @@ import type { ReplyChoice, ResearchAction } from "../ports/quick-reply";
 import type { RevisionCandidate } from "../ports/spaces";
 
 export type RevisionRequest = Extract<ResearchAction, { plan: unknown }>;
-export function revisionTerm(text: string, term: string, quote?: string) {
-	if (term === "直前") return !quote && /直前|さっき|今の|この資料/.test(text);
+export function revisionTerm(text: string, term: string) {
 	return (
 		!!term && text.normalize("NFKC").toLowerCase().includes(term.normalize("NFKC").toLowerCase())
 	);

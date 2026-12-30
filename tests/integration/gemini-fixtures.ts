@@ -9,11 +9,17 @@ export function toolCall(name: string, args: Record<string, unknown> = {}) {
 export function modelText(text: string) {
 	return completion({ text });
 }
-export function decision(choice = "new", suggest = false, relation = "independent") {
+export function decision(
+	choice = "new",
+	suggest = false,
+	relation = "independent",
+	improvement = false,
+) {
 	const no = { noul: 0, confidence: 1 };
 	return Response.json({
 		answers: {
 			directed_to_bot: no,
+			improvement_request: { noul: Number(improvement), confidence: 1 },
 			relation: { choice: relation, confidence: 1 },
 			should_participate: { noul: suggest ? 1 : 0, confidence: 1 },
 			schedule_read: no,

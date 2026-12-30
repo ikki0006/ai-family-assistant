@@ -18,10 +18,7 @@ import { messageUrls } from "../application/conversation/message-url";
 import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
-import {
-	improvementFollowup,
-	requestsImprovementProposal,
-} from "../application/improvements/handle-improvement";
+import { improvementSpecification } from "../application/improvements/handle-improvement";
 import { investigationRequest } from "../application/improvements/reminder-investigation";
 import { familyAssetQuery } from "./assets";
 import { calendarChanges } from "./calendar-changes";
@@ -299,13 +296,12 @@ export class ConversationPlanner {
 	) {
 		if (!this.env.DB || route.mode !== "respond") return;
 		const { snapshot, improvement } = route;
-		const request = this.directImprovement(job, snapshot);
+		const request = improvementSpecification(latest.text);
 		if (!request && !resume && !improvement) return;
 		if (
 			resume &&
-			/^(?:選択した回答:\s*)?(?:やっぱり)?(?:やめて|やめる|キャンセル|取り消し|今回は不要|結構です)[。！!\s]*$/u.test(
-				latest.text.trim(),
-			)
+			(improvement === "withdraw" ||
+				(latest.id.startsWith("postback:") && latest.text === "選択した回答: 今回は不要"))
 		)
 			return preparedTurn({ answer: "今回の改善相談はここで終了します。" }, latest.speaker);
 		if (improvement === "ask" && !request && !resume)
@@ -320,26 +316,21 @@ export class ConversationPlanner {
 				},
 				latest.speaker,
 			);
+		const lineId = job.quotedMessageId;
+		const investigation = investigationRequest(improvement === "investigate", () =>
+			lineId && this.env.GH_IMPROVEMENT_TOKEN
+				? this.store.reviews.investigationKey(lineId, Date.now())
+				: undefined,
+		);
+		if (improvement === "investigate" && !investigation)
+			return preparedTurn(
+				{ answer: "調査提案の有効期限または設定を確認してください。" },
+				latest.speaker,
+			);
 		this.log.tool("propose_improvement");
-		const operation = await this.consult(job, snapshot, deadline, true, request?.investigation);
+		const operation = await this.consult(job, snapshot, deadline, true, investigation);
 		return preparedTurn({ operation }, latest.speaker);
 	}
-
-	private directImprovement(job: GenerationJob, snapshot: ConversationSnapshot) {
-		const text = snapshot.messages.at(-1)?.text;
-		if (!text) return;
-		if (improvementFollowup(text) && (this.quoted(job) || precedingExchange(snapshot.messages)))
-			return {};
-		if (job.passive && !/^「?(改善|改良|改修)[:：]/u.test(text.trim())) return;
-		const lineId = job.quotedMessageId;
-		const investigation =
-			lineId && this.env.GH_IMPROVEMENT_TOKEN
-				? investigationRequest(text, () => this.store.reviews.investigationKey(lineId, Date.now()))
-				: undefined;
-		if (investigation || requestsImprovementProposal(text, this.quoted(job)))
-			return { investigation };
-	}
-
 	private async readConversationLink(
 		latest: string,
 		quote: string | undefined,

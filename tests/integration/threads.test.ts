@@ -450,11 +450,17 @@ it("keeps a next step anchored to a user through a bot push and drops it on unse
 	await runInDurableObject(stub(), async (instance, state) => {
 		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
 		const thread = "topic";
-		await add(store, "user", now - 1000, "宿を予約しなきゃ", thread);
+		await add(store, "user", now - 1000, "宿を予約しなきゃ。宿の資料も直したい", thread);
 		const token = store.claimMemory(now, true) ?? "";
 		const batch = await store.memoryBatch(token, now);
 		if (!batch) throw Error();
-		const nextAction = { source: "user", action: "宿を予約する", owner: "person", revisitAt: null };
+		const nextAction = {
+			source: "user",
+			action: "宿を予約する",
+			owner: "person",
+			revisitAt: null,
+			revisionTitle: "宿の資料",
+		};
 		const result = await organizeMemory(
 			batch,
 			[],

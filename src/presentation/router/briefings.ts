@@ -12,6 +12,7 @@ const preferences = z
 		evening: z.boolean(),
 		eveningAt: time,
 		preparation: z.boolean(),
+		weather: z.enum(["off", "tokyo", "saitama", "chiba", "yokohama"]).optional(),
 		conversations: z.boolean(),
 		level: z.enum(["quiet", "standard", "active"]),
 		limit: z.int().min(0).max(5),

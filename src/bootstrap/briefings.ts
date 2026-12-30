@@ -8,8 +8,8 @@ import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { assetBriefing } from "./assets";
 
 import {
+	type Suggestion as AgentSuggestion,
 	type Candidate,
-	type Suggestion,
 	type Topic,
 	candidates,
 	chooseSuggestion,
@@ -29,6 +29,9 @@ import type { Bindings } from "./create-app";
 import { reminderReviews } from "./reminder-reviews";
 import { sharedCalendar } from "./shared-calendar";
 
+import { type WeatherAdvice, weatherScope } from "../domain/proactive/weather";
+import { scheduleWeather, weatherFor } from "./weather";
+type Suggestion = AgentSuggestion | WeatherAdvice;
 export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, tick: number) {
 	const groupId = env.LINE_ALLOWED_GROUP_ID?.trim();
 	if (!groupId || !env.DB || !env.JOBS_QUEUE || !env.LINE_CHANNEL_ACCESS_TOKEN) return;
@@ -36,6 +39,14 @@ export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, ti
 	const p = await briefingSettings(env.DB, groupId).load();
 	if (slots(p, tick).some((s) => log.available(s, p, tick)))
 		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
+	await scheduleWeather(
+		env.DB,
+		env.JOBS_QUEUE,
+		groupId,
+		tick,
+		p,
+		(slot, at) => log.available(slot, p, at) && !log.recentSuggestion(at),
+	);
 }
 type Context = {
 	replies: QuickReplies;
@@ -85,9 +96,9 @@ async function select(
 ): Promise<Selection> {
 	const { env, store, log, tick } = ctx;
 	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
-	if (!suggestionsEnabled(p)) return { decision: "disabled" };
+	if (!p.conversations && !p.preparation) return { decision: "disabled" };
 	if (!env.AI || !env.AI_GATEWAY_ID) return { decision: "unavailable" };
-	if (log.recentSuggestion(tick)) return { decision: "suppressed" };
+
 	const { reviews, proposal } = await reviewOptions(ctx, p, slot, tick);
 	const topics = p.conversations
 		? [
@@ -158,6 +169,7 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
 	if (ctx.log.recentSuggestion(now)) return false;
 	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
+	if (choice.kind === "weather") return reviewed && now < choice.until;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
 	return topicCurrent(ctx, choice.topic, now, reviewed);
@@ -267,6 +279,14 @@ export function monthlyAssetNote(
 	return `${summary || "\n\n資産画面で積み立てや先月の支出を振り返りませんか？"}\n${new URL(resource).origin}/app/?view=assets`;
 }
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
+	if (choice?.kind === "weather") {
+		const current = await weatherFor(ctx.db, ctx.group, p, slot, Date.now()).catch(() => undefined);
+		return (
+			current?.key === choice.key &&
+			current.issued === choice.issued &&
+			current.message === choice.message
+		);
+	}
 	if (choice?.kind === "improvement")
 		return (await reviewOptions(ctx, p, slot, Date.now())).proposal?.key === choice.key;
 	if (choice?.kind !== "topic" || !choice.topic.reminderAt) return false;
@@ -281,7 +301,7 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 			t.reminderAt === choice.topic.reminderAt,
 	);
 }
-function subjectOf(item?: Candidate) {
+function subjectOf(item?: Candidate | WeatherAdvice) {
 	if (item?.kind === "calendar" && item.occurrence) return { occurrence: item.occurrence };
 	if (item?.kind !== "topic") return;
 	const prep = item.topic.preparation;
@@ -343,6 +363,35 @@ async function prepareFinance(ctx: Context, p: Preferences, slot: Slot, result: 
 		reported: () => permitted() && notes.goalReported,
 	};
 }
+async function selectAction(
+	ctx: Context,
+	p: Preferences,
+	slot: Slot,
+	calendar: CalendarInput,
+): Promise<Selection> {
+	if (!suggestionsEnabled(p)) return { decision: "disabled" };
+	if (ctx.log.recentSuggestion(ctx.tick)) return { decision: "suppressed" };
+	const weather = await weatherFor(ctx.db, ctx.group, p, slot, ctx.tick).catch(() => undefined);
+	const useful = weather && ctx.log.eligible(weather.key, ctx.tick);
+	const result: Selection = await select(ctx, p, slot, calendar).catch(() => ({
+		decision: "failed" as const,
+	}));
+	if (!useful && result.decision === "disabled" && weatherScope(p))
+		return { decision: weather ? "suppressed" : "empty" };
+	if (useful && !urgent(result.choice, ctx.tick))
+		return { ...result, choice: weather, decision: "selected" };
+	return result;
+}
+function urgent(choice: Suggestion | undefined, now: number) {
+	const time =
+		choice?.kind === "calendar"
+			? choice.start
+			: choice?.kind === "topic"
+				? choice.topic.preparation?.start
+				: undefined;
+	if (time) return time <= formatJst(now + 2 * 3600000);
+	return choice?.kind === "topic" && !!choice.topic.reminderAt;
+}
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;
 	const day = agendaDay(slot);
@@ -352,7 +401,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			? sharedCalendar(env, group, "", (fn) => guards.push(fn), fingerprint)
 			: undefined;
 	let calendar = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
-	const result: Selection = await select(
+	const result: Selection = await selectAction(
 		ctx,
 		p,
 		slot,

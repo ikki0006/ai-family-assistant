@@ -7,7 +7,7 @@ import type { PushSender } from "../ports/push-sender";
 
 const DAY = 86_400_000;
 export const REMINDER_HOURS_JST = { evening: 23, morning: 8 } as const;
-const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
+export const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
 
 // The target is a JST calendar date represented by its UTC components.
 export function collectionOn(schedule: GarbageSchedule, target: Date) {

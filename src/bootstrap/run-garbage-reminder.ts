@@ -22,10 +22,19 @@ export async function runGarbageReminder(
 			{
 				store: createGarbageScheduleStore(env.DB),
 				ledger: createReminderLedger(env.DB),
-				sender: createLinePushSender(token, fetcher, diagnostics, async (id, text) => {
-					if (env.CONVERSATIONS)
-						await env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(groupId)).recordSent(id, text);
-				}),
+				sender: createLinePushSender(
+					token,
+					fetcher,
+					diagnostics,
+					async (id, text, _choices, key) => {
+						if (env.CONVERSATIONS)
+							await env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(groupId)).recordSent(
+								id,
+								text,
+								key.split(":").at(-2),
+							);
+					},
+				),
 				groupId,
 			},
 			scheduledTime,

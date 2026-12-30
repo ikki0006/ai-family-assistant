@@ -2840,3 +2840,81 @@ it("resolves weekly assets directly on a financial follow-up without retaining b
 		["t0", "t0"],
 	);
 });
+
+it.each([true, false])(
+	"checks the official source for a collection push, quote=%s",
+	async (quote) => {
+		await withAgent(
+			async (instance, run, send, answers, _, __, sql) => {
+				Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+				const original = globalThis.fetch;
+				const seen: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (!String(url).includes("tavily")) return original(url, init);
+					const body = JSON.parse(String(init?.body));
+					seen.push(body.urls[0]);
+					return Response.json({ results: [{ url: body.urls[0], raw_content: "架空の案内" }] });
+				};
+				await instance.recordSent(
+					"notice",
+					"年末の収集は未確認です。非公開の情報 https://example.test/",
+					"2030-12-31",
+				);
+				run
+					.mockResolvedValueOnce(response("search_web"))
+					.mockResolvedValueOnce(modelText("公式で未掲載です"));
+				await send(
+					quote ? "来週も調べて" : "自分で確認してみて",
+					quote,
+					quote ? "notice" : undefined,
+				);
+				expect(answers[0]).toContain("公式で未掲載");
+				expect(JSON.stringify(run.mock.calls[1]?.[0])).toContain("2030-12-31");
+				expect(
+					sql.exec("SELECT * FROM proposal_questions WHERE message_id='push:notice'").toArray(),
+				).toHaveLength(1);
+				expect(seen).toEqual(["https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/"]);
+				sql.exec("DELETE FROM family_messages WHERE id='push:notice'");
+				expect(sql.exec("SELECT * FROM collection_notices").toArray()).toHaveLength(0);
+			},
+			1,
+			[],
+			false,
+			0,
+			["continuation"],
+		);
+	},
+);
+
+it("does not follow a notification during family chatter", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			await instance.recordSent("notice", "収集の案内", "2030-12-31");
+			await send("お父さんが見ておいて", false);
+			expect(answers).toHaveLength(0);
+			expect(run).not.toHaveBeenCalled();
+		},
+		0,
+		[],
+		false,
+		0,
+		["continuation"],
+	);
+});
+
+it("keeps unrelated requests independent even with an explicit collection quote", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			await instance.recordSent("notice", "架空のごみ通知", "2030-12-31");
+			run.mockResolvedValueOnce(modelText("別件の回答"));
+			await send("別件だけど料理のコツは？", true, "notice");
+			expect(answers[0]).toBe("別件の回答");
+			expect(JSON.stringify(run.mock.calls[0])).not.toContain("架空のごみ通知");
+		},
+		1,
+		[],
+		false,
+		0,
+		["independent"],
+	);
+});

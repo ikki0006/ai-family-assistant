@@ -1,7 +1,9 @@
 import type { TextGenerator } from "../ports/text-generator";
+import type { WebPageReader } from "../ports/web-page-reader";
 import type { SearchResult } from "../ports/web-search";
 import type { WebSearch } from "../ports/web-search";
 import { SEARCH_QUERY_PROMPT } from "../prompts/search";
+import { CALENDAR_URL } from "../reminder/garbage-reminder";
 import { fitEvidence } from "./build-context";
 
 import type { GenerationInput } from "./conversation";
@@ -14,25 +16,19 @@ export async function answerWithSearch(
 	reserve: () => Promise<boolean>,
 	now: number,
 	request?: { previous: string[]; latest: string },
+	official?: WebPageReader,
 ): Promise<ConversationReply> {
-	const raw = await generator.generate({
-		system: SEARCH_QUERY_PROMPT,
-		messages: request
-			? [{ role: "user", content: JSON.stringify(request) }]
-			: input.messages.slice(-1),
-	});
-	let query: unknown;
-	try {
-		query = (JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as { query?: unknown }).query;
-	} catch {
-		query = undefined;
-	}
-	if (
-		typeof query !== "string" ||
-		!query.trim() ||
-		query.length > 300 ||
-		/@|https?:|[\r\n]|(?:\d[\s-]*){9}|\d+丁目|\d+番地|\d+-\d+-\d+/iu.test(query.normalize("NFKC"))
-	)
+	const target = official
+		? { reader: official }
+		: parseTarget(
+				await generator.generate({
+					system: SEARCH_QUERY_PROMPT,
+					messages: request
+						? [{ role: "user", content: JSON.stringify(request) }]
+						: input.messages.slice(-1),
+				}),
+			);
+	if (!target)
 		return {
 			question: true,
 			choices: [],
@@ -42,7 +38,11 @@ export async function answerWithSearch(
 		return { choices: [], text: "今月の検索回数の上限に達しました。最新情報を確認できません。" };
 	let results: Awaited<ReturnType<WebSearch["search"]>>;
 	try {
-		results = await search.search(query.trim());
+		if ("reader" in target) {
+			const page = await target.reader.read(CALENDAR_URL);
+			if (page.url !== CALENDAR_URL) throw Error("Unexpected collection page");
+			results = [{ title: request?.previous[0] ?? "収集日程", ...page }];
+		} else results = await search.search(target.query);
 	} catch {
 		return {
 			choices: [],
@@ -79,4 +79,23 @@ function withEvidence(input: GenerationInput, results: SearchResult[], now: numb
 			results: sources,
 		}),
 	);
+}
+
+function parseTarget(raw: string) {
+	try {
+		const { query } = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as {
+			query?: unknown;
+		};
+		if (
+			typeof query === "string" &&
+			query.trim() &&
+			query.length <= 300 &&
+			!/@|https?:|[\r\n]|(?:\d[\s-]*){9}|\d+丁目|\d+番地|\d+-\d+-\d+/iu.test(
+				query.normalize("NFKC"),
+			)
+		)
+			return { query: query.trim() };
+	} catch {
+		return;
+	}
 }

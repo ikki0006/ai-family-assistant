@@ -73,6 +73,7 @@ export class ConversationPlanner {
 	) {}
 	private usedHistory = false;
 	private searched = false;
+	private notice: string | undefined;
 	correctedSearch = false;
 	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
 		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
@@ -195,6 +196,7 @@ export class ConversationPlanner {
 			: "Web検索の接続設定がないため、検索できません。";
 	}
 	private async prepareReply(job: GenerationJob, route: Routed) {
+		this.notice = route.notice;
 		const { snapshot, mode, requireApproval } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
@@ -661,7 +663,13 @@ export class ConversationPlanner {
 		this.searched = true;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw Error("Missing search request");
-		const previous = this.searchConditions(snapshot, job, latest);
+		const day =
+			this.topic && this.notice
+				? this.store.threads.collectionDay(this.topic, this.notice, Date.now())
+				: undefined;
+		const previous = day
+			? [`練馬区 ごみ・資源 収集日程 ${day}`]
+			: this.searchConditions(snapshot, job, latest);
 		const generator = {
 			generate: (request: typeof input) =>
 				this.generator(Math.max(1, deadline - Date.now())).generate(request),
@@ -684,6 +692,14 @@ export class ConversationPlanner {
 			},
 			Date.now(),
 			{ previous, latest: latest.text },
+			day
+				? {
+						read: async (url) => {
+							this.log.tool("search_web");
+							return createTavilyPageReader(key).read(url);
+						},
+					}
+				: undefined,
 		);
 	}
 }

@@ -469,10 +469,28 @@ it("shares list versions and checks the approved target before changing a collec
 		const state = JSON.parse(await call(c, "list_collections"));
 		expect(state.version).toBe(1);
 		const remove = { op: "delete", listId: state.lists[0].id, version: 1 };
-		for (const args of [create, remove, { ...remove, confirmedName: "違う名前" }]) {
+		const replay = await c.callTool({ name: "manage_collection", arguments: create });
+		expect(replay.isError).toBe(false);
+		expect(replay.structuredContent).toMatchObject({ data: { version: 1, replayed: true } });
+		for (const args of [
+			{ ...create, name: "別の公園" },
+			remove,
+			{ ...remove, confirmedName: "違う名前" },
+		]) {
 			expect((await c.callTool({ name: "manage_collection", arguments: args })).isError).toBe(true);
 		}
 		await call(c, "manage_collection", { ...remove, confirmedName: create.name });
+		expect(await call(c, "manage_collection", { ...remove, confirmedName: create.name })).toContain(
+			"反映済み",
+		);
+		expect(
+			(
+				await c.callTool({
+					name: "manage_collection",
+					arguments: { ...remove, confirmedName: "別の公園" },
+				})
+			).isError,
+		).toBe(true);
 		expect(JSON.parse(await call(c, "list_collections"))).toEqual({ version: 2, lists: [] });
 	} finally {
 		await c.close();

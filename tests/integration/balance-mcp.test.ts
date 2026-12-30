@@ -82,7 +82,7 @@ function app() {
 		mcp: {
 			resource,
 			server: ({ owner }) =>
-				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner),
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, group),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -361,7 +361,7 @@ it("does not send financial operations to LINE, AI or diagnostics", async () => 
 		mcp: {
 			resource,
 			server: ({ owner }) =>
-				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner),
+				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, group),
 			authenticate: createMcpAuthenticator(config, jwks),
 		},
 	});
@@ -819,5 +819,35 @@ it("rejects unsafe link labels, credentials and invalid account classifications"
 		expect(await service.listAccounts()).toEqual([]);
 	} finally {
 		await client.close();
+	}
+});
+
+it("deduplicates simultaneous account creation across MCP connections and rejects key reuse for another payload", async () => {
+	const a = await connect();
+	const b = await connect();
+	try {
+		const create = (client: Client, args: Record<string, unknown>) =>
+			client.callTool({ name: "create_account", arguments: args });
+		const legacy = { display_name: "架空の預金" };
+		const [one, two] = await Promise.all([create(a, legacy), create(b, legacy)]);
+		expect(data(one)).toEqual(data(two));
+		const request = { ...legacy, profile, idempotency_key: "account_0001" };
+		const first = data(await create(a, request));
+		expect(first.id).not.toBe(data(one).id);
+		expect(data(await create(b, request))).toEqual(first);
+		const conflict = await create(b, { ...request, display_name: "別の預金" });
+		expect(conflict.isError).toBe(true);
+		expect(conflict.structuredContent).toMatchObject({ code: "idempotency_conflict" });
+		const linked = { ...request, idempotency_key: "account_0002", moneytree };
+		expect(data(await create(a, linked))).toEqual(data(await create(b, linked)));
+		expect(await service.listAccounts()).toHaveLength(3);
+		expect(
+			data(
+				await a.callTool({ name: "record_balance", arguments: { account_id: first.id, ...input } }),
+			),
+		).toMatchObject({ balance_yen: input.balance_yen });
+	} finally {
+		await a.close();
+		await b.close();
 	}
 });

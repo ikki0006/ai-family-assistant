@@ -78,7 +78,7 @@ export function createMcp(env: Dependencies): McpDependencies | undefined {
 					return a.webJobs(query);
 				},
 			});
-			return registerBalanceTools(server, createBalanceRepository(db, group), owner);
+			return registerBalanceTools(server, createBalanceRepository(db, group), owner, group);
 		},
 	};
 }

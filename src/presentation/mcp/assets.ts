@@ -9,6 +9,7 @@ import {
 import { name, profile } from "../router/asset-profile";
 
 import { options } from "./contract";
+import { operationId } from "./operation";
 import { failure, result as toolResult } from "./result";
 
 function syncResult(data: SyncResult[]) {
@@ -43,6 +44,7 @@ export function registerBalanceTools(
 	server: McpServer,
 	repository: BalanceRepository,
 	owner: string,
+	group: string,
 ) {
 	const scope = "家族共有の";
 	const service = manageBalances(repository, owner);
@@ -68,18 +70,33 @@ export function registerBalanceTools(
 		"create_account",
 		{
 			...options(
-				`${scope}口座を登録する。任意でWebと共通のprofileと確認済みMoneytreeの対応を指定。再送前はlist_accountsで確認。実口座番号・銀行ログイン情報は入力しない。`,
+				`${scope}口座を登録する。任意でWebと共通のprofileと確認済みMoneytreeの対応を指定。操作ごとに新しいidempotency_keyを指定し、再送時は同じ値を使う。実口座番号・銀行ログイン情報は入力しない。`,
 				"write",
 			),
 			inputSchema: z
 				.object({
 					display_name: name.min(1),
+					idempotency_key: z
+						.string()
+						.regex(/^[A-Za-z0-9_-]{8,128}$/)
+						.optional(),
 					profile: profile.optional(),
 					moneytree: moneytree.optional(),
 				})
 				.strict(),
 		},
-		(args) => result(() => service.createAccount(args.display_name, args.profile, args.moneytree)),
+		({ display_name, profile, moneytree, idempotency_key }) =>
+			result(async () => {
+				// Old clients rely on the unique Moneytree link. For unlinked accounts
+				// without a key, replay an identical creation within this family.
+				const scope = ["mcp:account", group, owner];
+				const id = idempotency_key
+					? await operationId([...scope, "key", idempotency_key])
+					: moneytree
+						? undefined
+						: await operationId([...scope, "legacy", display_name, profile]);
+				return service.createAccount(display_name, profile, moneytree, id);
+			}),
 	);
 	server.registerTool(
 		"list_accounts",

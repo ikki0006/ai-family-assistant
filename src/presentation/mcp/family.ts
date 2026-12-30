@@ -5,6 +5,7 @@ import type { FamilyLists } from "../../application/ports/family-lists";
 import type { JobPage, LibraryQuery, SpacePage } from "../../application/ports/library";
 import { collection } from "../tools/list-input";
 import { options } from "./contract";
+import { operationId } from "./operation";
 import { failure, jsonResult, result as toolResult } from "./result";
 
 interface Family {
@@ -53,14 +54,21 @@ export function registerFamilyTools(server: McpServer, family: Family) {
 				const overwrite = args.op !== "create" && args.op !== "add";
 				if (overwrite && !confirmedName)
 					return failure("confirmation_required", "変更・削除の対象名を本人に確認してください。");
+				// One state version admits exactly one edit. Only the same edit and confirmation can replay it.
+				const event = `mcp:list:${await operationId(["list", group, version, args, confirmedName])}`;
 				const result = await manageLists(
 					lists,
 					group,
-					`mcp:list:${crypto.randomUUID()}`,
+					event,
 					parseListAction(args),
 					version,
 					overwrite && confirmedName ? { name: confirmedName } : false,
 				);
+				if (!result.ok && (await lists.applied(group, event)))
+					return toolResult({
+						text: "このリスト操作は反映済みです。",
+						data: { version: version + 1, replayed: true },
+					});
 				return result.ok
 					? toolResult({ text: result.text, data: { version: version + 1 } })
 					: failure("collection_rejected", result.text);

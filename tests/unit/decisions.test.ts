@@ -127,9 +127,16 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 it("follows explicit anchors without asking a model and isolates fallback turns", async () => {
 	const decide = vi.fn();
 	expect(
-		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
+		await routeConversation(
+			{ ...input, recent: [{ ...message, id: "postback:1" }], passive: false, quotedThread: "q" },
+			{ decide },
+		),
 	).toEqual({ mode: "respond", thread: "q" });
 	expect(decide).not.toHaveBeenCalled();
+	decide.mockResolvedValue({ ...result, intent: { choice: "remember", confidence: 1 } });
+	expect(
+		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
+	).toEqual({ thread: "q", mode: "respond", intent: "remember" });
 	expect(await routeConversation(input, undefined)).toEqual({ mode: "observe" });
 	expect(await routeConversation({ ...input, passive: false }, undefined)).toEqual({
 		mode: "respond",

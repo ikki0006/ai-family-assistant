@@ -112,7 +112,12 @@ export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine | undefined,
 ): Promise<Route> {
-	if (input.quotedThread && !input.passive) return { mode: "respond", thread: input.quotedThread };
+	if (
+		input.quotedThread &&
+		!input.passive &&
+		(!engine || input.recent.at(-1)?.id.startsWith("postback:"))
+	)
+		return { mode: "respond", thread: input.quotedThread };
 	if (!engine) return fallbackRoute(input.passive || !!input.pending);
 	return classify(input, await engine.decide(decisionRequest(input)));
 }
@@ -133,6 +138,7 @@ function classify(
 		thread,
 	} = answers;
 	const response = responseRoute(read, improvement, intent);
+	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
 	const linked = relationRoute(input, relation, response);
 	if (linked) return linked;
 	const match = matchThread(input, thread, needs_history);

@@ -27,7 +27,7 @@ async function decide(
 ): Promise<DecisionRoute> {
 	const { AI, AI_GATEWAY_ID } = env;
 	// Even the first explicit request needs intent routing when there is no thread to match.
-	if (input.quotedThread) return routeConversation(input, undefined);
+
 	const limited = () => input.passive && !store.threads.reserveScan(Date.now());
 	if (!AI || !AI_GATEWAY_ID || (!input.pending && limited()))
 		return { ...(await routeConversation(input, undefined)), unavailable: true };
@@ -140,7 +140,9 @@ export async function routeThread(
 		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
+		route = input.quotedThread
+			? await routeConversation(input, undefined)
+			: { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
 	}
 	const effective = routedJob(job, input, route);
 	log.routing(

@@ -275,6 +275,33 @@ it("requires verbatim user provenance and suppresses a write after an unsend", a
 		["remember", "remember"],
 	);
 });
+it("keeps quoted memory requests on their thread while classifying the new intent", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(modelText("こんにちは。"));
+			await send("こんにちは");
+			const quote = sql
+				.exec<{ line_id: string }>(
+					"SELECT line_id FROM thread_members WHERE line_id IS NOT NULL LIMIT 1",
+				)
+				.one().line_id;
+			run.mockResolvedValueOnce(response("remember", { text: "星が好き" }));
+			await send("覚えておいて、星が好き", false, quote);
+			expect(
+				(await createLongTermMemory(db).list(group, Date.now())).some((f) => f.text === "星が好き"),
+			).toBe(true);
+			await send("何を覚えてる？", false, quote);
+			expect(answers.at(-1)).toContain("星が好き");
+			expect(run).toHaveBeenCalledTimes(2);
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["other", "remember", "memories"],
+	);
+});
 it("routes natural inventories and schedule questions through a shared decision", async () => {
 	await withAgent(
 		async (_instance, run, send, answers) => {

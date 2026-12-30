@@ -1,14 +1,15 @@
 import { monthIndex, project } from "../../../shared/life-plan";
 
+import { spendingReview } from "../../domain/assets/review";
 import { shiftMonth } from "../../domain/assets/spending";
-import type { AssetPanel } from "../ports/assets";
+import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
 
 export const questions = ["household", "spending", "plan", "expense", "extra"] as const;
 type Data = Awaited<ReturnType<AssetPanel["web"]>>;
 type Funds = Data["funds"];
 const yen = (value: number | string | bigint) => `${BigInt(value).toLocaleString("ja-JP")}円`;
-export function householdAnswer({ household, funds }: Data) {
+export function householdAnswer({ household, funds }: Pick<Data, "household" | "funds">) {
 	const last = household.find((r) => r.month === shiftMonth(funds.month, -1));
 	if (last?.draft) return "先月分は確認待ちです。「先月の家計案」と送ってください。";
 	if (!last?.result) return "先月の手取りと消費支出を教えてください。";
@@ -134,16 +135,43 @@ function scenario(
 		return "金額または期間が試算できる範囲を超えています。";
 	}
 }
-export async function consult(panel: AssetPanel, view: (typeof questions)[number], latest: string) {
-	if (view !== "spending") {
-		const data = await panel.web();
-		return view === "household"
+function suggestion(review: Data["review"]) {
+	return review ? [review.title, review.reason, review.action].join("\n") : "";
+}
+
+function cardSummary({ current, shops, total, previous }: CardReview) {
+	if (!current.source) return "";
+	const uses = shops.reduce((count, item) => count + item.count, 0);
+	const top = shops.filter((item) => item.yen > 0).slice(0, 3);
+	return [
+		`${Number(current.month.slice(5))}月の${current.source}（${current.complete ? "確認済み" : "取込分のみ"}）`,
+		`利用${uses}回、合計${yen(total)}${shops.some((r) => r.refund) ? "（返金を反映）" : ""}`,
+		previous === null ? "" : `前月差 ${total > previous ? "+" : ""}${yen(total - previous)}`,
+		top.length ? "利用額の多い順" : "",
+		...top.map((r) => `・${r.shop}　${yen(r.yen)}（${r.count}回）`),
+	]
+		.filter(Boolean)
+		.join("\n");
+}
+async function reviewHousehold(panel: AssetPanel) {
+	const data = await panel.monthlyReview();
+	const last = data.household.find((row) => row.month === data.cards.current.month);
+	const card = cardSummary(data.cards);
+	const status =
+		!card || last?.result || last?.draft
 			? householdAnswer(data)
-			: simulate(data, view, latest.normalize("NFKC"));
-	}
-	const { review, complete } = await panel.cardReview();
-	if (review) return [review.title, review.reason, review.action].join("\n");
-	return !complete
-		? "比較には先月まで同じカードで4か月分の明細確認が必要です。"
-		: "先月のカード利用で見直し候補になる増加はありませんでした。";
+			: "家計全体の収支は未確定です。手取りと、カード利用分を含む消費支出がそろうと計算できます。";
+	return [card, status, suggestion(data.review)].filter(Boolean).join("\n\n");
+}
+export async function consult(panel: AssetPanel, view: (typeof questions)[number], latest: string) {
+	if (view === "household") return reviewHousehold(panel);
+	if (view !== "spending") return simulate(await panel.web(), view, latest.normalize("NFKC"));
+	const cards = await panel.cardReview();
+	const review = spendingReview(cards.current.month, cards);
+	if (review) return suggestion(review);
+	const note =
+		cards.periods < 3
+			? "支出の増加を調べるには、先月まで同じカードで4か月分の明細確認が必要です。"
+			: "先月のカード利用で見直し候補になる増加はありませんでした。";
+	return [cardSummary(cards), note].filter(Boolean).join("\n\n");
 }

@@ -4,7 +4,7 @@ import { planReview, spendingReview } from "../../domain/assets/review";
 import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import { type Account, type Entry, validEntry, validLabel } from "../../domain/assets/value";
-import type { AssetPanel, AssetStore } from "../ports/assets";
+import type { AssetPanel, AssetStore, CardReview } from "../ports/assets";
 import { editFund } from "./funds";
 
 export async function portfolio(store: AssetStore, at: number, settings: AssetSettings) {
@@ -29,20 +29,24 @@ async function record(store: AssetStore, change: Entry, now: number) {
 	if (!profile || !validEntry(change, profile, now)) return "invalid" as const;
 	return outcome(await store.save(change, new Date(now).toISOString()));
 }
-export async function reviewFor(store: AssetStore, accounts: Account[], month: string) {
+export async function reviewFor(
+	store: AssetStore,
+	accounts: Account[],
+	month: string,
+	cards?: CardReview,
+) {
 	const [plans, rows] = await Promise.all([store.funds(), store.household()]);
 	const funds = fundView(plans, accounts, month);
 	const household = householdView(rows, funds, accounts);
-	const review = planReview(funds, household) ?? (await cardReview(store, month)).review;
+	const review =
+		planReview(funds, household) ??
+		spendingReview(shiftMonth(month, -1), cards ?? (await cardReview(store, month, "comparison")));
 	return { funds, household, review };
 }
-async function cardReview(store: AssetStore, today: string) {
+async function cardReview(store: AssetStore, today: string, scope: "comparison" | "available") {
 	const month = shiftMonth(today, -1);
-	const totals = await store.spendingSummary(shiftMonth(month, -3), month);
-	return {
-		complete: totals.length === 4,
-		review: spendingReview(month, spendingView(totals, month, today)),
-	};
+	const totals = await store.spendingSummary(shiftMonth(month, -3), month, scope);
+	return spendingView(totals, month, today);
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
@@ -56,7 +60,16 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			return outcome(await store.saveSpending(value));
 		},
 		cardReview() {
-			return cardReview(store, new Date(clock() + 32400000).toISOString().slice(0, 7));
+			return cardReview(store, new Date(clock() + 32400000).toISOString().slice(0, 7), "available");
+		},
+		async monthlyReview() {
+			const now = clock();
+			const month = new Date(now + 32400000).toISOString().slice(0, 7);
+			const [accounts, cards] = await Promise.all([
+				store.accounts(new Date(now).toISOString()),
+				cardReview(store, month, "available"),
+			]);
+			return { ...(await reviewFor(store, accounts, month, cards)), cards };
 		},
 		async web() {
 			const now = clock();

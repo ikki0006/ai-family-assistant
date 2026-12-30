@@ -15,7 +15,11 @@ export type AssetChange =
 export interface AssetStore {
 	household(): Promise<HouseholdRecord[]>;
 	saveHousehold(row: HouseholdChange): Promise<boolean>;
-	spendingSummary(from: string, to: string): Promise<SpendingSummary[]>;
+	spendingSummary(
+		from: string,
+		to: string,
+		scope?: "comparison" | "available",
+	): Promise<SpendingSummary[]>;
 	spending(from: string, to: string): Promise<Spending[]>;
 	saveSpending(value: Spending): Promise<boolean>;
 	funds(): Promise<Funds>;
@@ -28,17 +32,18 @@ export interface AssetStore {
 	configure(target: Target, profile: Profile): Promise<boolean>;
 	save(entry: Entry, now: string): Promise<boolean>;
 }
+export type CardReview = ReturnType<typeof spendingView<SpendingSummary>>;
+type MonthlyReview = {
+	funds: ReturnType<typeof fundView>;
+	household: ReturnType<typeof householdView>;
+	review: ReturnType<typeof planReview | typeof spendingReview>;
+};
 export interface AssetPanel {
-	cardReview(): Promise<{ complete: boolean; review: ReturnType<typeof spendingReview> }>;
+	cardReview(): Promise<CardReview>;
+	monthlyReview(): Promise<MonthlyReview & { cards: CardReview }>;
 	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;
-	web(): Promise<
-		Awaited<ReturnType<AssetPanel["load"]>> & {
-			funds: ReturnType<typeof fundView>;
-			household: ReturnType<typeof householdView>;
-			review: ReturnType<typeof planReview | typeof spendingReview>;
-		}
-	>;
+	web(): Promise<Awaited<ReturnType<AssetPanel["load"]>> & MonthlyReview>;
 	load(): Promise<{
 		settings: AssetSettings;
 		progress: ReturnType<typeof goalProgress>;

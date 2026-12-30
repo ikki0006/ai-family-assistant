@@ -519,6 +519,19 @@ test("previews monthly CSV locally before sharing selected rows", async ({ page 
 	await page.goto("/app/?view=assets");
 	await tab(page, "家計");
 	await page.getByRole("button", { name: /月別の支出/ }).click();
+	await page.getByLabel("利用明細CSV").setInputFiles({
+		name: "detail.csv",
+		mimeType: "text/csv",
+		buffer: Buffer.from(
+			"利用日/キャンセル日,利用店名・商品名,利用者,決済方法,支払区分,利用金額,手数料,支払総額,当月支払金額,翌月以降繰越金額,調整額,当月お支払日\n2025/12/10,架空店,本人,カード,1回,350,0,350,350,0,0,2026/1/27",
+		),
+	});
+	await expect(page.getByLabel(/カードの呼び名/)).toHaveValue("PayPayカード");
+	await expect(page.getByText(/保存対象 1件/)).toBeVisible();
+	expect(sent).toBeUndefined();
+	await page.reload();
+	await tab(page, "家計");
+	await page.getByRole("button", { name: /月別の支出/ }).click();
 	await page.getByLabel(/カードの呼び名/).fill("架空");
 	await page.getByLabel("利用明細CSV").setInputFiles({
 		name: "test.csv",

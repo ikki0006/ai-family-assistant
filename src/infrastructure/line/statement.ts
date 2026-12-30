@@ -54,11 +54,13 @@ export async function readStatement(
 			size: bytes.length,
 			arrayBuffer: async () => bytes.slice().buffer,
 		});
+		const { rows, paypay } = await readCard(text);
 		return {
-			rows: (await readCard(text)).rows,
-			card: /^(?:発行会社|カード名称|カード名),"?PayPayカード"?\s*$/im.test(text)
-				? "PayPayカード"
-				: "",
+			rows,
+			card:
+				paypay || /^(?:発行会社|カード名称|カード名),"?PayPayカード"?\s*$/im.test(text)
+					? "PayPayカード"
+					: "",
 		};
 	}
 	const image = await pdf(token, id);

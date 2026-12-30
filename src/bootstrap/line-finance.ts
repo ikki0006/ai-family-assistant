@@ -1,3 +1,4 @@
+import { CardCsvError } from "../../shared/card";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import type { FinanceButton } from "../application/ports/quick-reply";
@@ -216,12 +217,14 @@ export class LineFinance {
 		const env = this.bindings();
 		if (job.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() || this.inbox.seen(`deleted:${file.id}`))
 			return;
-		const result = await this.extract(file).catch(() => {
+		const result = await this.extract(file).catch((error: unknown) => {
 			this.inbox.recordFailure(file.id);
 			return {
 				text:
 					file.kind === "csv"
-						? "取り込めませんでした。利用日・利用店名・利用金額、文字コード、取引IDの重複を確認してください。"
+						? error instanceof CardCsvError
+							? error.message
+							: "CSVを取り込めませんでした。保存していません。少し待って再送してください。"
 						: "明細を確認できませんでした。年と金額が見える20件以内のPDFか、CSVでお試しください。",
 			};
 		});

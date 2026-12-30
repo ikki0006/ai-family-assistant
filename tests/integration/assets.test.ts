@@ -771,6 +771,38 @@ it("isolates LINE CSV previews, excludes duplicates and commits each month only 
 		},
 	);
 });
+it("previews a PayPay export by usage month without a card name in the filename", async () => {
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				const header =
+					"利用日/キャンセル日,利用店名・商品名,利用者,決済方法,支払区分,利用金額,手数料,支払総額,当月支払金額,翌月以降繰越金額,調整額,当月お支払日";
+				const sample = [
+					`\uFEFF${header}`,
+					"2024/1/31,架空の店,本人,カード,1回,1200,0,1200,1200,0,0,2024/3/27",
+					...Array.from(
+						{ length: 125 },
+						(_, i) => `2024/2/5,テスト,本人,カード,1回,${200 + i},0,0,0,0,0,2024/3/27`,
+					),
+				].join("\r\n");
+				await c.file("81", "detail202403.csv", sample);
+				await c.process();
+				expect(c.latest()?.text).toContain("2024-01　PayPayカード");
+				expect(c.latest()?.text).toContain("追加 1件　合計 1,200円");
+				expect((await linePanel.spending("2024-01")).current.version).toBe(0);
+				await c.press(c.button("登録する"));
+				expect(c.latest()?.text).toContain("2024-02　PayPayカード");
+				expect(c.latest()?.text).toContain("追加 125件");
+				await c.press(c.button("登録する"));
+				expect((await linePanel.spending("2024-02")).current.entries).toHaveLength(125);
+				expect((await linePanel.spending("2024-03")).current.entries).toHaveLength(0);
+				expect(c.model).toHaveLength(0);
+			});
+		},
+	);
+});
+
 it("detects statement screenshots and PDF automatically, rejects incomplete OCR and cancelled drafts", async () => {
 	await runInDurableObject(
 		namespace.get(namespace.idFromName(crypto.randomUUID())),
@@ -1070,6 +1102,8 @@ it("proposes an investigation only for repeated failed imports, without statemen
 				for (const id of ["71", "72"]) {
 					await c.file(id, "paypay.csv", "malformed-private-content");
 					await c.process();
+					expect(c.latest()?.text).toContain("見出し");
+					expect(c.latest()?.text).not.toContain("malformed-private-content");
 				}
 				const stats = (await agent.briefingStats()).secretary;
 				expect(stats?.statementFailures).toBe(2);

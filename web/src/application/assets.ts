@@ -18,7 +18,7 @@ export interface AssetApi {
 	cardCsv(
 		file: { size: number; arrayBuffer(): Promise<ArrayBuffer> },
 		month: string,
-	): Promise<{ rows: SpendingView["current"]["entries"]; skipped: number }>;
+	): Promise<{ rows: SpendingView["current"]["entries"]; skipped: number; paypay: boolean }>;
 	spending(month: string): Promise<SpendingView>;
 	saveSpending(value: Command["spending"]): Promise<void>;
 	load(): Promise<Portfolio>;

@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type AssetApi, type Portfolio, amount } from "../application/assets";
+import type { BriefingApi } from "../application/briefings";
 import { GoalOutlook } from "./asset-projection";
 import { Button } from "./ui/button";
 
@@ -49,11 +51,55 @@ function Progress({ data }: { data: Portfolio }) {
 	);
 }
 
+function MonthlyLink({ api }: { api: BriefingApi }) {
+	const query = useQuery({
+		queryKey: ["briefings"],
+		queryFn: api.read,
+		retry: false,
+		refetchOnWindowFocus: false,
+	});
+	const settings = query.data?.settings;
+	const [busy, wait] = useState(false);
+	const [notice, say] = useState("");
+	async function toggle() {
+		if (!settings) return;
+		wait(true);
+		try {
+			const outcome = await api.save({ ...settings, assetReminder: !settings.assetReminder });
+			await query.refetch({ throwOnError: true });
+			say(
+				outcome === "ok"
+					? "月初の案内を変更しました。"
+					: "先に変更がありました。設定を確認してください。",
+			);
+		} catch {
+			say("変更を確認できません。再読み込みしてください。");
+		} finally {
+			wait(false);
+		}
+	}
+	return (
+		<div className="space-y-2 rounded-xl bg-muted p-3 mt-3">
+			<p className="font-semibold">毎月1日の朝に資産画面へのリンクを案内</p>
+			<p>金額の配信は下で別に設定します。朝の予定がオフの間は届きません。</p>
+			{settings && !query.error ? (
+				<Button disabled={busy || query.isFetching} variant="outline" onClick={() => void toggle()}>
+					{settings.assetReminder ? "月初の案内を停止" : "月初の案内を開始"}
+				</Button>
+			) : (
+				<p>{query.error ? "月初の設定を取得できませんでした。" : "確認中…"}</p>
+			)}
+			{notice && <output>{notice}</output>}
+		</div>
+	);
+}
 export function FamilyGoal({
+	briefings,
 	data,
 	api,
 	refresh,
-}: { data: Portfolio; api: AssetApi; refresh: () => void }) {
+}: { data: Portfolio; api: AssetApi; briefings: BriefingApi; refresh: () => void }) {
+	const [open, show] = useState(false);
 	const { goal, version, report } = data.settings;
 	const [raw, setRaw] = useState(String(goal?.yen ?? ""));
 	const [month, setMonth] = useState(goal?.month ?? "");
@@ -85,15 +131,16 @@ export function FamilyGoal({
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<h2 className="font-bold">純資産の目標</h2>
 				<span className="text-xs text-muted-foreground">
-					LINE自動配信 {report ? "オン" : "オフ"}
+					LINE金額配信 {report ? "オン" : "オフ"}
 				</span>
 			</div>
 			<Progress data={data} />
 			<GoalOutlook data={data} />
-			<details className="border-t pt-3 text-sm">
+			<details onToggle={(e) => show(e.currentTarget.open)} className="border-t pt-3 text-sm">
 				<summary className="cursor-pointer font-semibold text-primary">
 					目標とLINE配信を設定
 				</summary>
+				{open && <MonthlyLink api={briefings} />}
 				<form
 					className="mt-4 space-y-4"
 					onSubmit={(e) => {
@@ -138,7 +185,7 @@ export function FamilyGoal({
 						家族LINEに金額・未確認の口座名を自動配信する
 					</label>
 					<p>
-						朝の通知に毎月1日は先月の結果、15日は今月の状況と目標の進捗を追加します。声かけ設定で資産更新の案内もオンにすると、25日に未確認の口座数をお知らせします。予定や会話から予算の相談を提案するときも、すぐ使える額を添えます。
+						朝の通知に毎月1日は先月の結果、15日は今月の状況と目標の進捗を追加します。月初の案内もオンにすると、25日に未確認の口座数をお知らせします。予定や会話から予算の相談を提案するときも、すぐ使える額を添えます。
 					</p>
 					<label className="flex items-start gap-2 font-semibold">
 						<input

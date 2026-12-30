@@ -5,7 +5,6 @@ import {
 	familyTasks,
 } from "../application/schedules/family-overview";
 import { createAccessVerifier } from "../infrastructure/auth/cloudflare-access";
-import { type CheckBrowser, browserCheck } from "../infrastructure/browser-run/browser-check";
 import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
@@ -17,8 +16,6 @@ import { assetPanel } from "./assets";
 import { calendarSettings } from "./calendar-settings";
 
 export interface WebBindings extends CalendarBindings {
-	BROWSER?: CheckBrowser;
-	BROWSER_CHECK_LIMIT?: RateLimit;
 	ASSETS?: Pick<Fetcher, "fetch">;
 	WEB_ACCESS_TEAM?: string;
 	WEB_ACCESS_AUD?: string;
@@ -62,9 +59,6 @@ export function createWeb(
 	return {
 		verify,
 		assets: assetPanel(DB, group),
-		...(env.BROWSER && env.BROWSER_CHECK_LIMIT
-			? { browserCheck: browserCheck(env.BROWSER, env.BROWSER_CHECK_LIMIT) }
-			: {}),
 		briefings: {
 			...briefingSettings(DB, group),
 			stats: async () => {

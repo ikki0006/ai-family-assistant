@@ -22,7 +22,11 @@ function Home() {
 	const { view, settings } = home.useSearch();
 	return (
 		<>
-			{view === "assets" ? <Assets api={assetApi} /> : <Portal load={loadPage} section={view} />}
+			{view === "assets" ? (
+				<Assets api={assetApi} briefings={briefingApi} />
+			) : (
+				<Portal load={loadPage} section={view} />
+			)}
 			{settings && <SettingsDialog api={calendarApi} briefings={briefingApi} />}
 		</>
 	);

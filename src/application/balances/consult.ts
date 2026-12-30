@@ -177,14 +177,24 @@ export function bankSummary(last: Data["household"][number] | undefined) {
 		.filter(Boolean)
 		.join("\n");
 }
-export async function consult(panel: AssetPanel, view: (typeof questions)[number], latest: string) {
+export async function consult(
+	panel: AssetPanel,
+	view: (typeof questions)[number],
+	latest: string,
+	observe?: (result: import("../../core/diagnostics").AssetResult) => void,
+) {
 	if (view !== "household" && view !== "spending")
 		return simulate(await panel.web(), view, latest.normalize("NFKC"));
-	const data = await panel.monthlyReview();
+	const data = await panel.monthlyReview().catch((error) => {
+		observe?.("failed");
+		throw error;
+	});
 	const { cards } = data;
 	const last = data.household.find((r) => r.month === cards.current.month);
 	const bank = bankSummary(last);
 	const card = cardSummary(cards);
+	const hasData = Boolean(card || bank || (view === "household" && last?.result));
+	observe?.(availability(hasData));
 	if (view === "household") {
 		const status =
 			card && !last?.result && !last?.draft
@@ -203,4 +213,8 @@ export async function consult(panel: AssetPanel, view: (typeof questions)[number
 	return [last?.draft?.needsReview ? householdAnswer(data) : "", bank, card, note]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+function availability(found: boolean) {
+	return found ? "available" : "empty";
 }

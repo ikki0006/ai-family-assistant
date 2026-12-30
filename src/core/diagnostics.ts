@@ -48,3 +48,5 @@ export type ConfigurationIssue =
 	| "missing_channel_secret"
 	| "missing_access_token"
 	| "invalid_group_id";
+
+export type AssetResult = "available" | "empty" | "failed";

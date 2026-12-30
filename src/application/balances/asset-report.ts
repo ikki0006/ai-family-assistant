@@ -108,10 +108,12 @@ export function monthlyReport(data: Data, day: string) {
 }
 
 // The model selects a view only. Resolve amounts after the final stale-turn check.
+import type { AssetResult } from "../../core/diagnostics";
 export function assetQuery(
 	panel: AssetPanel,
 	select: (commit: () => Promise<string>) => void,
 	latest: string,
+	observe?: (result: AssetResult) => void,
 ): ReadTool {
 	return {
 		name: "read_family_assets",
@@ -129,7 +131,7 @@ export function assetQuery(
 			const view = views.find((v) => v === args.view);
 			const question = questions.find((v) => v === args.view);
 			if (view) select(async () => assetAnswer(await panel.load(), view));
-			else if (question) select(() => consult(panel, question, latest));
+			else if (question) select(() => consult(panel, question, latest, observe));
 			else throw Error("Invalid asset view");
 			return "家族の資産を確認します。";
 		},

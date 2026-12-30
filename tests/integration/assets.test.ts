@@ -1114,6 +1114,15 @@ it("selects private plan answers after routing and never writes a hypothetical a
 		},
 		[],
 	);
+	const observations: string[] = [];
+	const observed = assetQuery(
+		p,
+		() => {},
+		"確認",
+		(result) => observations.push(result),
+	);
+	await observed.read({ view: "household" });
+	expect(observations).toEqual([]);
 	const before = await p.web();
 	async function ask(view: string, text: string) {
 		let resolve = async () => "";
@@ -1123,6 +1132,7 @@ it("selects private plan answers after routing and never writes a hypothetical a
 				resolve = f;
 			},
 			text,
+			(result) => observations.push(result),
 		);
 		expect(await tool.read({ view })).toBe("家族の資産を確認します。");
 		return resolve();
@@ -1135,6 +1145,7 @@ it("selects private plan answers after routing and never writes a hypothetical a
 	expect(await ask("extra", "教育費の積立を月1万円増やしたら？")).toContain("30,000円不足");
 	expect(await ask("extra", "教育費の積立を月1万円か3万円増やしたら？")).toContain("1つ");
 	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
+	expect(observations).toEqual(["available", "empty"]);
 	expect(await p.web()).toEqual(before);
 	await store.saveSpending({
 		month: "2025-12",

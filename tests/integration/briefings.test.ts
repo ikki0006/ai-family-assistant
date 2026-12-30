@@ -606,6 +606,7 @@ it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cool
 	await withMondays(async ({ group, deliver, messages, sql, run, buttons }) => {
 		await prepareWeekly(group);
 		await deliver(monday);
+		expect(sql.exec("SELECT message_id FROM proposal_questions").toArray()).toHaveLength(1);
 		await deliver(monday);
 		await deliver(monday + week);
 		expect(

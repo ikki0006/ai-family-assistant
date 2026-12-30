@@ -229,7 +229,7 @@ async function send(
 			id,
 			choice?.kind === "topic" ? choice.topic.thread : undefined,
 			undefined,
-			!!choice,
+			selected,
 		);
 		if (choice?.kind === "topic" && choice.topic.revision)
 			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
@@ -321,26 +321,26 @@ async function prepareFinance(ctx: Context, p: Preferences, slot: Slot, result: 
 			? "suppressed"
 			: result.decision;
 	let confirmed = false;
+	const permitted = () => confirmed && !quiet(p, Date.now());
 	return {
 		decision,
 		budget: notes.budget,
 		async confirm() {
 			const fresh = await read();
 			confirmed =
-				!quiet(p, Date.now()) &&
 				fresh.revision === notes.revision &&
 				fresh.report === notes.report &&
 				fresh.budget === notes.budget &&
 				fresh.suggestion?.key === suggestion?.key;
 		},
-		allows: (item: Suggestion) => !item.budget || (confirmed && !!notes.budget),
-		candidate: () => (confirmed && selected ? candidate(Date.now()) : undefined),
+		allows: (item: Suggestion) => !item.budget || (permitted() && !!notes.budget),
+		candidate: () => (permitted() && selected ? candidate(Date.now()) : undefined),
 		suffix(selected: boolean) {
-			if (!confirmed) return "";
+			if (!permitted()) return "";
 			if (selected && suggestion) return `\n\n${suggestion.message}`;
 			return monthlyAssetNote(env, slot, p, tick, notes.report);
 		},
-		reported: () => confirmed && notes.goalReported,
+		reported: () => permitted() && notes.goalReported,
 	};
 }
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
@@ -393,6 +393,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			);
 		},
 		send: async (_key: string, selected: boolean) => {
+			const reported = finance.reported();
 			await send(
 				ctx,
 				slot,
@@ -401,7 +402,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 				finance.budget,
 				selected,
 			);
-			if (finance.reported()) ctx.log.markGoalReport(slot);
+			if (reported) ctx.log.markGoalReport(slot);
 		},
 	};
 }

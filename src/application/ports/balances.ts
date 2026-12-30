@@ -1,3 +1,4 @@
+import type { BankTotals, Flow } from "../../domain/assets/household-import";
 import type { Profile } from "../../domain/assets/value";
 
 export interface MoneytreeLink {
@@ -10,6 +11,18 @@ export interface MoneytreeEntry {
 	balance_yen: number;
 	source_updated_at?: string | undefined;
 }
+export type MonthlyImport = {
+	month: string;
+	observed_at: string;
+	transaction_count: number;
+	summary_yen: number | null;
+	accounts: {
+		account_id: string;
+		moneytree: MoneytreeLink;
+		account_currency: "JPY";
+		transactions: Flow[];
+	}[];
+};
 export interface SyncResult {
 	account_id: string;
 	status: "saved" | "already_saved" | "conflict" | "unmatched" | "invalid_amount" | "stale";
@@ -49,6 +62,12 @@ export interface BalanceRepository {
 		id?: string,
 	): Promise<BalanceAccount>;
 	link(id: string, version: number, moneytree: MoneytreeLink | null): Promise<BalanceAccount>;
+	propose(
+		month: string,
+		observed: string,
+		totals: BankTotals,
+		sources: BalanceAccount[],
+	): Promise<"pending" | "already_recorded" | "already_pending">;
 	sync(observed: string, entries: MoneytreeEntry[]): Promise<SyncResult[]>;
 	accounts(): Promise<BalanceAccount[]>;
 	record(owner: string, input: BalanceInput): Promise<BalanceRecord>;

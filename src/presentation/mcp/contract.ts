@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-export const schemaVersion = "2.0.0";
+export const schemaVersion = "2.1.0";
 
 export function familyServer() {
 	return new McpServer({ name: "ai-family-assistant", version: schemaVersion });

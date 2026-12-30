@@ -110,7 +110,7 @@ pnpm run deploy
 
 リスト・資料の変更前にはMCPクライアントで利用者に確認する。共有リストは同じ版・同じ引数の再送に `replayed: true` を返す。再送結果の版は操作時点のもの。次の変更前に最新の一覧を取得する。
 
-接続の調査にはWorkerログの `mcp_request` を使う。`method=tools/list` で `outcome=success` かつ `toolCount=25`（LINE本人連携時は26）なら一覧の生成に成功している。HTTP 200でも `rpc_error`、`tool_error`、`partial` は区別する。診断には固定のメソッド分類・HTTP状態・結果分類・ツール数・スキーマ版・経過時間だけを残す。Accessの公開鍵は発行元ごとにWorker内で再利用し、署名・有効期限・対象アプリ・許可メールは毎回検証する。
+接続の調査にはWorkerログの `mcp_request` を使う。`method=tools/list` で `outcome=success` かつ `toolCount=26`（LINE本人連携時は27）なら一覧の生成に成功している。HTTP 200でも `rpc_error`、`tool_error`、`partial` は区別する。診断には固定のメソッド分類・HTTP状態・結果分類・ツール数・スキーマ版・経過時間だけを残す。Accessの公開鍵は発行元ごとにWorker内で再利用し、署名・有効期限・対象アプリ・許可メールは毎回検証する。
 
 ### 設定と認証
 
@@ -173,7 +173,7 @@ Workerの配備とdotの接続確認は別々に行う。
 
 ### 家族の資産
 
-既存D1の未適用分（0010、0016、0019、0020、0021〜0026を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。[目的別の積み立て・支出・家計・ライフプラン・今月の提案](docs/family-finance-plan.md)は家族Webの「資産」で確認できる。[LINEでの家計入力](docs/family-assets.md#家族lineで記録する)はCSV・写真・PDFに対応する。画像とPDFは明細の判定のためGeminiに送信する。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
+既存D1の未適用分（0010、0016、0019、0020、0021〜0028を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。[目的別の積み立て・支出・家計・ライフプラン・今月の提案](docs/family-finance-plan.md)は家族Webの「資産」で確認できる。[LINEでの家計入力](docs/family-assets.md#家族lineで記録する)はCSV・写真・PDFに対応する。画像とPDFは明細の判定のためGeminiに送信する。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
 
 | ツール | 引数・結果 |
 | --- | --- |
@@ -181,6 +181,7 @@ Workerの配備とdotの接続確認は別々に行う。
 | `list_accounts` | 引数なし → 家族の口座一覧。分類・名義・version・Moneytree口座IDと金融機関キーの対応を含む |
 | `set_moneytree_link` | `account_id`, `version`, `moneytree` → 対応の設定・解除（null） |
 | `sync_moneytree_balances` | `observed_at`, `entries` → 紐づけ済みの円口座を最大20件同期、口座ごとの結果を返す |
+| `propose_moneytree_household` | 先月の連携預金の取引を集計し[家計案](docs/family-assets.md#moneytreeの家計案)を保存。確定は家族Web・LINE |
 | `record_balance` | `account_id`, `balance_yen`, `as_of`, `idempotency_key` → 保存記録 |
 | `list_balance_history` | `account_id`, `from`, `to`, `limit`（既定50、最大100）。期間両端を含み、基準日時の降順 |
 | `get_balance_summary` | 引数なし → 集計対象口座ごとの最新記録、純資産の合計。未記録と符号不一致（invalid=true）は除外。complete=false の場合は注記も確認 |

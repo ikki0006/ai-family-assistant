@@ -33,7 +33,11 @@ function Monthly({ data }: { data: Portfolio }) {
 					</p>
 				</div>
 			) : (
-				<p className="text-sm">手取りと消費支出を入力して、残せたお金を確認</p>
+				<p className="text-sm">
+					{row?.draft
+						? "Moneytreeの家計案を確認できます"
+						: "手取りと消費支出を入力して、残せたお金を確認"}
+				</p>
 			)}
 		</Link>
 	);

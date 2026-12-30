@@ -1,6 +1,8 @@
 import type { AssetStore } from "../../../application/ports/assets";
+import { householdDraft } from "../../../domain/assets/household-import";
 import { cardName } from "../../../domain/assets/spending";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
+import { bankScope } from "./balances";
 
 const head =
 	"COALESCE((SELECT max(sequence) FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id),0)";
@@ -36,7 +38,13 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async household() {
 			const rows = await db
 				.prepare(
-					"SELECT month,version,income,consumption,principal FROM family_asset_household WHERE group_id=? ORDER BY month DESC",
+					`SELECT h.month,h.version,h.income,h.consumption,h.principal,
+ CASE WHEN h.proposal IS NOT NULL AND json_extract(h.proposal,'$.scope')=${bankScope}
+ THEN json_extract(h.proposal,'$.totals') END AS totals,
+ COALESCE(s.version,0) cardVersion, CASE WHEN s.complete=1 AND h.proposal IS NOT NULL THEN
+ (SELECT COALESCE(sum(json_extract(value,'$.yen')),0) FROM json_each(s.entries)) END AS card
+ FROM family_asset_household h LEFT JOIN family_asset_spending s ON h.group_id=s.group_id AND h.month=s.month
+ WHERE h.group_id=?1 ORDER BY h.month DESC`,
 				)
 				.bind(group)
 				.all<{
@@ -45,14 +53,21 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 					income: number | null;
 					consumption: number | null;
 					principal: number | null;
+					totals: string | null;
+					cardVersion: number;
+					card: number | null;
 				}>();
-			return rows.results;
+			return rows.results.map(({ totals, cardVersion, card, ...row }) =>
+				totals ? { ...row, draft: householdDraft(JSON.parse(totals), cardVersion, card) } : row,
+			);
 		},
 		async saveHousehold(row) {
 			const result = await db
 				.prepare(`INSERT INTO family_asset_household(group_id,month,version,income,consumption,principal)
  SELECT ?1,?2,?3+1,?4,?5,?6 WHERE COALESCE((SELECT version FROM family_asset_household WHERE group_id=?1 AND month=?2),0)=?3
- ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption,principal=CASE WHEN ?7 THEN excluded.principal ELSE family_asset_household.principal END`)
+ ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,income=excluded.income,consumption=excluded.consumption,principal=CASE WHEN ?7 THEN excluded.principal ELSE family_asset_household.principal END,proposal=NULL
+ WHERE ?8 IS NULL OR (json_extract(proposal,'$.scope')=${bankScope}
+ AND COALESCE((SELECT version FROM family_asset_spending WHERE group_id=?1 AND month=?2),0)=?8)`)
 				.bind(
 					group,
 					row.month,
@@ -61,6 +76,7 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 					row.consumption,
 					row.principal ?? null,
 					Number(row.principal !== undefined),
+					row.cardVersion ?? null,
 				)
 				.run();
 			return result.meta.changes === 1;

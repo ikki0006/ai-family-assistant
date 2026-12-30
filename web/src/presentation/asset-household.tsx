@@ -9,6 +9,48 @@ function read(data: FormData, key: string) {
 	const s = String(data.get(key) ?? "").trim();
 	return s ? amount(s) : null;
 }
+function DraftNote({ draft: d }: { draft: NonNullable<Row["draft"]> }) {
+	const money = (n: number) => yen(String(n));
+	return (
+		<section className="space-y-2 rounded-xl bg-secondary p-3 text-sm">
+			<h3 className="font-bold">Moneytreeの家計案・確認待ち</h3>
+			<p>
+				預金{d.accounts}口座の{d.count}件から作成。手取りのうち給与は{money(d.salary)}です。
+			</p>
+			<dl className="grid grid-cols-[1fr_auto] gap-1 tabular-nums">
+				<dt>生活費（銀行からの支出）</dt>
+				<dd className="text-right">{money(d.living)}</dd>
+				<dt>ローンなどの利息</dt>
+				<dd className="text-right">{money(d.interest)}</dd>
+				<dt>カード利用分</dt>
+				<dd className="text-right">{d.card === null ? "未反映" : money(d.card)}</dd>
+				<dt className="font-bold">消費支出の候補</dt>
+				<dd className="text-right font-bold">
+					{d.consumption === null ? "要確認" : money(d.consumption)}
+				</dd>
+			</dl>
+			<p>
+				振替・投資など{d.excluded}件とカード引落{money(d.cardPayments)}
+				を除外。カードはこの利用月の確認済み明細だけを加算します。
+			</p>
+			{d.summary !== null && d.summaryGap !== null && (
+				<p>
+					参考　Moneytreeの支出集計 {money(d.summary)}（銀行の生活費・利息との差{" "}
+					{money(d.summaryGap)}）。分類の違いがあるため加算しません。
+				</p>
+			)}
+			{d.unresolved > 0 && (
+				<p className="rounded-lg bg-warm p-2 text-warm-ink">
+					未分類{d.unresolved}件（入金{money(d.unknownIn)}、出金{money(d.unknownOut)}
+					）は未反映です。元の明細を確認してください。
+				</p>
+			)}
+			<p>
+				現金、未連携の口座やカードも含め、下の金額を家族全体の合計に直してから確定してください。
+			</p>
+		</section>
+	);
+}
 function Totals({ row, monthly }: { row: Row; monthly: string | null }) {
 	if (!row.result)
 		return (
@@ -54,13 +96,18 @@ export function Household({
 			const consumption = read(form, "consumption");
 			if (
 				r.version &&
-				!window.confirm("この月の家計収支を上書きしますか？ 空欄にした金額は削除されます。")
+				!window.confirm(
+					r.draft
+						? "家族全体の家計としてこの内容を確定しますか？ 確定後は同期で上書きされません。"
+						: "この月の家計収支を上書きしますか？ 空欄にした金額は削除されます。",
+				)
 			)
 				return;
 			await api.change({
 				type: "household",
 				month: r.month,
 				version: r.version,
+				...(r.draft ? { cardVersion: r.draft.cardVersion } : {}),
 				income,
 				consumption,
 				principal: read(form, "principal"),
@@ -91,28 +138,34 @@ export function Household({
 				>
 					{data.household.map((m) => (
 						<option key={m.month} value={m.month}>
-							{monthLabel(m.month)} {m.result ? "記録済み" : ""}
+							{monthLabel(m.month)} {m.draft ? "確認待ち" : m.result ? "記録済み" : ""}
 						</option>
 					))}
 				</select>
 			</div>
-			<Totals row={row} monthly={data.funds.monthly} />
-			<details>
+			{row.draft ? (
+				<DraftNote draft={row.draft} />
+			) : (
+				<Totals row={row} monthly={data.funds.monthly} />
+			)}
+			<details key={row.month} open={row.draft ? true : undefined}>
 				<summary className="cursor-pointer font-semibold text-primary text-sm">
 					家族の手取りと消費支出を確認・入力
 				</summary>
 				<form
 					onChange={() => change(true)}
 					className="space-y-3 mt-3 text-sm"
-					key={`${row.month}-${row.version}`}
+					key={`${row.month}-${row.version}-${row.draft?.cardVersion}`}
 					onSubmit={(e) => {
 						e.preventDefault();
 						void save(row, new FormData(e.currentTarget));
 					}}
 				>
-					<p>
-						家族全員の合計を入力します。カード利用分は利用月の支出に一度だけ含めます。CSVの金額は自動で加算されません。
-					</p>
+					{!row.draft && (
+						<p>
+							家族全員の合計を入力します。カード利用分は利用月の支出に一度だけ含めます。CSVの金額は自動で加算されません。
+						</p>
+					)}
 					<p>
 						投資・口座間の振替、借入・元本返済、資産売却代金は除き、利息の支払いは含めます。不明な額は空欄にしてください。
 					</p>
@@ -123,7 +176,7 @@ export function Household({
 								className={field}
 								name="income"
 								inputMode="numeric"
-								defaultValue={row.income ?? ""}
+								defaultValue={row.income ?? row.draft?.income ?? ""}
 							/>
 						</label>
 						<label>
@@ -132,7 +185,7 @@ export function Household({
 								className={field}
 								name="consumption"
 								inputMode="numeric"
-								defaultValue={row.consumption ?? ""}
+								defaultValue={row.consumption ?? row.draft?.consumption ?? ""}
 							/>
 						</label>
 						<label>
@@ -141,13 +194,19 @@ export function Household({
 								className={field}
 								name="principal"
 								inputMode="numeric"
-								defaultValue={row.principal ?? ""}
+								defaultValue={row.principal ?? row.draft?.principal ?? ""}
 							/>
 						</label>
 					</div>
+					{row.draft?.needsReview && (
+						<label className="flex items-center gap-2">
+							<input type="checkbox" required />
+							未反映の取引やカード利用分を確認しました
+						</label>
+					)}
 					{error && <p role="alert">{error}</p>}
 					<Button disabled={busy} type="submit">
-						家計収支を保存
+						{row.draft ? "家計案を確定" : "家計収支を保存"}
 					</Button>
 				</form>
 			</details>

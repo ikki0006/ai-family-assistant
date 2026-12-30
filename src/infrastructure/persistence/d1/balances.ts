@@ -9,6 +9,11 @@ import {
 } from "../../../application/ports/balances";
 import { type Profile, matchesBalance } from "../../../domain/assets/value";
 
+// Bind ?1 to the authenticated family. A relink or profile edit increments version.
+export const bankScope = `(SELECT group_concat(id||':'||version,',' ORDER BY id)
+ FROM private_balance_accounts WHERE family_group=?1 AND json_extract(profile,'$.included')=1
+ AND json_extract(profile,'$.category')='預貯金' AND json_extract(profile,'$.plan')='通常'
+ AND json_type(moneytree,'$.moneytree_account_id')='integer')`;
 const fields =
 	"sequence, account_id, balance_yen, as_of, recorded_at, source, observed_at, source_updated_at";
 const registered: Profile = {
@@ -158,6 +163,34 @@ export function createBalanceRepository(
 				.bind(linkValue(moneytree), group, id, version)
 				.first<AccountRow>();
 			return linked(row);
+		},
+		async propose(month, observed, totals, sources) {
+			const at = now();
+			const stamp = Date.parse(observed);
+			const jstMonth = (ms: number) => new Date(ms + 32400000).toISOString().slice(0, 7);
+			if (stamp > at || at - stamp > 86400000 || jstMonth(stamp) !== jstMonth(at))
+				throw new BalanceError("invalid_datetime");
+			const scope = sources
+				.map((a) => `${a.id}:${a.version}`)
+				.sort()
+				.join(",");
+			const payload = JSON.stringify({ observed, scope, totals });
+			const [write, read] = await db.batch<{ proposal: string | null }>([
+				db
+					.prepare(`INSERT INTO family_asset_household(group_id,month,version,proposal)
+ SELECT ?1,?2,1,?3 WHERE ${bankScope}=?4
+ ON CONFLICT(group_id,month) DO UPDATE SET version=version+1,proposal=excluded.proposal
+ WHERE proposal IS NOT NULL AND json_extract(proposal,'$.observed')<?5`)
+					.bind(group, month, payload, scope, observed),
+				db
+					.prepare("SELECT proposal FROM family_asset_household WHERE group_id=? AND month=?")
+					.bind(group, month),
+			]);
+			if (write?.meta.changes) return "pending";
+			const row = read?.results[0];
+			if (row?.proposal === null) return "already_recorded";
+			if (row?.proposal === payload) return "already_pending";
+			throw new BalanceError("stale_proposal");
 		},
 		async sync(observed, entries) {
 			const current = new Date(now()).toISOString();

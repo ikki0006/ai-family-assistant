@@ -6,6 +6,7 @@ import {
 	type BalanceRepository,
 	type SyncResult,
 } from "../../application/ports/balances";
+import { flowTypes } from "../../domain/assets/household-import";
 import { name, profile } from "../router/asset-profile";
 
 import { options } from "./contract";
@@ -58,23 +59,21 @@ export function registerBalanceTools(
 ) {
 	const scope = "家族共有の";
 	const service = manageBalances(repository, owner);
-	const moneytree = z.preprocess(
-		cachedLink,
-		z.strictObject({
-			institution_entity_key: z
-				.string()
-				.trim()
-				.min(1)
-				.max(100)
-				.regex(/^[a-zA-Z0-9_.-]+$/),
-			moneytree_account_id: z
-				.int()
-				.positive()
-				.describe(
-					"Moneytreeの口座一覧にある各口座のid。金融機関の口座番号・愛称・集計行は使用禁止。",
-				),
-		}),
-	);
+	const link = z.strictObject({
+		institution_entity_key: z
+			.string()
+			.trim()
+			.min(1)
+			.max(100)
+			.regex(/^[a-zA-Z0-9_.-]+$/),
+		moneytree_account_id: z
+			.int()
+			.positive()
+			.describe(
+				"Moneytreeの口座一覧にある各口座のid。金融機関の口座番号・愛称・集計行は使用禁止。",
+			),
+	});
+	const moneytree = z.preprocess(cachedLink, link);
 	const account = z.string().uuid();
 	const date = z.iso
 		.datetime({ offset: true })
@@ -209,6 +208,50 @@ export function registerBalanceTools(
 		},
 		({ observed_at, entries }) =>
 			result(() => service.syncMoneytree(observed_at, entries), syncResult),
+	);
+	server.registerTool(
+		"propose_moneytree_household",
+		{
+			...options(
+				"Moneytreeの先月分から家族の家計案を作る。確定はWeb・LINEのみ。集計対象の通常預金の全連携口座を含める。利用明細はID・日本時間の日・符号付き整数円・分類だけ。摘要、名義、番号は禁止。曖昧な取引はunknown。",
+				"write",
+			),
+			inputSchema: z.strictObject({
+				month: z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/),
+				observed_at: date,
+				transaction_count: z
+					.int()
+					.min(1)
+					.max(120)
+					.describe("対象口座の取得漏れのない先月の取引総数。分割送信不可"),
+				summary_yen: z
+					.int()
+					.nonnegative()
+					.nullable()
+					.describe("同期間・同口座だけの支出集計額。確認できなければnull。参考値で、加算しない。"),
+				accounts: z
+					.array(
+						z.strictObject({
+							account_id: account,
+							moneytree: link,
+							account_currency: z.literal("JPY"),
+							transactions: z
+								.array(
+									z.strictObject({
+										id: z.int().positive(),
+										day: z.iso.date(),
+										amount: z.int().describe("入金は正、出金は負"),
+										kind: z.enum(flowTypes),
+									}),
+								)
+								.max(120),
+						}),
+					)
+					.min(1)
+					.max(20),
+			}),
+		},
+		(args) => result(() => service.proposeHousehold(args)),
 	);
 	return server;
 }

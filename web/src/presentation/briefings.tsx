@@ -124,6 +124,25 @@ function Form({
 				<div>
 					{check("conversations", "会話の続きから提案")}
 					{check("preparation", "予定の準備を提案")}
+					<label className="grid gap-2 font-medium">
+						天気の提案エリア
+						<select
+							className={field}
+							value={p.weather ?? "off"}
+							onChange={(e) =>
+								change({ weather: e.target.value as NonNullable<Preferences["weather"]> })
+							}
+						>
+							<option value="off">提案しない</option>
+							<option value="tokyo">東京地方</option>
+							<option value="saitama">埼玉県南部</option>
+							<option value="chiba">千葉県北西部</option>
+							<option value="yokohama">神奈川県東部</option>
+						</select>
+					</label>
+					<p className="text-sm text-muted-foreground">
+						気象庁の予報をもとに、予定がない日も傘や暑さ・寒さへの備えが役立つときにお知らせします。
+					</p>
 				</div>
 				{p.level !== "quiet" && (
 					<>

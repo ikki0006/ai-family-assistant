@@ -828,3 +828,45 @@ it("backs off once on network failure and never treats unpublished as confirmed"
 	expect(await check(800000)).toBe("skipped");
 	expect(await check(3600000)).toBe("skipped");
 });
+
+import { refreshWeather, weatherFor } from "../../src/bootstrap/weather";
+import { slots } from "../../src/domain/proactive/schedule";
+it("reuses a single public forecast and isolates new settings", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	const group = "weather-test";
+	const repo = briefingSettings(db, group);
+	await repo.save({ ...defaults, weather: "tokyo", preparation: false, conversations: false });
+	const tick = Date.parse("2030-01-01T07:30:00+09:00");
+	const now = tick + 1800000;
+	const p = await repo.load();
+	const slot = slots(p, now)[0];
+	if (!slot) throw Error("slot missing");
+	const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+		Response.json([
+			{
+				reportDatetime: "2030-01-01T05:00:00+09:00",
+				timeSeries: [
+					{
+						timeDefines: ["2030-01-01T18:00:00+09:00"],
+						areas: [{ area: { code: "130010" }, pops: ["80"] }],
+					},
+				],
+			},
+		]),
+	);
+	vi.spyOn(Date, "now").mockReturnValue(tick);
+	try {
+		const run = () => refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+		await Promise.all([run(), run()]);
+		await run();
+		expect(request).toHaveBeenCalledOnce();
+		expect(request.mock.calls[0]?.[0]).toBe(
+			"https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json",
+		);
+		expect((await weatherFor(db, group, p, slot, now))?.message).toContain("傘");
+		await repo.save({ ...p, weather: "chiba" });
+		expect(await weatherFor(db, group, await repo.load(), slot, now)).toBeUndefined();
+	} finally {
+		vi.restoreAllMocks();
+	}
+});

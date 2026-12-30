@@ -109,6 +109,7 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	const panel = page.getByRole("dialog");
 	await panel.getByRole("button", { name: /くろひつじの声かけ/ }).click();
 	await expect(panel.getByLabel("朝の配信時刻")).toHaveValue("08:00");
+	await panel.getByLabel("天気の提案エリア").selectOption("tokyo");
 	await panel.getByLabel("朝の配信時刻").fill("08:15");
 	await panel.getByRole("radio", { name: /積極的/ }).check();
 	await panel.getByLabel("追加の提案は1日").selectOption("3");
@@ -146,7 +147,12 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await comparison.screenshot({ path: `test-results/releases-${info.project.name}.png` });
 	await review.scrollIntoViewIfNeeded();
 	await page.screenshot({ path: `test-results/review-${info.project.name}.png` });
-	expect(settings).toMatchObject({ level: "active", limit: 3, morningAt: "08:15" });
+	expect(settings).toMatchObject({
+		weather: "tokyo",
+		level: "active",
+		limit: 3,
+		morningAt: "08:15",
+	});
 	expect(await panel.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
 	await panel.evaluate((d) => {
 		d.scrollTop = 0;

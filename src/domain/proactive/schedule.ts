@@ -3,6 +3,7 @@ import { formatJst } from "../reminders/recurrence";
 export interface Preferences {
 	version: number;
 	assetReminder: boolean;
+	weather?: "off" | "tokyo" | "saitama" | "chiba" | "yokohama" | undefined;
 	morning: boolean;
 	morningAt: string;
 	evening: boolean;
@@ -39,7 +40,7 @@ export function dayStart(day: string) {
 	return Date.parse(`${day}T00:00:00+09:00`);
 }
 export function suggestionsEnabled(p: Preferences) {
-	return p.preparation || p.conversations;
+	return p.preparation || p.conversations || Boolean(p.weather && p.weather !== "off");
 }
 export function slots(p: Preferences, tick: number): Slot[] {
 	const stamp = formatJst(tick);

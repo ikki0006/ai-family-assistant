@@ -8,6 +8,7 @@ import { parseGenerationJob } from "../presentation/queue/generation-job";
 import { parseReminderJob } from "../presentation/queue/reminder-job";
 import { checkCollection } from "./collection-check";
 import type { Bindings } from "./create-app";
+import { refreshWeather } from "./weather";
 
 function conversation(env: Bindings, group: string) {
 	if (!env.CONVERSATIONS) throw new Error("Missing conversations binding");
@@ -36,6 +37,7 @@ async function processResearch(body: Record<string, unknown>, env: Bindings) {
 async function processTypedJob(body: unknown, env: Bindings): Promise<boolean> {
 	if (typeof body !== "object" || body === null || !("type" in body)) return false;
 	switch (body.type) {
+		case "weather-check":
 		case "collection-check":
 		case "briefing":
 			await processTimedJob(body, env);
@@ -134,5 +136,6 @@ async function processTimedJob(body: Record<string, unknown>, env: Bindings) {
 	)
 		return;
 	if (body.type === "collection-check") await checkCollection(env, groupId, tick, "run");
+	else if (body.type === "weather-check") await refreshWeather(env, groupId, tick);
 	else await conversation(env, groupId).runBriefings?.(tick);
 }

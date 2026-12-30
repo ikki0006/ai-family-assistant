@@ -13,6 +13,19 @@ it("reads quoted Japanese usage dates across statements without guessing malform
 	expect(() => purchases(`${header}2025/2/29,架空,1,200`, "2025-02")).toThrow();
 	expect(() => purchases(`${header}2025/2/1,"架空,15`, "2025-02")).toThrow();
 });
+it("recognizes usage and cancellation dates without taking the payment date or billed amount", () => {
+	const csv =
+		"利用日／キャンセル日,利用店名・商品名,利用金額,当月支払金額,当月お支払日\n2024/2/4,架空,▲600,700,2024/3/4";
+	const view = purchases(csv, "2024-02");
+	expect(view.selected).toMatchObject([{ day: "2024-02-04", shop: "架空", yen: -600 }]);
+	expect(view.paypay).toBe(false);
+	expect(() => purchases(csv.replace("当月お支払日", "利用日"), "2024-02")).toThrow(
+		"候補の列が複数",
+	);
+	expect(() => purchases(csv.replace("利用日／キャンセル日", "請求日"), "2024-02")).toThrow(
+		"見出し",
+	);
+});
 it("keeps distinct same-day transactions for review and ignores replay", () => {
 	const a = { key: "a", day: "2025-01-01", shop: "架空", yen: 500 };
 	const rows = preview([], [a, a, { ...a, key: "b" }]);

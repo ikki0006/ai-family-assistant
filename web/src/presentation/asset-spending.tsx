@@ -111,6 +111,7 @@ function Importer({
 	async function add(file: File) {
 		const result = await api.cardCsv(file, c.month);
 		const next = preview(rows, result.rows);
+		if (result.paypay && !source.trim() && !rows.length) name("PayPayカード");
 		note(
 			`対象月外 ${result.skipped}件・同一IDまたは再取込 ${rows.length + result.rows.length - next.length}件を除外`,
 		);

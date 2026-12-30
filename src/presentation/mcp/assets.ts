@@ -40,6 +40,16 @@ async function result<T>(
 		return failure(code, code);
 	}
 }
+// Remove once the active ChatGPT connection has refreshed its pre-v2 tool schema.
+// The old string slot can carry an explicit Moneytree ID only. Never match by nickname.
+function cachedLink(value: unknown) {
+	if (!value || typeof value !== "object" || !("account_nickname" in value)) return value;
+	const { account_nickname, ...rest } = value;
+	if (typeof account_nickname !== "string" || "moneytree_account_id" in rest) return value;
+	const match = /^moneytree:id:([1-9][0-9]{0,15})$/.exec(account_nickname);
+	return match ? { ...rest, moneytree_account_id: Number(match[1]) } : value;
+}
+
 export function registerBalanceTools(
 	server: McpServer,
 	repository: BalanceRepository,
@@ -48,18 +58,23 @@ export function registerBalanceTools(
 ) {
 	const scope = "家族共有の";
 	const service = manageBalances(repository, owner);
-	const moneytree = z.strictObject({
-		institution_entity_key: z
-			.string()
-			.trim()
-			.min(1)
-			.max(100)
-			.regex(/^[a-zA-Z0-9_.-]+$/),
-		account_nickname: name
-			.min(1)
-			.refine((x) => !/[0-9]{6}/.test(x.normalize("NFKC").replace(/[\s-]/g, "")))
-			.describe("本人が設定した一意な口座の愛称。口座番号・ログイン情報は不可。"),
-	});
+	const moneytree = z.preprocess(
+		cachedLink,
+		z.strictObject({
+			institution_entity_key: z
+				.string()
+				.trim()
+				.min(1)
+				.max(100)
+				.regex(/^[a-zA-Z0-9_.-]+$/),
+			moneytree_account_id: z
+				.int()
+				.positive()
+				.describe(
+					"Moneytreeの口座一覧にある各口座のid。金融機関の口座番号・愛称・集計行は使用禁止。",
+				),
+		}),
+	);
 	const account = z.string().uuid();
 	const date = z.iso
 		.datetime({ offset: true })
@@ -171,7 +186,7 @@ export function registerBalanceTools(
 		"sync_moneytree_balances",
 		{
 			...options(
-				"Moneytreeで取得した家族口座の整数円残高を一括追記。observed_atは取得日時、source_updated_atは判明した更新日時のみ。登録済みの組だけ。日本時間の取得日ごとに1回。重複口座や曖昧な口座、取得失敗は送らない。partial・errorの場合は要確認。saved・already_savedは再送不要。",
+				"Moneytreeで取得した家族口座の整数円残高を一括追記。observed_atは取得日時、source_updated_atは判明した更新日時のみ。登録したMoneytree口座IDと金融機関キーが両方一致した口座だけ。日本時間の取得日ごとに1回。重複口座や曖昧な口座、取得失敗は送らない。partial・errorの場合は要確認。saved・already_savedは再送不要。",
 				"write",
 			),
 			inputSchema: z.strictObject({

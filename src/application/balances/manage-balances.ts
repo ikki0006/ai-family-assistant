@@ -35,11 +35,10 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 		syncMoneytree(observedAt: string, entries: MoneytreeEntry[]) {
 			const observed = balanceDate(observedAt);
 			const accounts = new Set<string>();
-			const links = new Set<string>();
+			const links = new Set<number>();
 			if (!entries.length || entries.length > 20) throw new BalanceError("invalid_batch");
 			const normalized = entries.map((entry) => {
-				const { institution_entity_key, account_nickname } = entry.moneytree;
-				const key = JSON.stringify([institution_entity_key, account_nickname]);
+				const key = entry.moneytree.moneytree_account_id;
 				if (accounts.has(entry.account_id) || links.has(key))
 					throw new BalanceError("duplicate_account");
 				accounts.add(entry.account_id);

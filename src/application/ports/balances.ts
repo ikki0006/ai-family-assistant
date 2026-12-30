@@ -2,7 +2,7 @@ import type { Profile } from "../../domain/assets/value";
 
 export interface MoneytreeLink {
 	institution_entity_key: string;
-	account_nickname: string;
+	moneytree_account_id: number;
 }
 export interface MoneytreeEntry {
 	account_id: string;
@@ -22,6 +22,7 @@ export interface BalanceAccount {
 	profile: Profile;
 	version: number;
 	moneytree: MoneytreeLink | null;
+	moneytree_relink_required?: true;
 }
 export interface BalanceRecord {
 	sequence: number;

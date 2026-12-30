@@ -26,7 +26,7 @@ function linkValue(link: MoneytreeLink | null) {
 		? null
 		: JSON.stringify({
 				institution_entity_key: link.institution_entity_key,
-				account_nickname: link.account_nickname,
+				moneytree_account_id: link.moneytree_account_id,
 			});
 }
 const columns = "id,display_name,currency,profile,version,moneytree";
@@ -35,10 +35,13 @@ type AccountRow = Omit<BalanceAccount, "profile" | "moneytree"> & {
 	moneytree: string | null;
 };
 function accountView(row: AccountRow): BalanceAccount {
+	const link = row.moneytree ? JSON.parse(row.moneytree) : null;
+	const relink = link !== null && !Number.isSafeInteger(link.moneytree_account_id);
 	return {
 		...row,
 		profile: JSON.parse(row.profile),
-		moneytree: row.moneytree ? JSON.parse(row.moneytree) : null,
+		moneytree: relink ? null : link,
+		...(relink ? { moneytree_relink_required: true } : {}),
 	};
 }
 function linked(row: AccountRow | null) {

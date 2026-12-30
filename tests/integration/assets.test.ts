@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, expect, it } from "vitest";
 import accounts from "../../migrations/0010_private_balances.sql?raw";
 import assets from "../../migrations/0016_assets.sql?raw";
 import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
+import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -13,7 +14,7 @@ const db = (env as unknown as { DB: D1Database }).DB;
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
-	for (const sql of [accounts, assets, moneytreeMigration])
+	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {

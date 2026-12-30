@@ -2515,7 +2515,14 @@ it("routes a paraphrased PR request through consultation before creating a draft
 					modelText('{"action":"improve","specification":"ゴミの予定をDBから参照する"}'),
 				);
 			await send("ゴミの予定をDBから参照できるように改良してプルリク上げて");
-			expect(answers[0]).toContain("ゴミの予定をDBから参照する");
+			expect(answers).toHaveLength(1);
+			const row = await db
+				.prepare(
+					"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
+				)
+				.bind(group)
+				.first();
+			expect(row?.specification).toContain("ゴミの予定をDBから参照する");
 			expect(dispatch).not.toHaveBeenCalled();
 		},
 		1,

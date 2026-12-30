@@ -1,7 +1,7 @@
 import { type Slot, dayStart } from "../../domain/proactive/schedule";
 import { eventTime } from "../../domain/reminders/event-time";
 import { type Reminder, formatJst, nextOccurrence } from "../../domain/reminders/recurrence";
-import { type FamilyTask, advanceTask } from "../../domain/tasks/task";
+import { type FamilyTask, taskAt } from "../../domain/tasks/task";
 import type { FamilyCalendar } from "../ports/family-calendar";
 type Item = { time: string; label: string };
 type CalendarPage = Awaited<ReturnType<FamilyCalendar["list"]>>;
@@ -42,8 +42,7 @@ function taskItems({ tasks, day, now }: Agenda): Item[] {
 	const start = dayStart(day);
 	return tasks.flatMap((source) => {
 		if (source.status !== "active") return [];
-		const task = { ...source, occurrences: [...source.occurrences] };
-		advanceTask(task, start + 86400000 - 1);
+		const task = taskAt(source, start + 86400000 - 1);
 		return task.members.flatMap((m) => {
 			const due = task.occurrences.filter((o) => o.doneAt === null && o.speaker === m.speaker);
 			const times = new Set<string>();

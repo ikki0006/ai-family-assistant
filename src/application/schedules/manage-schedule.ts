@@ -1,4 +1,5 @@
 import { formatJst } from "../../domain/reminders/recurrence";
+import { taskAt } from "../../domain/tasks/task";
 import type { FamilyProfile, FamilyProfiles } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { ReminderRepository } from "../ports/reminder-repository";
@@ -57,9 +58,11 @@ async function taskCommand(
 	const { id, version } = command;
 	if (command.type === "complete_task") {
 		const task = (await tasks.load(group)).tasks.find((t) => t.id === id);
-		const occurrence = task?.occurrences.find(
-			(o) => o.speaker === actor && formatJst(o.dueAt) === command.due,
-		);
+		const occurrence =
+			task &&
+			taskAt(task, now).occurrences.find(
+				(o) => o.speaker === actor && formatJst(o.dueAt) === command.due,
+			);
 		if (!occurrence) return rejected("その期限にあなたの担当分はありません。", "unresolved");
 		return executeTask(
 			tasks,

@@ -1,10 +1,5 @@
 import { formatJst } from "../../domain/reminders/recurrence";
-import {
-	type FamilyTask,
-	advanceTask,
-	notificationSlot,
-	pendingTasks,
-} from "../../domain/tasks/task";
+import { type FamilyTask, notificationSlot, pendingTasks, taskAt } from "../../domain/tasks/task";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { PushSender } from "../ports/push-sender";
 import type { QuickReply } from "../ports/quick-reply";
@@ -16,11 +11,7 @@ export async function deliverTasks(
 	buttons: (task: FamilyTask) => QuickReply[],
 ) {
 	let state = await repo.load(group);
-	const tasks = state.tasks.map((t) => ({
-		...t,
-		occurrences: t.occurrences.map((o) => ({ ...o })),
-	}));
-	for (const task of tasks) advanceTask(task, now);
+	const tasks = state.tasks.map((t) => taskAt(t, now));
 	if (JSON.stringify(tasks) !== JSON.stringify(state.tasks)) {
 		if (!(await repo.save(group, `advance:${state.version}:${now}`, state, tasks))) return;
 		state = await repo.load(group);

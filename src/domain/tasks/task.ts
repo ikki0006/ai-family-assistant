@@ -42,3 +42,10 @@ export function notificationSlot(task: FamilyTask, now: number): number {
 export function pendingTasks(task: FamilyTask, now: number) {
 	return task.occurrences.filter((o) => o.doneAt === null && o.dueAt <= now);
 }
+
+/** Project without writing due periods during a read. */
+export function taskAt(source: FamilyTask, now: number): FamilyTask {
+	const task = { ...source, occurrences: source.occurrences.map((o) => ({ ...o })) };
+	advanceTask(task, now);
+	return task;
+}

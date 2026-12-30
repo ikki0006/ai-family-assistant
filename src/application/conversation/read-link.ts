@@ -4,7 +4,7 @@ import { PageReadError, type PageReadFailure, type WebPageReader } from "../port
 import { identityPrompt } from "../prompts/identity";
 import { linkPrompt } from "../prompts/links";
 import { messageUrls } from "./message-url";
-import { parseReplyChoices } from "./reply-choices";
+import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 export async function readLink(
 	text: string,
 	history: string,
@@ -12,7 +12,7 @@ export async function readLink(
 	generator: TextGenerator,
 	reserve: () => Promise<boolean>,
 	diagnostics?: Diagnostics,
-) {
+): Promise<ConversationReply> {
 	const urls = messageUrls(text);
 	const failed = (text: string) => ({ text, choices: [] as string[] });
 	if (urls.length !== 1)
@@ -49,7 +49,7 @@ export async function readLink(
 			messages: [{ role: "user", content: JSON.stringify({ latest: text, history, page }) }],
 		}),
 	);
-	return { text: `${result.text.slice(0, 1500)}\n参照: ${url}`, choices: result.choices };
+	return { ...result, text: `${result.text.slice(0, 1500)}\n参照: ${url}` };
 }
 const pageFailureMessages: Record<PageReadFailure, string> = {
 	unsupported:

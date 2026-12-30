@@ -1,14 +1,9 @@
 import { isArea } from "../../domain/proactive/turn-review";
 import type { ConversationMessage, TurnExpectation } from "../conversation/conversation";
 
-export function mayRequestReminder(text: string) {
-	return /リマイン|通知|知らせて/.test(text);
-}
-
-// Keep the existing output budget and prioritize the time-sensitive notification review.
+// Review the family's own words before button labels, regardless of the initial routing result.
 export function reviewSources(messages: ConversationMessage[]) {
-	const priority = (m: ConversationMessage) =>
-		Number(!m.id.startsWith("postback:") && mayRequestReminder(m.text));
+	const priority = (m: ConversationMessage) => Number(!m.id.startsWith("postback:"));
 	return messages
 		.filter((m) => m.role === "user")
 		.reverse()

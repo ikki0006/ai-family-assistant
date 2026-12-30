@@ -308,6 +308,50 @@ it("keeps quoted memory requests on their thread while classifying the new inten
 		["other", "remember", "memories", "timeout"],
 	);
 });
+it("keeps approval after a deterministic list clarification without a question mark", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, buttons, _click, sql) => {
+			run
+				.mockResolvedValueOnce(response("list_collections"))
+				.mockResolvedValueOnce(response("manage_collection", { op: "create" }));
+			const before = await createFamilyLists(db).load(group);
+			await send("リスト作って", false);
+			expect(answers[0]).toContain("リスト名");
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(1);
+			run
+				.mockResolvedValueOnce(response("list_collections"))
+				.mockResolvedValueOnce(response("manage_collection", { op: "create", name: "買い物" }));
+			await send("買い物にしよう", false);
+			expect(buttons[1]).toHaveLength(2);
+			expect(await createFamilyLists(db).load(group)).toEqual(before);
+		},
+		0.75,
+		[],
+		false,
+		0,
+		["answer"],
+	);
+});
+it("tracks a request for input without Japanese trigger phrases and ignores quoted instructions", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(
+				modelText('{"text":"希望日をどうぞ","question":true,"choices":[]}'),
+			);
+			await send("日程を考えたい");
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(1);
+			run.mockResolvedValueOnce(modelText("例文は「日程を教えてください」です。"));
+			await send("日程を頼む例文を作って", false);
+			expect(answers).toHaveLength(2);
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+		},
+		1,
+		[],
+		false,
+		0,
+		["independent"],
+	);
+});
 it("routes natural inventories and schedule questions through a shared decision", async () => {
 	await withAgent(
 		async (_instance, run, send, answers) => {
@@ -2139,7 +2183,7 @@ it("links first-turn inference usage to the Worker version and leaves unknown ca
 				usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 },
 			}),
 		);
-		await send("例示用に明日の12時に出発を通知して");
+		await send("明日の12時に出発の声をかけて");
 		const store = new SessionConversationStore(sql, instance.sessions);
 		const { source } = sql.exec<{ source: string }>("SELECT source FROM turn_reviews").one();
 		store.reviews.classify([{ source, expected: "once" }]);
@@ -2156,6 +2200,22 @@ it("links first-turn inference usage to the Worker version and leaves unknown ca
 	});
 });
 
+it("uses the shared one-off intent to correct a false claim after a paraphrased request", async () => {
+	await withAgent(
+		async (_instance, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("登録しました。"));
+			await send("玄関を出る時間になったら声かけて", false);
+			expect(answers[0]).toContain("登録を確認できていません");
+			expect(run).toHaveBeenCalledOnce();
+		},
+		0.7,
+		[],
+		false,
+		0,
+		[],
+		["once"],
+	);
+});
 it("corrects a fabricated success without a second generation or write", async () => {
 	await withAgent(
 		async (_, run, send, answers, buttons, _click, sql) => {
@@ -2203,7 +2263,11 @@ it.each(["recover", "registered", "withdrawn", "expired", "quiet", "uncertain", 
 				});
 				Object.assign(Reflect.get(instance, "env"), { LINE_CHANNEL_ACCESS_TOKEN: "synthetic" });
 				run.mockResolvedValueOnce(modelText("出発の準備ですね。"));
-				await send("架空の展示会へ出発するので2031年3月2日12時に通知して");
+				await send(
+					stage === "recover"
+						? "2031年3月2日12時に出発の声をかけて"
+						: "架空の展示会へ出発するので2031年3月2日12時に通知して",
+				);
 				const { source } = sql.exec<{ source: string }>("SELECT source FROM turn_reviews").one();
 				clock.mockReturnValue(tick);
 				const token = store.claimMemory(tick, true);
@@ -2647,6 +2711,16 @@ it("asks about uncertain feedback before source access and stops when declined",
 	);
 });
 
+it("ends a cancelled source consultation without another pending question", async () => {
+	await withAgent(async (instance, run, send, answers, _buttons, _click, sql) => {
+		const dispatch = mockImprovementSource(instance);
+		run.mockResolvedValueOnce(modelText('{"action":"cancel"}'));
+		await send("改善: 前回の相談は取りやめたい");
+		expect(answers[0]).toContain("終了");
+		expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+		expect(dispatch).not.toHaveBeenCalled();
+	});
+});
 it("does not execute a quoted example on a failed consultation decision", async () => {
 	await withAgent(
 		async (_instance, run, send, answers, _buttons, _click, sql) => {

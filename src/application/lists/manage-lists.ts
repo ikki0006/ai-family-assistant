@@ -86,7 +86,7 @@ function changeList(
 	)
 		return { text: "共有リスト全体で200件までです。不要な項目を削除してください。" };
 	if (action.op === "create") return createList(lists, named, text, action, event, save);
-	if (!list) return { text: "対象のリストを確認できませんでした。リスト名を教えてください。" };
+	if (!list) return { text: "対象のリストを確認できませんでした。どのリストですか？" };
 	if (action.op === "delete")
 		return deleteList(list, lists, Boolean(confirmation), state.version, save);
 	if (action.op === "rename") return renameList(list, lists, named, save);
@@ -112,7 +112,7 @@ async function createList(
 	event: string,
 	save: SaveList,
 ): Promise<ListResult> {
-	if (!named) return { text: "リストの名前を教えてください。" };
+	if (!named) return { text: "リストの名前は何にしますか？" };
 	const duplicate = lists.find((l) =>
 		[l.name, ...l.aliases].some((n) => listNameKey(n) === listNameKey(named)),
 	);
@@ -147,7 +147,7 @@ async function renameList(
 	named: string | undefined,
 	save: SaveList,
 ): Promise<ListResult> {
-	if (!named) return { text: "新しいリスト名を教えてください。" };
+	if (!named) return { text: "新しいリスト名は何にしますか？" };
 	if (
 		lists.some(
 			(l) =>
@@ -168,7 +168,7 @@ async function addItem(
 	event: string,
 	save: SaveList,
 ): Promise<ListResult> {
-	if (!text) return { text: "追加する項目を教えてください。" };
+	if (!text) return { text: "何を追加しますか？" };
 	if (list.items.some((i) => listNameKey(i.text) === listNameKey(text)))
 		return { text: `「${text}」は「${list.name}」に登録済みです。` };
 	if (list.items.length >= 50)
@@ -184,12 +184,12 @@ async function editItem(
 	save: SaveList,
 ): Promise<ListResult> {
 	const item = list.items.find((i) => i.id === action.itemId);
-	if (!item) return { text: "対象の項目が見つかりません。どの項目か教えてください。" };
+	if (!item) return { text: "対象の項目が見つかりません。どの項目ですか？" };
 	if (action.op === "remove") {
 		list.items.splice(list.items.indexOf(item), 1);
 		return save(`「${list.name}」から「${item.text}」を削除しました。`);
 	}
-	if (!text && action.note === undefined) return { text: "変更する内容を教えてください。" };
+	if (!text && action.note === undefined) return { text: "何を変更しますか？" };
 	if (text && list.items.some((i) => i.id !== item.id && listNameKey(i.text) === listNameKey(text)))
 		return { text: "同じ項目が登録済みです。どちらを残すか確認してください。" };
 	if (text) item.text = text;

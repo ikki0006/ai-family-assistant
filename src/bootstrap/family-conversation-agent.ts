@@ -12,7 +12,6 @@ import {
 import { manageResearch } from "../application/jobs/manage-research";
 import { spaceCommand } from "../application/jobs/spaces";
 import { memoryCommand } from "../application/memory/memory-commands";
-import { mayRequestReminder } from "../application/memory/review-requests";
 import { analyzePhoto } from "../application/photos/analyze-photo";
 import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
 import type { QuickReply } from "../application/ports/quick-reply";
@@ -328,7 +327,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		try {
 			await this.respondToText(job, snapshot, log, reference.messageId);
 		} finally {
-			if (this.env.CF_VERSION_METADATA && mayRequestReminder(snapshot.messages.at(-1)?.text ?? ""))
+			if (this.env.CF_VERSION_METADATA)
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
 	}
@@ -453,6 +452,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				proposalButtons,
 				improvement,
 				choices,
+				prepared.question,
 			);
 			this.store.reviews.accepted(
 				messageId,
@@ -759,6 +759,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		proposalButtons: QuickReply[] | undefined,
 		improvement: boolean,
 		choices: string[],
+		question?: boolean,
 	) {
 		this.questions.remove(owner);
 		if (
@@ -767,9 +768,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			owner !== "unknown" &&
 			(improvement ||
 				choices.length ||
-				/[？?]|教えて(?:ください|もらえ|ね)|選んでください/.test(
-					text.replace(/https?:\/\/[^\s]+/g, ""),
-				))
+				(question ?? /[？?]/u.test(text.replace(/https?:\/\/[^\s]+/g, ""))))
 		)
 			return this.questions.set(owner, text, Date.now(), improvement);
 	}

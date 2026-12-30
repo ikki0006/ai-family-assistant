@@ -7,6 +7,12 @@ it("validates expected answers and preserves ordinary text", () => {
 		text: "確認？",
 		choices: ["はい", "いいえ"],
 	});
+	expect(parseReplyChoices('{"question":true,"text":"希望日をどうぞ","choices":[]}')).toEqual({
+		question: true,
+		text: "希望日をどうぞ",
+		choices: [],
+	});
+	expect(parseReplyChoices('{"text":"回答","question":"true"}').question).toBeUndefined();
 	expect(parseReplyChoices("回答です")).toEqual({ text: "回答です", choices: [] });
 	expect(parseReplyChoices('{"text":"確認？","choices":["はい","はい"]}').choices).toEqual([]);
 });

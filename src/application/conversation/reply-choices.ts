@@ -38,12 +38,13 @@ function mergeText(left: string, right: string) {
 export interface ConversationReply {
 	text: string;
 	choices: string[];
+	question?: boolean;
 }
 
 export function parseReplyChoices(raw: string): ConversationReply {
 	const value = raw.trim();
 	const block =
-		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?(\{\s*"(?:text|choices)"[\s\S]*?\})[ \t]*(?:\s*\x60{3})?(?=\r?\n|$)/i.exec(
+		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?(\{\s*"(?:text|choices|question)"[\s\S]*?\})[ \t]*(?:\s*\x60{3})?(?=\r?\n|$)/i.exec(
 			value,
 		);
 	try {
@@ -54,13 +55,16 @@ export function parseReplyChoices(raw: string): ConversationReply {
 		if (body || (Array.isArray(v?.choices) && (prefix || suffix))) {
 			return {
 				text: mergeText(mergeText(distinctText(prefix, body), body), distinctText(suffix, body)),
+				...(typeof v.question === "boolean" ? { question: v.question } : {}),
 				choices: validChoices(v.choices) ? v.choices : [],
 			};
 		}
 	} catch {}
 	// A truncated choices envelope must never become visible as a button payload.
 	const incomplete =
-		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?\{\s*(?:"text"[\s\S]*?)?"choices"\s*:/i.exec(value);
+		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?\{\s*(?:"text"[\s\S]*?)?"(?:choices|question)"\s*:/i.exec(
+			value,
+		);
 	if (incomplete)
 		return {
 			text:

@@ -4,14 +4,8 @@ import { z } from "zod";
 import type { AssetPanel } from "../../application/ports/assets";
 import type { BrowserCheck } from "../../application/ports/browser-check";
 import { categories, liquidity, plans } from "../../domain/assets/value";
+import { label, name, profile } from "./asset-profile";
 import type { WebContext } from "./calendar";
-const label = { category: z.enum(categories), plan: z.enum(plans), liquid: z.enum(liquidity) };
-const name = z
-	.string()
-	.trim()
-	.max(80)
-	.refine((x) => !/[\r\n]/.test(x));
-const profile = z.strictObject({ ...label, bank: name, holder: name, included: z.boolean() });
 const target = { id: z.uuid(), version: z.int().nonnegative(), head: z.int().nonnegative() };
 const at = z.iso.datetime({ precision: 3 });
 const fx = z.strictObject({

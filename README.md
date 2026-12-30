@@ -152,7 +152,7 @@ curl -i http://localhost:8787/mcp
 
 Workerの配備とdotの接続確認は別々に行う。
 
-1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。通知の登録・変更には `0011_reminder_event_time.sql` が必要。mainの自動配備では資産用の0010・0016も未適用なら実行する。
+1. `pnpm exec wrangler d1 migrations list DB --remote` で適用状況を確認する。通知の登録・変更には `0011_reminder_event_time.sql` が必要。mainの自動配備では資産用の0010・0016・0019も未適用なら実行する。
 2. 上記のAccessとWorkerを設定する。`pnpm verify`の後、通常のWorkers Builds、または`pnpm build` → `pnpm run deploy`で配備する（このリポジトリはpushが配備の契機になる）。
 3. 公開URLに対して `curl -i -H "Accept: application/json" "$MCP_RESOURCE"` を実行する。401とAccess発行の `WWW-Authenticate` の両方を確認する。ヘッダーの示すDiscovery先が取得でき、同じホストの `/health` は認証なしで200になることを確認する。401だけならAccessを経由していない可能性がある。
 4. ChatGPTの **Plugins → ＋ → Add custom MCP server** で名前とServer URL（`/mcp`）を入力し、認証は **OAuth** を選ぶ。動的クライアント登録（DCR）を使い、本人のGoogleアカウントでログインして同意する。No authenticationは選ばない。
@@ -163,20 +163,24 @@ Workerの配備とdotの接続確認は別々に行う。
 
 ### 家族の資産
 
-既存D1の未適用分（0010、0016を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
+既存D1の未適用分（0010、0016、0019を含む）を適用する。手動配備は[手動更新](docs/deployment.md#手動更新)を参照。新規口座は家族で共有され、グループ未設定の記録は表示・集計しない。[切り替え時の確認事項](docs/compatibility-cleanup.md)を参照。
 
 | ツール | 引数・結果 |
 | --- | --- |
-| `create_account` | `display_name` → 内部UUID。実口座番号・ログイン情報は入力しない。応答不明時はlist_accountsで確認してから再登録 |
-| `list_accounts` | 引数なし → 家族の口座一覧 |
+| `create_account` | `display_name`、任意の `profile` と `moneytree` → 内部UUID。実口座番号・ログイン情報は入力しない。応答不明時はlist_accountsで確認してから再登録 |
+| `list_accounts` | 引数なし → 家族の口座一覧。分類・名義・version・Moneytreeの対応を含む |
+| `set_moneytree_link` | `account_id`, `version`, `moneytree` → 対応の設定・解除（null） |
+| `sync_moneytree_balances` | `observed_at`, `entries` → 紐づけ済みの円口座を最大20件同期、口座ごとの結果を返す |
 | `record_balance` | `account_id`, `balance_yen`, `as_of`, `idempotency_key` → 保存記録 |
 | `list_balance_history` | `account_id`, `from`, `to`, `limit`（既定50、最大100）。期間両端を含み、基準日時の降順 |
 | `get_balance_summary` | 引数なし → 集計対象口座ごとの最新記録、純資産の合計。未記録と符号不一致（invalid=true）は除外。complete=false の場合は注記も確認 |
+
+[Moneytreeの初回設定とdots用の定期同期プロンプト](docs/family-assets.md#moneytree同期)。Workerに銀行やMoneytreeの認証情報を登録する必要はない。
 
 「接続確認用口座を登録」→「その口座の2026年11月3日9時（日本時間）の残高は123,456円。保存して」→「最新記録と合計」→「11月1日から4日までの履歴」で確認する。年・時刻・タイムゾーンが不明ならdotに確認させる。`as_of`例は`2026-11-03T09:00:00+09:00`。
 
 - `balance_yen`は±9,007,199,254,740,991以内の整数円。JPYのみ。合計`total_yen`は精度保持のため**整数の10進文字列**で返す。集計可能な記録がなければnull。
 - `recorded_at`はサーバー保存日時。日時はUTCの`Z`形式に正規化する。最新は`as_of`が最大の記録。同じ基準日時の訂正は新しい冪等キーで追記し、DB連番`sequence`が大きい記録を優先する。
 - 冪等キーは英数字・`_`・`-`の8〜128文字。同じ操作の通信再送には同じキーを使う。同じ登録者の口座への同一利用者・キー・内容の再送は元の記録を返し、内容が違えば`idempotency_conflict`。基準日時の表記が違っても同じ瞬間なら同内容として扱う。
-- `source=user_reported`, `bank_verified=false`。合計は異なる基準日時の記録を含み得るため、「現在の実残高」や「銀行確認済み」と表現しない。
+- 記録ごとの取得元は `source=user_reported` または `moneytree`。集計時の混在は `mixed`、記録なしは null。常に `bank_verified=false`。合計は異なる基準日時の記録を含み得るため、「現在の実残高」や「銀行確認済み」と表現しない。
 - `account_not_found`は不存在と別グループを区別しない。書き込みツールが見えない場合は接続先の権限を確認し、ツール一覧を再取得する。詳細エラーや本文・残高をWorkerログに記録しない。

@@ -137,3 +137,52 @@ Workerでは `wrangler.jsonc` の `BROWSER` と `BROWSER_CHECK_LIMIT` を使う�
 [PayPay銀行](https://www.paypay-bank.co.jp/support/customer.html#others)・[りそな銀行](https://www.resonabank.co.jp/direct/toiawase/) への問い合わせ文案
 
 > 個人の資産管理のため、契約者本人がスマートフォンからCloudflareの一時的なクラウドブラウザを遠隔操作してログインすることは可能でしょうか。接続元が海外になる場合があります。認証後、自作プログラムで口座残高と確認日時だけを読み取り、家族限定のWebアプリに保存することは認められますか。振込や設定変更は行わず、認証情報やCookieの再利用もしません。利用規定上の制約、不正利用時の補償への影響、利用可能な公式の連携方法についても教えてください。
+
+## Moneytree同期
+
+[Moneytreeの公式MCP](https://mcp.getmoneytree.com/docs/concepts)からの読み取りと定期実行はChatGPT側のdotsが担当する。くろひつじは認証済みの家族MCPで受け取ったスナップショットを既存の口座に追記する。WorkerからMoneytreeや銀行にログインしない。家族はWebから履歴とグラフを参照できる。MCPの記録に内訳は付かない。
+
+### 初回の準備
+
+1. D1に `0019_moneytree.sql` を適用して配備する。mainのWorkers Buildsでは自動適用される。ChatGPTのMoneytreeと家族MCPを有効にし、ツール一覧を更新する。両方のプラグインを同じdotで利用できることを確認する。
+2. [Moneytreeの口座一覧](https://mcp.getmoneytree.com/docs/tools/list-accounts)の `institution_entity_key` は金融機関を識別する。同じ金融機関の口座には家族内で重複しない愛称を本人が設定する。口座番号や既定の口座名をそのまま愛称に使わない。別口座への愛称の使い回しは検出できない。
+3. 初回に本人が対応を確認する。新規口座は `create_account` に `moneytree` と必要に応じてWebと同じ `profile`（bank、holder、category、plan、liquid、included）を渡す。既存口座は `list_accounts` の id と version を `set_moneytree_link` に渡す。対応変更時も本人が確認し、解除時は `moneytree` を null にする。解除しても履歴は残る。競合時は一覧を取り直す。
+
+### dotsに渡す指示例
+
+```text
+Moneytreeとai-family-assistantの両方の公式接続を使い、家族の資産を管理してください。
+まず読み取りだけ行い、Moneytreeの銀行・証券口座と家族MCPのlist_accountsを照合してください。
+新規登録、紐づけ、分類の案を私に見せ、承認後にcreate_accountまたはset_moneytree_linkで保存してください。
+同じ金融機関の愛称が重複する場合、愛称が未設定の場合、口座番号を含む場合は止めて確認してください。
+
+初回同期を検証し、成功したら毎朝7時（日本時間）に以下の作業を1回実行する定期タスクを設定してください。
+毎回両方の一覧を取り直し、金融機関キーと愛称が一意に一致する承認済みの円口座だけを対象にします。
+取得元の通貨がJPYで金額が確定している整数円残高だけをsync_moneytree_balancesで記録してください。
+証券口座の評価額とその内訳は重複計上しないでください。取得失敗をゼロで補わないでください。
+金融機関の更新日時が不明ならsource_updated_atは省略してください。毎回の取得日時をobserved_atに指定してください。
+新規・不一致・欠落・外貨・不明な口座は同期せず、確認が必要な理由と各結果の件数を私に報告してください。
+定期実行中は口座作成、対応変更、手動記録による訂正は行わないでください。
+承認や再接続が必要なときは私に知らせ、認証情報、口座番号、取引明細は転記しないでください。
+```
+
+### 一括同期の引数例
+
+```json
+{
+  "observed_at": "2026-11-03T07:00:00+09:00",
+  "entries": [
+    {
+      "account_id": "924b8503-efd0-40b0-9718-d69adcb01fe1",
+      "moneytree": { "institution_entity_key": "example_bank", "account_nickname": "生活費" },
+      "account_currency": "JPY",
+      "balance_yen": 12345
+    }
+  ]
+}
+```
+
+- 1回1〜20件。金融機関キーと愛称は取得元から、口座IDは家族MCPから渡す。重複したID・対応、日時の不整合、通貨や入力形式の誤りは一括で拒否する。
+- `observed_at` は取得日時、各項目の任意の `source_updated_at` は金融機関の更新日時、`recorded_at` はサーバーの保存日時。基準日時は更新日時、なければ取得日時を使う。実残高の鮮度は保証しない。
+- 日本時間の取得日と口座ごとに最初の1件を保存する（saved）。同日で同額・同じ更新日時の再送は保存済みの記録を返す（already_saved）。異なる場合は conflict とし、既存値を維持する。
+- 未登録・不一致（unmatched）、符号不一致（invalid_amount）、既存の最新記録以前の基準日時や処理中の口座変更（stale）は追記しない。他の正常な口座は保存される。失敗時は履歴を確認し、再送では元の取得日時を使う。

@@ -30,13 +30,13 @@ Settings → Secrets and variables → Actions のRepository secretsを使用す
 | `CLOUDFLARE_ACCOUNT_ID` | R2と管理対象のCloudflareアカウントID |
 | `CLOUDFLARE_API_TOKEN` | 下記のTerraform用権限とWorkers R2 Storage Editを持つUser API Token |
 | `TF_ACCESS_COMMON` | 共通のGoogle IdPとZero Trustチーム名。例 `{"google_idp_id":"00000000-0000-0000-0000-000000000000","team":"example"}` |
-| `TF_MCP_ACCESS` | MCPを管理する場合の本人とChatGPTの実際のコールバック。例 `{"email":"owner@example.test","redirect_uri":"https://chatgpt.com/connector/oauth/example"}` |
+| `TF_MCP_ACCESS` | MCPを利用する本人のメール。例 `{"email":"owner@example.test"}` |
 | `TF_WEB_ACCESS` | [家族用Web](web.md)を管理する場合の許可リスト。例 `{"emails":["owner@example.test","other@example.test"]}` |
 
 ### Access設定の移行と同期
 
 1. 既存のGoogle IdPのUUIDとチーム名（`example.cloudflareaccess.com` なら `example`）で共通設定を登録する。トークンにはAccessアプリ・ポリシーとWorkers Scriptsの編集権限が必要。
-2. `TF_MCP_ACCESS` には `email` と `redirect_uri`、`TF_WEB_ACCESS` には `emails` を設定する。`TF_BALANCE_ACCESS` は参照しない。管理中のアプリの設定が不足しているときはplan前に停止する。
+2. `TF_MCP_ACCESS` には `email`、`TF_WEB_ACCESS` には `emails` を設定する。`TF_BALANCE_ACCESS` は参照しない。管理中のアプリの設定が不足しているときはplan前に停止する。
 3. mainからplanし、対象と意図しない削除がないことを確認してapplyする。切り替え後、他に利用元がなければ旧Secretを削除する。
 4. 共通設定があればActionsのapplyは差分ゼロでも対象アプリのWorker Secretsを一括更新する。MCPは `MCP_ACCESS_TEAM`、`MCP_ACCESS_AUD`、`MCP_ACCESS_EMAIL`、Webは `WEB_ACCESS_TEAM`、`WEB_ACCESS_AUD`、`WEB_ACCESS_EMAILS`。AUDはアプリ別のTerraform出力を使う。Workerの新バージョンが作られるためコード公開と重ねない。同期に失敗した場合、適用済みのインフラ変更は残る。権限とWorkerの公開状況を確認してapplyを再実行する。
 
@@ -46,17 +46,9 @@ R2用の鍵は実行時に生成する。本番stateにWorkerとD1がない場�
 
 ### ChatGPTのMCP接続を追加するとき
 
-新しい接続の[コールバックURL](https://developers.openai.com/plugins/build/auth)が既存のものと異なる場合、同じ `TF_MCP_ACCESS` に `additional_redirect_uris` を追記する。既存の接続だけなら省略できる。
+[Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) の許可先は `https://chatgpt.com/connector/oauth/*` に固定する。ChatGPTで接続を作り直してもこのパス内のID変更に設定作業は不要。Google IdPと本人メールによる制限は維持する。別のコネクタも認可を開始できるので、承認するアプリと接続先を必ず確認する。
 
-```json
-{
-  "email": "owner@example.test",
-  "redirect_uri": "https://chatgpt.com/connector/oauth/original",
-  "additional_redirect_uris": ["https://chatgpt.com/connector/oauth/second"]
-}
-```
-
-本人が作成した接続のURLだけを指定する。ワイルドカード、クエリ、認証コード、stateは含めない。Google側のコールバックは変更しない。mainでTerraformのplanを実行し、MCPの `allowed_uris` が意図した件数に変わることを確認してから手動でapplyする。新しい接続でツール一覧を確認できたら、旧接続が不要な場合は新URLを `redirect_uri` に移し、追加欄から取り除いて同様に反映する。
+既存の `TF_MCP_ACCESS` 内の `redirect_uri` と `additional_redirect_uris` は無視される。次回のSecret更新時に削除してよい。Google側のコールバックは変えない。Terraformのジョブ概要とログには値を除いた差分要約が出る。
 
 ## 認証・ローカル設定
 

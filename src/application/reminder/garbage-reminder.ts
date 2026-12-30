@@ -47,6 +47,11 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 	const key = `garbage:${date}:${evening ? "evening" : "morning"}`;
 	const year = season(date);
 	if (schedule.closureYear === year && holidays(year).includes(date)) {
+		if (collection.labels.length)
+			return {
+				key,
+				text: `${title}\n家族の個別設定は${collection.labels.join("・")}です。区の公式案内では年末年始の休止期間なので、出す前に確認してください。\n${holidayUrl}`,
+			};
 		const conflict = holidays(year).flatMap((d) =>
 			schedule.overrides[d]?.length ? [`${d} ${schedule.overrides[d]?.join("・")}`] : [],
 		);

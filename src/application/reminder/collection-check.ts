@@ -25,9 +25,13 @@ export function districtClosed(text: string, code: District, year: number) {
 		!normalized.includes("年始開始日")
 	)
 		return false;
+	const headings = normalized
+		.split("\n")
+		.filter((l) => !l.includes("/") && !l.includes("について"))
+		.join("");
 	if (
-		!["可燃", "不燃", "プラスチック", "古紙", "びん・缶", "ペットボトル"].every((label) =>
-			normalized.includes(label),
+		!["可燃", "不燃", "プラスチック", "古紙", "びん・缶", "ペットボトル"].every(
+			(label) => headings.split(label).length - 1 === (code === "176" ? 2 : 4),
 		) ||
 		/訂正|変更|臨時|振替|例外|[0-9]月[0-9]+日/u.test(normalized)
 	)
@@ -43,6 +47,8 @@ export function districtClosed(text: string, code: District, year: number) {
 	);
 }
 function completeRow(line: string, width: number, year: number) {
+	const [left, right] = line.split(/(?:12\/\d+\(.\))+/u);
+	if (!left || left !== right?.split("1/")[0]) return false;
 	const dates = [...line.matchAll(/(12|1)\/(\d{1,2})\(([日月火水木金土])\)/gu)];
 	if (dates.length !== 2 * width || line.split("/").length !== dates.length + 1) return false;
 	return dates.every(([, month, num, weekday], i) => {

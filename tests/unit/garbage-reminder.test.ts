@@ -124,8 +124,14 @@ import {
 it("requires all district rows, both periods, year and weekday to match", () => {
 	const title =
 		"令和８年度 年末年始の資源回収・ごみ収集日一覧（〒176地区） 年内最終日 年始開始日 可燃 不燃 古紙 プラスチック びん・缶 ペットボトル";
-	const line = `名${"12/30(水)".repeat(5)}名${"1/4(月)".repeat(5)}`;
-	const all = [title, ...Array.from({ length: 23 }, (_, i) => `地区${i}${line}`)].join("\n");
+	const all = [
+		title,
+		"可燃 不燃 古紙 プラスチック びん・缶 ペットボトル",
+		...Array.from(
+			{ length: 23 },
+			(_, i) => `地区${i}名${"12/30(水)".repeat(5)}地区${i}名${"1/4(月)".repeat(5)}`,
+		),
+	].join("\n");
 	expect(districtClosed(all, "176", 2026)).toBe(true);
 	expect(districtClosed(all, "176", 2025)).toBe(false);
 	expect(districtClosed(all, "179", 2026)).toBe(false);
@@ -134,7 +140,8 @@ it("requires all district rows, both periods, year and weekday to match", () => 
 		all.replace("1/4(月)", "1/4(火)"),
 		all.slice(0, -5),
 		all.replace("地区1名", "地区0名"),
-		all.replace("可燃", ""),
+		`${all.replace("可燃", "")}\n可燃について`,
+		all.replace("地区0名1/4", "1/4"),
 		`${all}\n訂正 1月2日は収集します`,
 	])
 		expect(districtClosed(bad, "176", 2026)).toBe(false);
@@ -168,6 +175,10 @@ it("skips routine weeks, preserves manual changes and groups holiday warnings", 
 	expect(note?.text).toContain("個別設定");
 	const changed = { ...confirmed, overrides: { ...confirmed.overrides, "2026-12-31": ["手動"] } };
 	expect(planGarbageReminder(changed, time)?.text).toContain("手動");
+	const keys = Array.from({ length: 4 }, (_, i) =>
+		[time, morning].map((at) => planGarbageReminder(confirmed, at + i * 86400000)?.key),
+	).flat();
+	expect(new Set(keys)).toHaveLength(3);
 	const pending = {
 		...state,
 		window: "2026-12-30",

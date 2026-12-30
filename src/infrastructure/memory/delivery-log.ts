@@ -133,28 +133,38 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	stats(now: number) {
 		return this.sql
-			.exec<Omit<BriefingStats, "areas" | "review" | "comparison" | "secretary">>(
-				`SELECT
+			.exec<Omit<BriefingStats, "checks" | "areas" | "review" | "comparison" | "secretary">>(
+				`WITH outcomes AS (
+ SELECT d.*,matched,(status='skipped' OR (status='sent' AND kind!='extra' AND candidate IS NULL)) AS omitted
+ FROM family_deliveries d LEFT JOIN delivery_preparations USING(slot) WHERE at BETWEEN ? AND ?
+ )
+ SELECT count(*) total,
+ count(*) FILTER(WHERE status='sent' AND kind!='extra' AND candidate IS NULL) AS plain,
+ count(*) FILTER(WHERE status='sent' AND kind!='extra' AND candidate IS NOT NULL) AS bundled,
+ count(*) FILTER(WHERE status='rejected') AS rejected,
+ count(*) FILTER(WHERE omitted AND decision='disabled') AS disabled,
+ count(*) FILTER(WHERE omitted AND (decision IS NULL OR decision NOT IN ('disabled','empty','calendarMissing','filtered','suppressed','unavailable','stale','declined','failed'))) AS unknownReason,
  count(*) FILTER(WHERE status='sent' AND kind!='extra') AS scheduled,
  count(*) FILTER(WHERE status='sent' AND kind='extra') AS extra,
  count(*) FILTER(WHERE status='sent' AND candidate IS NOT NULL) AS proposals,
  count(*) FILTER(WHERE reaction='helpful') AS helpful,
  count(*) FILTER(WHERE reaction='later') AS later,
  count(*) FILTER(WHERE reaction='dismiss') AS dismiss,
- count(*) FILTER(WHERE status='skipped' AND decision NOT IN ('declined','failed')) AS skipped,
- count(*) FILTER(WHERE decision='empty') AS empty,
- count(*) FILTER(WHERE decision='calendarMissing') AS calendarMissing,
- count(*) FILTER(WHERE decision='filtered') AS filtered,
- count(*) FILTER(WHERE decision='suppressed') AS suppressed,
- count(*) FILTER(WHERE decision='unavailable') AS unavailable,
- count(*) FILTER(WHERE decision='stale') AS stale,
+ count(*) FILTER(WHERE status='skipped') AS skipped,
+ count(*) FILTER(WHERE omitted AND decision='empty') AS empty,
+ count(*) FILTER(WHERE omitted AND decision='calendarMissing') AS calendarMissing,
+ count(*) FILTER(WHERE omitted AND decision='filtered') AS filtered,
+ count(*) FILTER(WHERE omitted AND decision='suppressed') AS suppressed,
+ count(*) FILTER(WHERE omitted AND decision='unavailable') AS unavailable,
+ count(*) FILTER(WHERE omitted AND decision='stale') AS stale,
  count(*) FILTER(WHERE matched=1) AS matched,
  count(*) FILTER(WHERE matched=0) AS unmatched,
- count(*) FILTER(WHERE decision='declined') AS declined,
- count(*) FILTER(WHERE decision='failed') AS failed,
+ count(*) FILTER(WHERE omitted AND decision='declined') AS declined,
+ count(*) FILTER(WHERE omitted AND decision='failed') AS failed,
  count(*) FILTER(WHERE status='reserved') AS uncertain
- FROM family_deliveries LEFT JOIN delivery_preparations USING(slot) WHERE at>=?`,
+ FROM outcomes`,
 				now - 30 * 86400000,
+				now,
 			)
 			.one();
 	}
@@ -199,6 +209,12 @@ export class FamilyDeliveries implements DeliveryLog {
 				);
 		}
 		return reserved;
+	}
+	rejected(slot: Slot) {
+		this.sql.exec(
+			"UPDATE family_deliveries SET status='rejected' WHERE slot=? AND status='reserved'",
+			slot.key,
+		);
 	}
 	sent(slot: Slot) {
 		this.sql.exec("UPDATE family_deliveries SET status='sent' WHERE slot=?", slot.key);

@@ -30,7 +30,7 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 	return { labels: [...new Set(labels)], unconfirmed: false };
 }
 
-export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: number) {
+export function collectionTarget(scheduledTime: number) {
 	const local = new Date(scheduledTime + JST);
 	const hour = local.getUTCHours();
 	if (
@@ -41,6 +41,12 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 	const evening = hour === REMINDER_HOURS_JST.evening;
 	const target = new Date(local.getTime() + (evening ? DAY : 0));
 	const date = target.toISOString().slice(0, 10);
+	return { date, target, evening };
+}
+export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: number) {
+	const timing = collectionTarget(scheduledTime);
+	if (!timing) return null;
+	const { date, target, evening } = timing;
 	const collection = collectionOn(schedule, target);
 	if (!collection) return null;
 	const title = `${evening ? "明日" : "今日"}（${target.getUTCMonth() + 1}/${target.getUTCDate()}）のごみ・資源`;

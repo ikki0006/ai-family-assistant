@@ -3,6 +3,39 @@ import type {
 	PublicChecks,
 	PublicSource,
 } from "../../../application/ports/public-checks";
+import type { CheckCounts } from "../../../domain/proactive/schedule";
+const period = 30 * 86400000;
+// Telemetry is best effort, separate from the authoritative lease and delivery.
+export async function recordCheck(
+	db: D1Database,
+	family: string,
+	source: PublicSource,
+	sample: string,
+	outcome: Exclude<CheckState["status"], "active"> | "reused",
+	now: number,
+) {
+	await db
+		.batch([
+			db
+				.prepare("INSERT OR IGNORE INTO public_check_activity VALUES(?,?,?,?,?)")
+				.bind(family, source, sample, now, outcome),
+			db.prepare("DELETE FROM public_check_activity WHERE at<?").bind(now - period),
+		])
+		.catch(() => undefined);
+}
+export async function checkCounts(db: D1Database, family: string, now: number) {
+	return db
+		.prepare(`SELECT count(*) FILTER(WHERE outcome='ready') ready,
+ count(*) FILTER(WHERE outcome='unpublished') unpublished,
+ count(*) FILTER(WHERE outcome='failed') failed,
+ count(*) FILTER(WHERE outcome='stale') stale,
+ count(*) FILTER(WHERE outcome='reused') reused,
+ count(DISTINCT date(at/1000,'unixepoch','+9 hours')) FILTER(WHERE outcome='failed') failureDays
+ FROM public_check_activity WHERE family=? AND at BETWEEN ? AND ?`)
+		.bind(family, now - period, now)
+		.first<CheckCounts>()
+		.catch(() => null);
+}
 export function publicChecks(db: D1Database, family: string, source: PublicSource): PublicChecks {
 	return {
 		async load() {
@@ -27,7 +60,10 @@ export function publicChecks(db: D1Database, family: string, source: PublicSourc
 								"UPDATE public_checks SET revision=?,state=? WHERE family=? AND source=? AND revision=?",
 							)
 							.bind(...values, expected);
-			return (await query.run()).meta.changes === 1;
+			const changed = (await query.run()).meta.changes === 1;
+			if (changed && next.status !== "active")
+				await recordCheck(db, family, source, String(next.revision), next.status, Date.now());
+			return changed;
 		},
 	};
 }

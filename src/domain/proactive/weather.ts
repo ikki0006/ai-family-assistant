@@ -16,12 +16,12 @@ export type Forecast = {
 export function weatherScope(p: Preferences) {
 	return p.weather && p.weather !== "off" ? `${p.weather}/${p.version}` : undefined;
 }
-function cycle(at: number) {
+export function cycle(at: number) {
 	const start = dayStart(formatJst(at).slice(0, 10));
 	const h = (at - start) / hour;
 	return start + (h >= 17 ? 17 : h >= 11 ? 11 : h >= 5 ? 5 : -7) * hour;
 }
-function usableSlot(p: Preferences, slot: Slot, now: number) {
+export function usableSlot(p: Preferences, slot: Slot, now: number) {
 	if ([0, 6].includes(new Date(slot.day).getUTCDay())) return false;
 	if (slot.kind === "evening" || quiet(p, now)) return false;
 	if (slot.kind === "morning") return true;

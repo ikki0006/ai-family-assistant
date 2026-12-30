@@ -9,6 +9,7 @@ import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
+import { checkCounts } from "../infrastructure/persistence/d1/public-checks";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
 import { assetPanel } from "./assets";
@@ -63,12 +64,11 @@ export function createWeb(
 			...briefingSettings(DB, group),
 			stats: async () => {
 				const ns = env.CONVERSATIONS;
-				return (
-					ns
-						?.get(ns.idFromName(group))
-						.briefingStats?.()
-						.catch(() => null) ?? null
-				);
+				const stats = await ns
+					?.get(ns.idFromName(group))
+					.briefingStats?.()
+					.catch(() => null);
+				return stats ? { ...stats, checks: await checkCounts(DB, group, Date.now()) } : null;
 			},
 		},
 		calendars: calendarSettings(env, DB, group),

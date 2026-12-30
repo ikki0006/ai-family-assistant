@@ -344,6 +344,7 @@ it("publishes portable tool schemas and still rejects control and format charact
 			"list_threads",
 			"manage_collection",
 			"plan_job",
+			"propose_moneytree_household",
 			"read_saved_document",
 			"record_balance",
 			"set_moneytree_link",

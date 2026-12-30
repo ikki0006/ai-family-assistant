@@ -112,7 +112,7 @@ export class LineFinance {
 		prior: Session | undefined,
 	) {
 		const old = prior && draft(prior);
-		if (input.kind === "finish" && prior && old) {
+		if ((input.kind === "finish" || input.kind === "draft") && prior && old) {
 			const pending = this.service().resume(old);
 			return this.show(
 				prior,

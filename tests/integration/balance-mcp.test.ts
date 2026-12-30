@@ -16,6 +16,10 @@ import spendingMigration from "../../migrations/0024_family_asset_spending.sql?r
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
+import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
+import { familyAssets } from "../../src/application/balances/assets";
+import { lineFinance } from "../../src/application/balances/line-finance";
+import { financeText } from "../../src/application/balances/line-input";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { getHealth } from "../../src/application/health/get-health";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -23,6 +27,7 @@ import { createApp } from "../../src/bootstrap/create-app";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { createWeb } from "../../src/bootstrap/web";
 import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
+import { assetStore } from "../../src/infrastructure/persistence/d1/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
 import { registerBalanceTools } from "../../src/presentation/mcp/assets";
 import { createRouter } from "../../src/presentation/router/create-router";
@@ -56,6 +61,7 @@ beforeAll(async () => {
 	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
 	await db.exec(principalMigration);
+	await db.exec(proposalMigration);
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await db.exec(assetsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
@@ -69,6 +75,8 @@ beforeAll(async () => {
 	});
 });
 beforeEach(async () => {
+	await db.prepare("DELETE FROM family_asset_spending").run();
+	await db.prepare("DELETE FROM family_asset_household").run();
 	await db.prepare("DELETE FROM private_balance_records").run();
 	await db.prepare("DELETE FROM private_balance_accounts").run();
 });
@@ -128,6 +136,7 @@ it("initializes the official client, lists five tools and completes registration
 			"get_balance_summary",
 			"set_moneytree_link",
 			"sync_moneytree_balances",
+			"propose_moneytree_household",
 		]);
 		const account = data(
 			await client.callTool({
@@ -225,6 +234,7 @@ it("disables write tools in read-only mode and rejects owner_id as an argument",
 			"record_balance",
 			"set_moneytree_link",
 			"sync_moneytree_balances",
+			"propose_moneytree_household",
 		]);
 		expect(
 			(
@@ -546,8 +556,8 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 			method: "tools/list",
 			httpStatus: 200,
 			outcome: "success",
-			schemaVersion: "2.0.0",
-			toolCount: 25,
+			schemaVersion: "2.1.0",
+			toolCount: 26,
 			elapsedMs: expect.any(Number),
 		});
 		const wrong = await router().request(resource, {
@@ -586,7 +596,7 @@ it("wires family /mcp without LINE credentials and obtains only the configured p
 				method: method === "tools/call" ? method : "other",
 				httpStatus: 200,
 				outcome,
-				schemaVersion: "2.0.0",
+				schemaVersion: "2.1.0",
 				elapsedMs: expect.any(Number),
 			});
 		}
@@ -1006,4 +1016,212 @@ it("keeps old nickname records and balances intact until an explicit versioned r
 			},
 		]),
 	).toThrow("duplicate_account");
+});
+
+const month = "2026-10";
+const observed_at = "2026-11-03T09:00:00+09:00";
+const householdPanel = familyAssets(assetStore(db, group), () => Date.parse(observed_at));
+const flows = [
+	{ id: 1, kind: "salary", amount: 400000 },
+	{ id: 2, kind: "transfer", amount: 50000 },
+	{ id: 3, kind: "investment", amount: -20000 },
+	{ id: 4, kind: "living", amount: -100000 },
+	{ id: 5, kind: "interest", amount: -10000 },
+	{ id: 6, kind: "principal", amount: -60000 },
+	{ id: 7, kind: "card_payment", amount: -80000 },
+].map((r) => ({ ...r, day: "2026-10-15" }));
+function batch(account_id: string, transactions = flows) {
+	return {
+		month,
+		observed_at,
+		transaction_count: transactions.length,
+		summary_yen: 190000,
+		accounts: [{ account_id, moneytree, account_currency: "JPY", transactions }],
+	};
+}
+const proposal = "propose_moneytree_household";
+it("keeps drafts out of actuals and includes the confirmed usage month once with optimistic confirmation", async () => {
+	const c = await connect();
+	try {
+		const a = await service.createAccount("Bank", profile, moneytree);
+		const send = () => c.callTool({ name: proposal, arguments: batch(a.id) });
+		expect(data(await send())).toMatchObject({ state: "pending", unresolved: 0 });
+
+		expect(data(await send()).state).toBe("already_pending");
+		const row = async () => (await householdPanel.web()).household[0];
+		expect(await row()).toMatchObject({
+			version: 1,
+			result: null,
+			draft: {
+				needsReview: true,
+				summaryGap: 80000,
+				income: 400000,
+				consumption: 110000,
+				principal: 60000,
+				excluded: 2,
+				card: null,
+			},
+		});
+		expect(await assetStore(db, "another").household()).toEqual([]);
+		expect(JSON.stringify(await householdPanel.load())).not.toContain("400000");
+		expect(JSON.stringify(await send())).not.toContain("400000");
+		const entry = { key: "x", shop: "example", yen: 30000, day: "2026-10-03" };
+		const card = { month, version: 0, source: "PayPay", complete: true, entries: [entry] };
+		await householdPanel.saveSpending(card);
+		expect((await row())?.draft?.consumption).toBe(140000);
+		const line = lineFinance(householdPanel);
+		const input = financeText("先月の家計案", false);
+		if (!input) throw Error("missing route");
+		const ask = () => line.text(input.kind, input.text, undefined, "test");
+		const preview = await ask();
+		expect(preview.text).toContain("140,000円");
+		if (!preview.draft) throw Error("missing preview");
+		await householdPanel.saveSpending({ ...card, version: 1, entries: [{ ...entry, yen: 40000 }] });
+		expect((await line.choose(preview.draft, "save", "owner")).text).toContain("別の更新");
+		const latest = await ask();
+		if (!latest.draft) throw Error("missing preview");
+		await line.choose(latest.draft, "save", "owner");
+		expect(await row()).toMatchObject({ available: "190000", consumption: 150000, version: 2 });
+		expect((await row())?.draft).toBeUndefined();
+		expect(data(await send()).state).toBe("already_recorded");
+		expect((await row())?.consumption).toBe(150000);
+	} finally {
+		await c.close();
+	}
+});
+it("rejects incomplete, unrelated, duplicate, malformed and stale Moneytree imports", async () => {
+	const c = await connect();
+	try {
+		const a = await service.createAccount("Bank", profile, moneytree);
+		const base = batch(a.id);
+		const bad = [
+			batch(crypto.randomUUID()),
+			batch(a.id, [...flows, ...flows]),
+			batch(a.id, [{ id: 8, kind: "salary", day: "2026-10-01", amount: -1 }]),
+			{ ...base, transaction_count: 1 },
+			{ ...base, observed_at: "2026-11-01T00:00:00Z" },
+			{
+				...base,
+				accounts: [
+					{
+						...base.accounts[0],
+						moneytree: {
+							institution_entity_key: moneytree.institution_entity_key,
+							account_nickname: `moneytree:id:${moneytree.moneytree_account_id}`,
+						},
+					},
+				],
+			},
+			{ ...base, month: "2026-11" },
+			{ ...base, description: "private" },
+			{ ...base, accounts: [{ ...base.accounts[0], account_currency: "USD" }] },
+			{
+				...base,
+				accounts: [{ ...base.accounts[0], moneytree: { ...moneytree, moneytree_account_id: 12 } }],
+			},
+			{ ...base, accounts: [...base.accounts, ...base.accounts] },
+		];
+		for (const args of bad)
+			expect((await c.callTool({ name: proposal, arguments: args })).isError).toBe(true);
+		expect(await assetStore(db, group).household()).toEqual([]);
+		const send = () => c.callTool({ name: proposal, arguments: base });
+		expect(data(await send()).state).toBe("pending");
+		const old = await householdPanel.web();
+		expect(old.household[0]?.draft).toBeDefined();
+		await service.createAccount("second", profile, { ...moneytree, moneytree_account_id: 202 });
+		expect((await send()).isError).toBe(true);
+		expect((await householdPanel.web()).household[0]?.draft).toBeUndefined();
+		expect(
+			await householdPanel.change("owner", {
+				type: "household",
+				income: 1,
+				consumption: 1,
+				month,
+				version: 1,
+				cardVersion: 0,
+			}),
+		).toBe("conflict");
+	} finally {
+		await c.close();
+	}
+});
+
+it("leaves ambiguous deposits and repayments for review and protects manual edits", async () => {
+	const c = await connect();
+	try {
+		const a = await service.createAccount("Bank", profile, moneytree);
+		const args = {
+			...batch(
+				a.id,
+				[200, -1300].map((amount, i) => ({
+					id: i + 1,
+					kind: "unknown",
+					amount,
+					day: "2026-10-05",
+				})),
+			),
+			summary_yen: null,
+		};
+		const send = () => c.callTool({ name: proposal, arguments: args });
+		expect(data(await send())).toMatchObject({
+			state: "pending",
+			unresolved: 2,
+			summary_available: false,
+		});
+		const line = lineFinance(householdPanel);
+		const preview = await line.text("draft", "先月の家計案", undefined, "test");
+		expect(preview.text).toContain("入金200円、出金1,300円");
+		expect(preview.draft).toBeUndefined();
+		expect((await householdPanel.web()).household[0]).toMatchObject({
+			draft: { needsReview: true, summaryGap: null, principal: 0 },
+			result: null,
+		});
+		await householdPanel.change("owner", {
+			type: "household",
+			month,
+			version: 1,
+			cardVersion: 0,
+			income: null,
+			consumption: 300,
+			principal: 1000,
+		});
+		expect(data(await send()).state).toBe("already_recorded");
+		expect((await householdPanel.web()).household[0]).toMatchObject({
+			income: null,
+			consumption: 300,
+			principal: 1000,
+			result: null,
+		});
+	} finally {
+		await c.close();
+	}
+});
+
+it("accepts an idle linked deposit and replaces only the prior draft from an older read", async () => {
+	const c = await connect();
+	try {
+		const first = await service.createAccount("First", profile, moneytree);
+		const link = { ...moneytree, moneytree_account_id: 213 };
+		const second = await service.createAccount("Second", profile, link);
+		const payload = batch(first.id);
+		payload.accounts.unshift({
+			account_id: second.id,
+			moneytree: link,
+			account_currency: "JPY",
+			transactions: [],
+		});
+		const send = () => c.callTool({ name: proposal, arguments: payload });
+		expect(data(await send()).state).toBe("pending");
+		payload.observed_at = "2026-11-03T12:30:00+09:00";
+		payload.summary_yen = 312;
+		expect(data(await send()).state).toBe("pending");
+		payload.observed_at = observed_at;
+		expect((await send()).isError).toBe(true);
+		expect((await householdPanel.web()).household[0]).toMatchObject({
+			version: 2,
+			draft: { accounts: 2, summary: 312 },
+		});
+	} finally {
+		await c.close();
+	}
 });

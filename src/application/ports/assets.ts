@@ -1,19 +1,20 @@
 import type { FundEdit, Funds, fundView } from "../../domain/assets/funds";
-import type { Household, householdView } from "../../domain/assets/household";
+import type { Household, HouseholdRecord, householdView } from "../../domain/assets/household";
 import type { planReview, spendingReview } from "../../domain/assets/review";
 import type { Spending, SpendingSummary, spendingView } from "../../domain/assets/spending";
 import type { AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import type { Account, Entry, Profile, Target } from "../../domain/assets/value";
+export type HouseholdChange = Household & { cardVersion?: number | undefined };
 export type AssetChange =
-	| ({ type: "household" } & Household)
+	| ({ type: "household" } & HouseholdChange)
 	| FundEdit
 	| ({ type: "settings" } & AssetSettings)
 	| { type: "create"; name: string; profile: Profile; id: string }
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
-	household(): Promise<Household[]>;
-	saveHousehold(row: Household): Promise<boolean>;
+	household(): Promise<HouseholdRecord[]>;
+	saveHousehold(row: HouseholdChange): Promise<boolean>;
 	spendingSummary(from: string, to: string): Promise<SpendingSummary[]>;
 	spending(from: string, to: string): Promise<Spending[]>;
 	saveSpending(value: Spending): Promise<boolean>;

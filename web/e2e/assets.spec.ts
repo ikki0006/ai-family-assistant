@@ -770,3 +770,78 @@ test("reuses only checked balances and shows reserved deposits separately", asyn
 		others: [{ id: "1", shares: goals[1]?.shares }],
 	});
 });
+
+test("reviews excluded payments before saving an edited Moneytree proposal", async ({ page }) => {
+	let sent: unknown;
+	await page.route("**/api/assets", (r) => {
+		if (r.request().method() === "POST") {
+			sent = r.request().postDataJSON();
+			return r.fulfill({ json: { ok: true } });
+		}
+		const draft = {
+			accounts: 2,
+			count: 5,
+			income: 400000,
+			salary: 400000,
+			living: 50000,
+			interest: 5000,
+			principal: 10000,
+			consumption: 75000,
+			excluded: 0,
+			cardPayments: 20000,
+			card: 20000,
+			cardVersion: 3,
+			summary: 55000,
+			summaryGap: 0,
+			unresolved: 1,
+			unknownIn: 0,
+			unknownOut: 4500,
+			needsReview: true,
+		};
+		return r.fulfill({
+			json: {
+				viewer: "a",
+				categories: [],
+				plans: [],
+				liquidity: [],
+				settings: { version: 0, goal: null },
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2026-01", version: 0, deposits: [], goals: [], monthly: "0" },
+				household: [
+					{
+						month: "2025-12",
+						income: null,
+						consumption: null,
+						principal: null,
+						result: null,
+						version: 2,
+						draft,
+					},
+				],
+			},
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await tab(page, "家計");
+	await expect(page.getByText(/未分類1件/)).toBeVisible();
+	await expect(page.getByLabel("消費支出（円）")).toHaveValue("75000");
+	await page.getByLabel("消費支出（円）").fill("79500");
+	const save = page.getByRole("button", { name: "家計案を確定" });
+	await save.click();
+	expect(sent).toBeUndefined();
+	await page.getByLabel(/未反映の取引/).check();
+	page.once("dialog", (d) => d.accept());
+	await save.click();
+	await expect
+		.poll(() => sent)
+		.toEqual({
+			type: "household",
+			month: "2025-12",
+			version: 2,
+			cardVersion: 3,
+			income: 400000,
+			consumption: 79500,
+			principal: 10000,
+		});
+});

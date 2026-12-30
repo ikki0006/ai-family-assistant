@@ -14,6 +14,7 @@ import spendingMigration from "../../migrations/0024_family_asset_spending.sql?r
 import householdMigration from "../../migrations/0025_family_asset_household.sql?raw";
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
+import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
 import { assetQuery, reportSource } from "../../src/application/balances/asset-report";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import {
@@ -35,6 +36,7 @@ beforeAll(async () => {
 	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
 	await db.exec(principalMigration);
+	await db.exec(proposalMigration);
 	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])

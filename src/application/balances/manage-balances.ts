@@ -1,3 +1,5 @@
+import { bankTotals } from "../../domain/assets/household-import";
+import { shiftMonth } from "../../domain/assets/spending";
 import { type Profile, validLabel } from "../../domain/assets/value";
 import {
 	BalanceError,
@@ -5,6 +7,7 @@ import {
 	type BalanceRepository,
 	type MoneytreeEntry,
 	type MoneytreeLink,
+	type MonthlyImport,
 } from "../ports/balances";
 
 export function balanceDate(value: string): string {
@@ -52,6 +55,7 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 			return repo.sync(observed, normalized);
 		},
 		listAccounts: () => repo.accounts(),
+		proposeHousehold: (input: MonthlyImport) => proposeHousehold(repo, input),
 		recordBalance(input: BalanceInput) {
 			if (!Number.isSafeInteger(input.balance_yen)) throw new BalanceError("invalid_amount");
 			if (!/^[A-Za-z0-9_-]{8,128}$/.test(input.idempotency_key))
@@ -91,5 +95,49 @@ export function manageBalances(repo: BalanceRepository, owner: string) {
 							: "未記録の口座を除いた暫定合計です。",
 			};
 		},
+	};
+}
+
+async function proposeHousehold(repo: BalanceRepository, input: MonthlyImport) {
+	const observed = balanceDate(input.observed_at);
+	const current = new Date(Date.parse(observed) + 32400000).toISOString().slice(0, 7);
+	if (input.month !== shiftMonth(current, -1)) throw new BalanceError("invalid_period");
+	const eligible = (await repo.accounts()).filter(
+		(r) =>
+			r.profile.included &&
+			r.profile.plan === "通常" &&
+			r.profile.category === "預貯金" &&
+			r.moneytree,
+	);
+	const incoming = new Map(input.accounts.map((a) => [a.account_id, a]));
+	if (
+		!eligible.length ||
+		incoming.size !== input.accounts.length ||
+		incoming.size !== eligible.length
+	)
+		throw new BalanceError("incomplete_sources");
+	for (const row of eligible) {
+		const a = incoming.get(row.id);
+		if (
+			a?.account_currency !== "JPY" ||
+			a.moneytree.moneytree_account_id !== row.moneytree?.moneytree_account_id ||
+			a.moneytree.institution_entity_key !== row.moneytree.institution_entity_key
+		)
+			throw new BalanceError("unmatched");
+	}
+	const totals = bankTotals(
+		input.month,
+		input.accounts.map((a) => a.transactions),
+		input.transaction_count,
+		input.summary_yen,
+	);
+	if (!totals) throw new BalanceError("invalid_transactions");
+	const state = await repo.propose(input.month, observed, totals, eligible);
+	return {
+		state,
+		month: input.month,
+		transactions: totals.count,
+		unresolved: totals.unresolved,
+		summary_available: totals.summary !== null,
 	};
 }

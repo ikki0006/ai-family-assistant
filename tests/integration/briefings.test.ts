@@ -10,6 +10,7 @@ import funds from "../../migrations/0023_family_asset_funds.sql?raw";
 import spending from "../../migrations/0024_family_asset_spending.sql?raw";
 import household from "../../migrations/0025_family_asset_household.sql?raw";
 import principal from "../../migrations/0027_household_principal.sql?raw";
+import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -35,6 +36,7 @@ beforeAll(async () => {
 		principal,
 	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
+	await db.exec(proposalMigration);
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
 	for (const sql of [

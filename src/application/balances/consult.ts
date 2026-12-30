@@ -10,6 +10,7 @@ type Funds = Data["funds"];
 const yen = (value: number | string | bigint) => `${BigInt(value).toLocaleString("ja-JP")}円`;
 export function householdAnswer({ household, funds }: Data) {
 	const last = household.find((r) => r.month === shiftMonth(funds.month, -1));
+	if (last?.draft) return "先月分は確認待ちです。「先月の家計案」と送ってください。";
 	if (!last?.result) return "先月の手取りと消費支出を教えてください。";
 	const { savings, rate } = last.result;
 	const room =

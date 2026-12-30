@@ -3,7 +3,7 @@ import { cardName, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
 import type { FinanceButton } from "../ports/quick-reply";
 import { householdAnswer } from "./consult";
-import { type Proposal, example, proposal } from "./line-input";
+import { type Proposal, example, previewHousehold, proposal } from "./line-input";
 
 type Input = { rows: Row[]; card: string; ocr: boolean };
 type Batch = Input & {
@@ -22,7 +22,7 @@ type Result = { text: string; draft?: Draft; actions?: [Action, string][] };
 const cancel: [Action, string] = ["cancel", "キャンセル"];
 const conflict =
 	"別の更新があったため保存していません。最新の内容を確認してからやり直してください。";
-const help = `${example}\nカードの利用明細はCSV・画像・PDFをそのまま送れます。画像とPDFはGeminiで読み取るので、番号や氏名は隠してください。`;
+const help = `${example}\n「先月の家計案」でMoneytreeの集計を確認できます。\nカードの利用明細はCSV・画像・PDFをそのまま送れます。画像とPDFはGeminiで読み取るので、番号や氏名は隠してください。`;
 const jst = () => new Date(Date.now() + 32400000).toISOString().slice(0, 10);
 function display(b: Batch, detail = false): Result {
 	const actions: [Action, string][] = [];
@@ -156,6 +156,8 @@ async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 }
 async function advice(panel: AssetPanel, manual = false) {
 	const data = await panel.web();
+	if (data.household[0]?.draft)
+		return "先月の家計案があります。「先月の家計案」と送ると、金額を確認できます。";
 	const review = data.review;
 	if (review) return `今月の振り返り・${review.title}\n${review.reason}\n${review.action}`;
 	return manual || data.household[0]?.result ? householdAnswer(data) : "";
@@ -188,8 +190,9 @@ async function handleText(
 		return finish((await panel.spending(shiftMonth(jst().slice(0, 7), -1))).current);
 	if (kind === "help") return { text: help };
 	if (kind === "review") return { text: await advice(panel, true) };
-	if (kind === "change") {
-		const draft = proposal(text, await panel.web(), key, Date.now());
+	if (kind === "change" || kind === "draft") {
+		const data = await panel.web();
+		const draft = kind === "draft" ? previewHousehold(data) : proposal(text, data, key, Date.now());
 		if (typeof draft === "string") return { text: draft };
 		return {
 			text: `${draft.summary}\nこの内容で登録しますか？`,

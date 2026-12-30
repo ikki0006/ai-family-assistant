@@ -1,4 +1,5 @@
 import type { fundView } from "./funds";
+import type { HouseholdDraft } from "./household-import";
 import { shiftMonth } from "./spending";
 import { month as balanceMonth, monthlyDelta } from "./summary";
 import type { Account } from "./value";
@@ -10,6 +11,7 @@ export type Household = {
 	consumption: number | null;
 	principal?: number | null | undefined;
 };
+export type HouseholdRecord = Household & { draft?: HouseholdDraft };
 export function cashResult(row: Household) {
 	const { income, consumption } = row;
 	if (income === null || consumption === null) return null;
@@ -18,7 +20,7 @@ export function cashResult(row: Household) {
 	return { savings, rate };
 }
 export function householdView(
-	rows: Household[],
+	rows: HouseholdRecord[],
 	funds: ReturnType<typeof fundView>,
 	accounts: Account[] = [],
 ) {
@@ -27,7 +29,7 @@ export function householdView(
 	const months = [...new Set([...past, ...rows.map((r) => r.month)])].sort().reverse();
 	const current = funds.goals.length > 0 ? funds.monthly : null;
 	return months.map((month) => {
-		const row = rows.find((r) => r.month === month) ?? {
+		const row: HouseholdRecord = rows.find((r) => r.month === month) ?? {
 			month,
 			version: 0,
 			income: null,

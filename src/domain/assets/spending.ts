@@ -90,6 +90,9 @@ function reasonFor(increase: number, repeated: boolean, moreOften: boolean) {
 	if (moreOften) return "金額と回数が増えた利用先";
 	return increase >= 3000 ? "支出額の大きな増加" : null;
 }
+function rising(current: number, last = 0, prior = 0) {
+	return prior > 0 && last > prior && current > last;
+}
 function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof grouped>[]) {
 	return [...current.shops]
 		.map(([shop, item]) => {
@@ -104,6 +107,7 @@ function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof gr
 				item.count === 1;
 			const increase = delta / 3;
 			const reason = reasonFor(increase, repeated, item.count * 3 > times && times > 0);
+			const sustained = rising(item.yen, history[0]?.yen, history[1]?.yen);
 			const candidate = clean && !!reason && !item.necessary && !history.some((s) => s?.necessary);
 			const recurring = clean && repeated && history[0]?.yen === item.yen;
 			return {
@@ -111,6 +115,7 @@ function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof gr
 				...item,
 				previous: past.length ? (history[0]?.yen ?? 0) : null,
 				candidate,
+				sustained,
 				reason,
 				recurring,
 				delta,
@@ -142,7 +147,10 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		}
 	}
 	const shops = compare(stats, past);
-	const suggestion = shops.filter((s) => s.candidate).sort((a, b) => b.delta - a.delta)[0] ?? null;
+	const suggestion =
+		shops
+			.filter((s) => s.candidate)
+			.sort((a, b) => Number(b.sustained) - Number(a.sustained) || b.delta - a.delta)[0] ?? null;
 	return {
 		current,
 		total: stats.total,

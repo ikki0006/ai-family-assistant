@@ -27,6 +27,16 @@ export class FamilyDeliveries implements DeliveryLog {
 			"CREATE TABLE IF NOT EXISTS delivery_goal_reports(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE)",
 		);
 	}
+	hadMorning(day: string) {
+		return (
+			this.sql
+				.exec(
+					"SELECT 1 FROM family_deliveries WHERE slot=? AND status!='skipped'",
+					`${day}/morning`,
+				)
+				.toArray().length > 0
+		);
+	}
 	markGoalReport(slot: Slot) {
 		this.sql.exec("INSERT OR IGNORE INTO delivery_goal_reports VALUES(?)", slot.key);
 	}

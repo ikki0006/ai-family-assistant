@@ -29,15 +29,18 @@ async function record(store: AssetStore, change: Entry, now: number) {
 	if (!profile || !validEntry(change, profile, now)) return "invalid" as const;
 	return outcome(await store.save(change, new Date(now).toISOString()));
 }
+async function planFor(store: AssetStore, accounts: Account[], month: string) {
+	const [plans, rows] = await Promise.all([store.funds(), store.household(shiftMonth(month, -1))]);
+	const funds = fundView(plans, accounts, month);
+	return { funds, household: householdView(rows, funds, accounts) };
+}
 export async function reviewFor(
 	store: AssetStore,
 	accounts: Account[],
 	month: string,
 	cards?: CardReview,
 ) {
-	const [plans, rows] = await Promise.all([store.funds(), store.household(shiftMonth(month, -1))]);
-	const funds = fundView(plans, accounts, month);
-	const household = householdView(rows, funds, accounts);
+	const { funds, household } = await planFor(store, accounts, month);
 	const review =
 		planReview(funds, household) ??
 		spendingReview(shiftMonth(month, -1), cards ?? (await cardReview(store, month, "comparison")));
@@ -59,11 +62,29 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				return "invalid";
 			return outcome(await store.saveSpending(value));
 		},
+		async planning() {
+			const now = clock();
+			const accounts = await store.accounts(new Date(now).toISOString(), "monthly");
+			const plan = await planFor(
+				store,
+				accounts,
+				new Date(now + 32400000).toISOString().slice(0, 7),
+			);
+			return { ...plan, accounts: accounts.map((a) => ({ ...a, history: a.history.slice(0, 1) })) };
+		},
+		async review() {
+			const now = clock();
+			return reviewFor(
+				store,
+				await store.accounts(new Date(now).toISOString(), "monthly"),
+				new Date(now + 32400000).toISOString().slice(0, 7),
+			);
+		},
 		async monthlyReview() {
 			const now = clock();
 			const month = new Date(now + 32400000).toISOString().slice(0, 7);
 			const [accounts, cards] = await Promise.all([
-				store.accounts(new Date(now).toISOString()),
+				store.accounts(new Date(now).toISOString(), "monthly"),
 				cardReview(store, month, "available"),
 			]);
 			return { ...(await reviewFor(store, accounts, month, cards)), cards };

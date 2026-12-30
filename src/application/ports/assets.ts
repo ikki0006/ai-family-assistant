@@ -26,7 +26,7 @@ export interface AssetStore {
 	saveFunds(state: Funds, targets: Target[]): Promise<boolean>;
 	settings(): Promise<AssetSettings>;
 	saveSettings(settings: AssetSettings): Promise<boolean>;
-	accounts(now: string): Promise<Account[]>;
+	accounts(now: string, scope?: "monthly"): Promise<Account[]>;
 	profile(id: string): Promise<Profile | null>;
 	create(owner: string, id: string, name: string, profile: Profile): Promise<boolean>;
 	configure(target: Target, profile: Profile): Promise<boolean>;
@@ -39,6 +39,8 @@ type MonthlyReview = {
 	review: ReturnType<typeof planReview | typeof spendingReview>;
 };
 export interface AssetPanel {
+	planning(): Promise<Pick<MonthlyReview, "household" | "funds"> & { accounts: Account[] }>;
+	review(): Promise<MonthlyReview>;
 	monthlyReview(): Promise<MonthlyReview & { cards: CardReview }>;
 	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;

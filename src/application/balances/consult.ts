@@ -6,7 +6,7 @@ import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
 
 export const questions = ["household", "spending", "plan", "expense", "extra"] as const;
-type Data = Awaited<ReturnType<AssetPanel["web"]>>;
+type Data = Awaited<ReturnType<AssetPanel["review"]>>;
 type Funds = Data["funds"];
 const yen = (value: number | string | bigint) => `${BigInt(value).toLocaleString("ja-JP")}円`;
 export function householdAnswer({ household, funds }: Pick<Data, "household" | "funds">) {
@@ -78,7 +78,11 @@ function extra(funds: Funds, text: string, amount: number, available: string) {
 	const left = BigInt(available) - BigInt(funds.monthly) - BigInt(amount);
 	return `${g.name}の月の目安に${yen(amount)}上乗せすると、月${yen(pace)}で${shiftMonth(funds.month, months)}に目標に届く計算です。ほかの積立目安も続けると、先月の余力に対して月${yen(left < 0 ? -left : left)}${left < 0 ? "不足します" : "残ります"}。期限到来分は別途必要です。登録内容は変更していません。`;
 }
-export function simulate(data: Data, view: "expense" | "extra" | "plan", text: string) {
+export function simulate(
+	data: Pick<Data, "household" | "funds">,
+	view: "expense" | "extra" | "plan",
+	text: string,
+) {
 	const { funds } = data;
 	const last = data.household.find((h) => h.month === shiftMonth(funds.month, -1));
 	const pending = funds.goals.filter((g) => !g.status);
@@ -87,6 +91,7 @@ export function simulate(data: Data, view: "expense" | "extra" | "plan", text: s
 		return `${goal}\n全体の試算には「${pending[0]?.name}」など${pending.length}件の今月の残高・配分の確認が必要です。`;
 	if (!goal && view !== "expense") return "Webの「将来」で積立の目的と期限を設定してください。";
 	if (
+		last?.draft?.needsReview ||
 		last?.income == null ||
 		last.consumption == null ||
 		last.principal == null ||
@@ -184,7 +189,7 @@ export async function consult(
 	observe?: (result: import("../../core/diagnostics").AssetResult) => void,
 ) {
 	if (view !== "household" && view !== "spending")
-		return simulate(await panel.web(), view, latest.normalize("NFKC"));
+		return simulate(await panel.planning(), view, latest.normalize("NFKC"));
 	const data = await panel.monthlyReview().catch((error) => {
 		observe?.("failed");
 		throw error;

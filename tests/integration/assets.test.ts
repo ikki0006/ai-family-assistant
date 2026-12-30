@@ -1124,6 +1124,17 @@ it("selects private plan answers after routing and never writes a hypothetical a
 	await observed.read({ view: "household" });
 	expect(observations).toEqual([]);
 	const before = await p.web();
+	const unexpected = async () => {
+		throw Error("unexpected asset read");
+	};
+	const focused = familyAssets(
+		{ ...store, settings: unexpected, spending: unexpected, spendingSummary: unexpected },
+		() => Date.parse("2026-01-05"),
+	);
+	expect(await focused.planning()).toMatchObject({
+		funds: before.funds,
+		household: before.household,
+	});
 	async function ask(view: string, text: string) {
 		let resolve = async () => "";
 		const tool = assetQuery(
@@ -1205,6 +1216,19 @@ it("shares a review topic on the opted-in 15th without exposing the goal or its 
 	const report = (await feed.notes("2026-03-15", false)).report;
 	expect(report).toContain("計画より遅れている");
 	expect(report).not.toMatch(/非公開の目的|123,?456/);
+	const monday = "2026-03-23";
+	expect((await feed.notes(undefined, false, monday, true)).suggestion).toBeUndefined();
+	await web.change("family", {
+		type: "settings",
+		report: true,
+		weekly: true,
+		goal: null,
+		version: 1,
+	});
+	expect((await feed.notes(undefined, false, monday, false)).suggestion).toBeUndefined();
+	const missed = await feed.notes(undefined, false, monday, true);
+	expect(missed.suggestion?.key).toBe("review/2026-03");
+	expect(missed.suggestion?.message).not.toMatch(/非公開の目的|円/);
 	expect((await feed.notes("2026-03-01", false)).report).not.toContain("計画より");
 });
 

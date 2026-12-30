@@ -138,19 +138,6 @@ export function assetQuery(
 	};
 }
 
-function mondaySuggestion(data: Data, report: string, day?: string) {
-	if (!day || report || !data.settings.weekly) return;
-	const { summary, settings, progress } = data;
-	const week = summary.weekly;
-	if (week?.current.missing) return;
-	const month = day.slice(0, 7);
-	if (settings.goal?.month === month && progress && progress.remaining !== "0")
-		return {
-			key: `goal/${month}`,
-			message: "純資産の目標期限は今月です。次の大きな支払いも含めて、目標を見直しませんか？",
-		};
-}
-
 function reportsDeadline(data: Data, day?: string) {
 	return (
 		!!day?.endsWith("-15") &&
@@ -163,10 +150,37 @@ type AssetNotes = {
 	report: string;
 	budget: string;
 	revision?: string;
-	suggestion?: ReturnType<typeof mondaySuggestion>;
+	suggestion?: { key: string; message: string } | undefined;
 	goalReported?: boolean;
 };
 
+const messages = {
+	fund: "計画より遅れている積み立てがあります。期限の近い目標から、今の月額で間に合うか確認しませんか？",
+	capacity: "直近2か月は積立余力が目安を下回りました。無理なく続けられる金額を確認しませんか？",
+	spending: "先月のカード利用に増えた支出があります。予定どおりか振り返りませんか？",
+};
+async function weeklyReview(
+	store: AssetStore,
+	data: Data,
+	report: string,
+	day?: string,
+	catchUp = false,
+) {
+	if (!day || report || !data.settings.weekly) return;
+	const { summary, settings, progress } = data;
+	const week = summary.weekly;
+	if (week?.current.missing) return;
+	const month = day.slice(0, 7);
+	if (catchUp) {
+		const { review } = await reviewFor(store, data.accounts, month);
+		if (review) return { key: `review/${month}`, message: messages[review.topic] };
+	}
+	if (settings.goal?.month === month && progress && progress.remaining !== "0")
+		return {
+			key: `goal/${month}`,
+			message: "純資産の目標期限は今月です。次の大きな支払いも含めて、目標を見直しませんか？",
+		};
+}
 // The opt-in push includes aggregate amounts, never a shop, goal name or a transaction.
 async function monthlyBrief(store: AssetStore, data: Data, day?: string) {
 	if (!day) return "";
@@ -182,11 +196,6 @@ async function monthlyBrief(store: AssetStore, data: Data, day?: string) {
 		return funds.monthly === null
 			? [report, "未確認の積み立てがあります。今月の配分を確認しませんか？"].join("\n")
 			: report;
-	const messages = {
-		fund: "計画より遅れている積み立てがあります。期限と月額を見直しませんか？",
-		capacity: "直近2か月は積立余力が目安を下回りました。無理なく続けられる金額を確認しませんか？",
-		spending: "先月のカード利用に増えた支出があります。予定どおりか振り返りませんか？",
-	};
 	return [report, messages[review.topic]].join("\n");
 }
 export function reportSource(store: AssetStore, clock = Date.now) {
@@ -194,7 +203,12 @@ export function reportSource(store: AssetStore, clock = Date.now) {
 		async enabled() {
 			return (await store.settings()).report;
 		},
-		async notes(day: string | undefined, budget: boolean, monday?: string): Promise<AssetNotes> {
+		async notes(
+			day: string | undefined,
+			budget: boolean,
+			monday?: string,
+			catchUp = false,
+		): Promise<AssetNotes> {
 			const empty = { report: "", budget: "" };
 			if (!day && !budget && !monday) return empty;
 			const settings = await store.settings();
@@ -202,6 +216,7 @@ export function reportSource(store: AssetStore, clock = Date.now) {
 			const data = await portfolio(store, clock(), settings);
 			if (!data.summary.count) return empty;
 			const report = await monthlyBrief(store, data, day);
+			const suggestion = await weeklyReview(store, data, report, monday, catchUp);
 			if ((await store.settings()).version !== settings.version) return empty;
 			// Used in memory only to reject edits between selection and delivery.
 			const revision = JSON.stringify([
@@ -213,7 +228,7 @@ export function reportSource(store: AssetStore, clock = Date.now) {
 				budget: budget ? liquidityNote(data) : "",
 				revision,
 				goalReported: reportsDeadline(data, day),
-				suggestion: mondaySuggestion(data, report, monday),
+				suggestion,
 			};
 		},
 	};

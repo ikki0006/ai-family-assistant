@@ -9,11 +9,12 @@ export function toolCall(name: string, args: Record<string, unknown> = {}) {
 export function modelText(text: string) {
 	return completion({ text });
 }
-export function decision(choice = "new", suggest = false) {
+export function decision(choice = "new", suggest = false, relation = "independent") {
 	const no = { noul: 0, confidence: 1 };
 	return Response.json({
 		answers: {
 			directed_to_bot: no,
+			relation: { choice: relation, confidence: 1 },
 			should_participate: { noul: suggest ? 1 : 0, confidence: 1 },
 			schedule_read: no,
 			thread: { choice, confidence: 1 },
@@ -22,11 +23,16 @@ export function decision(choice = "new", suggest = false) {
 }
 
 // Keep scripted tool responses independent of the shared routing call.
-export function withDecisions(generate: (input: { endpoint: string }) => unknown) {
+export function withDecisions(
+	generate: (input: { endpoint: string }) => unknown,
+	relations: string[] = [],
+) {
 	return {
 		gateway: () => ({
-			run: (input: { endpoint: string }) =>
-				input.endpoint === "v1beta/decisions" ? decision() : generate(input),
+			run: (input: { endpoint: string; query: { questions?: { relation?: unknown } } }) =>
+				input.endpoint === "v1beta/decisions"
+					? decision("new", false, input.query.questions?.relation ? relations.shift() : undefined)
+					: generate(input),
 		}),
 	};
 }

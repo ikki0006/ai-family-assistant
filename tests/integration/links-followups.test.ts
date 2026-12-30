@@ -62,8 +62,6 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 			.mockImplementationOnce(async () =>
 				result('{"text":"架空公園で合っていますか？","choices":["はい","違います"]}'),
 			)
-			.mockImplementationOnce(async () => result('{"reply":false}'))
-			.mockImplementationOnce(async () => result('{"reply":true}'))
 			.mockImplementationOnce(async () => result("行きたい公園リストに追加しますか？"));
 		Object.defineProperty(instance, "env", {
 			configurable: true,
@@ -71,7 +69,7 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: withDecisions(run),
+				AI: withDecisions(run, ["unclear", "answer"]),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -159,7 +157,6 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 					'{"text":"行きたい公園リストに架空公園を追加する、で合っていますか？","choices":["はい","違います"]}',
 				),
 			)
-			.mockImplementationOnce(async () => result('{"reply":true}'))
 			.mockImplementationOnce(async () => toolCall("list_collections"))
 			.mockImplementationOnce(async () =>
 				toolCall("manage_collection", { op: "create", name: "行きたい公園", text: "架空公園" }),
@@ -171,7 +168,7 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: withDecisions(run),
+				AI: withDecisions(run, ["answer"]),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -201,7 +198,7 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 			expect(jobs[2]?.followupId).toBe(jobs[1]?.followupId);
 			await instance.answer(jobs[1] as GenerationJob);
 			await instance.answer(jobs[2] as GenerationJob);
-			expect(run).toHaveBeenCalledTimes(4);
+			expect(run).toHaveBeenCalledTimes(3);
 			const saved = (await createFamilyLists(db).load(group)).lists;
 			expect(saved).toHaveLength(1);
 			expect(JSON.stringify(run.mock.calls)).toContain("two");

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { immediateContinuation } from "../../src/application/conversation/continuation";
+import { clarification, precedingExchange } from "../../src/application/conversation/continuation";
 
 const user = {
 	role: "user" as const,
@@ -20,20 +20,16 @@ const reply = {
 const latest = { ...user, text: "家を出る１５分前に通知して！", id: "next", occurredAt: 2000 };
 
 it("only continues the same speaker's uninterrupted recent exchange", () => {
-	expect(immediateContinuation([user, reply, latest])?.clarification).toContain("15分前");
-	expect(immediateContinuation([user, reply, { ...latest, text: "他には？" }])?.replyId).toBe(
-		"reply",
-	);
-	expect(immediateContinuation([user, reply, { ...latest, speaker: "other" }])).toBeUndefined();
-	expect(immediateContinuation([user, reply, user, latest])).toBeUndefined();
-	expect(immediateContinuation([user, reply, { ...latest, occurredAt: 301001 }])).toBeUndefined();
-	expect(
-		immediateContinuation([user, { ...reply, text: "映画は9時からです。" }, latest]),
-	).toBeUndefined();
+	expect(clarification(latest.text, reply.text, "departure")).toContain("15分前");
+	expect(precedingExchange([user, reply, { ...latest, text: "他には？" }])?.reply.id).toBe("reply");
+	expect(precedingExchange([user, reply, { ...latest, speaker: "other" }])).toBeUndefined();
+	expect(precedingExchange([user, reply, user, latest])).toBeUndefined();
+	expect(precedingExchange([user, reply, { ...latest, occurredAt: 301001 }])).toBeUndefined();
+	expect(clarification(latest.text, "映画は9時からです。", "departure")).toBeUndefined();
 });
 it.each(["ママ、家を出る１５分前に通知して", "ありがとう", "明日も雨かな", "了解"])(
 	"leaves %s to ordinary routing",
 	(text) => {
-		expect(immediateContinuation([user, reply, { ...latest, text }])).toBeUndefined();
+		expect(clarification(text, reply.text, "independent")).toBeUndefined();
 	},
 );

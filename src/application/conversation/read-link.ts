@@ -2,7 +2,7 @@ import type { Diagnostics } from "../ports/diagnostics";
 import type { TextGenerator } from "../ports/text-generator";
 import { PageReadError, type PageReadFailure, type WebPageReader } from "../ports/web-page-reader";
 import { identityPrompt } from "../prompts/identity";
-import { followupPrompt, linkPrompt } from "../prompts/links";
+import { linkPrompt } from "../prompts/links";
 import { messageUrls } from "./message-url";
 import { parseReplyChoices } from "./reply-choices";
 export async function readLink(
@@ -51,39 +51,6 @@ export async function readLink(
 	);
 	return { text: `${result.text.slice(0, 1500)}\n参照: ${url}`, choices: result.choices };
 }
-export async function isQuestionReply(
-	question: string,
-	reply: string,
-	generator: TextGenerator,
-	interveningConversation = "",
-	improvement = false,
-): Promise<boolean | "history" | "improvement" | "unavailable"> {
-	try {
-		const raw = await generator.generate({
-			system: followupPrompt,
-			messages: [
-				{
-					role: "user",
-					content: JSON.stringify({ question, reply, interveningConversation, improvement }),
-				},
-			],
-		});
-		const result = JSON.parse(
-			raw
-				.trim()
-				.replace(/^```(?:json)?\s*/, "")
-				.replace(/\s*```$/, ""),
-		);
-		if (result?.reply === "improvement") return "improvement";
-		if (result?.reply === "history") return "history";
-		if (typeof result?.reply === "boolean") return result.reply;
-		throw new Error("Invalid followup classification");
-	} catch {
-		// An example given during improvement consultation must not become a live command.
-		return improvement ? "unavailable" : false;
-	}
-}
-
 const pageFailureMessages: Record<PageReadFailure, string> = {
 	unsupported:
 		"このURLは読み取り対象外です。公開された通常のWebページのURLか、内容が見える画像を送ってください。",

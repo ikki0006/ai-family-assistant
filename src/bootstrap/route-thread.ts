@@ -1,5 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { immediateContinuation, precedingExchange } from "../application/conversation/continuation";
+import { precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -14,6 +14,9 @@ import type { Bindings } from "./create-app";
 export type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
 
 type DecisionRoute = Route & { unavailable?: boolean };
+function independent(route: DecisionRoute) {
+	return !route.answered && !route.continued && route.mode !== "observe";
+}
 async function decide(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -25,10 +28,14 @@ async function decide(
 	const { AI, AI_GATEWAY_ID } = env;
 	// Even the first explicit request needs intent routing when there is no thread to match.
 	if (input.quotedThread) return routeConversation(input, undefined);
-	if (!AI || !AI_GATEWAY_ID || (input.passive && !store.threads.reserveScan(Date.now())))
+	const limited = () => input.passive && !store.threads.reserveScan(Date.now());
+	if (!AI || !AI_GATEWAY_ID || (!input.pending && limited()))
 		return { ...(await routeConversation(input, undefined)), unavailable: true };
 	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
 	const initial = await routeConversation(input, engine);
+	// A pending question has its own bounded scan budget. Charge ordinary turns only once identified.
+	if (input.pending && independent(initial) && limited())
+		return { mode: "observe", unavailable: true };
 	if (!initial.lookup || initial.mode === "observe") return initial;
 	const result = await resolveContext(
 		input,
@@ -62,19 +69,33 @@ function combine(
 	];
 }
 
-function continuationRoute(
+function references(
 	store: SessionConversationStore,
 	job: GenerationJob,
 	snapshot: ConversationSnapshot,
-	historyRequest: boolean,
+	question?: { text: string; improvement: number },
 ) {
-	if (!job.passive || job.quotedMessageId || job.followupId || historyRequest) return;
-	const pair = immediateContinuation(snapshot.messages);
-	if (!pair) return;
-	const thread = store.threads.replyThread(pair.userId, pair.replyId);
-	if (thread) return { thread, clarification: pair.clarification };
+	if (job.quotedMessageId || snapshot.messages.at(-1)?.id.startsWith("postback:")) {
+		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
+		return quotedThread ? { quotedThread } : {};
+	}
+	const pair = job.passive && precedingExchange(snapshot.messages);
+	const previous = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
+	const thread = question && store.threads.anchor(undefined, job.followupId);
+	if (question && !thread) return;
+	return {
+		...(previous ? { previous } : {}),
+		...(thread && question
+			? { pending: { text: question.text, improvement: !!question.improvement, thread } }
+			: {}),
+	};
 }
-
+function routedJob(job: GenerationJob, input: RoutingInput, route: DecisionRoute): GenerationJob {
+	if (!input.pending) return job;
+	if (route.answered) return { ...job, passive: false };
+	const { followupId: _unused, ...rest } = job;
+	return rest;
+}
 export async function routeThread(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -83,7 +104,7 @@ export async function routeThread(
 	locked: <T>(fn: () => Promise<T>) => Promise<T>,
 	log: ConversationLog,
 	photos: { id: string; at: number }[] = [],
-	historyRequest = false,
+	question?: { text: string; improvement: number },
 ) {
 	const latest = snapshot.messages.at(-1);
 	if (!latest) return;
@@ -93,11 +114,9 @@ export async function routeThread(
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
 
-		const continuation = continuationRoute(store, job, snapshot, historyRequest);
-		if (continuation) return { continuation, passive, recent: snapshot.messages, candidates: [] };
-		const quotedThread = historyRequest
-			? undefined
-			: threads.anchor(job.quotedMessageId, job.followupId);
+		const refs = references(store, job, snapshot, question);
+		if (!refs) return;
+		const quotedThread = refs.quotedThread;
 		const candidates: RoutingInput["candidates"] = quotedThread
 			? []
 			: await store.threadCandidates(latest.occurredAt, latest.text);
@@ -112,34 +131,32 @@ export async function routeThread(
 			photos,
 			recent: snapshot.messages,
 			candidates,
-			...(quotedThread ? { quotedThread } : {}),
+			...refs,
 		};
 	});
 	if (!input) return;
 	let route: DecisionRoute;
 	try {
-		route = input.continuation
-			? { mode: "respond", thread: input.continuation.thread, approval: true }
-			: await decide(env, store, input, log, latest.occurredAt, snapshot);
+		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = { mode: passive ? "observe" : "respond", lookup: true, unavailable: true };
+		route = { mode: passive || question ? "observe" : "respond", lookup: true, unavailable: true };
 	}
-	if (historyRequest) route.mode = "read";
+	const effective = routedJob(job, input, route);
 	log.routing(
 		route.mode,
 		input.candidates.length,
 		Boolean(route.thread),
-		Boolean("quotedThread" in input && input.quotedThread),
-		Boolean(input.continuation),
+		Boolean(input.quotedThread),
+		Boolean(route.continued),
 	);
 	const thread = route.thread ?? crypto.randomUUID();
 	const proposal = needsApproval(route);
-	const finance = historyRequest || job.followupId ? undefined : route.finance;
+
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
-		recordRoute(store, route, job, snapshot, log, env.CF_VERSION_METADATA?.id);
+		recordRoute(store, route, effective, snapshot, log, env.CF_VERSION_METADATA?.id);
 		if (route.mode === "observe") {
 			if (route.start || route.thread) threads.link(latest.id, thread);
 			return;
@@ -152,9 +169,10 @@ export async function routeThread(
 		return {
 			thread,
 			mode: route.mode,
-			clarification: input.continuation?.clarification,
+			job: effective,
+			clarification: route.clarification,
 			improvement: route.improvement,
-			finance,
+			finance: route.finance,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,

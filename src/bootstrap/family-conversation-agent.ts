@@ -4,17 +4,11 @@ import { Sessions } from "agents/sessions";
 import { confirmOptions, eraseRequest } from "../application/conversation/confirmation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { isBareUrl } from "../application/conversation/message-url";
-import { explicitReminderRequest } from "../application/conversation/participation";
-import { isQuestionReply } from "../application/conversation/read-link";
 import { receiveConversation } from "../application/conversation/receive-conversation";
 import {
 	type IncomingText,
 	createRespondToMention,
 } from "../application/conversation/respond-to-mention";
-import {
-	improvementFollowup,
-	requestsImprovementProposal,
-} from "../application/improvements/handle-improvement";
 import { manageResearch } from "../application/jobs/manage-research";
 import { spaceCommand } from "../application/jobs/spaces";
 import { memoryCommand } from "../application/memory/memory-commands";
@@ -341,20 +335,22 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const quoted =
 			incoming.quotedMessageId && this.photos.quoted(incoming.quotedMessageId, Date.now());
 		if (quoted) return this.answerPhotoQuestion(incoming, snapshot, quoted, log);
-		const followup = await this.classifyFollowup(incoming, snapshot, log);
-		if (!followup) return;
-		const { job } = followup;
+		const question = incoming.followupId
+			? this.questions.get(incoming.followupId, Date.now())
+			: undefined;
+		if (incoming.followupId && !question) return;
 		const routed = await routeThread(
 			this.env,
 			this.store,
-			job,
+			incoming,
 			snapshot,
 			(fn) => this.locked(fn),
 			log,
 			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
-			followup.kind === "history",
+			question,
 		);
-		if (!routed || (followup.kind === "improvement" && !routed.improvement)) return;
+		if (!routed) return;
+		const { job } = routed;
 		if (!(await this.canReply(routed, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo, log);
 		let sentId: string | undefined;
@@ -493,54 +489,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const meta = this.store.meta();
 		if (meta.epoch !== snapshot.epoch || meta.revision !== snapshot.revision) return false;
 		return !followupId || Boolean(this.questions.get(followupId, Date.now()));
-	}
-	private improvementCandidate(job: GenerationJob, snapshot: ConversationSnapshot) {
-		const latest = snapshot.messages.at(-1);
-		if (
-			!latest ||
-			job.quotedMessageId ||
-			latest.speaker === "unknown" ||
-			isBareUrl(latest.text) ||
-			requestsImprovementProposal(latest.text)
-		)
-			return;
-		// Mentions and reminder examples bypass ordinary pending questions.
-		if (job.passive && !explicitReminderRequest(latest.text)) return;
-		return this.questions.candidate(latest.occurredAt, Date.now(), true);
-	}
-	private async classifyFollowup(
-		job: GenerationJob,
-		snapshot: ConversationSnapshot,
-		log: typeof diagnostics,
-	): Promise<{ job: GenerationJob; kind?: "improvement" | "history" } | undefined> {
-		const followup = job.followupId
-			? this.questions.get(job.followupId, Date.now())
-			: this.improvementCandidate(job, snapshot);
-		if (!followup) return job.followupId ? undefined : { job };
-		if (job.quotedMessageId) return { job };
-		const latest = snapshot.messages.at(-1)?.text ?? "";
-		const kind = await isQuestionReply(
-			followup.text,
-			latest,
-			this.generator(10_000, [], log),
-			JSON.stringify(
-				snapshot.messages
-					.slice(0, -1)
-					.filter((m) => m.occurredAt >= followup.created)
-					.slice(-6)
-					.map((m) => ({ role: m.role, speaker: m.speaker, text: m.text.slice(0, 500) })),
-			),
-			!!followup.improvement,
-		);
-		if (kind === "unavailable") return;
-		if (kind === true) return { job: { ...job, followupId: followup.id, passive: false } };
-		if (!job.followupId) return { job };
-		if (kind === "improvement") {
-			// An independent request must pass ordinary recipient and intent checks.
-			const { followupId: _ignored, ...rest } = job;
-			return { job: { ...rest, passive: true }, kind };
-		}
-		if (kind === "history") return { job, kind };
 	}
 	private async answerPhotoQuestion(
 		job: GenerationJob,
@@ -845,15 +793,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return id ? this.questions.get(id, now) : undefined;
 		}
 		return !message.unsend &&
-			!message.mentioned &&
 			!message.postback &&
-			!explicitReminderRequest(message.text) &&
-			!improvementFollowup(message.text) &&
-			!requestsImprovementProposal(message.text) &&
 			message.speaker &&
 			message.speaker !== "unknown" &&
 			message.text.length <= 2000
-			? this.questions.candidate(message.occurredAt ?? 0, now)
+			? this.questions.candidate(message.occurredAt ?? 0, now, message.mentioned)
 			: undefined;
 	}
 
@@ -878,7 +822,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const followup = this.followupCandidate(message, now);
 		const bareLink = !message.unsend && !message.quotedMessageId && isBareUrl(message.text);
 		const passive =
-			!followup &&
 			!bareLink &&
 			!message.unsend &&
 			!message.mentioned &&

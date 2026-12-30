@@ -7,6 +7,7 @@ export interface DecisionRequest {
 		"directed_to_bot" | "should_participate" | "schedule_read" | "needs_history" | "thread",
 		DecisionQuestion
 	> & {
+		relation?: DecisionQuestion;
 		finance_read?: DecisionQuestion;
 		should_propose_job?: DecisionQuestion;
 		improvement_request?: DecisionQuestion;
@@ -19,6 +20,7 @@ export interface DecisionEngine {
 		improvement_request?: undefined | { noul: number; confidence: number };
 		should_propose_job?: undefined | { noul: number; confidence: number };
 		needs_history?: undefined | { noul: number; confidence: number };
+		relation?: undefined | { choice: string; confidence: number };
 		finance_read?: undefined | { choice: string; confidence: number };
 		schedule_read: { noul: number; confidence: number };
 		thread: { choice: string; confidence: number };

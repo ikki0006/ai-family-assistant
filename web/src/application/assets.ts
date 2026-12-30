@@ -105,8 +105,8 @@ export function unchangedAllocation(data: Portfolio): Extract<Change, { type: "f
 	const targets = data.accounts.filter((a) => ids.has(a.id)).map(target);
 	if (valid.length !== ids.size || targets.length !== ids.size || targets.length > 150) return null;
 	const { id, name, month: deadline, yen, shares } = first;
-	const action = {
-		type: "fund" as const,
+	return {
+		type: "fund",
 		version,
 		asOf: month,
 		close: false,
@@ -114,6 +114,4 @@ export function unchangedAllocation(data: Portfolio): Extract<Change, { type: "f
 		others: remaining.map(({ id, shares }) => ({ id, shares })),
 		targets,
 	};
-	// Larger edits can still be confirmed individually within the asset endpoint's body limit.
-	return new TextEncoder().encode(JSON.stringify(action)).length <= 32768 ? action : null;
 }

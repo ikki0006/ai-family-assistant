@@ -241,7 +241,8 @@ function ConfirmExisting({ data, api, refresh }: Props) {
 	const [busy, wait] = useState(false);
 	const [error, warn] = useState("");
 	const action = unchangedAllocation(data);
-	if (!action) return null;
+	// Larger edits can still be confirmed individually within the asset endpoint’s body limit.
+	if (!action || new TextEncoder().encode(JSON.stringify(action)).length > 32768) return null;
 	async function confirm() {
 		if (!action) return;
 		wait(true);

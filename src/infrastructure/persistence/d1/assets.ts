@@ -194,7 +194,7 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 							.bind(...values, version);
 			return (await stmt.run()).meta.changes === 1;
 		},
-		async accounts(now) {
+		async accounts(now, scope) {
 			const rows = await db
 				.prepare(`WITH visible AS (
  SELECT * FROM private_balance_accounts WHERE family_group=?
@@ -204,10 +204,10 @@ export function assetStore(db: D1Database, group: string): AssetStore {
   ,row_number() OVER (PARTITION BY account_id,strftime('%Y-%m',as_of,'+9 hours') ORDER BY as_of DESC,sequence DESC) month_pos FROM private_balance_records WHERE as_of<=? AND account_id IN (SELECT id FROM visible))
  SELECT a.id,a.display_name name,a.profile,a.version,${head} head,r.seq,r.yen,r.at,r.details,r.observed_at,r.source_updated_at,r.account_version,
  json_type(a.moneytree,'$.moneytree_account_id')='integer' linked
- FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.pos<=100 OR r.month_pos=1 OR
- (r.observed_at<=?2 AND date(r.observed_at,'+9 hours')>=date(?2,'+9 hours','-13 days') AND strftime('%w',r.observed_at,'+9 hours')='0'))
+ FROM visible a LEFT JOIN ranked r ON a.id=r.account_id AND (r.month_pos=1 OR (?3 AND (r.pos<=100 OR
+ (r.observed_at<=?2 AND date(r.observed_at,'+9 hours')>=date(?2,'+9 hours','-13 days') AND strftime('%w',r.observed_at,'+9 hours')='0'))))
  ORDER BY a.display_name,a.id,r.pos`)
-				.bind(group, now)
+				.bind(group, now, Number(scope !== "monthly"))
 				.all<
 					Row & {
 						id: string;

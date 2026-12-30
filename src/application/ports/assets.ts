@@ -26,7 +26,7 @@ export interface AssetStore {
 	saveFunds(state: Funds, targets: Target[]): Promise<boolean>;
 	settings(): Promise<AssetSettings>;
 	saveSettings(settings: AssetSettings): Promise<boolean>;
-	accounts(now: string): Promise<Account[]>;
+	accounts(now: string, scope?: "monthly"): Promise<Account[]>;
 	profile(id: string): Promise<Profile | null>;
 	create(owner: string, id: string, name: string, profile: Profile): Promise<boolean>;
 	configure(target: Target, profile: Profile): Promise<boolean>;

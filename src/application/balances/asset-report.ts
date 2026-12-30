@@ -171,14 +171,15 @@ async function weeklyReview(
 	const week = summary.weekly;
 	if (week?.current.missing) return;
 	const month = day.slice(0, 7);
+	if (catchUp) {
+		const { review } = await reviewFor(store, data.accounts, month);
+		if (review) return { key: `review/${month}`, message: messages[review.topic] };
+	}
 	if (settings.goal?.month === month && progress && progress.remaining !== "0")
 		return {
 			key: `goal/${month}`,
 			message: "純資産の目標期限は今月です。次の大きな支払いも含めて、目標を見直しませんか？",
 		};
-	if (!catchUp) return;
-	const { review } = await reviewFor(store, data.accounts, month);
-	if (review) return { key: `review/${month}`, message: messages[review.topic] };
 }
 // The opt-in push includes aggregate amounts, never a shop, goal name or a transaction.
 async function monthlyBrief(store: AssetStore, data: Data, day?: string) {

@@ -64,7 +64,7 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 		},
 		async planning() {
 			const now = clock();
-			const accounts = await store.accounts(new Date(now).toISOString());
+			const accounts = await store.accounts(new Date(now).toISOString(), "monthly");
 			const plan = await planFor(
 				store,
 				accounts,
@@ -76,7 +76,7 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			const now = clock();
 			return reviewFor(
 				store,
-				await store.accounts(new Date(now).toISOString()),
+				await store.accounts(new Date(now).toISOString(), "monthly"),
 				new Date(now + 32400000).toISOString().slice(0, 7),
 			);
 		},
@@ -84,7 +84,7 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			const now = clock();
 			const month = new Date(now + 32400000).toISOString().slice(0, 7);
 			const [accounts, cards] = await Promise.all([
-				store.accounts(new Date(now).toISOString()),
+				store.accounts(new Date(now).toISOString(), "monthly"),
 				cardReview(store, month, "available"),
 			]);
 			return { ...(await reviewFor(store, accounts, month, cards)), cards };

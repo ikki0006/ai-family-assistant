@@ -1,4 +1,5 @@
 import { fundView } from "../../domain/assets/funds";
+import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import { type Entry, validEntry, validLabel } from "../../domain/assets/value";
 import type { AssetPanel, AssetStore } from "../ports/assets";
@@ -25,6 +26,15 @@ async function record(store: AssetStore, change: Entry, now: number) {
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
+		async spending(month) {
+			const rows = await store.spending(shiftMonth(month, -3), month);
+			return spendingView(rows, month, new Date(clock() + 9 * 3600000).toISOString().slice(0, 7));
+		},
+		async saveSpending(value) {
+			if (!validSpending(value, new Date(clock() + 9 * 3600000).toISOString().slice(0, 10)))
+				return "invalid";
+			return outcome(await store.saveSpending(value));
+		},
 		async web() {
 			const data = await this.load();
 			return {

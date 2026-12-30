@@ -114,7 +114,37 @@ export const briefingApi: import("../application/briefings").BriefingApi = {
 	},
 };
 
+import { cardCsv } from "./card-csv";
 export const assetApi: import("../application/assets").AssetApi = {
+	cardCsv,
+	async spending(month) {
+		const r = await client.api.spending.$get(
+			{},
+			{ headers: { "X-Family-Month": month }, init: { cache: "no-store", redirect: "error" } },
+		);
+		if (!r.ok) throw Error("取得できませんでした。");
+		return r.json();
+	},
+	async saveSpending(value) {
+		const r = await client.api.spending.$post(
+			{},
+			{
+				init: {
+					method: "POST",
+					cache: "no-store",
+					redirect: "error",
+					headers: { "Content-Type": "application/json", "X-Family-Request": "1" },
+					body: JSON.stringify(value),
+				},
+			},
+		);
+		if (!r.ok)
+			throw Error(
+				r.status === 409
+					? "先に変更がありました。再読み込みしてください。"
+					: "対象月、利用日、件数を確認してください。",
+			);
+	},
 	async load() {
 		const response = await client.api.assets.$get(
 			{},

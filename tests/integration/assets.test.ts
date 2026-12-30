@@ -8,6 +8,7 @@ import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import fundsMigration from "../../migrations/0023_family_asset_funds.sql?raw";
+import spendingMigration from "../../migrations/0024_family_asset_spending.sql?raw";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
@@ -18,6 +19,7 @@ import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
+	await db.exec(spendingMigration.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
@@ -400,4 +402,27 @@ it("shares earmarks across the family but never overbooks deposits or changes ne
 			.status,
 	).toBe(200);
 	expect((await panel.web()).funds.deposits[0]?.free).toBe(1000000);
+});
+it("keeps monthly spending web-only and rejects replay, wrong dates and cross-origin saves", async () => {
+	const month = "2024-01";
+	const entry = { day: "2024-01-02", shop: "架空", yen: 1200, key: "a".repeat(64) };
+	const data = { month, complete: true, entries: [entry], source: "架空カード", version: 0 };
+	const save = (value: unknown, origin = "http://localhost") =>
+		api.request("/api/spending", {
+			method: "POST",
+			headers: { Origin: origin, "X-Family-Request": "1", "Content-Type": "application/json" },
+			body: JSON.stringify(value),
+		});
+	expect((await save(data, "https://other.example")).status).toBe(403);
+	expect((await save({ ...data, month: "2024-02" })).status).toBe(400);
+	expect((await save({ ...data, entries: [entry, entry] })).status).toBe(400);
+	expect((await save(data)).status).toBe(200);
+	expect((await save(data)).status).toBe(409);
+	const result = await api.request("/api/spending", { headers: { "X-Family-Month": month } });
+	expect(await result.json()).toMatchObject({
+		total: 1200,
+		current: { version: 1, entries: [entry] },
+	});
+	expect((await assetPanel(db, "other").spending(month)).current.entries).toEqual([]);
+	expect(JSON.stringify(await panel.web())).not.toContain("架空カード");
 });

@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { type AssetApi, type Portfolio, amount, target } from "../application/assets";
+import {
+	type AssetApi,
+	type Portfolio,
+	amount,
+	target,
+	unchangedAllocation,
+} from "../application/assets";
 import { monthLabel, yen } from "./asset-charts";
 import { Button } from "./ui/button";
 type Goal = Portfolio["funds"]["goals"][number];
@@ -10,7 +16,7 @@ function FundStatus({ goal: g }: { goal: Goal }) {
 	if (!s)
 		return (
 			<p className="text-sm text-warm-ink bg-warm rounded-lg p-2">
-				今月の配分と残高を確認してください
+				「配分・確認」で今月の配分と残高を確認してください
 			</p>
 		);
 	const gap = s.held - s.planned;
@@ -151,7 +157,7 @@ function Editor({
 	async function save(form: FormData, close: boolean) {
 		if (
 			close &&
-			!window.confirm("この目的の配分を解除して完了します。ほかの目的の一括編集も確定しますか？")
+			!window.confirm("この目的の配分を解除して完了します。選択した配分の変更を確定しますか？")
 		)
 			return;
 		setBusy(true);
@@ -231,6 +237,54 @@ function Editor({
 		</form>
 	);
 }
+function ConfirmExisting({ data, api, refresh }: Props) {
+	const [busy, wait] = useState(false);
+	const [error, warn] = useState("");
+	const action = unchangedAllocation(data);
+	// Larger edits can still be confirmed individually within the asset endpoint’s body limit.
+	if (!action || new TextEncoder().encode(JSON.stringify(action)).length > 32768) return null;
+	async function confirm() {
+		if (!action) return;
+		wait(true);
+		try {
+			await api.change(action);
+			refresh();
+		} catch (e) {
+			warn(e instanceof Error ? e.message : "確定できませんでした。");
+		} finally {
+			wait(false);
+		}
+	}
+	return (
+		<details className="rounded-xl bg-muted p-3 text-sm">
+			<summary className="cursor-pointer font-semibold">変更のない配分をまとめて確認</summary>
+			<p className="mt-3">
+				次の目的すべてを同じ配分で確定します。変更がある場合は各目的の「配分・確認」を使ってください。
+			</p>
+			{data.funds.goals
+				.filter((g) => g.confirmed !== data.funds.month)
+				.map((g) => (
+					<div className="my-2 break-all" key={g.id}>
+						<strong>{g.name}</strong>
+						{!g.shares.length && <p>確保額 0円</p>}
+						{g.shares.map((s) => {
+							const a = data.accounts.find((a) => a.id === s.id);
+							const row = a?.history[0];
+							return (
+								<p key={s.id}>
+									{a?.name} {a?.profile.holder}　{yen(String(s.yen))}（{row && balanceDate(row)}）
+								</p>
+							);
+						})}
+					</div>
+				))}
+			{error && <p role="alert">{error}</p>}
+			<Button disabled={busy} onClick={() => void confirm()}>
+				配分を変えずに今月分を確定
+			</Button>
+		</details>
+	);
+}
 export function Funds(props: Props) {
 	const [draft, setDraft] = useState<{ id: string; data: Portfolio }>();
 	const id = draft?.id;
@@ -256,6 +310,12 @@ export function Funds(props: Props) {
 				</p>
 			) : (
 				<p className="text-sm">教育費や修繕費を、今ある預金から目的別に確保できます。</p>
+			)}
+			{!draft && f.monthly === null && (
+				<ConfirmExisting
+					key={JSON.stringify([f.month, f.version, data.accounts.map(target)])}
+					{...props}
+				/>
 			)}
 			{draft && (f.version !== props.data.funds.version || f.month !== props.data.funds.month) && (
 				<p role="alert">

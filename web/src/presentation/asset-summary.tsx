@@ -31,6 +31,21 @@ function Monthly({ data }: { data: Portfolio }) {
 		</Link>
 	);
 }
+function Reserved({ funds }: { funds: Portfolio["funds"] }) {
+	const rows = funds.deposits;
+	if (!funds.goals.length || !rows.length) return null;
+	if (funds.monthly === null || rows.some((d) => d.free === null || d.free < 0))
+		return (
+			<p className="px-5 pb-3 text-sm sm:px-7">積み立て用の預金は残高・配分の確認待ちです。</p>
+		);
+	const held = rows.reduce((s, d) => s + BigInt(d.reserved), 0n);
+	const free = rows.reduce((s, d) => s + BigInt(d.free ?? 0), 0n);
+	return (
+		<p className="mx-5 mb-3 rounded-xl bg-muted p-3 text-sm sm:mx-7">
+			積立対象の円預金　確保済み {yen(held)} ・ 未配分 {yen(free)}（生活費を含む）
+		</p>
+	);
+}
 function Goals({ funds }: { funds: Portfolio["funds"] }) {
 	const goals = [...funds.goals].sort((a, b) => a.month.localeCompare(b.month));
 	return (
@@ -142,6 +157,7 @@ export function Dashboard({ data }: { data: Portfolio }) {
 						</div>
 					))}
 				</dl>
+				{data.funds && <Reserved funds={data.funds} />}
 				<div className="mx-5 mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-3 text-sm sm:mx-7">
 					<span className="font-semibold">
 						今月の確認 {latest?.confirmed ?? 0} / {s.count} 口座

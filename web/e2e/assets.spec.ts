@@ -320,7 +320,7 @@ test("explores family totals, allocations, separate debt and target projections 
 			month: "2026-06",
 			version: 1,
 			monthly: "7100",
-			deposits: [],
+			deposits: [{ id: "0", reserved: 29000, free: 3371000 }],
 			goals: [
 				{
 					id: "g",
@@ -358,6 +358,7 @@ test("explores family totals, allocations, separate debt and target projections 
 	};
 	await page.route("**/api/assets", (r) => r.fulfill({ json: data }));
 	await page.goto("/app/?view=assets");
+	await expect(page.getByText(/確保済み 29,000円 ・ 未配分 3,371,000円/)).toBeVisible();
 	await expect(page.getByText("29%", { exact: true })).toBeVisible();
 	await expect(page.getByText("15.0%", { exact: true })).toBeVisible();
 	expect(await page.evaluate(() => document.body.scrollHeight <= innerHeight * 2)).toBe(true);
@@ -605,6 +606,17 @@ test("previews overlapping goals without writing balances or assumptions", async
 				liquidity: [],
 				accounts: [],
 				summary: { invalid: [], count: 0, trend: [], delta: null },
+				household: [
+					{
+						month: "2025-11",
+						version: 1,
+						income: 320000,
+						consumption: 290000,
+						result: { savings: 30000, rate: "9.4" },
+						difference: "-20000",
+						netChange: null,
+					},
+				],
 				funds: { month: "2025-12", version: 1, goals, deposits: [], monthly: "50000" },
 			},
 		});
@@ -613,6 +625,11 @@ test("previews overlapping goals without writing balances or assumptions", async
 	await tab(page, "将来");
 	await page.getByText("ライフプラン・将来の試算").click();
 	await expect(page.getByText(/合計 200,000円/)).toBeVisible();
+	await expect(page.getByLabel("月の手取り（円）")).toHaveValue("320000");
+	await expect(page.getByLabel("月の生活費（円）")).toHaveValue("290000");
+	await page.getByLabel("月の手取り（円）").fill("340000");
+	await page.getByText("先月の実績に戻す").click();
+	await expect(page.getByLabel("月の手取り（円）")).toHaveValue("320000");
 	await page.getByLabel("月の手取り（円）").fill("340000");
 	await page.getByLabel("月の生活費（円）").fill("300000");
 	await page.getByText("期限まで試算").click();
@@ -658,4 +675,86 @@ test("shows the monthly suggestion once and removes it when resolved", async ({ 
 	resolved = true;
 	await page.getByRole("button", { name: "更新", exact: true }).click();
 	await expect(heading).toHaveCount(0);
+});
+
+test("reuses only checked balances and shows reserved deposits separately", async ({ page }) => {
+	const accounts = [
+		{
+			id: "a",
+			version: 2,
+			head: 8,
+			name: "生活口座",
+			history: [{ at: "2026-02-02T00:00:00Z", seq: 8, yen: 500000 }],
+			profile: {
+				included: true,
+				category: "預貯金",
+				bank: "架空銀行",
+				liquid: "すぐ使える",
+				plan: "通常",
+				holder: "家族",
+			},
+		},
+	];
+	const goals = ["入学", "修繕"].map((name, i) => ({
+		id: String(i),
+		name,
+		month: "2027-02",
+		yen: 200000,
+		shares: [{ id: "a", yen: 50000 }],
+		confirmed: "2026-01",
+		status: null,
+	}));
+	let free: number | null = null;
+	let sent: unknown;
+	await page.route("**/api/assets", (r) => {
+		if (r.request().method() === "POST") {
+			sent = r.request().postDataJSON();
+			return r.fulfill({ status: 409, json: { error: "conflict" } });
+		}
+		return r.fulfill({
+			json: {
+				viewer: "me",
+				accounts,
+				settings: { version: 0, goal: null },
+				categories: ["預貯金"],
+				plans: ["通常"],
+				liquidity: ["すぐ使える"],
+				summary: {
+					invalid: [],
+					count: 1,
+					trend: [],
+					delta: null,
+					category: [],
+					liquid: [],
+					annual: [],
+				},
+				funds: {
+					version: 3,
+					goals,
+					month: "2026-02",
+					deposits: [{ id: "a", free, reserved: 100000 }],
+					monthly: null,
+				},
+			},
+		});
+	});
+	await page.goto("/app/?view=future");
+	await expect(page.getByText("目的を追加")).toBeVisible();
+	const confirm = page.getByText("変更のない配分をまとめて確認");
+	await expect(confirm).toHaveCount(0);
+	free = 400000;
+	await page.getByRole("button", { name: "更新", exact: true }).click();
+	await confirm.click();
+	expect(sent).toBeUndefined();
+	await page.getByText("配分を変えずに今月分を確定").click();
+	await expect(page.getByRole("alert")).toBeVisible();
+	expect(sent).toEqual({
+		type: "fund",
+		asOf: "2026-02",
+		version: 3,
+		close: false,
+		targets: [{ id: "a", version: 2, head: 8 }],
+		goal: { id: "0", name: "入学", month: "2027-02", yen: 200000, shares: goals[0]?.shares },
+		others: [{ id: "1", shares: goals[1]?.shares }],
+	});
 });

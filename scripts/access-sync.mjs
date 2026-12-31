@@ -1,3 +1,5 @@
+import { accessEmail, parseMcpMembers } from "../src/core/mcp-members.ts";
+
 function settings(raw) {
 	if (!raw) return;
 	try {
@@ -7,10 +9,6 @@ function settings(raw) {
 		// JSON parse errors can contain excerpts of the secret.
 	}
 	throw new Error("Access SecretにはJSONオブジェクトを指定してください。");
-}
-
-function email(value) {
-	return typeof value === "string" && /^[^@,\s]+@[^@,\s]+\.[^@,\s]+$/.test(value);
 }
 
 function withProvider(app, common) {
@@ -23,6 +21,18 @@ function withProvider(app, common) {
 	return JSON.stringify({ ...app, google_idp_id: id });
 }
 
+function mcpMembers(mcp) {
+	if (!mcp) return;
+	if (!("members" in mcp)) {
+		if (!accessEmail(mcp.email)) throw new Error("MCPのemailを確認してください。");
+		return;
+	}
+	const members = parseMcpMembers(mcp.members);
+	if ("email" in mcp || !members)
+		throw new Error("MCPのmembersのメールとLINEユーザーIDを確認してください（空または重複不可）。");
+	return members;
+}
+
 export function accessInputs(env) {
 	const common = settings(env.ACCESS_COMMON);
 	const mcp = settings(env.MCP_ACCESS);
@@ -30,17 +40,24 @@ export function accessInputs(env) {
 	if (common && (typeof common.team !== "string" || !/^[a-z0-9-]{1,63}$/.test(common.team)))
 		throw new Error("TF_ACCESS_COMMON のteamにはチーム名のみを指定してください。");
 	if ((web || mcp) && !common) throw new Error("TF_ACCESS_COMMON が必要です。");
-	if (mcp && !email(mcp.email)) throw new Error("MCPのemailを確認してください。");
-	if (web && (!Array.isArray(web.emails) || !web.emails.length || !web.emails.every(email)))
+	const members = mcpMembers(mcp);
+	if (web && (!Array.isArray(web.emails) || !web.emails.length || !web.emails.every(accessEmail)))
 		throw new Error("Webのemailsには家族のメール一覧を指定してください。");
 	return {
 		team: common?.team,
-		balance: withProvider(mcp && { email: mcp.email, google_idp_id: mcp.google_idp_id }, common),
+		balance: withProvider(
+			mcp && {
+				...(members ? { emails: members.map((member) => member.email) } : { email: mcp.email }),
+				google_idp_id: mcp.google_idp_id,
+			},
+			common,
+		),
+		members,
 		web: withProvider(web, common),
 	};
 }
 
-function workerSecrets({ team, balance, web }, outputs) {
+function workerSecrets({ team, balance, members, web }, outputs) {
 	const mcpAud = outputs.balance_access_aud?.value;
 	const webAud = outputs.web_access_aud?.value;
 	if (mcpAud && mcpAud === webAud) throw new Error("MCPとWebのAUDが同一です。");
@@ -53,7 +70,12 @@ function workerSecrets({ team, balance, web }, outputs) {
 	if (balance) {
 		add("MCP_ACCESS_TEAM", team);
 		add("MCP_ACCESS_AUD", mcpAud);
-		add("MCP_ACCESS_EMAIL", JSON.parse(balance).email);
+		if (members) {
+			add("MCP_ACCESS_MEMBERS", JSON.stringify(members));
+		} else {
+			add("MCP_ACCESS_EMAIL", JSON.parse(balance).email);
+			add("MCP_ACCESS_MEMBERS", "legacy");
+		}
 	}
 	if (web) {
 		add("WEB_ACCESS_TEAM", team);

@@ -4,7 +4,7 @@
 
 Accepted (2026-12-23)
 
-残高ツールのモード分離は[ADR-0055](0055-family-assets.md)で廃止。
+残高ツールのモード分離は[ADR-0055](0055-family-assets.md)で廃止。MCPの本人連携は[ADR-0064](0064-mcp-members.md)で複数ユーザー対応へ更新。
 
 ## Context
 

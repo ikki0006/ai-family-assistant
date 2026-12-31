@@ -30,15 +30,15 @@ Settings → Secrets and variables → Actions のRepository secretsを使用す
 | `CLOUDFLARE_ACCOUNT_ID` | R2と管理対象のCloudflareアカウントID |
 | `CLOUDFLARE_API_TOKEN` | 下記のTerraform用権限とWorkers R2 Storage Editを持つUser API Token |
 | `TF_ACCESS_COMMON` | 共通のGoogle IdPとZero Trustチーム名。例 `{"google_idp_id":"00000000-0000-0000-0000-000000000000","team":"example"}` |
-| `TF_MCP_ACCESS` | MCPを利用する本人のメール。例 `{"email":"owner@example.test"}` |
+| `TF_MCP_ACCESS` | MCPを利用する家族のメールと本人確認済みの任意のLINE ID。例 `{"members":[{"email":"owner@example.test"},{"email":"other@example.test"}]}`。旧単一形式 `{"email":"owner@example.test"}` は移行用 |
 | `TF_WEB_ACCESS` | [家族用Web](web.md)を管理する場合の許可リスト。例 `{"emails":["owner@example.test","other@example.test"]}` |
 
 ### Access設定の移行と同期
 
 1. 既存のGoogle IdPのUUIDとチーム名（`example.cloudflareaccess.com` なら `example`）で共通設定を登録する。トークンにはAccessアプリ・ポリシーとWorkers Scriptsの編集権限が必要。
-2. `TF_MCP_ACCESS` には `email`、`TF_WEB_ACCESS` には `emails` を設定する。`TF_BALANCE_ACCESS` は参照しない。管理中のアプリの設定が不足しているときはplan前に停止する。
+2. `TF_MCP_ACCESS` には `members`、`TF_WEB_ACCESS` には `emails` を設定する。`TF_BALANCE_ACCESS` は参照しない。管理中のアプリの設定が不足しているときはplan前に停止する。
 3. mainからplanし、対象と意図しない削除がないことを確認してapplyする。切り替え後、他に利用元がなければ旧Secretを削除する。
-4. 共通設定があればActionsのapplyは差分ゼロでも対象アプリのWorker Secretsを一括更新する。MCPは `MCP_ACCESS_TEAM`、`MCP_ACCESS_AUD`、`MCP_ACCESS_EMAIL`、Webは `WEB_ACCESS_TEAM`、`WEB_ACCESS_AUD`、`WEB_ACCESS_EMAILS`。AUDはアプリ別のTerraform出力を使う。Workerの新バージョンが作られるためコード公開と重ねない。同期に失敗した場合、適用済みのインフラ変更は残る。権限とWorkerの公開状況を確認してapplyを再実行する。
+4. 共通設定があればActionsのapplyは差分ゼロでも対象アプリのWorker Secretsを一括更新する。MCPは `MCP_ACCESS_TEAM`、`MCP_ACCESS_AUD`、`MCP_ACCESS_MEMBERS`（旧形式なら `legacy` と `MCP_ACCESS_EMAIL`）、Webは `WEB_ACCESS_TEAM`、`WEB_ACCESS_AUD`、`WEB_ACCESS_EMAILS`。AUDはアプリ別のTerraform出力を使う。Workerの新バージョンが作られるためコード公開と重ねない。同期に失敗した場合、適用済みのインフラ変更は残る。権限とWorkerの公開状況を確認してapplyを再実行する。
 
 ローカルTerraformはWorker Secretsを同期しない。既存の `balance_access` と `web_access` にはそれぞれ共通の `google_idp_id` も含め、Actionsと同じ値を維持する。管理中の設定を外すとアプリが削除対象になる。
 
@@ -46,9 +46,30 @@ R2用の鍵は実行時に生成する。本番stateにWorkerとD1がない場�
 
 ### ChatGPT・ClaudeのMCP接続を追加するとき
 
-[Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) の許可先は `https://chatgpt.com/connector/oauth/*` と `https://claude.ai/api/mcp/auth_callback` の2件に固定する。ChatGPTで接続を作り直してもこのパス内のID変更に設定作業は不要。Claudeでは同じ `/mcp` のURLを使い、OAuthの自動登録 (DCR) を選ぶ。Google IdPと本人メールによる制限は維持する（別の家族のメールを許可する変更ではない）。接続を追加する際は承認するアプリと接続先を必ず確認する。
+[Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) の許可先は `https://chatgpt.com/connector/oauth/*` と `https://claude.ai/api/mcp/auth_callback` の2件に固定する。ChatGPTで接続を作り直してもこのパス内のID変更に設定作業は不要。Claudeでは同じ `/mcp` のURLを使い、OAuthの自動登録 (DCR) を選ぶ。Google IdPと設定済みの家族メールによる制限は維持する。接続を追加する際は承認するアプリと接続先を必ず確認する。
 
 既存の `TF_MCP_ACCESS` 内の `redirect_uri` と `additional_redirect_uris` は無視される。次回のSecret更新時に削除してよい。Google側のコールバックは変えない。Terraformのジョブ概要とログには値を除いた差分要約が出る。
+
+### MCPの家族を追加する（単一ユーザーからの移行）
+
+1. 複数ユーザー対応のWorkerコードを先に公開する。旧 `TF_MCP_ACCESS` の単一 `email` と既存の `MCP_LINE_USER_ID` はそのまま動く。既存接続で読み取りを確認し、処理中のMCP予定操作がないときに切り替える（新設定では再送キーを認証主体ごとに分けるため、切り替え直前の不明な書き込みは一覧で確認してから再送する）。
+2. Google OAuth同意画面がテスト中なら家族のGoogleアカウントもテストユーザーに登録する。利用を許可するメールと、本人確認済みのLINEユーザーIDがあれば対応を確認する。ID不明なら省略して共有操作のみ許可する。実メール・IDはGitやActionsのログに出さない。
+3. GitHub Actionsの `TF_MCP_ACCESS` を次の形式で設定し、既存の所有者も必ず含める。これは例示用の値。既存の `TF_ACCESS_COMMON`、`TF_WEB_ACCESS` は変更しない。
+
+```json
+{
+  "members": [
+    {"email": "owner@example.test", "line_user_id": "U11111111111111111111111111111111"},
+    {"email": "other@example.test", "line_user_id": "U22222222222222222222222222222222"}
+  ]
+}
+```
+
+4. mainからTerraformのplanで既存MCPアプリの許可メール変更だけを確認し、apply。Workerへ同じメンバー設定が同期される。LINE IDはTerraformのstateに渡さない。元のOAuth URLもGoogle IdPも家族グループも維持する。メール・LINE IDの重複や不正なmembers設定は拒否し、旧所有者へ暗黙に戻さない。
+5. 両者がそれぞれのGoogleで接続し、読み取り確認後、架空の担当タスクで本人の担当分だけ完了できることを検証する。Claudeは既存の `/mcp` をDCRで追加、ChatGPTは既存接続を維持する。本人未連携なら `complete_task` は表示されない。MCPの資産・予定・資料は家族共有であり、各クライアントから閲覧・変更される点を確認する。
+6. 家族の許可を取り消す場合は `members` から該当者を除いてplan/applyし、AccessとWorker両方を同期する。旧形式へ戻す場合は旧LINE IDと単一emailの組を本人確認してapplyし、`MCP_ACCESS_MEMBERS=legacy` で明示的に戻す。データは削除しない。移行完了後、もう旧形式に戻さない場合は旧Secretsを削除できる。
+
+ローカルTerraformでは `balance_access.emails` に許可メール一覧を指定し、別途Workerの `MCP_ACCESS_MEMBERS` に同じメールと確認済みのLINE IDをJSON配列で設定する。同期までは新しいメンバーのMCP操作を実行しない。
 
 ## 認証・ローカル設定
 

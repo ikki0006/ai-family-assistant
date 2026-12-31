@@ -648,8 +648,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	}
 	async schedule(
 		command: ScheduleCommand,
+		actor: string,
 	): Promise<import("../application/tools/result").ToolResult> {
-		const { DB: db, MCP_LINE_USER_ID: actor = "" } = this.env;
+		const { DB: db } = this.env;
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
 		if (!db || !group) throw new Error("Schedules unavailable");
 		return this.locked(() =>

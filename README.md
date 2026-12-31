@@ -118,12 +118,12 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 
 1. Cloudflare Zero Trustでチーム名を確認する。Google CloudでOAuth同意画面を設定し、テスト中は本人をテストユーザーに追加する。ウェブアプリ用OAuthクライアントを作り、承認済みのJavaScript生成元に `https://<team>.cloudflareaccess.com`、Google側の承認済みリダイレクトURIに `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` を登録する。
 2. [CloudflareのGoogle連携手順](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/google/)に従い、Zero TrustのIdentity providersにGoogleを追加する。Googleのclient IDとsecretはここに入力する。ログインテスト後、Cloudflare側のGoogle IdPのUUIDを控える。
-3. Accessの動的クライアント登録では [ChatGPT](https://developers.openai.com/plugins/build/auth) の `https://chatgpt.com/connector/oauth/*` と [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) の `https://claude.ai/api/mcp/auth_callback` だけを許可する。ClaudeはカスタムコネクタでOAuthの自動登録 (DCR) を選ぶ。MCPのログイン許可は引き続き設定済みの本人メールに限定する。自分で作成した接続だけを承認する。
-4. Actionsで管理する場合は[Access設定の移行と同期](docs/deployment.md#access設定の移行と同期)でplanとapplyを実行し、次のローカル手順を省略する。下表の `MCP_ACCESS_*` 3件は自動同期される。
+3. Accessの動的クライアント登録では [ChatGPT](https://developers.openai.com/plugins/build/auth) の `https://chatgpt.com/connector/oauth/*` と [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) の `https://claude.ai/api/mcp/auth_callback` だけを許可する。ClaudeはカスタムコネクタでOAuthの自動登録 (DCR) を選ぶ。MCPのログイン許可は設定済みの家族メールに限定する。自分で作成した接続だけを承認する。
+4. Actionsで管理する場合は[Access設定の移行と同期](docs/deployment.md#access設定の移行と同期)でplanとapplyを実行し、次のローカル手順を省略する。下表のMCP認証用Secretsは自動同期される。
 
 ローカルで管理する場合のみ次を行う。
 
-1. `infra/terraform.tfvars.example` の `balance_access` をGit対象外の `infra/terraform.tfvars` に追記し、Google IdPのUUIDと本人のメールアドレスを指定する。Accessのアプリとポリシーを編集できるTerraform用トークンを使う。メールはstateにも入るためstateとplanは非公開で管理する。
+1. `infra/terraform.tfvars.example` の `balance_access` をGit対象外の `infra/terraform.tfvars` に追記し、Google IdPのUUIDと許可する家族のメールアドレスを指定する。Accessのアプリとポリシーを編集できるTerraform用トークンを使う。メールはstateにも入るためstateとplanは非公開で管理する。
 2. [R2認証用の関数](docs/deployment.md#terraformのr2バックエンド)を定義し、`family_terraform init` → `family_terraform plan` で対象を確認し、意図した変更のみなら `family_terraform apply`。対象は既存Workerの `/mcp` のみ。Worker全体のAccessを有効にするとLINE Webhookも遮断される。以後も同じtfvarsを使う。設定を外すとAccessアプリが削除対象になる。
 
 | Worker設定 | 値 |
@@ -131,10 +131,10 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 | `MCP_RESOURCE` | `https://<worker>.<subdomain>.workers.dev/mcp`（末尾スラッシュなし） |
 | `MCP_ACCESS_TEAM` | チーム名のみ。例 `example` |
 | `MCP_ACCESS_AUD` | `family_terraform output -raw balance_access_aud` の結果。アプリ固有のAUDタグ |
-| `MCP_ACCESS_EMAIL` | Googleでログインする本人のメール。Accessポリシーと完全一致させる |
-| `MCP_LINE_USER_ID` | 任意。Google認証する本人のLINEユーザーID（Uから始まる33文字）をSecretに設定。「自分」への割当と本人の完了に必要。他人のIDを設定しない |
+| `MCP_ACCESS_MEMBERS` | 家族の `[{"email":"one@example.test","line_user_id":"U..."}]` 形式のJSON配列。Accessポリシーのメールと完全一致。LINE IDは本人確認済みの任意項目 |
+| `MCP_ACCESS_EMAIL` / `MCP_LINE_USER_ID` | 既存の単一ユーザー移行用。`MCP_ACCESS_MEMBERS` が未設定または明示的に `legacy` の場合だけ使用 |
 
-先頭4項目またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_EMAIL`）。ビルド変数には入れない。**認証済みのMCP接続は予定・共有リストの変更や削除、調査の登録・停止、資料の改訂、口座登録・残高追記も行える。** 操作前の確認は接続先のクライアントで設定する。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
+URL・チーム・AUD・有効なメンバー設定またはDBが未設定ならWorkerは503で拒否する。本番はWorkerの実行時Secretsに設定する（例 `pnpm exec wrangler secret put MCP_ACCESS_MEMBERS`）。LINE未連携の場合は家族共有の読み書きを利用できるが、「自分」の担当指定と本人の完了は拒否する。ビルド変数には入れない。**認証済みのMCP接続は予定・共有リストの変更や削除、調査の登録・停止、資料の改訂、口座登録・残高追記も行える。** 操作前の確認は接続先のクライアントで設定する。家族MCPには既存の `LINE_ALLOWED_GROUP_ID` と `CONVERSATIONS` も必須。
 
 ### ローカル検証
 

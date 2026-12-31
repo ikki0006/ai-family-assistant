@@ -109,7 +109,7 @@ function app() {
 			resource,
 			server: ({ owner }) =>
 				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, group),
-			authenticate: createMcpAuthenticator(config, jwks),
+			authenticate: createMcpAuthenticator({ ...config, members: [{ email: config.email }] }, jwks),
 		},
 	});
 }
@@ -390,7 +390,7 @@ it("does not send financial operations to LINE, AI or diagnostics", async () => 
 			resource,
 			server: ({ owner }) =>
 				registerBalanceTools(new McpServer({ name: "test", version: "1" }), repo, owner, group),
-			authenticate: createMcpAuthenticator(config, jwks),
+			authenticate: createMcpAuthenticator({ ...config, members: [{ email: config.email }] }, jwks),
 		},
 	});
 	const response = await router.request(resource, {
@@ -645,7 +645,10 @@ it("shares MCP records with verified family Web subjects using a separate audien
 		ASSETS: { fetch: vi.fn() },
 	});
 	if (!web) throw Error("missing web");
-	const verify = createMcpAuthenticator({ ...config, audience: "web" }, jwks);
+	const verify = createMcpAuthenticator(
+		{ ...config, audience: "web", members: [{ email: config.email }] },
+		jwks,
+	);
 	const router = createRouter({ getHealth, web: { ...web, verify } });
 	const path = "/app/api/assets";
 	const read = async (audience: string, subject = config.subject) =>
@@ -680,13 +683,32 @@ it("combines read-only family assets and schedules, refusing the retired route a
 	expect(createMcp(env)).toBeDefined();
 	expect(createMcp({ ...env, MCP_ACCESS_AUD: "" })).toBeUndefined();
 	expect(createMcp({ ...env, MCP_ACCESS_EMAIL: "" })).toBeUndefined();
+	expect(createMcp({ ...env, MCP_ACCESS_MEMBERS: "legacy" })).toBeDefined();
+	for (const invalid of [
+		"",
+		"null",
+		"not-json",
+		"[]",
+		JSON.stringify([{ email: config.email }, { email: config.email }]),
+	])
+		expect(createMcp({ ...env, MCP_ACCESS_MEMBERS: invalid })).toBeUndefined();
+	expect(
+		createMcp({
+			...env,
+			MCP_ACCESS_EMAIL: "",
+			MCP_ACCESS_MEMBERS: JSON.stringify([{ email: config.email }]),
+		}),
+	).toBeDefined();
 	expect(createMcp({ ...env, MCP_RESOURCE: "" })).toBeUndefined();
 	expect(createMcp({ ...env, MCP_ACCESS_TEAM: "" })).toBeUndefined();
 	const service = createMcp(env);
 	if (!service) throw Error();
 	const router = createRouter({
 		getHealth,
-		mcp: { ...service, authenticate: createMcpAuthenticator(config, jwks) },
+		mcp: {
+			...service,
+			authenticate: createMcpAuthenticator({ ...config, members: [{ email: config.email }] }, jwks),
+		},
 	});
 	const headers = { "Cf-Access-Jwt-Assertion": await token({ audience: "web" }) };
 	expect((await router.request(resource, { headers })).status).toBe(401);
@@ -1272,4 +1294,35 @@ it("accepts an idle linked deposit and replaces only the prior draft from an old
 	} finally {
 		await c.close();
 	}
+});
+
+it("maps only the verified MCP email to its own LINE identity and keeps distinct subject owners", async () => {
+	const first = `U${"1".repeat(32)}`;
+	const second = `U${"2".repeat(32)}`;
+	const verify = createMcpAuthenticator(
+		{
+			...config,
+			members: [
+				{ email: config.email, line_user_id: first },
+				{ email: "second@example.test", line_user_id: second },
+				{ email: "unlinked@example.test" },
+			],
+		},
+		jwks,
+	);
+	expect(await verify(await token())).toEqual({ owner, lineUserId: first });
+	expect(await verify(await token({ email: "second@example.test", subject: "two" }))).toEqual({
+		owner: JSON.stringify([issuer, "two"]),
+		lineUserId: second,
+	});
+	expect(
+		await verify(await token({ email: "unlinked@example.test", subject: "unlinked" })),
+	).toEqual({ owner: JSON.stringify([issuer, "unlinked"]) });
+	for (const options of [
+		{ email: "unknown@example.test" },
+		{ audience: "web" },
+		{ wrongKey: true },
+		{ expired: true },
+	])
+		await expect(verify(await token(options))).rejects.toThrow();
 });

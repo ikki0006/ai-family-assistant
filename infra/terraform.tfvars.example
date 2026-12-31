@@ -3,7 +3,7 @@ account_id        = "your-cloudflare-account-id"
 # Optional: copy into ignored infra/terraform.tfvars only.
 # balance_access = {
 #   google_idp_id = "00000000-0000-0000-0000-000000000000"
-#   email         = "owner@example.test"
+#   emails        = ["owner@example.test", "other@example.test"]
 # }
 # web_access = {
 #   google_idp_id = "00000000-0000-0000-0000-000000000000"

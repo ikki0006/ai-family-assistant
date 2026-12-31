@@ -31,6 +31,6 @@ export function createAccessVerifier(
 			!config.emails.includes(payload.email)
 		)
 			throw new Error("unauthorized");
-		return { owner: JSON.stringify([config.issuer, payload.sub]) };
+		return { owner: JSON.stringify([config.issuer, payload.sub]), email: payload.email };
 	};
 }

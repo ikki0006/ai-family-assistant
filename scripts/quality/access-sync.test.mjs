@@ -56,7 +56,7 @@ test("shares the IdP and ignores retired MCP inputs without changing Terraform r
 	}
 });
 
-test("plan never writes, empty apply repairs only the six Access secrets in one patch", async () => {
+test("plan never writes, empty apply repairs only the Access secrets in one patch", async () => {
 	const reports = [];
 	const report = (line) => reports.push(line);
 	await syncAccess({ ...env, OPERATION: "plan" }, inputs, unexpected, report, unexpected);
@@ -80,6 +80,7 @@ test("plan never writes, empty apply repairs only the six Access secrets in one 
 	assert.deepEqual(Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, v.text])), {
 		MCP_ACCESS_TEAM: "family",
 		MCP_ACCESS_EMAIL: mcp.email,
+		MCP_ACCESS_MEMBERS: "legacy",
 		MCP_ACCESS_AUD: "private-mcp",
 		WEB_ACCESS_TEAM: "family",
 		WEB_ACCESS_EMAILS: web.emails.join(","),
@@ -115,4 +116,43 @@ test("refuses invalid output and redacts failures while keeping Web-only updates
 		/同期に失敗/,
 	);
 	assert.deepEqual(keys.sort(), ["WEB_ACCESS_AUD", "WEB_ACCESS_EMAILS", "WEB_ACCESS_TEAM"]);
+});
+
+test("family members produce one allowlist and a private, distinct LINE mapping", async () => {
+	const members = [
+		{ email: "one@example.test", line_user_id: `U${"1".repeat(32)}` },
+		{ email: "two@example.test", line_user_id: `U${"2".repeat(32)}` },
+		{ email: "unlinked@example.test" },
+	];
+	const multi = accessInputs({ ...env, MCP_ACCESS: JSON.stringify({ members }) });
+	assert.deepEqual(JSON.parse(multi.balance), {
+		emails: members.map((entry) => entry.email),
+		google_idp_id,
+	});
+	assert.doesNotMatch(multi.balance, /line_user_id/);
+	await syncAccess({ ...env, OPERATION: "plan" }, multi, unexpected, () => {}, unexpected);
+	let secrets;
+	await syncAccess(
+		env,
+		multi,
+		() => JSON.stringify(outputs),
+		() => {},
+		async (_, request) => {
+			secrets = JSON.parse(request.body).secrets;
+			return Response.json({ success: true });
+		},
+	);
+	assert.deepEqual(JSON.parse(secrets.MCP_ACCESS_MEMBERS.text), members);
+	assert.equal(secrets.MCP_ACCESS_EMAIL, undefined);
+	assert.equal(secrets.WEB_ACCESS_EMAILS.text, web.emails.join(","));
+	for (const invalid of [
+		{ members: [] },
+		{ members: null },
+		{ email: mcp.email, members },
+		{ members: [members[0], { ...members[0], email: "ONE@example.test" }] },
+		{ members: [members[0], { ...members[0], email: "third@example.test" }] },
+		{ members: [{ email: "one@example.test", line_user_id: "foreign" }] },
+		{ members: [{ email: "one@example.test", lineUserId: "bad" }] },
+	])
+		assert.throws(() => accessInputs({ ...env, MCP_ACCESS: JSON.stringify(invalid) }), /members/);
 });

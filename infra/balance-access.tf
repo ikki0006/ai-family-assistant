@@ -2,16 +2,24 @@
 variable "balance_access" {
   type = object({
     google_idp_id = string
-    email         = string
+    email         = optional(string)
+    emails        = optional(set(string))
   })
   default   = null
   sensitive = true
   validation {
     condition = var.balance_access == null ? true : (
-      can(regex("^[^@[:space:]]+@[^@[:space:]]+$", var.balance_access.email)) &&
-      can(regex("^[0-9a-fA-F-]{36}$", var.balance_access.google_idp_id))
+      can(regex("^[0-9a-fA-F-]{36}$", var.balance_access.google_idp_id)) && (
+        var.balance_access.emails == null ? (
+          var.balance_access.email != null && can(regex("^[^@,[:space:]]+@[^@,[:space:]]+\\.[^@,[:space:]]+$", var.balance_access.email))
+          ) : (
+          var.balance_access.email == null && length(var.balance_access.emails) >= 1 &&
+          alltrue([for email in var.balance_access.emails : can(regex("^[^@,[:space:]]+@[^@,[:space:]]+\\.[^@,[:space:]]+$", email))]) &&
+          length(toset([for email in var.balance_access.emails : lower(email)])) == length(var.balance_access.emails)
+        )
+      )
     )
-    error_message = "Specify an owner email and the Google Access IdP UUID."
+    error_message = "Specify a nonempty MCP email allowlist (or one legacy email) and the Google Access IdP UUID."
   }
 }
 
@@ -28,7 +36,7 @@ resource "cloudflare_zero_trust_access_application" "balances" {
     name       = "MCP owner only"
     precedence = 1
     decision   = "allow"
-    include    = [{ email = { email = var.balance_access.email } }]
+    include    = [for email in(var.balance_access.emails == null ? toset([var.balance_access.email]) : var.balance_access.emails) : { email = { email = email } }]
   }]
   oauth_configuration = {
     enabled = true

@@ -576,9 +576,11 @@ function Counts({ items }: { items: [string, string | number][] }) {
 }
 
 function settingsPatch(p: Preferences, settings: Preferences) {
-	const patch = { ...p };
-	if (p.station === settings.station) patch.station = undefined;
-	if (p.walkMinutes === settings.walkMinutes) patch.walkMinutes = undefined;
-	if (p.district === settings.district) patch.district = undefined;
-	return patch;
+	const { station, walkMinutes, district, ...patch } = p;
+	return {
+		...patch,
+		...(station === settings.station ? {} : { station }),
+		...(walkMinutes === settings.walkMinutes ? {} : { walkMinutes }),
+		...(district === settings.district ? {} : { district }),
+	};
 }

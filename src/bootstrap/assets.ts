@@ -35,4 +35,4 @@ export function familyAssetQuery(
 export function assetBriefing(db: D1Database, group: string) {
 	return reportSource(assetStore(db, group));
 }
-export { reviewMonth } from "../application/balances/review-month";
+export { reviewMonth, verifiedMonth } from "../application/balances/review-month";

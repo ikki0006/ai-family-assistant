@@ -20,7 +20,7 @@ import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
 import { investigationRequest } from "../application/improvements/investigation";
 const assetHistory = "家族の資産を照会しました。最新の状況は再確認してください。";
-import { familyAssetQuery, reviewMonth } from "./assets";
+import { familyAssetQuery, reviewMonth, verifiedMonth } from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink, privateLinks } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
@@ -94,7 +94,7 @@ export class ConversationPlanner {
 	}
 	private memoryRead = false;
 	private preview = false;
-	private priorRequest: ConversationSnapshot["messages"][number] | undefined;
+	private monthly: { month: string; origin: string } | null | undefined;
 	private monthlyRead = false;
 	private spendingDetail = false;
 	private directed = false;
@@ -139,33 +139,18 @@ export class ConversationPlanner {
 				latest.speaker,
 			);
 	}
-	private monthSource(snapshot: ConversationSnapshot, source: string | undefined, thread: string) {
-		const messages = snapshot.messages;
-		let request = messages.find((m) => m.id === source && m.role === "user");
-		while (
-			request &&
-			reviewMonth(request.text, { at: request.occurredAt, previous: undefined }) === undefined
-		) {
-			const prior = precedingExchange(messages.slice(0, messages.indexOf(request) + 1));
-			if (
-				!prior ||
-				(prior.reply.text !== assetHistory && prior.reply.text !== monthlyHistory) ||
-				this.store.threads.requestForReply(thread, prior.reply.id) !== prior.user.id
-			)
-				break;
-			request = prior.user;
-		}
-		return request;
+	private resolveMonthly(route: Routed, job: GenerationJob) {
+		const latest = route.snapshot.messages.at(-1);
+		if (!latest || !route.resuming || !route.directed) return;
+		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
+		if (!rows.length) return null;
+		return verifiedMonth(rows, route.snapshot);
 	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
-		this.spendingDetail = route.spendingDetail;
 		this.directed = route.directed;
-		if (route.continues) {
-			const quote = job.quotedMessageId ?? precedingExchange(snapshot.messages)?.reply.id;
-			const source = this.store.threads.requestForReply(route.thread, quote, job.followupId);
-			this.priorRequest = this.monthSource(snapshot, source, route.thread);
-		}
+		this.monthly = this.resolveMonthly(route, job);
+		this.spendingDetail = route.spendingDetail || !!this.monthly;
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
@@ -487,7 +472,8 @@ export class ConversationPlanner {
 			return;
 		const context = {
 			at: latest.occurredAt,
-			previous: this.priorRequest,
+			previous: undefined,
+			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
 			detail: this.spendingDetail,
 		};
 		return familyAssetQuery(
@@ -500,9 +486,13 @@ export class ConversationPlanner {
 					return commit();
 				};
 			},
-			(result) => {
+			(result, target) => {
 				this.monthlyRead = true;
-				this.store.reviews.assetResult(latest.id, result);
+				const resumed =
+					this.monthly &&
+					reviewMonth(latest.text, { at: latest.occurredAt, previous: undefined }) === undefined;
+				const origin = resumed && this.monthly ? this.monthly.origin : latest.id;
+				this.store.reviews.assetResult(latest.id, result, target && { ...target, origin });
 			},
 			context,
 		);

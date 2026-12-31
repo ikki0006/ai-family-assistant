@@ -386,6 +386,7 @@ export class SessionConversationStore implements ConversationStore {
 					title,
 					summary,
 					status,
+					monthly: this.reviews.hasMonthly(id, before),
 					messages: await this.threadHistory(id, before, 3),
 				})),
 		);

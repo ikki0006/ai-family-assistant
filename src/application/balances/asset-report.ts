@@ -114,7 +114,7 @@ export function assetQuery(
 	panel: AssetPanel,
 	select: (commit: () => Promise<string>) => void,
 	latest: string,
-	observe?: (result: AssetResult) => void,
+	observe?: (result: AssetResult, target?: import("./review-month").MonthlyTarget) => void,
 	context?: import("./review-month").ReviewContext,
 ): ReadTool {
 	const tool: ReadTool = {

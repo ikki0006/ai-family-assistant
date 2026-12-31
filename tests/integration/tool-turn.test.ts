@@ -3490,3 +3490,42 @@ it("reads the requested month once after a history lookup without exposing write
 		expect(answers[0]).toContain("2024-02");
 	});
 });
+
+it("resumes a verified month across a calendar boundary and narrows competing months by quote", async () => {
+	await withAgent(
+		async (_, run, send, answers, _b, _c, sql) => {
+			let now = Date.parse("2026-03-31T23:20:00+09:00");
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => now++);
+			try {
+				await send("先月の支出を見たい", false);
+				const original = sql
+					.exec<{ source: string; month: string; view: string; line_id: string }>(
+						"SELECT x.source,x.month,x.view,t.line_id FROM monthly_references x JOIN family_messages m ON m.id=x.source JOIN thread_members t ON t.message_id='answer:'||m.event_id",
+					)
+					.one();
+				expect(original).toMatchObject({ month: "2026-02", view: "spending" });
+				now += 51 * 60000;
+				await send("さらに分析できる？", false);
+				expect(answers.at(-1)).toContain("2026-02");
+				await send("次は3月を見て", false);
+				expect(answers.at(-1)).toContain("2026-03");
+				await send("続きも分析して", false);
+				expect(answers.at(-1)).toContain("年月を一つ");
+				await send("この続きを分析して", true, original.line_id);
+				expect(answers.at(-1)).toContain("2026-02");
+				sql.exec("DELETE FROM family_messages WHERE id=?", original.source);
+				await send("分析を続けて", false);
+				expect(answers.at(-1)).toContain("年月を一つ");
+				expect(run).not.toHaveBeenCalled();
+			} finally {
+				clock.mockRestore();
+			}
+		},
+		1,
+		["new", "t0", "t0", "t0", "t0", "t0"],
+		false,
+		0,
+		[],
+		Array(6).fill("spending"),
+	);
+});

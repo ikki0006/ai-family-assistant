@@ -69,6 +69,10 @@ source TEXT PRIMARY KEY REFERENCES family_messages(id) ON DELETE CASCADE,
 proof TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
 route TEXT NOT NULL, address TEXT NOT NULL, effect TEXT NOT NULL,
 delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')`);
+		this.write(`CREATE TABLE IF NOT EXISTS monthly_references(
+ source TEXT PRIMARY KEY REFERENCES turn_reviews(source) ON DELETE CASCADE,
+ origin TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
+ month TEXT NOT NULL, view TEXT NOT NULL)`);
 		try {
 			installOnce(sql, "reminder-review-links", () => {
 				// Each confirmation has its own slot, even after "later".
@@ -512,7 +516,49 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			source,
 		);
 	}
-	assetResult(source: string, result: import("../../core/diagnostics").AssetResult) {
+	hasMonthly(thread: string, before: number) {
+		return this.monthly(thread, before, undefined, 1).length > 0;
+	}
+	monthly(thread: string, before: number, quote?: string, limit = 41) {
+		return this.sql
+			.exec<{
+				source: string;
+				reply: string;
+				origin: string | null;
+				month: string | null;
+				view: string | null;
+			}>(
+				`SELECT r.source,a.id AS reply,x.month,x.view,origin.message_id AS origin
+ FROM thread_members t JOIN family_messages m ON m.id=t.message_id
+ JOIN turn_reviews r ON r.source=m.id
+ JOIN family_messages a ON a.id='answer:'||m.event_id AND a.role='assistant'
+ JOIN thread_members response ON response.message_id=a.id AND response.thread=t.thread
+ LEFT JOIN monthly_references x ON x.source=r.source
+ LEFT JOIN thread_members origin ON origin.message_id=x.origin AND origin.thread=t.thread
+ WHERE t.thread=?1 AND m.role='user' AND r.delivery='accepted'
+ AND r.asset_result IN ('available','limited','empty') AND a.at<=?2 AND m.at<=?2
+ AND (?3 IS NULL OR ?3 IN (m.id,a.id,response.line_id))
+ ORDER BY m.rowid DESC LIMIT ?4`,
+				thread,
+				before,
+				quote ?? null,
+				limit,
+			)
+			.toArray();
+	}
+	assetResult(
+		source: string,
+		result: import("../../core/diagnostics").AssetResult,
+		target?: { month: string; view: string; origin: string },
+	) {
+		if (target && result !== "failed")
+			this.write(
+				"INSERT OR IGNORE INTO monthly_references(source,origin,month,view) VALUES(?,?,?,?)",
+				source,
+				target.origin,
+				target.month,
+				target.view,
+			);
 		this.write(
 			"UPDATE turn_reviews SET asset_result=? WHERE source=? AND asset_result IS NULL",
 			result,

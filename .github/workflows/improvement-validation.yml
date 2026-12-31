@@ -44,6 +44,7 @@ jobs:
         with:
           name: ${{ inputs.candidate }}
           path: ${{ runner.temp }}/improvement
+      - run: node scripts/improvement-agent/check-pair.mjs "$RUNNER_TEMP/improvement/improvement-files.json"
       - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
       - run: pnpm check:policy
       - run: pnpm check:architecture

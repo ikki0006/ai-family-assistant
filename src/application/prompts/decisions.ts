@@ -1,12 +1,13 @@
+export const replyQualityCriteria = {
+	context: "提示済みの情報や直前の結果を見落としたと本人が指摘",
+	initiative: "botが調査や判断を本人に委ね、本人が自分で調べるか方法を提案するよう指摘",
+	none: "単なる深掘り・新しい条件・必要な確認への回答・家族間の会話・別件・不明",
+};
 export const replyQualityQuestion = {
 	type: "choice",
 	instructions:
 		"recent末尾のbot回答へのlatestの反応から、直前の依頼に対する明確な不足だけを選ぶ。現在の依頼の振り分けや改善の承認とは独立。履歴の省略自体は不足の根拠にしない。",
-	criteria: {
-		context: "提示済みの情報や直前の結果を見落としたと本人が指摘",
-		initiative: "botが調査や判断を本人に委ね、本人が自分で調べるか方法を提案するよう指摘",
-		none: "単なる深掘り・新しい条件・必要な確認への回答・家族間の会話・別件・不明",
-	},
+	criteria: replyQualityCriteria,
 } as const;
 
 export const routingQuestions = {

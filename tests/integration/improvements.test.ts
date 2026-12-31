@@ -95,7 +95,14 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 									return modelText(JSON.stringify(["src/application/prompts/tool-agent.ts"]));
 								default:
 									return modelText(
-										JSON.stringify({ action: "improve", specification: "回答を短くしてください" }),
+										JSON.stringify({
+											action: "improve",
+											specification: "回答を短くしてください",
+											example: "雑談",
+											expected: "一文で回答",
+											counterexample: "詳細希望",
+											preserve: "詳しく回答",
+										}),
 									);
 							}
 						},

@@ -374,3 +374,40 @@ test("search evaluation distinguishes the selected condition from a refusal and 
 	assert.equal(bad.status, "未達");
 	assert.match(bad.markdown, /誤介入 1\/1件/);
 });
+
+test("scores a correction separately from a normal follow-up, never awarding a changed route", async () => {
+	const suite = suites.feedback;
+	const testReply = async (body, choice, route = false, confidence = 1) => {
+		const raw = await decision(true).json();
+		if (route) raw.answers.improvement_request = { noul: 1, confidence: 1 };
+		raw.answers.reply_quality = { choice, confidence };
+		return Response.json(raw);
+	};
+	const baseline = await simulate(suite, { ...suite.prompt, context: "候補文" }, (body) => {
+		const changed = body.questions.reply_quality.criteria.context === "候補文";
+		return testReply(
+			body,
+			changed || JSON.parse(body.input).latest.text.includes("伝えたよ") ? "context" : "none",
+		);
+	});
+	assert.equal(baseline.calls.length, 8);
+	assert.equal(baseline.status, "退行");
+	assert.match(baseline.markdown, /誤介入 1\/1件/);
+	assert.doesNotMatch(baseline.markdown, /伝えたよ/);
+	assert.equal(
+		(await simulate(suite, undefined, (body) => testReply(body, "none", true))).status,
+		"未達",
+	);
+	assert.equal((await simulate(suite, undefined, () => decision(true))).status, "未判定");
+	let count = 0;
+	assert.equal(
+		(
+			await simulate(suite, undefined, (body) =>
+				testReply(body, ++count <= 2 ? "none" : "context", true),
+			)
+		).status,
+		"未判定",
+	);
+	const held = await simulate(suite, undefined, (body) => testReply(body, "context", false, 0.1));
+	assert.match(held.markdown, /誤介入 0\/1件/);
+});

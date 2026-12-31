@@ -130,9 +130,24 @@ export function investigation(
 	};
 }
 
-export function investigationRequest(accepted: boolean, quotedKey: () => string | undefined) {
+export function investigationRequest(
+	accepted: boolean,
+	quotedKey: () => string | undefined,
+	correction?: () => string | undefined,
+) {
 	if (!accepted) return;
 	const key = quotedKey();
+	if (!key) return;
+	const request = scope(key);
+	if (!request) return;
+	const gap = correction?.();
+	if (gap === "context")
+		return `${request} 追加検証：同じ対象の続きと、別の対象を明示した質問を比較し、前の結果を適切に参照すること。`;
+	if (gap === "initiative")
+		return `${request} 追加検証：手元の情報で解決できる例と、新たな許可が必要な例を比較し、必要な確認だけを残すこと。`;
+	return request;
+}
+function scope(key: string) {
 	if (key === "improvement:delivery")
 		return "LINEの送信拒否が別の日にも発生しました。配信全体を調査して改善案を提示してください。架空の天気を含む枠と他の枠を比較し、LINE側の障害も考慮してください。天気が原因と断定せず、設定による抑止・未掲載・送信拒否・結果不明を区別し、自動再送しないこと。権限やインフラの変更が必要なら設計相談に留めてください。";
 	const area = Object.entries(areas).find(([id]) => key === `improvement:area:${id}`);

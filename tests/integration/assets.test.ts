@@ -20,7 +20,7 @@ import { manageBalances } from "../../src/application/balances/manage-balances";
 import {
 	investigation,
 	investigationRequest,
-} from "../../src/application/improvements/reminder-investigation";
+} from "../../src/application/improvements/investigation";
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";

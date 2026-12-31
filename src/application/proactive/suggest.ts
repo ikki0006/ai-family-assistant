@@ -115,7 +115,7 @@ function phrase(item: Candidate, hint: unknown, budget: boolean) {
 		if (hint !== "discuss") return;
 		const question =
 			item.key === "improvement:analysis"
-				? "支出の追加質問で、内訳を十分に説明できなかったかもしれません。明細の再確認や分析方法を調べて、改善案を出しましょうか？"
+				? "支出の追加質問で、登録済みの明細を確認しそびれたようです。前の月を引き継いで照会できるよう、処理を調べて改善案を出しましょうか？"
 				: item.key === "improvement:delivery"
 					? "過去30日で、LINEへの送信を拒否された日が2日以上あります。配信の状況を調べましょうか？"
 					: `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？`;

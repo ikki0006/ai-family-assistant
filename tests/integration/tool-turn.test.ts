@@ -3156,7 +3156,7 @@ it("uses a confirmed family station and walk time for explicit departures", asyn
 import {
 	investigation,
 	investigationRequest,
-} from "../../src/application/improvements/reminder-investigation";
+} from "../../src/application/improvements/investigation";
 it("reopens monthly data on a detail question and proposes only an anonymous investigation", async () => {
 	await assetPanel(db, group).saveSpending({
 		month: "2024-07",

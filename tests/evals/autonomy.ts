@@ -5,7 +5,7 @@ import { handleImprovement } from "../../src/application/improvements/handle-imp
 import {
 	investigation,
 	investigationRequest,
-} from "../../src/application/improvements/reminder-investigation";
+} from "../../src/application/improvements/investigation";
 import { chooseSuggestion } from "../../src/application/proactive/suggest";
 import { hidePrivateLinks } from "../../src/bootstrap/document-link";
 import { defaults } from "../../src/domain/proactive/schedule";

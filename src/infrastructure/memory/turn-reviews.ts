@@ -37,6 +37,17 @@ const followups = `followups AS (
  AND t.route IN ('respond','read') AND t.delivery='accepted'
  )`;
 
+const eligible = `eligible AS (
+ SELECT r.source, expected AS area,route,
+ CASE WHEN expected='reply' THEN 1 ELSE json_extract(r.observed,'$.'||expected) END AS matched
+ FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ WHERE m.at BETWEEN ?1 AND ?2 AND expected NOT IN ('screening','pending','once','other','uncertain')
+ AND (address='direct' OR (address='continuation' AND proof IS NOT NULL))
+ AND ((route='observe' AND delivery='none' AND effect='none') OR
+ (route IN ('respond','read') AND delivery='accepted' AND observed IS NOT NULL AND
+ (effect IN ('none','other') OR (effect='unsearched' AND expected='search'))))
+ )`;
+
 const validRelease = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
@@ -154,17 +165,46 @@ SELECT id,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			);
 	}
 	investigationKey(lineId: string, now: number) {
+		return this.proposal(lineId, now)?.candidate;
+	}
+	private proposal(lineId: string, now: number) {
 		try {
 			return this.sql
-				.exec<{ candidate: string }>(
-					`SELECT d.candidate FROM thread_members t JOIN proposal_questions q USING(message_id)
+				.exec<{ candidate: string; at: number }>(
+					`SELECT d.candidate,d.at FROM thread_members t JOIN proposal_questions q USING(message_id)
  JOIN family_deliveries d ON d.slot=q.review_slot
  WHERE t.line_id=? AND q.review_source IS NULL AND d.status='sent' AND d.at BETWEEN ? AND ?`,
 					lineId,
 					now - rawLifetime,
 					now,
 				)
-				.toArray()[0]?.candidate;
+				.toArray()[0];
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+		}
+	}
+	// Rebuild only the angle of investigation. No text, ids or new evidence after delivery.
+	investigationHint(lineId: string, now: number) {
+		const proposal = this.proposal(lineId, now);
+		if (!proposal) return;
+		try {
+			return this.sql
+				.exec<{ reply_gap: string }>(
+					`WITH ${followups}, ${eligible}, misses AS (
+ SELECT source,'improvement:analysis' AS issue FROM followups WHERE asset_gap
+ UNION ALL SELECT source,'improvement:area:'||area FROM eligible
+ WHERE matched=0 AND source NOT IN (SELECT source FROM followups WHERE asset_gap)
+ UNION ALL SELECT source,'improvement:plain' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ WHERE ${missed} AND route='respond' AND m.at BETWEEN ?1 AND ?2
+ )
+ SELECT f.reply_gap FROM misses JOIN followups f ON f.prior_source=misses.source
+ JOIN family_messages m ON m.id=f.source
+ WHERE issue=?3 AND f.reply_gap IN ('context','initiative') ORDER BY m.at DESC,m.id LIMIT 1`,
+					now - rawLifetime,
+					proposal.at,
+					proposal.candidate,
+				)
+				.toArray()[0]?.reply_gap;
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 		}
@@ -404,20 +444,12 @@ WHERE source=? AND delivery='unknown'`,
 		try {
 			const rows = this.sql
 				.exec<{ area: string; silent: number; unused: number; handled: number }>(
-					`WITH ${followups}, eligible AS (
- SELECT expected AS area,route,
- CASE WHEN expected='reply' THEN 1 ELSE json_extract(r.observed,'$.'||expected) END AS matched
- FROM turn_reviews r JOIN family_messages m ON m.id=r.source
- WHERE m.at BETWEEN ?1 AND ?2 AND (?3=0 OR r.source NOT IN (SELECT source FROM followups WHERE asset_gap)) AND expected NOT IN ('screening','pending','once','other','uncertain')
- AND (address='direct' OR (address='continuation' AND proof IS NOT NULL))
- AND ((route='observe' AND delivery='none' AND effect='none') OR
- (route IN ('respond','read') AND delivery='accepted' AND observed IS NOT NULL AND
- (effect IN ('none','other') OR (effect='unsearched' AND expected='search'))))
- )
+					`WITH ${followups}, ${eligible}
  SELECT area,count(*) FILTER(WHERE route='observe') silent,
  count(*) FILTER(WHERE route!='observe' AND NOT matched) unused,
  count(*) FILTER(WHERE route!='observe' AND matched) handled
- FROM eligible GROUP BY area ORDER BY silent+unused DESC,area`,
+ FROM eligible WHERE ?3=0 OR source NOT IN (SELECT source FROM followups WHERE asset_gap)
+ GROUP BY area ORDER BY silent+unused DESC,area`,
 					now - rawLifetime,
 					now,
 					forProposal ? 1 : 0,

@@ -93,6 +93,24 @@ export class LineOperations {
 			return this.finance.preview(operation.kind, context.owner, id);
 		}
 		if (operation.action === "research") return this.proposeResearch(operation.request, context);
+		if (operation.action === "confirm_dates") {
+			const items = operation.options.map(({ label, command }) => ({
+				label,
+				choice: {
+					kind: "change" as const,
+					change: { type: "schedule" as const, command },
+					approve: true,
+				},
+			}));
+			const first = items[0];
+			if (!first) throw Error("Missing date options");
+			items.push({ label: "キャンセル", choice: { ...first.choice, approve: false } });
+			return {
+				text: operation.question,
+				choices: [],
+				buttons: this.quickReplies.issue(items, context.owner, Date.now()),
+			};
+		}
 		if (operation.action === "confirm_change") {
 			const buttons = this.quickReplies.issue(
 				confirmOptions("実行する", (approve) => ({

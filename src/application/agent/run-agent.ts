@@ -9,8 +9,10 @@ import type { ScheduleCommand } from "../ports/schedule-command";
 import { manageSchedule } from "../schedules/manage-schedule";
 import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval-policy";
 import { type Repositories, lineInventory } from "./line-tools";
+import { type DateConfirmation, reminderDates } from "./reminder-dates";
 
 export type ConversationOperation =
+	| DateConfirmation
 	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
@@ -86,11 +88,10 @@ export async function runAgent(
 			};
 		case "schedule": {
 			const command = prepareSchedule(selected.command, ctx.now);
-			const confirmation = scheduleConfirmation(
-				command,
-				inventory.validate(command),
-				turn.requireApproval,
-			);
+			const title = inventory.validate(command);
+			const dates = reminderDates(command, latest, Date.now(), title);
+			if (dates) return { operation: dates };
+			const confirmation = scheduleConfirmation(command, title, turn.requireApproval);
 			if (confirmation) return confirmation;
 			return { commit: () => manageSchedule({ ...ctx, now: Date.now() }, command) };
 		}

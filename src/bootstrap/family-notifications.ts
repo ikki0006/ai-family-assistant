@@ -1,6 +1,7 @@
 import type { ReminderJob } from "../application/ports/reminder-repository";
 import { deliverReminder } from "../application/reminders/deliver-reminder";
 import { deliverTasks } from "../application/tasks/deliver-tasks";
+import { formatJst } from "../core/jst";
 import { rules } from "../infrastructure/persistence/d1/memory-rules";
 
 import { createLinePushSender } from "../infrastructure/line/push-sender";
@@ -34,6 +35,7 @@ export class FamilyNotifications {
 			diagnostics,
 			async (id, text) => {
 				await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
+				this.store.threads.linkNotice(id, formatJst(job.at).slice(0, 10), ["list_reminders"]);
 			},
 		);
 		await this.locked(async () =>
@@ -57,6 +59,7 @@ export class FamilyNotifications {
 					async (id, text, buttons) => {
 						this.quickReplies.link(buttons, `push:${id}`);
 						await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
+						this.store.threads.linkNotice(id, formatJst(now).slice(0, 10), ["list_tasks"]);
 					},
 				),
 				group,

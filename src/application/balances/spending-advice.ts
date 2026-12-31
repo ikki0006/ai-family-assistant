@@ -36,19 +36,19 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		...shops.flatMap((s) => [s.yen, s.remainingIfClassified]),
 	]);
 	return {
-		checkedAnswer: (text: string, searched = false) => {
+		checkedAnswer: (text: string, searched = false, unsupported?: () => void) => {
 			const proposal = render(text, shops, searched);
-			return proposal && amountsMatch(proposal, amounts)
-				? proposal
-				: [
-						`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
-						`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
-						"提案を集計と照合できなかったため、確認できた内訳を示します。",
-						...shops
-							.filter((s) => !unclassified.length || s.unclassified)
-							.map((s) => `${s.shop} ${s.yen.toLocaleString("ja-JP")}円`),
-						"まず金額の大きい利用先から業種を確かめ、複数の用途が考えられる分は保留にしましょう。",
-					].join("\n");
+			if (proposal && amountsMatch(proposal, amounts)) return proposal;
+			unsupported?.();
+			return [
+				`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
+				`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
+				"提案を集計と照合できなかったため、確認できた内訳を示します。",
+				...shops
+					.filter((s) => !unclassified.length || s.unclassified)
+					.map((s) => `${s.shop} ${s.yen.toLocaleString("ja-JP")}円`),
+				"まず金額の大きい利用先から業種を確かめ、複数の用途が考えられる分は保留にしましょう。",
+			].join("\n");
 		},
 		month,
 		merchants,

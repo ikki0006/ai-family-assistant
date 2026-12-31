@@ -64,6 +64,13 @@ function checkUsage(model, result, limit) {
 		throw Error();
 }
 
+function checkInput(body, decision, meter) {
+	const bytes = Buffer.byteLength(JSON.stringify(body));
+	if (bytes > maxBytes) {
+		meter.reason = `評価の入力上限（${decision ? "判定" : "生成"} ${bytes}バイト）`;
+		throw Error();
+	}
+}
 export function liveBudget(config, model, fetcher = fetch) {
 	if (![DECISION_MODEL, REVIEW_MODEL, "conversation"].includes(model)) throw Error();
 	// For mixed trials reserve the more expensive model for *every* call.
@@ -80,10 +87,10 @@ export function liveBudget(config, model, fetcher = fetch) {
 		)
 			throw Error();
 		const decision = requested === DECISION_MODEL;
-		meter.reason = "評価の入力上限またはモデル設定";
+		meter.reason = "評価モデルの設定不一致";
 		if (decision && body.model !== requested) throw Error();
 		if (!decision) body.generationConfig.maxOutputTokens = outputLimit;
-		if (Buffer.byteLength(JSON.stringify(body)) > maxBytes) throw Error();
+		checkInput(body, decision, meter);
 		await checkBudget(config, meter, fetcher);
 		meter.reason = "Gatewayの制限・通信失敗または使用量異常";
 		meter.calls++;

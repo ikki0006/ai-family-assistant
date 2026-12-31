@@ -119,7 +119,7 @@ function quotedContext(
 	const quotedBot = investigation ? undefined : store.outgoing(lineId, Date.now());
 	return {
 		...(quotedThread ? { quotedThread } : {}),
-		...(quotedThread && store.threads.collectionDay(quotedThread, lineId, Date.now())
+		...(quotedThread && store.threads.noticeTargets(quotedThread, lineId, Date.now()).length
 			? { previous: quotedThread }
 			: {}),
 		investigation,
@@ -136,7 +136,7 @@ function recentPush(snapshot: ConversationSnapshot) {
 function previousNotice(store: SessionConversationStore, snapshot: ConversationSnapshot) {
 	const id = recentPush(snapshot);
 	const thread = store.threads.anchor(id);
-	if (id && thread && store.threads.collectionDay(thread, id, Date.now())) return thread;
+	if (id && thread && store.threads.noticeTargets(thread, id, Date.now()).length) return thread;
 }
 function sameQuestion(store: SessionConversationStore, job: GenerationJob, reply?: string) {
 	return !!(reply && job.followupId && store.threads.questionFor(reply) === job.followupId);
@@ -286,7 +286,7 @@ export async function routeThread(
 		!route.continued &&
 		!job.quotedMessageId &&
 		route.thread &&
-		threads.onlyCollection(route.thread)
+		threads.onlyNotice(route.thread)
 	) {
 		route = {
 			mode: route.mode === "observe" ? "observe" : "respond",
@@ -324,6 +324,7 @@ export async function routeThread(
 			job: effective,
 			directed: !passive || route.directed === true,
 			notice,
+			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
 			continues,
 			resuming: !!route.thread || !!route.lookup,
 			clarification: route.clarification,

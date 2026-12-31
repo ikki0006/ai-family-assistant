@@ -151,13 +151,20 @@ export class ConversationPlanner {
 			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		);
 	}
+	private inheritedTarget(route: Routed, job: GenerationJob) {
+		const active = job.quotedMessageId ?? precedingExchange(route.snapshot.messages)?.reply.id;
+		if (active) {
+			const targets = this.store.reviews.targets(route.thread, active);
+			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
+		}
+		if (!route.priorNotice || !route.continues) return;
+		const sources = this.store.threads.noticeTargets(route.thread, route.priorNotice, Date.now());
+		const kinds = [...new Set(sources.map((s) => s.kind))];
+		if (kinds.length === 1 && kinds[0]) return { kind: kinds[0], local_only: 0 };
+	}
 	private resolveGoal(route: Routed, job: GenerationJob): Routed {
 		if (!recoverable(route) || !route.resuming) return route;
-		const pair = precedingExchange(route.snapshot.messages);
-		const reply = job.quotedMessageId ?? pair?.reply.id;
-		if (!reply) return route;
-		const targets = this.store.reviews.targets(route.thread, reply);
-		const target = targets.length === 1 ? targets[0] : undefined;
+		const target = this.inheritedTarget(route, job);
 		if (!target) return route;
 		if (target.local_only && isCardAdvice(route)) return { ...route, need: "local" };
 		if (!usesPreviousResult(route)) return route;
@@ -242,7 +249,13 @@ export class ConversationPlanner {
 			{
 				commit: async () =>
 					(await data.current())
-						? data.checkedAnswer(response.answer, this.log.trace.reads.search?.includes("included"))
+						? data.checkedAnswer(
+								response.answer,
+								this.log.trace.reads.search?.includes("included"),
+								() => {
+									this.log.trace.ungrounded = true;
+								},
+							)
 						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
 			},
 			latest.speaker,

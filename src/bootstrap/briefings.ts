@@ -1,5 +1,6 @@
 import { investigation } from "../application/improvements/investigation";
 import {
+	type DaySource,
 	agendaDay,
 	includeCollections,
 	readCalendar,
@@ -289,7 +290,7 @@ async function send(
 	choice: Suggestion | undefined,
 	budget: string,
 	selected: boolean,
-	collectionDay?: string,
+	notice: { day: string; sources: DaySource[] },
 ) {
 	const { token, store, group } = ctx;
 	const offer = choice?.kind === "topic" && choice.options;
@@ -321,7 +322,7 @@ async function send(
 			undefined,
 			selected,
 		);
-		if (collectionDay) store.threads.linkCollection(id, collectionDay);
+		store.threads.linkNotice(id, notice.day, notice.sources);
 		if (choice?.kind === "topic" && choice.topic.revision)
 			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
 		if (choice?.kind === "improvement") store.reviews.confirmation(null, `push:${id}`, slot.key);
@@ -490,7 +491,8 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const finance = await prepareFinance(ctx, p, slot, result);
 	const ledger = createReminderLedger(db);
 	const agenda = async () => {
-		if (slot.kind === "extra") return { text: "", collections: [] };
+		const sources: DaySource[] = [];
+		if (slot.kind === "extra") return { text: "", collections: [], sources };
 		const [notifications, tasks, periods, collections] = await Promise.all([
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
@@ -506,8 +508,9 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 		const text = renderAgenda(
 			{ day, calendar, notifications, periods, tasks: tasks.tasks, now: tick },
 			slot.kind === "evening",
+			sources,
 		);
-		return { text, collections };
+		return { text, collections, sources };
 	};
 	let prepared = await agenda();
 	async function validateAgenda() {
@@ -554,7 +557,10 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 				selected ? choice : undefined,
 				finance.budget,
 				selected,
-				notes.length ? day : undefined,
+				{
+					day,
+					sources: notes.length ? [...prepared.sources, "get_garbage_schedule"] : prepared.sources,
+				},
 			).catch(async (error) => {
 				if (rejected(error))
 					for (const note of notes) await ledger.release(note.key, tick).catch(() => undefined);

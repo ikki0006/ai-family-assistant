@@ -667,7 +667,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				undefined,
 				!!garbageDay,
 			);
-			if (garbageDay) this.store.threads.linkCollection(id, garbageDay);
+			if (garbageDay) this.store.threads.linkNotice(id, garbageDay, ["get_garbage_schedule"]);
 		});
 	}
 	async schedule(

@@ -1755,3 +1755,61 @@ it.each(["candidate", "selection", "restore", "offer", "area:assets"])(
 		});
 	},
 );
+
+it("links each delivered agenda item and drops the references with its message", async () => {
+	await withMondays(async ({ store, sql }) => {
+		const id = "sample-agenda";
+		await store.appendAssistant(`push:${id}`, "架空の予定", monday, id, "agenda");
+		const kinds = ["list_tasks", "list_tasks", "read_family_calendar", "get_garbage_schedule"];
+		for (let n = 0; n < 2; n++) store.threads.linkNotice(id, "2030-03-04", kinds);
+		const sources = (topic: string) => store.threads.noticeTargets(topic, id, monday);
+		expect(sources("other")).toEqual([]);
+		expect(sources("agenda").map((s) => s.kind)).toEqual(kinds);
+		expect(store.threads.collectionDay("agenda", id, monday)).toBe("2030-03-04");
+		sql.exec("DELETE FROM family_messages WHERE id=?", `push:${id}`);
+		expect(sources("agenda")).toEqual([]);
+	});
+});
+it("counts a discarded unsupported answer once per delivered suggestion only on this release", async () => {
+	await withMondays(async ({ store, sql }) => {
+		const release = crypto.randomUUID();
+		const evidence = () => store.reviews.repeatedIssues(monday, release);
+		const reviews = store.reviews;
+		for (const id of ["case1", "case2"]) {
+			for (const [message, role] of [
+				[id, "user"],
+				[`answer:${id}`, "assistant"],
+			] as const) {
+				sql.exec(
+					"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+					message,
+					message,
+					"2030-03-04",
+					monday - 5000,
+					role,
+				);
+				sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'case')", message);
+			}
+			reviews.start(id, "read", "direct", false, undefined, undefined, release);
+			reviews.sending(id);
+			reviews.accepted(id, false, false);
+			reviews.rememberTargets(
+				`answer:${id}`,
+				id,
+				new Set(["list_tasks", "list_collections"]),
+				false,
+			);
+			reviews.trace(id, {
+				ungrounded: true,
+				stop: "plain",
+				purpose: "advice",
+				topic: "matched",
+				reads: {},
+			});
+			expect(evidence()).toEqual(id === "case1" ? [] : ["improvement:initiative"]);
+		}
+		expect(reviews.repeatedIssues(monday, crypto.randomUUID())).toEqual([]);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:case2'");
+		expect(evidence()).toEqual([]);
+	});
+});

@@ -9,8 +9,7 @@ export function precedingExchange(messages: ConversationMessage[]) {
 	const [user, reply, latest] = messages.slice(-3);
 	if (user?.role !== "user" || reply?.role !== "assistant" || latest?.role !== "user") return;
 	if (!user.speaker || user.speaker === "unknown" || user.speaker !== latest.speaker) return;
-	const elapsed = latest.occurredAt - reply.occurredAt;
-	if (elapsed < 0 || elapsed > 5 * 60_000) return;
+	if (latest.occurredAt < reply.occurredAt) return;
 	return { user, reply, latest };
 }
 

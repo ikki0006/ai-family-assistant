@@ -24,7 +24,10 @@ it("only continues the same speaker's uninterrupted recent exchange", () => {
 	expect(precedingExchange([user, reply, { ...latest, text: "他には？" }])?.reply.id).toBe("reply");
 	expect(precedingExchange([user, reply, { ...latest, speaker: "other" }])).toBeUndefined();
 	expect(precedingExchange([user, reply, user, latest])).toBeUndefined();
-	expect(precedingExchange([user, reply, { ...latest, occurredAt: 301001 }])).toBeUndefined();
+	expect(precedingExchange([user, reply, { ...latest, occurredAt: 301001 }])?.reply.id).toBe(
+		"reply",
+	);
+	expect(precedingExchange([user, reply, { ...latest, occurredAt: 999 }])).toBeUndefined();
 	expect(clarification(latest.text, "映画は9時からです。", "departure")).toBeUndefined();
 });
 it.each(["ママ、家を出る１５分前に通知して", "ありがとう", "明日も雨かな", "了解"])(

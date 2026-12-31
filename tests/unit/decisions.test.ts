@@ -458,7 +458,20 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		expect(held.intent).toBeUndefined();
 		expect(held.answered).toBeUndefined();
 	}
-	for (const change of [{ speaker: "sibling" }, { occurredAt: next.occurredAt + 300001 }]) {
+	for (const elapsed of [300001, 51 * 60000, 86400000]) {
+		expect(
+			(
+				await routeConversation(
+					{
+						...current,
+						recent: [message, reply, { ...next, occurredAt: next.occurredAt + elapsed }],
+					},
+					{ decide },
+				)
+			).intent,
+		).toBe("spending");
+	}
+	for (const change of [{ speaker: "sibling" }, { occurredAt: next.occurredAt - 1 }]) {
 		expect(
 			(
 				await routeConversation(
@@ -526,7 +539,7 @@ it("scores a correction in the same request without changing intent or granting 
 	expect(
 		decisionRequest({ ...turn, recent: [message, reply, { ...latest, occurredAt: 400000 }] })
 			.questions.reply_quality,
-	).toBeUndefined();
+	).toBeDefined();
 	expect((await route(quality, { ...turn, passive: true })).replyGap).toBeUndefined();
 });
 
@@ -595,4 +608,35 @@ it("respects a long Retry-After date, 402, and ambiguous transport failure witho
 	await expect(decide()).rejects.toThrow("routing unavailable");
 	expect(run).toHaveBeenCalledTimes(3);
 	expect(log.usage.retries).toBe(0);
+});
+
+it("shares the twenty preceding turns with lookup and bounds overlapping long candidates", async () => {
+	const recent = Array.from({ length: 22 }, (_, i) => ({
+		...message,
+		id: `id${i}`,
+		text: `題${i}番${"詳".repeat(600)}`,
+	}));
+	const candidates = Array.from({ length: 12 }, (_, i) => ({
+		id: `topic${i}`,
+		summary: "要".repeat(300),
+		messages: recent.slice(-4, -1),
+	}));
+	const data = { ...input, recent, candidates };
+	const json = decisionRequest(data).input;
+	const parsed = JSON.parse(json);
+	expect(new TextEncoder().encode(json).length).toBeLessThanOrEqual(32000);
+	expect(parsed.recent).toHaveLength(20);
+	expect(parsed.recent[0].text).toContain("題1番");
+	expect(parsed.latest.text).toContain("題21番");
+	expect(parsed.threads[0].history[0]).toEqual({ ref: 17 });
+	expect(json).not.toContain("private-user");
+	const generate = vi.fn().mockResolvedValue("題");
+	await resolveContext(
+		data,
+		{ mode: "read", lookup: true },
+		{ decide: vi.fn() },
+		{ generate },
+		async () => [],
+	);
+	expect(JSON.parse(generate.mock.calls[0]?.[0].messages[0].content).recent).toHaveLength(20);
 });

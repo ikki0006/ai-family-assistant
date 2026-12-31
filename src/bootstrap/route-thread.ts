@@ -26,8 +26,7 @@ function previousLink(input: RoutingInput, route: Route) {
 	)
 		return;
 	const age = latest.occurredAt - prior.occurredAt;
-	if (age >= 0 && age <= 300_000 && isBareUrl(prior.text) && !messageUrls(latest.text).length)
-		return prior.text;
+	if (age >= 0 && isBareUrl(prior.text) && !messageUrls(latest.text).length) return prior.text;
 }
 function linkRequest(input: RoutingInput, route: Route, latest: RoutingInput["recent"][number]) {
 	const link = previousLink(input, route);
@@ -128,7 +127,7 @@ function recentPush(snapshot: ConversationSnapshot) {
 	const latest = snapshot.messages.at(-1);
 	if (!latest || !prior?.id.startsWith("push:") || prior.role !== "assistant") return;
 	const elapsed = latest.occurredAt - prior.occurredAt;
-	if (elapsed >= 0 && elapsed <= 300000) return prior.id;
+	if (elapsed >= 0) return prior.id;
 }
 function previousNotice(store: SessionConversationStore, snapshot: ConversationSnapshot) {
 	const id = recentPush(snapshot);
@@ -148,7 +147,7 @@ function earlierMonthly(
 		earlier &&
 		latest &&
 		earlier.reply.text === monthlyHistory &&
-		latest.occurredAt - earlier.reply.occurredAt <= 300000 &&
+		latest.occurredAt >= earlier.reply.occurredAt &&
 		store.threads.replyThread(earlier.user.id, earlier.reply.id) === previous
 	);
 }
@@ -247,19 +246,31 @@ export async function routeThread(
 		const refs: Partial<RoutingInput> | undefined = references(store, job, snapshot, question);
 		if (!refs) return;
 		const quotedThread = refs.quotedThread;
-		const candidates: RoutingInput["candidates"] = quotedThread
+		const ranked = quotedThread
 			? []
-			: await store.threadCandidates(latest.occurredAt, latest.text);
+			: await store.threadCandidates(
+					latest.occurredAt,
+					latest.text,
+					snapshot.messages.slice(0, -1).map((m) => m.id),
+					refs.pending?.thread ?? refs.previous,
+				);
 		const unassigned = snapshot.messages
 			.slice(0, -1)
 			.reverse()
 			.filter((m) => !threads.anchor(m.id))
 			.slice(0, 3);
-		candidates.push(...originalCandidates(unassigned, () => crypto.randomUUID()));
+		const rankedTopics = ranked.filter((t) => t.score > 0);
+		const all = [
+			...rankedTopics,
+			...originalCandidates(unassigned, () => crypto.randomUUID()),
+			...ranked.slice(rankedTopics.length),
+		];
+		const candidates = all.slice(0, 8);
 		return {
 			passive,
 			photos,
 			recent: snapshot.messages,
+			moreCandidates: all.length > 8,
 			hasQuote: !!job.quotedMessageId,
 			candidates,
 			...refs,

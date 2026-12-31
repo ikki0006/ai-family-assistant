@@ -7,29 +7,9 @@ import {
 	replyQualityQuestion,
 	routingQuestions,
 } from "../prompts/decisions";
-import { assistantNames } from "../prompts/identity";
+import { type RoutingInput, routingContext } from "./routing-context";
 
-export interface ThreadCandidate {
-	originals?: ConversationMessage[];
-	title?: string;
-	summary?: string;
-	status?: string;
-	id: string;
-	messages: ConversationMessage[];
-}
-export interface RoutingInput {
-	recent: ConversationMessage[];
-	candidates: ThreadCandidate[];
-	passive: boolean;
-	hasQuote?: boolean;
-	quotedThread?: string;
-	investigation?: boolean;
-	quotedBot?: string;
-	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
-	previous?: string;
-	priorMonthly?: boolean;
-	photos?: { id: string; at: number }[];
-}
+export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
 	directed?: true;
@@ -68,18 +48,7 @@ function reviewable(input: RoutingInput) {
 }
 
 export function decisionRequest(input: RoutingInput): DecisionRequest {
-	const { recent, candidates, photos = [], quotedBot, investigation, pending, previous } = input;
-	const speakers = new Map<string, number>();
-	function excerpt(m: ConversationMessage) {
-		if (!speakers.has(m.speaker)) speakers.set(m.speaker, speakers.size + 1);
-		return {
-			speaker: m.role === "assistant" ? "bot" : speakers.get(m.speaker),
-			at: new Date(m.occurredAt).toISOString(),
-			text: m.text
-				.replace(/https?:\/\/[^\s<>「」『』]+/gi, "[URL]")
-				.slice(0, m === recent.at(-1) ? 2000 : 500),
-		};
-	}
+	const { candidates, photos = [], pending, previous } = input;
 	const criteria: Record<string, string> = {
 		search: "過去の話を指すが、根拠の発言が足りない。原文を検索",
 		new: "新規の話題",
@@ -88,31 +57,12 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 	photos.forEach((photo, i) => {
 		criteria[`p${i}`] = `画像を再確認 ${new Date(photo.at).toISOString()}`;
 	});
-	const monthly = monthlyContext(input);
-	const threads = candidates.map(({ messages, title, summary, status }, i) => {
-		const key = `t${i}`;
-		criteria[key] = `threadsの${key}の続き`;
-		return {
-			key,
-			title,
-			summary: summary?.slice(0, 240),
-			status,
-			history: messages.slice(-3).map(excerpt),
-		};
+	candidates.forEach((_, i) => {
+		criteria[`t${i}`] = `threadsのt${i}の続き`;
 	});
-	const latest = recent.at(-1);
-	if (!latest) throw new Error("Missing latest message");
+	criteria.ambiguous = "複数の相談が同程度に当てはまり、対象を一つに絞れない";
 	return {
-		input: JSON.stringify({
-			assistant: assistantNames,
-			...(monthly ? { monthlyReview: true } : {}),
-			...(quotedBot ? { quotedBot: quotedBot.slice(0, 500) } : {}),
-			...(investigation ? { investigation } : {}),
-			...(pending ? { pending: { text: pending.text, improvement: pending.improvement } } : {}),
-			threads,
-			recent: recent.slice(-5, -1).map(excerpt),
-			latest: excerpt(latest),
-		}),
+		input: routingContext(input, monthlyContext(input)),
 		questions: {
 			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
 			...(pending || previous ? { relation: relationQuestion } : {}),
@@ -450,6 +400,28 @@ function resolveSpending(
 	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
 		return { mode: "respond", approval: true, clarification: "どの月の支出を確認しましょうか？" };
 }
+function clarifyTopic(): Route {
+	return {
+		mode: "respond",
+		approval: true,
+		clarification: "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",
+	};
+}
+function topicConflict(
+	input: RoutingInput,
+	{ thread, directed_to_bot: direct }: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	if (thread.choice === "ambiguous" && (!input.passive || certain(direct)) && !input.pending)
+		return clarifyTopic();
+	if (!input.pending && input.previous && thread.confidence >= 0.9) {
+		const selected = matchThread(input, thread);
+		if ("thread" in selected && selected.thread && selected.thread !== input.previous) {
+			if (!input.passive || certain(direct)) return { ...response, ...selected };
+			return { mode: "observe" };
+		}
+	}
+}
 function linkedRoute(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -458,6 +430,8 @@ function linkedRoute(
 	const { relation, directed_to_bot: direct, thread } = answers;
 	if (input.quotedThread && input.previous)
 		return quotedNotice(response, input.quotedThread, relation);
+	const conflict = topicConflict(input, answers, response);
+	if (conflict) return conflict;
 	const continuation = resolveSpending(input, answers, response);
 	if (continuation) return continuation;
 	const linked = relationRoute(input, relation, response);

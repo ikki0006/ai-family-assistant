@@ -1,5 +1,5 @@
 import type { Session, Sessions } from "agents/sessions";
-import { conversationBudgetBytes } from "../../application/conversation/conversation";
+import { conversationBudgetBytes, priorTurns } from "../../application/conversation/conversation";
 import type {
 	ConversationMessage,
 	ConversationSnapshot,
@@ -376,15 +376,18 @@ export class SessionConversationStore implements ConversationStore {
 		}
 		return history.reverse();
 	}
-	async threadCandidates(before: number, text = "") {
+	async threadCandidates(before: number, text = "", related: string[] = [], anchor?: string) {
 		return Promise.all(
-			this.threads.candidates(before, text).map(async ({ id, title, summary, status }) => ({
-				id,
-				title,
-				summary,
-				status,
-				messages: await this.threadHistory(id, before, 3),
-			})),
+			this.threads
+				.candidates(before, text, related, anchor)
+				.map(async ({ id, title, summary, status, score }) => ({
+					score,
+					id,
+					title,
+					summary,
+					status,
+					messages: await this.threadHistory(id, before, 3),
+				})),
 		);
 	}
 	async search(filter: HistoryFilter, before: number): Promise<HistoryEntry[]> {
@@ -449,7 +452,7 @@ export class SessionConversationStore implements ConversationStore {
 				current.at,
 				current.at,
 				current.id,
-				10,
+				priorTurns + 1,
 			)
 			.toArray()
 			.reverse();

@@ -2,6 +2,8 @@ import type { ConversationMessage } from "../../application/conversation/convers
 import type { Topic, TopicPage, TopicQuery } from "../../application/ports/library";
 import { rawLifetime, threadLifetime } from "../../domain/threads/thread";
 
+import { pageSources } from "./reply-targets";
+
 type Index = Pick<ConversationMessage, "id" | "role" | "day"> & { at: number };
 type Reader = (row: Index) => Promise<ConversationMessage | undefined>;
 type Header = Topic & { id: string; summary: string };
@@ -102,11 +104,22 @@ export class WebTopics {
 			)
 			.toArray();
 		const turns = await Promise.all(rows.slice(0, 20).reverse().map(read));
+		const sources = pageSources(
+			this.sql,
+			row.id,
+			turns.flatMap((m) => (m?.role === "assistant" ? [m.id] : [])),
+		);
 		return {
 			items: [],
 			selected,
 			jobs,
-			messages: turns.flatMap((m) => (m ? [{ role: m.role, text: m.text, at: m.occurredAt }] : [])),
+			messages: turns.flatMap((m) => {
+				if (!m) return [];
+				const labels = sources.get(m.id);
+				return [
+					{ role: m.role, text: m.text, at: m.occurredAt, ...(labels ? { sources: labels } : {}) },
+				];
+			}),
 			more: rows.length > 20,
 		};
 	}

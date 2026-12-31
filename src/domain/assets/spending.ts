@@ -109,7 +109,7 @@ function rising(current: number, last = 0, prior = 0) {
 }
 function approvedPurpose(decisions: Map<string, string>, shop: string) {
 	const familyPurpose = decisions.get(merchantKey(shop));
-	return familyPurpose ? { familyPurpose } : {};
+	return { purpose: familyPurpose ?? purpose(shop), familyPurpose };
 }
 function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof grouped>[]) {
 	return [...current.shops]
@@ -197,7 +197,7 @@ export function frequencyBreakdown({ shops }: Pick<ReturnType<typeof spendingVie
 		hasRefund: refunded.length > 0,
 		focus,
 		unclassified: shops
-			.filter((s) => !s.refund && s.yen > 0 && !s.familyPurpose && purpose(s.shop) === "用途不明")
+			.filter((s) => !s.refund && s.yen > 0 && s.purpose === "用途不明")
 			.slice(0, 3),
 	};
 }

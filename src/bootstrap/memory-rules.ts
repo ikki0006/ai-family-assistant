@@ -64,7 +64,7 @@ function resolvePurpose(input: RuleRequest): Rule | undefined {
 		label: category,
 	};
 }
-function describe(rule: Rule) {
+export function describeRule(rule: Rule) {
 	if (rule.kind === "pause")
 		return `${rule.from}〜${rule.through}の「${rule.label}」をお休みにします。期間後は元の予定に戻ります。`;
 	const period = rule.through === "9999-12-31" ? "以降" : `〜${rule.through.slice(0, 7)}`;
@@ -84,7 +84,7 @@ export async function proposeRule(
 			answer: "設定は変えていません。対象の名称と適用期間を確認できますか？",
 		};
 	const previous = await priorRule(db, group, rule);
-	const description = describe(rule);
+	const description = describeRule(rule);
 	return confirmChange(
 		`${description}\n${previous ? "同じ開始日の設定を置き換え、" : ""}家族全員に適用しますか？`,
 		{ type: "rule", source, rule, description, previous },

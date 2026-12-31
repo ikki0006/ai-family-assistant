@@ -4551,6 +4551,30 @@ it.each([
 	},
 );
 
+it("continues a delivered result on two certain choices without granting a write", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			await send("2023年4月のカード利用額を見せて");
+			run.mockResolvedValueOnce(modelText("架空専門店は衣料費の候補です。"));
+			await send("残った分の振り分けも相談したい", false);
+			expect(answers[1]).toContain("衣料費");
+			expect(reviewTrace(sql).reads.assets).toContain("included");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toMatch(
+				/create_task|change_reminder|remember/,
+			);
+		},
+		0.91,
+		["new", "unrelated"],
+		false,
+		0,
+		["unclear"],
+		["spending", "other"],
+		undefined,
+		["card", "resume_analysis"],
+	);
+});
+
 it("does not carry a card report across another exchange when advice targets the new answer", async () => {
 	await seedReplay("架空専門店");
 	await withAgent(

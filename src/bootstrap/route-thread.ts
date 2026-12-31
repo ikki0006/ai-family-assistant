@@ -149,10 +149,11 @@ function previousTarget(
 	const pair = precedingExchange(snapshot.messages);
 	const related = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
 	const priorMonthly = !!(related && store.reviews.hasMonthly(related, pair.latest.occurredAt));
-	const hasTarget = related && pair && store.reviews.targets(related, pair.reply.id).length > 0;
+	const targets = related && pair ? store.reviews.targets(related, pair.reply.id) : [];
+	const previousSource = targets.length === 1 ? targets[0]?.kind : undefined;
 	const previous =
-		((job.passive || priorMonthly || hasTarget) && related) || previousNotice(store, snapshot);
-	return { pair, previous, priorMonthly };
+		((job.passive || priorMonthly || targets.length) && related) || previousNotice(store, snapshot);
+	return { pair, previous, priorMonthly, previousSource };
 }
 function references(
 	store: SessionConversationStore,
@@ -165,11 +166,12 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const { pair, previous, priorMonthly } = previousTarget(store, snapshot, job);
+	const { pair, previous, priorMonthly, previousSource } = previousTarget(store, snapshot, job);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	return {
 		...(previous ? { previous, priorMonthly } : {}),
+		...(previousSource ? { previousSource } : {}),
 		...(thread && question
 			? {
 					pending: {

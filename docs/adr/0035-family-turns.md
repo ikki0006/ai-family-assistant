@@ -25,3 +25,5 @@ Webでの自分の選択と呼び名の初回確定は[0052](0052-family-profile
 ## Enforcement
 
 [試験手順とログの読み方](../conversation-threads.md)を参照する。別の家族の返信、グループの境界、ボタンの再送、本人のタスク完了、ログへの本文混入をWorkers統合テストで確認する。
+
+本人への回答に続く確認済みの読み取りは [0070](0070-verified-followup.md) で更新する。

@@ -2,7 +2,13 @@ import { investigation } from "../application/improvements/reminder-investigatio
 import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { coveredByTask, linkPreparations } from "../application/proactive/preparations";
-import { type Selection, type Suggestion, shortlist } from "../application/proactive/priority";
+import {
+	type Selection,
+	type Suggestion,
+	shortlist,
+	urgent,
+	withRain,
+} from "../application/proactive/priority";
 import { revisionFor, sameRevision } from "../application/proactive/revisions";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
@@ -91,7 +97,7 @@ async function select(
 	p: Preferences,
 	slot: Slot,
 	calendar: CalendarInput,
-	hasAdvice: boolean,
+	advice: WeatherAdvice | undefined,
 ): Promise<Selection> {
 	const { env, store, log, tick } = ctx;
 	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
@@ -137,7 +143,10 @@ async function select(
 	const hashed = await Promise.all(
 		options.map(async (item) => ({
 			...item,
-			key: keys.get(item.key) ?? (await fingerprint(item.key)),
+			key:
+				item.kind === "calendar" && item.occurrence
+					? await fingerprint(`${item.occurrence}:${item.start}`)
+					: (keys.get(item.key) ?? (await fingerprint(item.key))),
 		})),
 	);
 	const remaining = hashed.filter(
@@ -146,7 +155,12 @@ async function select(
 			log.allowed(subjectOf(i), tick) &&
 			(i.kind !== "topic" || store.threads.jobs.topicAvailable(i.topic.thread, tick)),
 	);
-	const eligible = shortlist(proposal ? [...remaining, proposal] : remaining, tick, hasAdvice);
+	const eligible = shortlist(
+		proposal ? [...remaining, proposal] : remaining,
+		tick,
+		!!advice,
+		advice?.rainAt,
+	);
 	if (!eligible.length)
 		return {
 			decision: noSelection(options, topics, calendar),
@@ -169,6 +183,11 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	if (ctx.log.recentSuggestion(now)) return false;
 	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
 	if (choice.kind === "weather") return reviewed && now < choice.until;
+	if (
+		choice.weather &&
+		(!reviewed || now >= choice.weather.until || !ctx.log.eligible(choice.weather.key, now))
+	)
+		return false;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
 	return reviewed && topicCurrent(ctx, choice.topic, now);
@@ -269,6 +288,7 @@ async function send(
 	);
 }
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
+	if (choice?.kind === "calendar") return true;
 	if (choice?.kind === "weather") {
 		const current = await weatherFor(ctx.db, ctx.group, p, slot, Date.now()).catch(() => undefined);
 		return (
@@ -296,7 +316,8 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 	);
 }
 function subjectOf(item?: Candidate | WeatherAdvice) {
-	if (item?.kind === "calendar" && item.occurrence) return { occurrence: item.occurrence };
+	if (item?.kind === "calendar" && item.occurrence)
+		return { occurrence: item.occurrence, moment: item.key };
 	if (item?.kind !== "topic") return;
 	const prep = item.topic.preparation;
 	return {
@@ -325,10 +346,19 @@ async function selectAction(
 		true,
 	).catch(() => ({ trace: { revision: null, reason: "failed" as const }, advice: undefined }));
 	const useful = weather && ctx.log.eligible(weather.key, ctx.tick);
-	const result: Selection = await select(ctx, p, slot, calendar, !!useful).catch(() => ({
+	const result: Selection = await select(
+		ctx,
+		p,
+		slot,
+		calendar,
+		useful ? weather : undefined,
+	).catch(() => ({
 		decision: "failed" as const,
 	}));
-	return chooseWeather(result, p, trace, weather, !!useful);
+	return chooseWeather(result, p, trace, weather, !!useful, ctx.tick);
+}
+function includedWeather(choice: Suggestion) {
+	return choice.kind === "weather" ? choice : choice.weather;
 }
 function chooseWeather(
 	result: Selection,
@@ -336,14 +366,40 @@ function chooseWeather(
 	trace: Selection["trace"],
 	weather: WeatherAdvice | undefined,
 	useful: boolean,
+	now: number,
 ): Selection {
-	if (trace && weather)
-		trace.reason = !useful ? "duplicate" : result.choice ? "priority" : "selected";
 	result.trace = trace;
-	if (!useful && result.decision === "disabled" && weatherScope(p))
-		return { decision: weather ? "suppressed" : "empty", trace };
-	if (useful && !result.choice) return { ...result, choice: weather, decision: "selected" };
+	if (!weather || !useful) {
+		if (weather && trace) trace.reason = "duplicate";
+		if (result.decision === "disabled" && weatherScope(p))
+			result.decision = weather ? "suppressed" : "empty";
+		return result;
+	}
+	const picked = result.choice && withRain(result.choice, weather);
+	result.choice = prefer(picked, weather, now);
+	result.decision = "selected";
+	if (trace) trace.reason = includedWeather(result.choice) ? "selected" : "priority";
 	return result;
+}
+function prefer(picked: Suggestion | undefined, weather: WeatherAdvice, now: number) {
+	if (!picked || picked.kind === "weather") return weather;
+	return picked.weather || urgent(picked, now) ? picked : weather;
+}
+async function revalidate(
+	ctx: Context,
+	slot: Slot,
+	p: Preferences,
+	item: Suggestion | undefined,
+	trace: Selection["trace"],
+) {
+	if (!item || item.kind === "weather" || !item.weather) return item;
+	if (!(await currentReview(ctx, slot, p, item.weather))) {
+		if (trace) trace.reason = "stale";
+		const { weather, original, ...plain } = item;
+		return { ...plain, message: original ?? item.message };
+	}
+	if (!(await currentReview(ctx, slot, p, item))) return item.weather;
+	return item;
 }
 async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const { env, db, group, tick } = ctx;
@@ -364,7 +420,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	if (subjectOf(choice)?.occurrence) {
 		const latest = await readCalendar(source, day, slot.kind === "morning" && p.preparation);
 		if (JSON.stringify(latest) !== JSON.stringify(calendar)) {
-			choice = undefined;
+			choice = choice && includedWeather(choice);
 			calendar = latest;
 		}
 	}
@@ -384,18 +440,23 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	let reviewed = false;
 	return {
 		trace: result.trace,
-		subject: subjectOf(choice),
+		get subject() {
+			return subjectOf(choice);
+		},
 		decision: finance.decision,
 		linked: result.linked,
 		candidate: () =>
 			choice
 				? finance.allows(choice) && relevant(ctx, choice, reviewed)
-					? choice.key
+					? (includedWeather(choice)?.key ?? choice.key)
 					: undefined
 				: finance.candidate(),
 		current: async () => {
 			await finance.confirm();
-			reviewed = await currentReview(ctx, slot, p, choice);
+			const combined = choice && choice.kind !== "weather" && choice.weather;
+			choice = await revalidate(ctx, slot, p, choice, result.trace);
+			reviewed =
+				(combined && choice?.kind === "weather") || (await currentReview(ctx, slot, p, choice));
 			return (
 				(await agenda()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean)
 			);

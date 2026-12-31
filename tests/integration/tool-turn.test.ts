@@ -609,6 +609,25 @@ it("keeps the preceding thread for explicit references and history corrections e
 			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("架空の上映会は14時");
 			expect(answers.at(-1)).toBe("開始は14時でした。");
 		},
+		1,
+		["new", "t0", "t0"],
+	);
+});
+
+it("keeps only the last delivered explanation when the recipient is uncertain", async () => {
+	await withAgent(
+		async (_, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("先々週の映画は12時です"));
+			await send("映画の予定を教えて");
+			run.mockResolvedValueOnce(modelText("上映会は14時です"));
+			await send("次の上映会の情報は？");
+			run.mockResolvedValueOnce(modelText("14時です"));
+			await send("開始はいつ？", false);
+			const request = JSON.stringify(run.mock.calls[2]?.[0].query.contents);
+			expect(request).toContain("上映会は14時");
+			expect(request).not.toContain("先々週");
+			expect(answers.at(-1)).toBe("14時です");
+		},
 		0.7,
 		["new", "t0", "t0"],
 	);

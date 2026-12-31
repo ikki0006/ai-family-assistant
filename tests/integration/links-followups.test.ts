@@ -69,7 +69,7 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: withDecisions(run, ["unclear", "answer"], ["read_link"]),
+				AI: withDecisions(run, ["unclear", "answer"], ["read_link", "", "other"]),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -172,7 +172,7 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: withDecisions(run, ["answer"], ["read_link"]),
+				AI: withDecisions(run, ["answer"], ["read_link", "other"]),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {

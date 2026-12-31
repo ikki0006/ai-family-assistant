@@ -751,3 +751,69 @@ it("anchors advice in the last delivered answer only with compatible Decisions",
 	])
 		expect((await routeConversation(variant, { decide })).advice).toBeUndefined();
 });
+
+it("distinguishes the recipient of a verified follow-up and connects a goal even with weak topic labels", async () => {
+	const { run, ai } = binding();
+	const engine = createDecisionEngine(ai, "test");
+	const current = {
+		...input,
+		previous: "internal-thread",
+		priorMonthly: true,
+		recent: [
+			message,
+			{
+				...message,
+				id: "answer:fixture",
+				role: "assistant" as const,
+				text: "一部の支出が未分類です",
+			},
+			{ ...message, id: "follow", text: "残った分の整理を進めたいな" },
+		],
+	};
+	const answers = {
+		...result,
+		thread: { choice: "unrelated", confidence: 0.51 },
+		relation: { choice: "advice", confidence: 0.72 },
+		intent: { choice: "other", confidence: 0.7 },
+		evidence: { choice: "resume_analysis", confidence: 0.98 },
+	};
+	const recipient = { choice: "assistant", confidence: 0.97 };
+	const reply = (extra: Record<string, unknown>) => {
+		run.mockResolvedValueOnce(
+			Response.json({ answers: { ...answers, directed_to_bot: recipient, ...extra } }),
+		);
+		return routeConversation(current, engine);
+	};
+	expect(await reply({})).toMatchObject({
+		directed: true,
+		thread: current.previous,
+		continued: true,
+		need: "resume_analysis",
+	});
+	expect(run).toHaveBeenCalledOnce();
+	expect(run.mock.calls[0]?.[0].query.questions.directed_to_bot.type).toBe("choice");
+	for (const direct of [
+		{ choice: "family", confidence: 1 },
+		{ choice: "unclear", confidence: 1 },
+		{ ...recipient, confidence: 0.94 },
+	]) {
+		const held = await reply({ directed_to_bot: direct });
+		expect(held.directed).toBeUndefined();
+		expect(held.need).toBeUndefined();
+		expect(held.continued).toBeUndefined();
+	}
+	for (const conflict of [
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+		{ relation: { choice: "independent", confidence: 1 } },
+		{ intent: { choice: "remember", confidence: 1 } },
+		{ evidence: { choice: "resume_analysis", confidence: 0.7 } },
+	])
+		expect((await reply(conflict)).continued).toBeUndefined();
+	expect(
+		decisionRequest({
+			...current,
+			recent: [message, current.recent[1] ?? message, { ...message, speaker: "other" }],
+		}).questions.directed_to_bot.type,
+	).toBe("noul");
+	await expect(reply({ directed_to_bot: { choice: "invalid", confidence: 1 } })).rejects.toThrow();
+});

@@ -650,14 +650,20 @@ function client(agent: FamilyConversationAgent) {
 			},
 			AI: {
 				gateway: () => ({
-					run: async (req: { endpoint: string }) => {
+					run: async (req: {
+						endpoint: string;
+						query: { questions: { directed_to_bot: { type: string } } };
+					}) => {
 						if (req.endpoint === "v1beta/decisions") {
 							decisions.push(req);
 							const no = { noul: 0, confidence: 1 };
 							return Response.json({
 								answers: {
 									relation: { choice: "independent", confidence: 1 },
-									directed_to_bot: { noul: Number(direct), confidence: 1 },
+									directed_to_bot:
+										req.query.questions.directed_to_bot.type === "choice"
+											? { choice: direct ? "assistant" : "family", confidence: 1 }
+											: { noul: Number(direct), confidence: 1 },
 									should_participate: no,
 									schedule_read: no,
 									thread: { choice: "new", confidence: 1 },

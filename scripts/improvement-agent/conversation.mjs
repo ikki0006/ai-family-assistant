@@ -118,7 +118,11 @@ function decisionSummary(answers) {
 	};
 	const direct = answers?.directed_to_bot;
 	return {
-		directed: direct?.noul >= 0.95 && direct.confidence >= 0.9,
+		directed:
+			direct?.choice === "assistant"
+				? direct.confidence >= 0.95
+				: direct?.noul >= 0.95 && direct.confidence >= 0.9,
+		recipient: pick("directed_to_bot", ["assistant", "family", "unclear"]),
 		intent: pick("intent", ["spending", "household", "remember", "help"]),
 		relation: pick("relation", ["advice", "continuation", "spending_detail", "independent"]),
 		evidence: pick("evidence", [

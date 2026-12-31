@@ -135,7 +135,14 @@ async function withAgent(
 			gateway: () => ({
 				run: (request: {
 					endpoint: string;
-					query: { input: string; questions?: { relation?: unknown; reply_quality?: unknown } };
+					query: {
+						input: string;
+						questions?: {
+							relation?: unknown;
+							reply_quality?: unknown;
+							directed_to_bot?: { type: string };
+						};
+					};
 				}) => {
 					if (request.endpoint !== "v1beta/decisions") return run(request);
 					const choice = request.query.questions?.relation
@@ -158,7 +165,10 @@ async function withAgent(
 								choice: typeof topic === "string" ? topic : topic(request.query.input),
 								confidence: 1,
 							},
-							directed_to_bot: { noul: directed, confidence: 1 },
+							directed_to_bot:
+								request.query.questions?.directed_to_bot?.type === "choice"
+									? { choice: directed ? "assistant" : "family", confidence: directed || 1 }
+									: { noul: directed, confidence: 1 },
 							intent: { choice: intent ?? "other", confidence: 1 },
 							schedule_read: { noul: Number(intent === "schedule"), confidence: 1 },
 							should_propose_job: { noul: Number(propose), confidence: 1 },

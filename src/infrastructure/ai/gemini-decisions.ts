@@ -8,28 +8,42 @@ import { DECISION_MODEL } from "./turn-usage";
 
 const probability = z.number().min(0).max(1);
 const binary = z.object({ noul: probability, confidence: probability });
-const result = z.object({
-	answers: z.object({
-		directed_to_bot: binary,
-		should_participate: binary,
-		schedule_read: binary,
-		should_propose_job: binary.optional(),
-		improvement_request: binary.optional(),
-		needs_history: binary.optional(),
-		reply_quality: z
-			.object({
-				choice: z.enum(["context", "initiative", "topic", "none"]),
-				confidence: probability,
-			})
-			.optional()
-			.catch(undefined),
-		relation: z.object({ choice: z.string(), confidence: probability }).optional(),
-		evidence: z.object({ choice: z.string(), confidence: probability }).optional().catch(undefined),
-		intent: z.object({ choice: z.string(), confidence: probability }).optional(),
-		thread: z.object({ choice: z.string(), confidence: probability }),
-	}),
-});
+const continuation = z
+	.object({
+		choice: z.enum(["assistant", "family", "unclear"]),
+		confidence: probability,
+	})
+	.transform(({ choice, confidence }) => ({
+		noul: choice === "assistant" ? confidence : 0,
+		confidence,
+	}));
+const resultSchema = (directed: typeof binary | typeof continuation) =>
+	z.object({
+		answers: z.object({
+			directed_to_bot: directed,
+			should_participate: binary,
+			schedule_read: binary,
+			should_propose_job: binary.optional(),
+			improvement_request: binary.optional(),
+			needs_history: binary.optional(),
+			reply_quality: z
+				.object({
+					choice: z.enum(["context", "initiative", "topic", "none"]),
+					confidence: probability,
+				})
+				.optional()
+				.catch(undefined),
+			relation: z.object({ choice: z.string(), confidence: probability }).optional(),
+			evidence: z
+				.object({ choice: z.string(), confidence: probability })
+				.optional()
+				.catch(undefined),
+			intent: z.object({ choice: z.string(), confidence: probability }).optional(),
+			thread: z.object({ choice: z.string(), confidence: probability }),
+		}),
+	});
 
+const results = { noul: resultSchema(binary), choice: resultSchema(continuation) };
 export function createDecisionEngine(
 	ai: Pick<Ai, "gateway">,
 	gatewayId: string,
@@ -65,7 +79,7 @@ export function createDecisionEngine(
 				checkResponse(response, log);
 				const raw = await response.json<{ usageMetadata?: unknown }>();
 				log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
-				return result.parse(raw).answers;
+				return results[request.questions.directed_to_bot.type].parse(raw).answers;
 			} catch (error) {
 				if (signal.aborted) log?.failure("llm_timeout");
 				if (error instanceof z.ZodError || error instanceof SyntaxError)

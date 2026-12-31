@@ -6,6 +6,7 @@ import {
 	intentCriteria,
 	relationQuestion,
 	replyQualityQuestion,
+	replyRecipient,
 	routingQuestions,
 } from "../prompts/decisions";
 import { type RoutingInput, routingContext } from "./routing-context";
@@ -68,7 +69,10 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 			evidence: evidenceQuestion,
 			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
 			...(pending || previous ? { relation: relationQuestion } : {}),
-			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
+			directed_to_bot:
+				input.passive && previous && reviewable(input)
+					? replyRecipient
+					: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 			improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
 			should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
@@ -387,13 +391,36 @@ function linkedAsset(
 		}
 	}
 }
+// A verified reply supplies the topic when Decisions confidently requests the previous
+// result but cannot independently name the topic. Explicit and conflicting topics win.
+function resumePrevious(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const { evidence, relation, directed_to_bot: direct } = answers;
+	if (!input.previous || input.hasQuote || !reviewable(input) || response.improvement) return;
+	if (input.passive && !certain(direct)) return;
+	if (!evidence || !(evidence.confidence >= 0.9) || certain(answers.schedule_read)) return;
+	if (relation?.choice === "independent" && relation.confidence >= 0.9) return;
+	if (response.intent && response.intent !== "spending") return;
+	const previous = evidence.choice === "previous_result";
+	if (
+		!previous &&
+		!(input.priorMonthly && ["resume_analysis", "resume_card"].includes(evidence.choice))
+	)
+		return;
+	return { ...response, mode: "read", thread: input.previous, continued: true, approval: true };
+}
 function resolveFollowup(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
 	const followup =
-		previousAdvice(input, answers, response) ?? spendingContinuation(input, answers, response);
+		previousAdvice(input, answers, response) ??
+		spendingContinuation(input, answers, response) ??
+		resumePrevious(input, answers, response);
 	if (followup) return followup;
 	if (
 		input.pending &&

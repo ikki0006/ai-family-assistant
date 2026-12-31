@@ -388,6 +388,14 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 				<p>
 					家計・支出の照会　集計あり {s.secretary.assetAvailable}件　データなし{" "}
 					{s.secretary.assetEmpty}件　照会失敗 {s.secretary.assetFailures}件
+					{s.secretary.assetLimited !== undefined && (
+						<>
+							<br />
+							用途不明が半分以上の集計 {s.secretary.assetLimited}件　追加分析の見直し候補{" "}
+							{s.secretary.assetFollowups}件<br />
+							確認済みの利用10回以上で返金のない月を分類の対象にしています。見直し候補には追加質問で再照会がなかった場合も含みます。
+						</>
+					)}
 				</p>
 			)}
 			<Counts

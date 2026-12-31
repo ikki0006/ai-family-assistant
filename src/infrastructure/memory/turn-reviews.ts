@@ -265,7 +265,23 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
  count(*) FILTER (WHERE notice='exhausted') AS exhausted,
  count(*) FILTER (WHERE status='failed' AND NOT stopped) AS failed,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='failed') AS assetFailures,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='available') AS assetAvailable,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result IN ('available','limited','limited_detail')) AS assetAvailable,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id
+ WHERE m.at BETWEEN ?1 AND ?2 AND t.asset_result IN ('limited','limited_detail') AND t.delivery='accepted') AS assetLimited,
+ (SELECT count(DISTINCT prior.source) FROM turn_reviews t
+ JOIN family_messages m ON m.id=t.source
+ JOIN family_messages a ON a.id=t.proof AND a.role='assistant'
+ JOIN family_messages u ON a.id='answer:'||u.event_id AND u.role='user'
+ JOIN turn_reviews prior ON prior.source=u.id
+ JOIN thread_members original ON original.message_id=u.id
+ JOIN thread_members follow ON follow.message_id=m.id AND follow.thread=original.thread
+ WHERE u.at BETWEEN ?1 AND ?2 AND m.at BETWEEN ?1 AND ?2 AND t.address='continuation'
+ AND m.at BETWEEN a.at AND a.at+300000 AND m.id NOT LIKE 'postback:%'
+ AND prior.asset_result IN ('available','limited','limited_detail') AND prior.delivery='accepted'
+ AND t.route IN ('respond','read') AND t.delivery='accepted'
+ AND ((prior.asset_result IN ('limited','limited_detail') AND t.asset_result='limited_detail')
+ OR (t.expected='assets' AND t.asset_result IS NULL AND t.effect='none' AND t.observed IS NOT NULL
+ AND coalesce(json_extract(t.observed,'$.assets'),0)=0))) AS assetFollowups,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='empty') AS assetEmpty,
  (SELECT count(DISTINCT candidate) FROM family_deliveries WHERE status='sent'
  AND at BETWEEN ?1 AND ?2 AND reaction='dismiss' AND candidate NOT LIKE 'improvement:%') AS dismissed
@@ -343,10 +359,14 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			source,
 		);
 	}
-	assetResult(source: string, result: import("../../core/diagnostics").AssetResult) {
+	assetResult(
+		source: string,
+		result: import("../../core/diagnostics").AssetResult,
+		sameMonth = false,
+	) {
 		this.write(
 			"UPDATE turn_reviews SET asset_result=? WHERE source=? AND asset_result IS NULL",
-			result,
+			result === "limited" && sameMonth ? "limited_detail" : result,
 			source,
 		);
 	}

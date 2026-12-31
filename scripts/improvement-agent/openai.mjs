@@ -18,7 +18,20 @@ function parseOutput(result) {
 		throw new Error("Improvement output refused or invalid");
 	}
 }
+class ReplacementMismatch extends Error {}
 export async function generateFiles(config, fetcher = fetch, repair = undefined) {
+	try {
+		return await generateOnce(config, fetcher, repair);
+	} catch (error) {
+		if (!(error instanceof ReplacementMismatch) || repair) throw error;
+		// One fresh attempt against unchanged sources, never fuzzy-apply model output.
+		return generateOnce(config, fetcher, {
+			editError:
+				"A replacement was absent or ambiguous. Regenerate all changes against the original text. Copy unique, exact old excerpts with surrounding lines and literal indentation.",
+		});
+	}
+}
+async function generateOnce(config, fetcher, repair) {
 	const { sources } = config;
 	if (
 		!Array.isArray(sources) ||
@@ -83,7 +96,7 @@ function applyEdits(original, edits) {
 			throw new Error("Invalid improvement replacement");
 		const at = content.indexOf(edit.old);
 		if (at < 0 || content.indexOf(edit.old, at + 1) >= 0)
-			throw new Error("Improvement replacement must match exactly once");
+			throw new ReplacementMismatch("Improvement replacement must match exactly once");
 		content = content.slice(0, at) + edit.new + content.slice(at + edit.old.length);
 	}
 	return content;

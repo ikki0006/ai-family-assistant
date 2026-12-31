@@ -36,3 +36,37 @@ export async function findImprovementPull(id: string, version: number, fetcher: 
 		}
 	}
 }
+
+export async function failedImprovementRun(id: string, version: number, fetcher: typeof fetch) {
+	const response = await fetcher(
+		`https://api.github.com/repos/${repository}/actions/workflows/improvement.yml/runs?branch=main&event=workflow_dispatch&per_page=30`,
+		{
+			method: "GET",
+			redirect: "error",
+			headers: { Accept: "application/vnd.github+json", "User-Agent": "ai-family-assistant" },
+			signal: AbortSignal.timeout(8000),
+		},
+	);
+	if (!response.ok) throw Error("Improvement status unavailable");
+	const data = z
+		.object({
+			workflow_runs: z.array(
+				z.object({
+					id: z.number().int().positive().safe(),
+					display_title: z.string(),
+					status: z.string(),
+					conclusion: z.string().nullable(),
+				}),
+			),
+		})
+		.parse(await response.json());
+	const run = data.workflow_runs.find(
+		(r) => r.display_title === `改善実装（依頼 ${id} / 版 ${version}）`,
+	);
+	if (
+		run?.status !== "completed" ||
+		!["failure", "timed_out", "cancelled"].includes(run.conclusion ?? "")
+	)
+		return;
+	return `https://github.com/${repository}/actions/runs/${run.id}`;
+}

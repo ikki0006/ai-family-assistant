@@ -1461,3 +1461,45 @@ it("counts only confirmed LINE rejections on distinct JST dates and offers inves
 		expect(messages[0]).not.toContain("天気");
 	}, true);
 });
+
+it("offers a traceable monthly investigation once after an unfulfilled asset follow-up", async () => {
+	await withMondays(async ({ store, sql, deliver, messages, run }) => {
+		const { reviews } = store;
+		for (const [id, role] of [
+			["first", "user"],
+			["answer:first", "assistant"],
+			["next", "user"],
+		] as const) {
+			sql.exec(
+				"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+				id,
+				id,
+				"2030-03-04",
+				monday - 60000,
+				role,
+			);
+			sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+		}
+		reviews.start("first", "read", "direct", true);
+		reviews.assetResult("first", "available");
+		reviews.sending("first");
+		reviews.accepted("first", false, false);
+		reviews.start("next", "respond", "continuation", true, "answer:first");
+		reviews.classify([{ source: "next", expected: "assets" }]);
+		reviews.sending("next");
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(0);
+		reviews.accepted("next", false, true, {});
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(1);
+		await deliver(monday);
+		expect(messages[0]).toContain("支出の追加質問");
+		const row = sql
+			.exec<{ line_id: string }>(
+				"SELECT line_id FROM thread_members JOIN proposal_questions USING(message_id) WHERE review_slot IS NOT NULL",
+			)
+			.one();
+		expect(reviews.investigationKey(row.line_id, monday)).toBe("improvement:analysis");
+		expect(JSON.stringify(run.mock.calls)).not.toContain("answer:first");
+		await deliver(monday + 86400000);
+		expect(messages.filter((t) => t.includes("支出の追加質問"))).toHaveLength(1);
+	}, true);
+});

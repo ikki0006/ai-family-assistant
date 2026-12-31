@@ -1,5 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { precedingExchange } from "../application/conversation/continuation";
+import { monthlyHistory, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -137,7 +137,9 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const pair = job.passive && precedingExchange(snapshot.messages);
+	const pair =
+		(job.passive || snapshot.messages.at(-2)?.text === monthlyHistory) &&
+		precedingExchange(snapshot.messages);
 	const previous =
 		(pair && store.threads.replyThread(pair.user.id, pair.reply.id)) ||
 		previousNotice(store, snapshot);
@@ -301,7 +303,8 @@ function reviewAddress(
 	id: string,
 ) {
 	const passive = job.passive || (job.followupId && !job.quotedMessageId);
-	const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
+	const pair =
+		(passive || route.continued) && route.thread ? precedingExchange(snapshot.messages) : undefined;
 	const button =
 		id.startsWith("postback:") && route.thread
 			? store.threads.requestForReply(route.thread, job.quotedMessageId)

@@ -358,3 +358,38 @@ it("stops looking up failed runs after the notification window", async () => {
 	await notifyImprovementPulls(bindings, fetcher);
 	expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("reports a confirmed matching workflow failure once without redispatch or exposing inputs", async () => {
+	const row = await repository.create(group, "failure-event", "架空の改善");
+	await repository.claim(group, row.id, 1);
+	await repository.finish(group, row.id, "dispatched");
+	await db
+		.prepare("UPDATE improvements SET approved_at=unixepoch()-300 WHERE id=?")
+		.bind(row.id)
+		.run();
+	const run = {
+		id: 102,
+		display_title: `改善実装（依頼 ${row.id} / 版 1）`,
+		status: "completed",
+		conclusion: "failure",
+	};
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json({ workflow_runs: [{ ...run, display_title: "別件" }] }))
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json({ workflow_runs: [run] }))
+		.mockResolvedValueOnce(Response.json({ sentMessages: [{ id: "failure" }] }));
+	await notifyImprovementPulls(bindings, fetcher);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	await nextCheck(row.id);
+	await notifyImprovementPulls(bindings, fetcher);
+	await nextCheck(row.id);
+	await notifyImprovementPulls(bindings, fetcher);
+	expect(fetcher).toHaveBeenCalledTimes(5);
+	expect(JSON.stringify(fetcher.mock.calls.slice(0, 4))).not.toMatch(
+		/架空|authorization|dispatches/i,
+	);
+	expect(fetcher.mock.calls[4]?.[0]).toBe("https://api.line.me/v2/bot/message/push");
+	expect(String(fetcher.mock.calls[4]?.[1]?.body)).toContain("actions/runs/102");
+});

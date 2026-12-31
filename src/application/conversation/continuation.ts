@@ -1,5 +1,7 @@
 import type { ConversationMessage } from "./conversation";
 
+export const monthlyHistory =
+	"家族の資産を照会しました。月次集計の内訳は対象月の資産データを再照会してください。";
 const timeRange =
 	/[0-9]{1,2}(?:時(?:[0-9]{1,2}分)?|:[0-9]{2})(?:〜|~|から|[-–—])(?:午前|午後)?[0-9]{1,2}(?:時|:)/u;
 

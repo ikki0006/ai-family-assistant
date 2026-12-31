@@ -1,4 +1,4 @@
-import { clarification } from "../conversation/continuation";
+import { clarification, monthlyHistory, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
 import { intentCriteria, relationQuestion, routingQuestions } from "../prompts/decisions";
@@ -295,8 +295,44 @@ function continuedRoute(
 	};
 }
 
-function linkedAsset(input: RoutingInput, linked: Route, response: Route): Route | undefined {
-	if (monthlyIntent(response)) {
+function spendingContinuation(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const { relation, intent, directed_to_bot: direct } = answers;
+	if (
+		!input.previous ||
+		input.pending ||
+		input.quotedThread ||
+		relation?.choice !== "spending_detail" ||
+		!(relation.confidence >= 0.9)
+	)
+		return;
+	if (input.passive && !certain(direct)) return { mode: "observe" };
+	if (
+		response.improvement ||
+		certain(answers.schedule_read) ||
+		!intent ||
+		!(intent.confidence >= 0.9) ||
+		!["other", "spending"].includes(intent.choice)
+	)
+		return;
+	if (precedingExchange(input.recent)?.reply.text !== monthlyHistory) return;
+	return {
+		mode: "read",
+		intent: "spending",
+		continued: true,
+		thread: input.previous,
+		approval: true,
+	};
+}
+function linkedAsset(
+	input: RoutingInput,
+	linked: Route | undefined,
+	response: Route,
+): Route | undefined {
+	if (linked && monthlyIntent(response)) {
 		if (input.pending && !input.pending.improvement) {
 			if (linked.mode === "observe")
 				return {
@@ -316,11 +352,10 @@ function linkedRoute(
 	const { relation, directed_to_bot: direct, thread } = answers;
 	if (input.quotedThread && input.previous)
 		return quotedNotice(response, input.quotedThread, relation);
-	const linked = relationRoute(input, relation, response);
-	if (linked) {
-		const asset = linkedAsset(input, linked, response);
-		if (asset) return asset;
-	}
+	const linked =
+		spendingContinuation(input, answers, response) ?? relationRoute(input, relation, response);
+	const asset = linkedAsset(input, linked, response);
+	if (asset) return asset;
 	if (linked?.continued && input.recent.at(-2)?.id.startsWith("push:")) {
 		if (input.passive && !certain(direct)) return { mode: "observe" };
 		const match = matchThread(input, thread);

@@ -111,14 +111,16 @@ const hints = {
 	prepare: "集合場所や事前に済ませたいことを確認しておくと安心です。",
 };
 function phrase(item: Candidate, hint: unknown, budget: boolean) {
-	if (item.kind === "improvement" && item.key === "improvement:delivery")
-		return hint === "discuss"
-			? "過去30日で、LINEへの送信を拒否された日が2日以上あります。配信の状況を調べましょうか？\nよければこのメッセージに「お願い」と返信してください。"
-			: undefined;
-	if (item.kind === "improvement")
-		return hint === "discuss"
-			? `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？\nよければこのメッセージに「お願い」と返信してください。`
-			: undefined;
+	if (item.kind === "improvement") {
+		if (hint !== "discuss") return;
+		const question =
+			item.key === "improvement:analysis"
+				? "支出の追加質問で、内訳を十分に説明できなかったかもしれません。明細の再確認や分析方法を調べて、改善案を出しましょうか？"
+				: item.key === "improvement:delivery"
+					? "過去30日で、LINEへの送信を拒否された日が2日以上あります。配信の状況を調べましょうか？"
+					: `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？`;
+		return `${question}\nよければこのメッセージに「お願い」と返信してください。`;
+	}
 	if (item.kind === "topic" && hint === "job" && item.canPlan) return item.text;
 	if (item.kind === "topic") return topicMessage(item, hint, budget);
 	if (hint === "budget" && budget) return budgetMessage(item.text);

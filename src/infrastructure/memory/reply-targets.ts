@@ -74,14 +74,20 @@ const targetJoins = ` JOIN reply_targets p ON p.reply=t.message_id
  JOIN thread_members o ON o.message_id=p.origin AND o.thread=t.thread
  LEFT JOIN monthly_references x ON x.source=p.source
 `;
-export function orderedItems(sql: SqlStorage, thread: string, id: string) {
+export function orderedItems(sql: SqlStorage, thread: string, id?: string) {
 	return sql
 		.exec<{ position: number; id: string; version: number }>(
-			`SELECT i.position,i.item AS id,i.version FROM thread_members t ${targetJoins}
- JOIN reply_items i ON i.reply=p.reply AND i.kind=p.kind WHERE t.thread=? AND (t.message_id=? OR t.line_id=?) AND p.kind='list_collections' ORDER BY position`,
+			`WITH valid AS (SELECT p.reply,a.at FROM thread_members t ${targetJoins}
+ JOIN family_messages a ON a.id=p.reply
+ WHERE t.thread=? AND (? IS NULL OR t.message_id=? OR t.line_id=?) AND p.kind='list_collections'
+ AND EXISTS(SELECT 1 FROM reply_items i WHERE i.reply=p.reply AND i.kind=p.kind))
+ SELECT position,item AS id,version FROM reply_items
+ WHERE kind='list_collections' AND reply=(SELECT min(reply) FROM valid WHERE at=(SELECT MAX(at) FROM valid) HAVING count(*)=1)
+ ORDER BY position`,
 			thread,
-			id,
-			id,
+			id ?? null,
+			id ?? null,
+			id ?? null,
 		)
 		.toArray();
 }

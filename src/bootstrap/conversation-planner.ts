@@ -164,8 +164,8 @@ export class ConversationPlanner {
 		const active = job.quotedMessageId ?? precedingExchange(route.snapshot.messages)?.reply.id;
 		if (active) {
 			const targets = this.store.reviews.targets(route.thread, active);
-			if (targets.some((t) => t.kind === "list_collections"))
-				this.priorItems = this.store.reviews.order(route.thread, active);
+			if (!route.sourceOnly || route.sourceOnly === "list_collections")
+				this.priorItems = this.store.reviews.order(route.thread, job.quotedMessageId);
 			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
 		}
 		if (!route.priorNotice || !route.continues) return;
@@ -208,7 +208,8 @@ export class ConversationPlanner {
 		return verified;
 	}
 	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
-		if (this.log.trace.result !== "mismatch") this.log.trace.result = status;
+		if (status === "mismatch") this.log.trace.mismatch = true;
+		this.log.trace.result = status;
 	};
 	private async analyze(
 		job: GenerationJob,

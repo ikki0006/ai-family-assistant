@@ -71,7 +71,13 @@ export function lineInventory(
 				const lists = collectionRows(state);
 				const version = state.version;
 				const rows = lists.flatMap((list) =>
-					list.items.map(({ id, text }) => ({ id, label: text, version })),
+					list.items.map(({ id, text }, index) => ({
+						id,
+						label: text,
+						version,
+						collection: list.id,
+						rank: index + 1,
+					})),
 				);
 				references?.capture(rows);
 				if (!references?.prior.length) return JSON.stringify(lists);

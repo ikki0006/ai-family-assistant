@@ -37,3 +37,16 @@ it("rejects a mismatched empty result and only retries the read once", async () 
 	await expect(checkedRead(read, matches)).rejects.toThrow("Unverified");
 	expect(read).toHaveBeenCalledTimes(4);
 });
+it("uses ranks within a collection and rejects prose, missing labels and a mixed list", () => {
+	const rows = ["米", "麦", "花", "空"].map((label, i) => ({
+		id: String(i),
+		label,
+		collection: i < 2 ? "food" : "holiday",
+		rank: (i % 2) + 1,
+		version: 2,
+	}));
+	const sent = displayedOrder("休日\n1. 花\n2. 空", rows);
+	expect(positions(sent, rows)[1]).toMatchObject({ previous: 2, now: 2, collection: "holiday" });
+	for (const bad of ["1. 水\n2. 空", "空に行きました", "1. 花\n3. 空", "1. 麦\n2. 花"])
+		expect(displayedOrder(bad, rows)).toEqual([]);
+});

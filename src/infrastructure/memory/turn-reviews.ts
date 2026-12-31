@@ -181,7 +181,7 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 			return [];
 		}
 	}
-	order(thread: string, reply: string) {
+	order(thread: string, reply?: string) {
 		return orderedItems(this.sql, thread, reply);
 	}
 	rememberTargets(

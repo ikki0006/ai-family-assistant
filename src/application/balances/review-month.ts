@@ -1,8 +1,10 @@
 import { formatJst } from "../../core/jst";
 import { shiftMonth } from "../../domain/assets/spending";
+export type MonthlyTarget = { month: string; view: "spending" | "household" };
 export type ReviewContext = {
 	at: number;
 	detail?: boolean;
+	resolvedMonth?: string | null | undefined;
 	previous: { text: string; occurredAt: number } | undefined;
 };
 function period(text: string, at: number) {
@@ -27,6 +29,7 @@ function period(text: string, at: number) {
 export function reviewMonth(text: string, ctx?: ReviewContext) {
 	const selected = period(text, ctx?.at ?? Date.now());
 	if (selected !== undefined) return selected;
+	if (ctx?.resolvedMonth !== undefined) return ctx.resolvedMonth;
 	if (!ctx?.previous) return ctx?.detail ? null : undefined;
 	const prior = period(ctx.previous.text, ctx.previous.occurredAt);
 	if (prior !== undefined || !ctx.detail) return prior;
@@ -37,4 +40,28 @@ export function reviewMonth(text: string, ctx?: ReviewContext) {
 export function targetMonth(text: string, ctx?: ReviewContext) {
 	const month = reviewMonth(text, ctx);
 	return month === undefined && ctx ? shiftMonth(formatJst(ctx.at).slice(0, 7), -1) : month;
+}
+
+export function verifiedMonth(
+	rows: { source: string; month: string | null; origin: string | null }[],
+	snapshot: { messages: { id: string; role: string; text: string; occurredAt: number }[] },
+) {
+	// Never pick the last month in a partial or ambiguous set.
+	if (rows.length > 40) return null;
+	const months = new Map<string, string>();
+	for (const row of rows) {
+		if (row.month) {
+			if (!row.origin) return null;
+			months.set(row.month, row.origin);
+			continue;
+		}
+		// Pre-migration reads require an explicit period on the verified original request.
+		const prior = snapshot.messages.find((m) => m.id === row.source && m.role === "user");
+		if (!prior) return null;
+		const month = reviewMonth(prior.text, { at: prior.occurredAt, previous: undefined });
+		if (!month) return null;
+		months.set(month, prior.id);
+	}
+	const [first] = months;
+	return first && months.size === 1 ? { month: first[0], origin: first[1] } : null;
 }

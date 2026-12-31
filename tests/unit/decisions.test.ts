@@ -387,7 +387,15 @@ import { monthlyHistory } from "../../src/application/conversation/continuation"
 it("only infers the spending tool for a recent, unambiguous request to dig deeper", async () => {
 	const reply = { ...message, role: "assistant" as const, id: "reply", text: monthlyHistory };
 	const next = { ...message, id: "follow", text: "もう一歩掘り下げられる？" };
-	const current = { ...input, previous: "internal-thread", recent: [message, reply, next] };
+	const current = {
+		...input,
+		previous: "internal-thread",
+		priorMonthly: true,
+		recent: [message, reply, next],
+	};
+	expect(
+		JSON.parse(decisionRequest({ ...current, priorMonthly: false }).input).monthlyReview,
+	).toBeUndefined();
 	const answers = {
 		...result,
 		directed_to_bot: yes,

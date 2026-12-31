@@ -194,7 +194,10 @@ export async function consult(
 	panel: AssetPanel,
 	view: (typeof questions)[number],
 	latest: string,
-	observe?: (result: import("../../core/diagnostics").AssetResult) => void,
+	observe?: (
+		result: import("../../core/diagnostics").AssetResult,
+		target?: import("./review-month").MonthlyTarget,
+	) => void,
 	context?: ReviewContext,
 ) {
 	if (view !== "household" && view !== "spending")
@@ -210,8 +213,11 @@ export async function consult(
 }
 function monthlyAnswer(
 	data: Awaited<ReturnType<AssetPanel["monthlyReview"]>>,
-	view: string,
-	observe?: (result: import("../../core/diagnostics").AssetResult) => void,
+	view: "household" | "spending",
+	observe?: (
+		result: import("../../core/diagnostics").AssetResult,
+		target?: import("./review-month").MonthlyTarget,
+	) => void,
 	detail = false,
 ) {
 	const { cards } = data;
@@ -223,7 +229,7 @@ function monthlyAnswer(
 		bankSummary(last) || (last?.consumption != null ? `消費支出 ${yen(last.consumption)}` : "");
 	const card = cardSummary(cards);
 	const hasData = Boolean(card || bank || (view === "household" && last?.result));
-	observe?.(limitedBreakdown(cards) ? "limited" : availability(hasData));
+	observe?.(limitedBreakdown(cards) ? "limited" : availability(hasData), { month, view });
 	if (view === "household") {
 		const status =
 			card && !last?.result && !last?.draft

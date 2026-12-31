@@ -1,4 +1,4 @@
-import { clarification, monthlyHistory, precedingExchange } from "../conversation/continuation";
+import { clarification, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
 import {
@@ -311,7 +311,7 @@ function blocksReview(input: RoutingInput) {
 function monthlyContext(input: RoutingInput) {
 	if (!input.previous || blocksReview(input) || input.hasQuote) return false;
 	const exchange = precedingExchange(input.recent);
-	return !!exchange && (!!input.priorMonthly || exchange.reply.text === monthlyHistory);
+	return !!exchange && !!input.priorMonthly;
 }
 function verifyRecipient(input: RoutingInput, direct: { noul: number; confidence: number }): Route {
 	if (monthlyContext(input) && certain(direct, 0.6, 0.6))

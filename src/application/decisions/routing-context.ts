@@ -6,6 +6,7 @@ import {
 } from "../conversation/conversation";
 import { assistantNames } from "../prompts/identity";
 export interface ThreadCandidate {
+	monthly?: boolean;
 	originals?: ConversationMessage[];
 	title?: string;
 	summary?: string;
@@ -62,7 +63,8 @@ export function routingContext(input: RoutingInput, monthly = false) {
 		moreCandidates: input.moreCandidates || undefined,
 	};
 	for (const size of [500, 240, 120, 80, 40, 16]) {
-		const threads = candidates.map(({ messages, title, summary, status }, i) => ({
+		const threads = candidates.map(({ messages, title, summary, status, monthly }, i) => ({
+			monthly: monthly || undefined,
 			key: `t${i}`,
 			title: title ? clip(title, 60) : undefined,
 			status,

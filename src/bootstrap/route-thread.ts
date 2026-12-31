@@ -1,5 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { monthlyHistory, precedingExchange } from "../application/conversation/continuation";
+import { precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -134,23 +134,6 @@ function previousNotice(store: SessionConversationStore, snapshot: ConversationS
 	const thread = store.threads.anchor(id);
 	if (id && thread && store.threads.collectionDay(thread, id, Date.now())) return thread;
 }
-// One intervening reply may have missed the tool. Only bridge two adjacent
-// exchanges whose LINE answers both belong to the same user and thread.
-function earlierMonthly(
-	store: SessionConversationStore,
-	snapshot: ConversationSnapshot,
-	previous: string,
-) {
-	const earlier = precedingExchange(snapshot.messages.slice(0, -2));
-	const latest = snapshot.messages.at(-1);
-	return !!(
-		earlier &&
-		latest &&
-		earlier.reply.text === monthlyHistory &&
-		latest.occurredAt >= earlier.reply.occurredAt &&
-		store.threads.replyThread(earlier.user.id, earlier.reply.id) === previous
-	);
-}
 function sameQuestion(store: SessionConversationStore, job: GenerationJob, reply?: string) {
 	return !!(reply && job.followupId && store.threads.questionFor(reply) === job.followupId);
 }
@@ -167,10 +150,8 @@ function references(
 	}
 	const pair = precedingExchange(snapshot.messages);
 	const related = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
-	const priorMonthly = !!(related && earlierMonthly(store, snapshot, related));
-	const previous =
-		((job.passive || pair?.reply.text === monthlyHistory || priorMonthly) && related) ||
-		previousNotice(store, snapshot);
+	const priorMonthly = !!(related && store.reviews.hasMonthly(related, pair.latest.occurredAt));
+	const previous = ((job.passive || priorMonthly) && related) || previousNotice(store, snapshot);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	return {
@@ -328,6 +309,7 @@ export async function routeThread(
 			directed: !passive || route.directed === true,
 			notice,
 			continues,
+			resuming: !!route.thread,
 			clarification: route.clarification,
 			improvement: route.improvement,
 			intent: route.intent,

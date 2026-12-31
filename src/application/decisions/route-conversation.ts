@@ -355,7 +355,8 @@ function quotedNotice(
 }
 function requiresRecipient(response: Route) {
 	return (
-		response.intent === "preferences" || response.intent === "read_link" || monthlyIntent(response)
+		["preferences", "leave_home", "read_link"].includes(response.intent ?? "") ||
+		monthlyIntent(response)
 	);
 }
 function monthlyIntent(response: Route) {

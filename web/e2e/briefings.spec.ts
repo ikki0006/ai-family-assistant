@@ -115,6 +115,11 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	const panel = page.getByRole("dialog");
 	await panel.getByRole("button", { name: /くろひつじの声かけ/ }).click();
 	await expect(panel.getByLabel("朝の配信時刻")).toHaveValue("08:00");
+	await panel.getByText("家族の拠点と最寄り駅").click();
+	await panel.getByLabel("市区町村").fill("架空市");
+	await panel.getByLabel("最寄り駅（駅まで入力）").fill("架空駅");
+	await panel.getByLabel("徒歩分数（任意）").fill("12");
+	await panel.getByLabel("天気の提案エリア").selectOption("home");
 	await panel.getByLabel("天気の提案エリア").selectOption("tokyo");
 	await panel.getByLabel("朝の配信時刻").fill("08:15");
 	await panel.getByRole("radio", { name: /積極的/ }).check();
@@ -157,6 +162,9 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await page.screenshot({ path: `test-results/review-${info.project.name}.png` });
 	expect(settings).toMatchObject({
 		weather: "tokyo",
+		weatherLinked: false,
+		station: "架空駅",
+		walkMinutes: 12,
 		level: "active",
 		limit: 3,
 		morningAt: "08:15",

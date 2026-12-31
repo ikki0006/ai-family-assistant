@@ -62,7 +62,9 @@ async function headers(email = emails[0], aud = audience, expires = "5m") {
 		.sign(keys.privateKey);
 	return { "Cf-Access-Jwt-Assertion": jwt };
 }
+import familySettings from "../../migrations/0015_family_briefings.sql?raw";
 beforeAll(async () => {
+	await db.exec(familySettings.replaceAll("\n", " "));
 	for (const migration of [
 		initial,
 		calendar,

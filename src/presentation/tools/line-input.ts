@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CommandTool, ToolCall } from "../../application/ports/read-tools";
 import { lineTools, scheduleTools } from "../../application/tools/registry";
+import { homeFields } from "../home";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
 import { documentTarget, researchPlan, workflowInput, workflowPlan } from "./research-input";
@@ -41,6 +42,7 @@ function parameters(schema: z.ZodObject) {
 	return json;
 }
 const settings = z.strictObject({
+	...homeFields,
 	morning: z.boolean().optional(),
 	evening: z.boolean().optional(),
 	morningAt: z
@@ -58,7 +60,7 @@ const settings = z.strictObject({
 export const settingCommand: CommandTool = {
 	name: "change_briefings",
 	description:
-		"家族の朝夜まとめと声かけの恒久設定を変更する案。明示した変更項目だけ指定、時刻は日本時間HH:mm（5分単位）。時刻だけの指定で有効・無効を変えない。ごみだけの変更はcollectionOnly=trueのみ。単発や曖昧な要望なら質問する。保存には確認が必要。",
+		"家族の朝夜まとめと声かけの恒久設定を変更する案。自宅の地域はmunicipality（市区町村）、district（町名と数字の丁目まで）。番地や建物名は入れない。最寄りはstation（駅で終える）、徒歩分数はwalkMinutes。天気を拠点に合わせる明示希望時のみweatherLinked=true。明示した変更項目だけ指定、時刻は日本時間HH:mm（5分単位）。時刻だけの指定で有効・無効を変えない。ごみだけの変更はcollectionOnly=trueのみ。単発や曖昧な要望なら質問する。保存には確認が必要。",
 	parametersJsonSchema: parameters(settings),
 };
 export function settingsInput(call: ToolCall) {

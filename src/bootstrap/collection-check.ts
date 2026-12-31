@@ -8,7 +8,9 @@ import {
 	holidays,
 } from "../application/reminder/collection-check";
 
+import { manualArea } from "../domain/proactive/home";
 import { fresh } from "../domain/proactive/schedule";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { publicChecks, recordCheck } from "../infrastructure/persistence/d1/public-checks";
 import { nerimaTables } from "../infrastructure/public/nerima";
@@ -17,6 +19,7 @@ type Bindings = { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; JOBS_QUEUE?: 
 export function collectionStore(db: D1Database, group: string, day?: string) {
 	return {
 		async load() {
+			if (!manualArea(await briefingSettings(db, group).load())) return null;
 			const schedule = await createGarbageScheduleStore(db).load();
 			if (!schedule) return null;
 			if (!collectionOpportunity(Date.now(), null)) return schedule;
@@ -61,6 +64,7 @@ export async function checkCollection(
 		return;
 	}
 	if (!due(state, op, tick)) return;
+	if (!manualArea(await briefingSettings(db, group).load())) return;
 	const source = createGarbageScheduleStore(db);
 	const baseline = await source.load();
 	if (
@@ -68,7 +72,9 @@ export async function checkCollection(
 		!holidays(Number(op.scope)).some((d) => d >= baseline.validFrom && d <= baseline.validThrough)
 	)
 		return;
-	const enabled = async () => JSON.stringify(await source.load()) === JSON.stringify(baseline);
+	const enabled = async () =>
+		manualArea(await briefingSettings(db, group).load()) &&
+		JSON.stringify(await source.load()) === JSON.stringify(baseline);
 	if (mode === "schedule") {
 		await env.JOBS_QUEUE?.send({ type: "collection-check", groupId: group, tick });
 		return;
@@ -90,6 +96,7 @@ export async function holidayReference(env: Bindings, group: string, date: strin
 	const now = Date.now();
 	const op = collectionOpportunity(now, null, true);
 	if (!env.DB || !op || !holidays(Number(op.scope)).includes(date)) return;
+	if (!manualArea(await briefingSettings(env.DB, group).load())) return;
 	const store = publicChecks(env.DB, group, "collection");
 	const initial = await store.load().catch(() => null);
 	if (

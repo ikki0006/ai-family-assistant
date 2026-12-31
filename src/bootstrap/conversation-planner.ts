@@ -42,11 +42,13 @@ import { readToolsPrompt } from "../application/prompts/read-tools";
 import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
+import { departure, manualArea } from "../domain/proactive/home";
 import { correctReminderClaim } from "../domain/reminders/review";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
@@ -406,6 +408,11 @@ export class ConversationPlanner {
 		>,
 	) {
 		const db = this.env.DB;
+		if (intent === "leave_home" && db) {
+			const p = await briefingSettings(db, job.groupId).load();
+			return preparedTurn({ answer: departure(p, latest.text) }, latest.speaker);
+		}
+		if (intent === "leave_home") return;
 		const plan = await directInquiry(intent, {
 			assets: async (view) => {
 				const tool = this.assetTool(job, latest);
@@ -676,6 +683,8 @@ export class ConversationPlanner {
 			this.topic && this.notice
 				? this.store.threads.collectionDay(this.topic, this.notice, Date.now())
 				: undefined;
+		if (day && this.env.DB && !manualArea(await briefingSettings(this.env.DB, job.groupId).load()))
+			return { text: "現在の地区の収集日程は未確認です。", choices: [] };
 		const previous = day
 			? [`練馬区 ごみ・資源 収集日程 ${day}`]
 			: this.searchConditions(snapshot, job, latest);

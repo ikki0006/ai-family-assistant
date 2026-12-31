@@ -41,8 +41,10 @@ const entry = { title: "架空の当番", kind: "weekly" as const, at };
 const repo = createReminderRepository(db);
 const taskRepo = createFamilyTasks(db);
 import collections from "../../migrations/0008_family_lists.sql?raw";
+import familySettings from "../../migrations/0015_family_briefings.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	await db.exec(familySettings.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
 	for (const sql of [

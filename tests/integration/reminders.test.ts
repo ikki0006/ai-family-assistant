@@ -25,7 +25,9 @@ const config = {
 	overrides: {},
 };
 
+import familySettings from "../../migrations/0015_family_briefings.sql?raw";
 beforeAll(async () => {
+	await db.exec(familySettings.replaceAll("\n", " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(profileMigration.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
 	await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
@@ -148,3 +150,34 @@ async function exerciseTransport(
 	);
 	for (const note of collections) await ledger.markSent(note.key, tick);
 }
+
+import { changeSettings } from "../../src/application/proactive/preferences";
+import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
+it("keeps an initial local manual calendar and drops it on a confirmed move", async () => {
+	const empty = briefingSettings(db, "empty");
+	await changeSettings(empty, 0, { municipality: "" });
+	expect((await empty.load()).locationVersion).toBeUndefined();
+	expect(await collectionStore(db, "empty").load()).toMatchObject(config);
+	const repo = briefingSettings(db, "move");
+	const store = collectionStore(db, "move");
+	await changeSettings(repo, 0, {
+		municipality: "東京都練馬区",
+		district: "架空町１丁目",
+		weather: "chiba",
+		locationVersion: 42,
+	});
+	expect(await repo.load()).toMatchObject({
+		weather: "chiba",
+		district: "架空町1丁目",
+		locationVersion: 1,
+	});
+	expect(await store.load()).toMatchObject(config);
+	await changeSettings(repo, 1, { weatherLinked: true });
+	expect(await repo.load()).toMatchObject({ weather: "tokyo", locationVersion: 1 });
+	await changeSettings(repo, 2, { municipality: "架空市" });
+	expect(await repo.load()).toMatchObject({ district: "", locationVersion: 2 });
+	expect((await repo.load()).weather).toBeUndefined();
+	expect(await store.load()).toBeNull();
+	await changeSettings(repo, 3, { municipality: "" });
+	expect(await store.load()).toBeNull();
+});

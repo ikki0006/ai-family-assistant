@@ -5,6 +5,7 @@ import {
 	type ThreadCandidate,
 	routeConversation,
 } from "../decisions/route-conversation";
+import { routingContext } from "../decisions/routing-context";
 import type { DecisionEngine } from "../ports/decision-engine";
 import type { TextGenerator } from "../ports/text-generator";
 import { lookupPrompt } from "../prompts/context";
@@ -16,10 +17,10 @@ export async function resolveContext(
 	generator: TextGenerator,
 	find: (queries: string[]) => Promise<ThreadCandidate[]>,
 ) {
-	const recent = input.recent.slice(-5).map((m) => ({ role: m.role, text: m.text.slice(0, 1000) }));
+	const recent = routingContext({ ...input, candidates: [] });
 	const raw = await generator.generate({
 		system: lookupPrompt,
-		messages: [{ role: "user", content: JSON.stringify({ recent }) }],
+		messages: [{ role: "user", content: recent }],
 	});
 	const queries = [...new Set(raw.split("\n").map((q) => q.trim().normalize("NFKC").toLowerCase()))]
 		.filter((q) => q && q.length <= 60)
@@ -27,12 +28,16 @@ export async function resolveContext(
 	const matches = queries.length ? await find(queries) : [];
 	let best = initial;
 	if (matches.length) {
-		const candidates = [
+		const all = [
 			...matches,
 			...input.candidates.filter((t) => !matches.some((m) => m.id === t.id)),
-		].slice(0, 12);
+		];
+		const candidates = all.slice(0, 12);
 		const { pending: _pending, previous: _previous, ...topic } = input;
-		const next = await routeConversation({ ...topic, candidates, passive: false }, engine);
+		const next = await routeConversation(
+			{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
+			engine,
+		);
 		if (!next.lookup || next.thread) best = next;
 	}
 	// A lookup can refine the topic, never the authority or intent of the turn.

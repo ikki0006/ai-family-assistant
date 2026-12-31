@@ -77,9 +77,7 @@ it("migrates prior links once, isolates topics, resumes an archived topic after 
 		expect((await store.memoryBatch(token ?? "", now))?.thread).toBe("other0");
 		expect(index.get("abcd1234")?.status).toBe("waiting");
 		expect(index.recent(now)).not.toContain("abcd1234");
-		expect((await store.threadCandidates(now, "灯台の続き")).at(-1)?.summary).toBe(
-			"灯台の予約待ち",
-		);
+		expect((await store.threadCandidates(now, "灯台の続き")).at(0)?.summary).toBe("灯台の予約待ち");
 		const reloaded = new SessionConversationStore(sql, instance.sessions);
 		expect(reloaded.threads.get("abcd1234")?.summary).toBe("灯台の予約待ち");
 		await store.prune(now + 31 * day);
@@ -242,7 +240,7 @@ it("routes an old sixth topic by summary even when all original messages have ex
 		if (!reference) throw Error("missing reference");
 		const snapshot = await store.snapshot(reference, later);
 		if (!snapshot) throw Error("missing snapshot");
-		const run = vi.fn().mockResolvedValue(decision("t5"));
+		const run = vi.fn().mockResolvedValue(decision("t0"));
 		const routed = await routeThread(
 			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
 			store,

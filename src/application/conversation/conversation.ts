@@ -1,4 +1,5 @@
 import type { ImageContent } from "../ports/image-content";
+export const priorTurns = 20;
 export const conversationBudgetBytes = 32_000;
 export interface ConversationMessage {
 	id: string;

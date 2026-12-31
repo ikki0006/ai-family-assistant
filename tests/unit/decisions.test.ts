@@ -941,3 +941,27 @@ it("does not clear an unanswered question on a family message", async () => {
 		),
 	).toEqual({ mode: "observe" });
 });
+
+it("uses only the delivered reply for a possible follow-up below the threshold for reading records", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		recent: [
+			message,
+			{ ...message, id: "answer:prior", role: "assistant" as const, text: "候補が二つあります" },
+			{ ...message, id: "next", text: "後の方をもう少し説明して" },
+		],
+	};
+	for (const choice of ["spending", "other"]) {
+		const decide = vi.fn().mockResolvedValue({
+			...result,
+			directed_to_bot: { choice: "assistant", noul: 0.81, confidence: 0.81 },
+			intent: { choice, confidence: 0.99 },
+		});
+		expect(await routeConversation(context, { decide })).toEqual({
+			mode: "respond",
+			approval: true,
+			thread: context.previous,
+		});
+	}
+});

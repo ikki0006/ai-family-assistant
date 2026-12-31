@@ -362,7 +362,11 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 		(focus.count > 1
 			? `「${focus.shop}」の${focus.count}回は1回平均${yen(Math.round(focus.yen / focus.count))}です。頻度と単価を分けて見ると、見直す余地が分かります。`
 			: `「${focus.shop}」はこの月に1回で${yen(focus.yen)}です。この1件を除くと利用額は${yen(cards.total - focus.yen)}です。`);
-	return [...split, advice, unknownBreakdown(cards, unclassified)].filter(Boolean).join("\n");
+	const count = cards.shops.reduce((n, shop) => n + shop.count, 0);
+	const scope = `登録済み${count}件の利用日・利用先・金額を集計できます。CSV原本・購入品名は保存していません。`;
+	return [scope, ...split, advice, unknownBreakdown(cards, unclassified)]
+		.filter(Boolean)
+		.join("\n");
 }
 function unknownBreakdown(cards: CardReview, shops: CardReview["shops"]) {
 	if (!cards.current.complete || !shops.length || cards.shops.some((s) => s.refund)) return "";

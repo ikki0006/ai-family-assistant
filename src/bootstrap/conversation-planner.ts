@@ -330,7 +330,7 @@ export class ConversationPlanner {
 	) {
 		const answer = await this.generator(10000).generate({
 			system:
-				"このやり取りだけで答えられる一般的な情報に限り簡潔に答える。照会・登録・外部検索は行っていない。実行の約束をしない。",
+				"渡された直前の回答は参考データ。そこに明記した事実の説明と一般情報に限り簡潔に答える。新たな金額は推測しない。確認が必要な場合はメンションを案内する。照会・登録・外部検索は行っていない。実行の約束をしない。",
 			messages: [
 				{
 					role: "user",
@@ -1018,7 +1018,10 @@ function needsCardRead(route: Routed) {
 function readPolicy(route: Routed, analysis: boolean) {
 	const allowRecovery = recoverable(route) && !analysis;
 	const required = allowRecovery ? requiredRead(route) : undefined;
-	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
+	// A hypothetical question has no write step. Keep all normally available read tools.
+	const consultation =
+		allowRecovery && (route.need === "consult" || route.need === "previous_result");
+	return { readOnly: route.mode === "read" || !!required || consultation, required, allowRecovery };
 }
 function recoverable(route: Routed) {
 	return !route.intent && canResume(route);

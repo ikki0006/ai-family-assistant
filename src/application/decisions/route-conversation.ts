@@ -212,6 +212,17 @@ function indirectRoute(
 		schedule_read: read,
 	} = answers;
 	if (input.pending) return { mode: "observe" };
+	// Same-speaker replies below the read threshold can only use what the
+	// assistant already said. No new source, search, command or approval.
+	if (
+		access === "limited" &&
+		answers.directed_to_bot.choice === "assistant" &&
+		input.previous &&
+		reviewable(input) &&
+		!input.hasQuote &&
+		!conflictingTopic(input, answers)
+	)
+		return { mode: "respond", approval: true, thread: input.previous };
 	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
 		return verifyRecipient(input, answers.directed_to_bot);
 	const match = matchThread(input, thread);

@@ -57,7 +57,7 @@ function garbageInventory(garbage: GarbageSchedule, now: number): string[] {
 	const entries: string[] = [];
 	const today = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
 	entries.push(
-		`・ゴミ出し通知：前日23時／当日8時（日本時間）\n収集設定の期間: ${garbage.validFrom}〜${garbage.validThrough}${today > garbage.validThrough ? "（期限切れ）" : today < garbage.validFrom ? "（開始前）" : ""}`,
+		`・ゴミ出し通知：有効な夜のまとめで翌日分、朝のまとめで当日分（日本時間）\n収集設定の期間: ${garbage.validFrom}〜${garbage.validThrough}${today > garbage.validThrough ? "（期限切れ）" : today < garbage.validFrom ? "（開始前）" : ""}`,
 	);
 	for (const rule of garbage.rules)
 		entries.push(

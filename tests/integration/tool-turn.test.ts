@@ -2913,7 +2913,7 @@ it.each([true, false])(
 			[],
 			false,
 			0,
-			["continuation"],
+			["collection"],
 		);
 	},
 );
@@ -2930,7 +2930,7 @@ it("does not follow a notification during family chatter", async () => {
 		[],
 		false,
 		0,
-		["continuation"],
+		["collection"],
 	);
 });
 

@@ -1,9 +1,44 @@
 import { expect, it, vi } from "vitest";
 import type { GarbageSchedule } from "../../src/application/ports/garbage-schedule";
+import { agendaDay, renderAgenda } from "../../src/application/proactive/agenda";
 import {
-	planGarbageReminder,
-	sendGarbageReminder,
+	collectionNotice,
+	pendingCollections,
 } from "../../src/application/reminder/garbage-reminder";
+import { defaults, fresh, slots } from "../../src/domain/proactive/schedule";
+const settings = { ...defaults, evening: true, eveningAt: "23:00", level: "quiet" as const };
+function planGarbageReminder(data: GarbageSchedule, at: number) {
+	const slot = slots(settings, at)[0];
+	return slot ? collectionNotice(data, agendaDay(slot), slot.kind === "evening") : null;
+}
+// Replay a configured slot against the transport and ledger ports. Production reserves the whole agenda.
+async function exerciseNotes(
+	deps: {
+		store: Parameters<typeof pendingCollections>[0];
+		ledger: Parameters<typeof pendingCollections>[1] & {
+			markSent: (key: string, at: number) => Promise<void>;
+		};
+		sender: { push: (group: string, text: string, key: string) => Promise<void> };
+		groupId: string;
+	},
+	tick: number,
+	now: number,
+) {
+	if (!fresh(tick, now)) return;
+	for (const slot of slots(settings, tick)) {
+		const notes = await pendingCollections(
+			deps.store,
+			deps.ledger,
+			deps.groupId,
+			agendaDay(slot),
+			slot.kind === "evening",
+		);
+		for (const note of notes) {
+			await deps.sender.push(deps.groupId, note.text, note.key);
+			await deps.ledger.markSent(note.key, tick);
+		}
+	}
+}
 import { garbageScheduleSchema } from "../../src/infrastructure/persistence/d1/garbage-schedule";
 
 // Fictional schedule; never replace fixtures with a household's real schedule.
@@ -83,10 +118,10 @@ it("records delivery only after success and retries failures with the same key",
 		sender: { push },
 		groupId: "test-group",
 	};
-	await expect(sendGarbageReminder(dependencies, time, time)).rejects.toThrow("offline");
+	await expect(exerciseNotes(dependencies, time, time)).rejects.toThrow("offline");
 	expect(markSent).not.toHaveBeenCalled();
-	await sendGarbageReminder(dependencies, time + 5 * 60_000, time + 5 * 60_000);
-	await sendGarbageReminder(dependencies, time + 10 * 60_000, time + 10 * 60_000);
+	await exerciseNotes(dependencies, time + 5 * 60_000, time + 5 * 60_000);
+	await exerciseNotes(dependencies, time + 10 * 60_000, time + 10 * 60_000);
 	expect(push).toHaveBeenCalledTimes(2);
 	expect(push.mock.calls[0]?.[2]).toBe(push.mock.calls[1]?.[2]);
 	expect(markSent).toHaveBeenCalledOnce();
@@ -94,7 +129,7 @@ it("records delivery only after success and retries failures with the same key",
 
 it("ignores late cron invocations", async () => {
 	const load = vi.fn();
-	await sendGarbageReminder(
+	await exerciseNotes(
 		{
 			store: { load },
 			ledger: { wasSent: vi.fn(), markSent: vi.fn() },
@@ -204,7 +239,7 @@ it("delivers the normal collection even when the expiry warning fails", async ()
 		sender: { push },
 		groupId: "test",
 	};
-	await expect(sendGarbageReminder(dependencies, time, time)).rejects.toThrow("offline");
+	await expect(exerciseNotes(dependencies, time, time)).rejects.toThrow("offline");
 	expect(push.mock.calls[0]?.[1]).toContain("品目A");
 	expect(dependencies.ledger.markSent).toHaveBeenCalledOnce();
 });
@@ -244,13 +279,40 @@ it("checks only delivery windows and corrects one warning exactly once across th
 				),
 			);
 		}
-		await sendGarbageReminder(deps, now, now);
-		await sendGarbageReminder(deps, now, now);
+		await exerciseNotes(deps, now, now);
+		await exerciseNotes(deps, now, now);
 	}
-	expect(load).toHaveBeenCalledTimes(7 * 2 * 3 * 2);
+	expect(load).toHaveBeenCalledTimes(7 * 2 * 2 * 2);
 	const notes = push.mock.calls.map((c) => c[1]);
 	expect(notes.filter((text) => text.includes("特別日程は未確認"))).toHaveLength(1);
 	expect(notes.filter((text) => text.includes("収集がお休み"))).toHaveLength(1);
 	expect(notes.filter((text) => text.includes("品目B"))).toHaveLength(0);
 	expect(push).toHaveBeenCalledTimes(sent.size);
+});
+
+it("keeps collection outside the twelve-item agenda cap and honors disabled evenings", () => {
+	const day = "2030-03-01";
+	const calendar = {
+		events: Array.from({ length: 13 }, (_, i) => ({
+			title: String(i),
+			start: `${day} 12:00`,
+			endExclusive: `${day} 13:00`,
+			allDay: false,
+		})),
+		truncated: false,
+	};
+	const text = renderAgenda(
+		{
+			day,
+			calendar,
+			notifications: [],
+			tasks: [],
+			now: Date.parse(day),
+			collections: [{ text: "架空品目" }],
+		},
+		false,
+	);
+	expect(text).toContain("ほか1件");
+	expect(text).toContain("架空品目");
+	expect(slots({ ...settings, evening: false }, at("2026-10-05T14:00:00Z"))).toEqual([]);
 });

@@ -7,14 +7,14 @@ import {
 	holidayUrl,
 	holidays,
 } from "../application/reminder/collection-check";
-import { collectionTarget } from "../application/reminder/garbage-reminder";
+
 import { fresh } from "../domain/proactive/schedule";
 import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { publicChecks, recordCheck } from "../infrastructure/persistence/d1/public-checks";
 import { nerimaTables } from "../infrastructure/public/nerima";
 type Bindings = { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; JOBS_QUEUE?: Queue };
 
-export function collectionStore(db: D1Database, group: string, scheduled?: number) {
+export function collectionStore(db: D1Database, group: string, day?: string) {
 	return {
 		async load() {
 			const schedule = await createGarbageScheduleStore(db).load();
@@ -27,21 +27,9 @@ export function collectionStore(db: D1Database, group: string, scheduled?: numbe
 					.catch(() => null),
 				Date.now(),
 			);
-			const target = scheduled && collectionTarget(scheduled);
-			if (
-				result.closureYear &&
-				scheduled &&
-				target &&
-				holidays(result.closureYear).includes(target.date)
-			)
-				await recordCheck(
-					db,
-					group,
-					"collection",
-					`use/${Math.floor(scheduled / 3600000)}`,
-					"reused",
-					Date.now(),
-				);
+
+			if (result.closureYear && day && holidays(result.closureYear).includes(day))
+				await recordCheck(db, group, "collection", `use/${day}`, "reused", Date.now());
 			return result;
 		},
 	};

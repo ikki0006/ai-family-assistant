@@ -1,14 +1,13 @@
-import { JST, formatJst } from "../../core/jst";
+import { formatJst } from "../../core/jst";
 import type {
 	GarbageSchedule,
 	GarbageScheduleStore,
 	ReminderLedger,
 } from "../ports/garbage-schedule";
-import type { PushSender } from "../ports/push-sender";
 
 import { holidayUrl, holidays, season } from "./collection-check";
 const DAY = 86_400_000;
-export const REMINDER_HOURS_JST = { evening: 23, morning: 8 } as const;
+
 export const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
 
 // The target is a JST calendar date represented by its UTC components.
@@ -30,23 +29,8 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 	return { labels: [...new Set(labels)], unconfirmed: false };
 }
 
-export function collectionTarget(scheduledTime: number) {
-	const local = new Date(scheduledTime + JST);
-	const hour = local.getUTCHours();
-	if (
-		local.getUTCMinutes() > 10 ||
-		![REMINDER_HOURS_JST.evening, REMINDER_HOURS_JST.morning].some((value) => value === hour)
-	)
-		return null;
-	const evening = hour === REMINDER_HOURS_JST.evening;
-	const target = new Date(local.getTime() + (evening ? DAY : 0));
-	const date = target.toISOString().slice(0, 10);
-	return { date, target, evening };
-}
-export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: number) {
-	const timing = collectionTarget(scheduledTime);
-	if (!timing) return null;
-	const { date, target, evening } = timing;
+export function collectionNotice(schedule: GarbageSchedule, date: string, evening: boolean) {
+	const target = new Date(date);
 	const collection = collectionOn(schedule, target);
 	if (!collection) return null;
 	const title = `${evening ? "明日" : "今日"}（${target.getUTCMonth() + 1}/${target.getUTCDate()}）のごみ・資源`;
@@ -84,44 +68,30 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 	};
 }
 
-export async function sendGarbageReminder(
-	dependencies: {
-		store: GarbageScheduleStore;
-		ledger: ReminderLedger;
-		sender: PushSender;
-		groupId: string;
-	},
-	scheduledTime: number,
-	now: number,
+export async function pendingCollections(
+	store: GarbageScheduleStore,
+	ledger: Pick<ReminderLedger, "wasSent">,
+	group: string,
+	day: string,
+	evening: boolean,
 ) {
-	if (now < scheduledTime || now - scheduledTime > 15 * 60_000) return;
-	if (!collectionTarget(scheduledTime)) return;
-	const schedule = await dependencies.store.load();
-	if (!schedule) throw new Error("Garbage schedule missing");
-	const reminder = planGarbageReminder(schedule, scheduledTime);
-	if (reminder) {
-		const key = `${dependencies.groupId}:${reminder.key}`;
-		if (!(await dependencies.ledger.wasSent(key))) {
-			// LINE deduplicates concurrent/retried sends via the same retry key.
-			await dependencies.sender.push(dependencies.groupId, reminder.text, key);
-			await dependencies.ledger.markSent(key, now);
-		}
+	const schedule = await store.load();
+	if (!schedule) return [];
+	const notice = collectionNotice(schedule, day, evening);
+	const notes = notice ? [notice] : [];
+	const remaining = (Date.parse(schedule.validThrough) - Date.parse(day)) / DAY;
+	if (remaining >= 0 && remaining < 30)
+		notes.push({
+			key: `garbage:${schedule.validThrough}:expiry`,
+			text: `ごみ収集の登録日程は${schedule.validThrough}までです。次の年度の曜日は地区によって異なるので、地区を確認して更新してください。\n${CALENDAR_URL}`,
+		});
+	const pending = [];
+	for (const note of notes) {
+		const key = `${group}:${note.key}`;
+		if (!(await ledger.wasSent(key))) pending.push({ ...note, key });
 	}
-	const local = formatJst(scheduledTime);
-	const daysLeft = (Date.parse(schedule.validThrough) - Date.parse(local.slice(0, 10))) / DAY;
-	if (local.slice(11, 16) === "08:00" && daysLeft >= 0 && daysLeft < 30) {
-		const expiryKey = `${dependencies.groupId}:garbage:${schedule.validThrough}:expiry`;
-		if (!(await dependencies.ledger.wasSent(expiryKey))) {
-			await dependencies.sender.push(
-				dependencies.groupId,
-				`ごみ収集の登録日程は${schedule.validThrough}までです。次の年度の曜日は地区によって異なるので、地区を確認して更新してください。\n${CALENDAR_URL}`,
-				expiryKey,
-			);
-			await dependencies.ledger.markSent(expiryKey, now);
-		}
-	}
+	return pending;
 }
-
 export function collectionDays(schedule: GarbageSchedule, now: number) {
 	const today = formatJst(now).slice(0, 10);
 	const start = Date.parse(today);

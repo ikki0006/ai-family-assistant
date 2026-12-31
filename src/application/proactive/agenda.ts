@@ -9,6 +9,7 @@ export interface Agenda {
 	day: string;
 	calendar: CalendarPage | null;
 	notifications: Reminder[];
+	collections?: { text: string }[];
 	tasks: FamilyTask[];
 	now: number;
 }
@@ -77,5 +78,8 @@ export function renderAgenda(agenda: Agenda, evening: boolean) {
 	if (items.length > 12) lines.push(`ほか${items.length - 12}件`);
 	if (!calendar) lines.push("共有カレンダーは未設定、または取得できませんでした。");
 	else if (calendar.truncated) lines.push("共有カレンダーは一部の予定のみ表示しています。");
-	return lines.join("\n");
+	return includeCollections(lines.join("\n"), agenda.collections ?? []);
+}
+export function includeCollections(base: string, notes: { text: string }[]) {
+	return [base, ...notes.map((note) => note.text.slice(0, 840))].join("\n\n");
 }

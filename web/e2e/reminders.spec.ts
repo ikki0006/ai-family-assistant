@@ -147,7 +147,7 @@ test("family views keep schedules, assignments, lists and collections separate",
 			today: "2026-05-16",
 			validFrom: "2026-04-01",
 			validThrough: "2027-03-31",
-			hours: { evening: 23, morning: 8 },
+
 			rules: [
 				{ weekday: 6, label: "古紙", weeks: [1, 3] },
 				{ weekday: 2, label: "びん・缶" },

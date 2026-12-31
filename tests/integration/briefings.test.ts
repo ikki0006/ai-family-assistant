@@ -25,6 +25,7 @@ import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	for (const sql of [
+		collectionMigration,
 		reminders,
 		recurrence,
 		profiles,
@@ -287,6 +288,7 @@ it("snoozes a single candidate, respects limits and expires aggregate history", 
 		expect(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()).toHaveLength(0);
 	});
 });
+import collectionMigration from "../../migrations/0002_garbage_reminders.sql?raw";
 import reminders from "../../migrations/0003_reminders.sql?raw";
 import recurrence from "../../migrations/0006_calendar_reminders.sql?raw";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
@@ -296,6 +298,18 @@ import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/famil
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 it("delivers a single 08:00 agenda with group-local reminders during a calendar outage", async () => {
 	const tick = Date.parse("2030-03-01T08:00:00+09:00");
+
+	await db
+		.prepare("INSERT OR REPLACE INTO garbage_schedule(id,config_json) VALUES(1,?)")
+		.bind(
+			JSON.stringify({
+				validFrom: "2030-01-01",
+				validThrough: "2030-12-31",
+				rules: [],
+				overrides: { "2030-03-01": ["架空品目"] },
+			}),
+		)
+		.run();
 	const group = `C${"c".repeat(32)}`;
 	const repo = createReminderRepository(db);
 	await createFamilyTasks(db).save(group, "new", { tasks: [], version: 0 }, [
@@ -339,6 +353,7 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			expect(sent).toHaveBeenCalledOnce();
 			const message = JSON.parse(String(sent.mock.calls[0]?.[1]?.body));
 			expect(message.to).toBe(group);
+			expect(message.messages[0].text).toContain("架空品目");
 			expect(message.messages[0].text).toContain("09:00　通知　架空の荷物");
 			expect(message.messages[0].text).toContain("10:00　タスク　架空の作業");
 			expect(message.messages[0].text).toContain("取得できません");
@@ -1301,3 +1316,51 @@ it("proposes a due action once in its own thread without executing the job", asy
 		expect(store.threads.anchor(origin)).toBe("exhibit");
 	});
 });
+
+it.each([400, 503])(
+	"only releases a combined collection warning on confirmed rejection %i",
+	async (status) => {
+		const group = "C".padEnd(33, status === 400 ? "f" : "e");
+		const evening = Date.parse("2030-12-30T21:00:00+09:00");
+		const morning = evening + 11 * 3600000;
+		await briefingSettings(db, group).save({ ...defaults, evening: true, level: "quiet" });
+		await db
+			.prepare("INSERT OR REPLACE INTO garbage_schedule(id,config_json) VALUES(1,?)")
+			.bind(
+				JSON.stringify({
+					validFrom: "2030-04-01",
+					validThrough: "2031-03-31",
+					rules: [],
+					overrides: {},
+				}),
+			)
+			.run();
+		await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
+			const clock = vi.spyOn(Date, "now").mockReturnValue(evening);
+			const original = globalThis.fetch;
+			const sent = vi
+				.fn<typeof fetch>()
+				.mockResolvedValueOnce(new Response("", { status }))
+				.mockResolvedValueOnce(Response.json({ sentMessages: [{ id: "morning" }] }));
+			Object.defineProperty(instance, "env", {
+				configurable: true,
+				value: { DB: db, LINE_ALLOWED_GROUP_ID: group, LINE_CHANNEL_ACCESS_TOKEN: "fixture" },
+			});
+			globalThis.fetch = sent;
+			try {
+				await expect(instance.runBriefings(evening)).rejects.toThrow();
+				await instance.runBriefings(evening);
+				clock.mockReturnValue(morning);
+				await instance.runBriefings(morning);
+				expect(sent).toHaveBeenCalledTimes(2);
+				expect(String(sent.mock.calls[0]?.[1]?.body)).toContain("特別日程は未確認");
+				expect(String(sent.mock.calls[1]?.[1]?.body).includes("特別日程は未確認")).toBe(
+					status === 400,
+				);
+			} finally {
+				globalThis.fetch = original;
+				clock.mockRestore();
+			}
+		});
+	},
+);

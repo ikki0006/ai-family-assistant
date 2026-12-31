@@ -330,3 +330,30 @@ it("redacts URL values from the latest request as well as context", () => {
 	const recent = [{ ...message, text: "確認して https://example.com/?code=secret" }];
 	expect(decisionRequest({ ...input, recent }).input).not.toContain("secret");
 });
+
+it("keeps an investigation quote separate from collection follow-ups on a combined agenda", async () => {
+	const mixed = {
+		...input,
+		passive: false,
+		previous: "notice",
+		quotedThread: "notice",
+		investigation: true,
+	};
+	const intent = { choice: "investigate", confidence: 1 };
+	const decide = vi
+		.fn()
+		.mockResolvedValue({ ...result, intent, relation: { choice: "continuation", confidence: 1 } });
+	expect(await routeConversation(mixed, { decide })).toMatchObject({
+		improvement: "investigate",
+		continued: true,
+		thread: "notice",
+	});
+	decide.mockResolvedValue({
+		...result,
+		intent,
+		relation: { choice: "collection", confidence: 1 },
+	});
+	const followup = await routeConversation(mixed, { decide });
+	expect(followup.collection).toBe(true);
+	expect(followup.improvement).toBeUndefined();
+});

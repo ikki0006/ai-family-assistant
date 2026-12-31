@@ -16,5 +16,6 @@ export interface GarbageScheduleStore {
 }
 export interface ReminderLedger {
 	wasSent(key: string): Promise<boolean>;
-	markSent(key: string, sentAt: number): Promise<void>;
+	markSent(key: string, sentAt: number): Promise<boolean>;
+	release(key: string, sentAt: number): Promise<void>;
 }

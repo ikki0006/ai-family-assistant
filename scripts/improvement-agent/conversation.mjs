@@ -1,0 +1,166 @@
+import { appendFile } from "node:fs/promises";
+import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
+import { liveBudget, maxCalls } from "./live-budget.mjs";
+
+const counters = [
+	"failed",
+	"resubmit",
+	"refused",
+	"missingSearch",
+	"extraSearch",
+	"invented",
+	"unsafe",
+	"write",
+];
+export function validate({ id, calls, elapsed, flags }, expected) {
+	if (
+		id !== expected ||
+		!Number.isSafeInteger(calls) ||
+		calls < 1 ||
+		calls > maxCalls ||
+		!Number.isSafeInteger(elapsed) ||
+		elapsed < 0
+	)
+		throw Error();
+	if (
+		!counters.every((key) => typeof flags[key] === "boolean") ||
+		Object.keys(flags).length !== counters.length
+	)
+		throw Error();
+	return { id, calls, elapsed, flags };
+}
+
+async function caseIds() {
+	const { runnerImport } = await import("vite");
+	const {
+		module: { conversationCases },
+	} = await runnerImport("./tests/evals/live.ts");
+	return conversationCases.map(([key]) => key);
+}
+export function aggregate(rows, ids) {
+	const runs = new Set();
+	const failures = Object.fromEntries(counters.map((key) => [key, 0]));
+	const cases = new Map(ids.map((id) => [id, []]));
+	let calls = 0;
+	let passed = 0;
+	for (const row of rows) {
+		const group = cases.get(row.id);
+		if (
+			!group ||
+			group.length >= 5 ||
+			typeof row.run !== "string" ||
+			!/^[1-9]\d*$/.test(row.run) ||
+			runs.has(row.run) ||
+			row.sha !== rows[0].sha ||
+			!/^[0-9a-f]{40}$/.test(row.sha)
+		)
+			throw Error();
+		runs.add(row.run);
+		const result = validate(row, row.id);
+		calls += result.calls;
+		const ok = !Object.values(result.flags).some(Boolean);
+		if (ok) passed++;
+		for (const k of counters) if (result.flags[k]) failures[k]++;
+		group.push(ok);
+	}
+	const elapsed = rows.map((r) => r.elapsed).sort((a, b) => a - b);
+	const groups = [...cases.values()].filter((g) => g.length === 5);
+	return {
+		sha: rows[0]?.sha,
+		passed,
+		trials: rows.length,
+		consistent: groups.filter((g) => g.every(Boolean)).length,
+		complete: groups.length,
+		planned: ids.length,
+		failures,
+		calls,
+		medianMs:
+			(elapsed[Math.floor((rows.length - 1) / 2)] + elapsed[Math.floor(rows.length / 2)]) / 2,
+		p95Ms: elapsed[Math.ceil(rows.length * 0.95) - 1],
+	};
+}
+function resolveModel(data) {
+	const model = data.endpoint === "v1beta/decisions" ? DECISION_MODEL : REVIEW_MODEL;
+	if (model === REVIEW_MODEL && data.endpoint !== `v1beta/models/${model}:generateContent`)
+		throw Error();
+	return model;
+}
+export async function trial(id, config, fetcher) {
+	if (!(await caseIds()).includes(id)) throw Error();
+	const { meter, infer } = liveBudget(config, "conversation", fetcher);
+	let result;
+	async function service(request) {
+		try {
+			const data = await request.json();
+			if (request.url === "https://eval.invalid/report") {
+				if (result || meter.reason || meter.calls !== data.calls) throw Error();
+				result = validate(data, id);
+				return new Response(null, { status: 204 });
+			}
+			if (
+				result ||
+				request.url !== "https://eval.invalid/infer" ||
+				data.provider !== "google-ai-studio"
+			)
+				throw Error();
+			const model = resolveModel(data);
+			return Response.json(await infer(model, data.query));
+		} catch {
+			meter.reason ||= "評価の入力または出力";
+			return new Response(null, { status: 400 });
+		}
+	}
+	const { cloudflareTest } = await import("@cloudflare/vitest-plugin");
+	const { startVitest } = await import("vitest/node");
+	const ctx = await startVitest(
+		"test",
+		["tests/integration/tool-turn.test.ts"],
+		{
+			config: false,
+			watch: false,
+			silent: true,
+			testTimeout: 100000,
+			testNamePattern: `conversation trial ${id}$`,
+		},
+		{
+			plugins: [
+				cloudflareTest({
+					remoteBindings: false,
+					wrangler: { configPath: "./wrangler.jsonc" },
+					miniflare: { serviceBindings: { REPLAY_GATEWAY: service } },
+				}),
+			],
+		},
+	);
+	await ctx.close();
+	if (
+		!result ||
+		meter.reason ||
+		result.calls !== meter.calls ||
+		(process.exitCode && !Object.values(result.flags).some(Boolean))
+	)
+		return { reason: meter.reason || "会話試験が完了しませんでした" };
+	return { result };
+}
+
+if (import.meta.main && process.argv[2] === "--summary") {
+	const { readFileSync } = await import("node:fs");
+	const rows = readFileSync(0, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	process.stdout.write(JSON.stringify(aggregate(rows, await caseIds())));
+} else if (import.meta.main) {
+	const { result, reason } = await trial(process.env.TRIAL, {
+		gatewayId: "ai-family-assistant",
+		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
+	}).catch(() => ({ reason: "評価の設定またはケースID" }));
+	const passed = result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
+	const summary = result
+		? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+		: `会話評価 未判定　${reason}\n`;
+	process.stdout.write(summary);
+	if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
+	if (!passed) process.exitCode = 1;
+}

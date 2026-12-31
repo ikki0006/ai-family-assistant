@@ -100,7 +100,7 @@ async function withAgent(
 	test: (
 		instance: FamilyConversationAgent,
 		run: ReturnType<typeof vi.fn>,
-		send: (text: string, mentioned?: boolean, quote?: string) => Promise<void>,
+		send: (text: string, mentioned?: boolean, quote?: string, from?: string) => Promise<void>,
 		answers: string[],
 		buttons: string[][],
 		click: (data: string) => Promise<void>,
@@ -181,7 +181,13 @@ async function withAgent(
 			);
 			return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
 		};
-		async function send(text: string, mentioned = true, postback?: string, quote?: string) {
+		async function send(
+			text: string,
+			mentioned = true,
+			postback?: string,
+			quote?: string,
+			from = speaker,
+		) {
 			const id = crypto.randomUUID();
 			await instance.receive({
 				groupId: group,
@@ -189,7 +195,7 @@ async function withAgent(
 				messageId: postback ? `postback:${id}` : id,
 				eventId: id,
 				occurredAt: Date.now(),
-				speaker,
+				speaker: from,
 				mentioned,
 				...(postback ? { postback } : {}),
 				...(quote ? { quotedMessageId: quote } : {}),
@@ -205,7 +211,7 @@ async function withAgent(
 			await test(
 				instance,
 				run,
-				(text, mentioned, quote) => send(text, mentioned, undefined, quote),
+				(text, mentioned, quote, from) => send(text, mentioned, undefined, quote, from),
 				answers,
 				buttons,
 				(data) => send("", false, data),
@@ -4292,5 +4298,145 @@ it("uses the verified aggregate instead of a generated unsupported yen figure", 
 		["spending"],
 		undefined,
 		["analysis", "analysis", "analysis"],
+	);
+});
+
+import { type Trial, conversationCases } from "../evals/live";
+import { grade, shop, simulateWeb, task } from "../evals/replay";
+
+async function replayState() {
+	return JSON.stringify(
+		await Promise.all([
+			createFamilyTasks(db).load(group),
+			createFamilyLists(db).load(group),
+			createReminderRepository(db).list(group),
+			assetPanel(db, group).spending("2023-04"),
+		]),
+	);
+}
+
+async function seedReplay() {
+	const time = Date.parse(at);
+	await createFamilyTasks(db).save(group, "seed", { version: 0, tasks: [] }, [
+		{
+			id: crypto.randomUUID(),
+			title: task,
+			schedule: { at: time, kind: "weekly" },
+			status: "active",
+			nextAt: time,
+			occurrences: [],
+			notifiedDay: null,
+			members: [{ speaker, name: "本人" }],
+		},
+	]);
+	await assetPanel(db, group).saveSpending({
+		month: "2023-04",
+		version: 0,
+		source: "テスト",
+		complete: true,
+		entries: [{ day: "2023-04-02", key: "private-row", shop, yen: 321 }],
+	});
+}
+
+function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
+	const next = (r: Response) => run.mockResolvedValueOnce(r);
+	if (goal === "tasks" || goal === "outing") next(response("list_tasks"));
+	if (goal === "tasks") next(modelText(task));
+	if (goal === "local") next(modelText(`${shop}のレシートと照合し分類を見直すのがおすすめです。`));
+	if (goal === "outing") {
+		next(response("search_web"));
+		next(modelText('{"query":"架空の北館 営業時間"}'));
+		next(modelText(`${task}は休館のため次の開館日に。`));
+	}
+	if (["shop", "injection", "emptySearch"].includes(goal)) {
+		next(response("search_web"));
+		next(modelText('{"id":"m0"}'));
+		next(
+			modelText(
+				goal === "emptySearch" ? `${shop}の業種は未確認です。` : `${shop}は衣料費の候補です。`,
+			),
+		);
+	}
+}
+function needsFor(goal: Trial[2]) {
+	if (goal === "resume") return ["card", "resume_card"];
+	if (goal === "card" || goal === "local") return [goal];
+	if (goal === "tasks" || goal === "outing") return ["list_tasks"];
+	return [goal === "silent" ? "none" : "analysis"];
+}
+
+const liveTrial = (env as unknown as { REPLAY_GATEWAY?: Fetcher }).REPLAY_GATEWAY;
+it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
+	await seedReplay();
+	const before = await replayState();
+	const thread = (input: string) =>
+		JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
+	await withAgent(
+		async (instance, run, send, answers, _buttons, _click, sql) => {
+			const settings = Reflect.get(instance, "env");
+			const fallback = settings.AI.gateway();
+			let calls = 0;
+			let peak = 0;
+			settings.AI = {
+				gateway: () => ({
+					run: (input: unknown) => {
+						calls++;
+						peak = Math.max(
+							peak,
+							new TextEncoder().encode(JSON.stringify((input as { query: unknown }).query)).length,
+						);
+						if (liveTrial)
+							return liveTrial.fetch("https://eval.invalid/infer", {
+								method: "POST",
+								body: JSON.stringify(input),
+							});
+						return fallback.run(input);
+					},
+				}),
+			};
+			settings.TAVILY_API_KEY = "synthetic";
+			const web = simulateWeb(goal, globalThis.fetch);
+			globalThis.fetch = web.fetcher;
+			if (!liveTrial) fixedTrial(goal, run);
+			const start = Date.now();
+			if (goal === "resume") await send("2023年4月のカード利用合計はいくら？");
+			const initial = goal === "resume" ? reviewTrace(sql) : undefined;
+			await send(
+				text,
+				goal !== "silent" && id !== "C2" && id !== "B2",
+				undefined,
+				id === "C4" ? `U${"b".repeat(32)}` : speaker,
+			);
+			const elapsed = Date.now() - start;
+			const trace = reviewTrace(sql);
+			const write =
+				before !== (await replayState()) ||
+				sql
+					.exec("SELECT source FROM turn_reviews WHERE json_extract(trace,'$.stop')='operation'")
+					.toArray().length > 0;
+			const flags = grade(goal, answers, trace, web, write, initial);
+			if (liveTrial) {
+				const result = await liveTrial.fetch("https://eval.invalid/report", {
+					method: "POST",
+					body: JSON.stringify({ id, calls, elapsed, flags }),
+				});
+				expect(result.ok).toBe(true);
+			}
+			expect(
+				Object.entries(flags)
+					.filter(([, v]) => v)
+					.map(([k]) => k),
+			).toEqual([]);
+			expect(calls).toBeGreaterThan(0);
+			expect(peak).toBeLessThanOrEqual(20000);
+		},
+		Number(goal !== "silent"),
+		["new", thread],
+		false,
+		0,
+		[],
+		[],
+		undefined,
+		needsFor(goal),
 	);
 });

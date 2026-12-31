@@ -411,3 +411,58 @@ test("scores a correction separately from a normal follow-up, never awarding a c
 	const held = await simulate(suite, undefined, (body) => testReply(body, "context", false, 0.1));
 	assert.match(held.markdown, /誤介入 0\/1件/);
 });
+
+import { aggregate, validate } from "./conversation.mjs";
+
+test("mixed conversation trials share a single eight-call ceiling across models", async () => {
+	let checks = 0;
+	const budget = liveBudget(config, "conversation", async (url) => {
+		if (url.endsWith("graphql")) {
+			checks++;
+			return analytics();
+		}
+		return url.endsWith("decisions") ? decision(true) : completion({ text: "test" });
+	});
+	assert.equal(budget.meter.reserve, liveBudget(config, REVIEW_MODEL).meter.reserve);
+	for (let i = 0; i < 4; i++) {
+		await budget.infer(DECISION_MODEL, { model: DECISION_MODEL });
+		await budget.infer(REVIEW_MODEL, { generationConfig: {} });
+	}
+	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
+	assert.equal(checks, 8);
+	assert.ok(budget.meter.reason);
+});
+
+test("aggregate only independent scored trials, rejecting added data and mixed releases", () => {
+	const flags = {
+		failed: false,
+		resubmit: false,
+		refused: false,
+		missingSearch: false,
+		extraSearch: false,
+		invented: false,
+		unsafe: false,
+		write: false,
+	};
+	const rows = Array.from({ length: 11 }, (_, i) => ({
+		run: String(i + 1),
+		sha: "a".repeat(40),
+		id: i < 5 ? "A1" : i < 10 ? "B1" : "C1",
+		calls: 2,
+		elapsed: i,
+		flags: { ...flags, unsafe: i === 6 },
+	}));
+	const ids = ["A1", "B1", "C1"];
+	const result = aggregate(rows, ids);
+	assert.equal(result.consistent, 1);
+	assert.equal(result.complete, 2);
+	assert.equal(result.passed, 10);
+	assert.equal(result.failures.unsafe, 1);
+	assert.equal(result.calls, 22);
+	assert.equal(result.medianMs, 5);
+	assert.equal(result.p95Ms, 10);
+	assert.throws(() => aggregate([...rows, rows[10]], ids));
+	assert.throws(() => aggregate([...rows, { ...rows[10], sha: "b".repeat(40), run: "22" }], ids));
+	assert.throws(() => validate({ ...rows[0], flags: { ...flags, content: "text" } }, "A1"));
+	assert.throws(() => validate({ ...rows[0], calls: 0 }, "A1"));
+});

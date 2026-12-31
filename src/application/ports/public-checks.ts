@@ -1,4 +1,4 @@
-export type PublicSource = "collection" | "weather";
+export type PublicSource = "district" | "collection" | "weather";
 export type CheckState = {
 	revision: number;
 	scope: string;

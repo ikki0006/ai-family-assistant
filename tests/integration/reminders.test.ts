@@ -26,7 +26,11 @@ const config = {
 };
 
 import familySettings from "../../migrations/0015_family_briefings.sql?raw";
+import checksMigration from "../../migrations/0029_public_checks.sql?raw";
+import activityMigration from "../../migrations/0030_public_check_activity.sql?raw";
 beforeAll(async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	await db.exec(activityMigration.replaceAll("\n", " "));
 	await db.exec(familySettings.replaceAll("\n", " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(profileMigration.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
@@ -180,4 +184,108 @@ it("keeps an initial local manual calendar and drops it on a confirmed move", as
 	expect(await store.load()).toBeNull();
 	await changeSettings(repo, 3, { municipality: "" });
 	expect(await store.load()).toBeNull();
+});
+
+import { collectionArea } from "../../src/bootstrap/collection-area";
+import { checkCollection, currentCollectionReply } from "../../src/bootstrap/collection-check";
+import { publicChecks } from "../../src/infrastructure/persistence/d1/public-checks";
+import { weeklySchedule } from "../../src/infrastructure/public/nerima-weekly";
+const head = [
+	"町名",
+	"丁目",
+	"可燃ごみ",
+	"不燃ごみ",
+	"容器包装プラスチック(注釈)・古紙(新聞、ダンボール等)",
+	"びん・缶",
+	"ペットボトル",
+	"令和8年4月~9年3月",
+];
+function table(...parts: string[]) {
+	const rows = [
+		head,
+		...parts.map((part) => [
+			"架空町",
+			part,
+			"月曜・木曜",
+			"第1・3火曜",
+			"水曜",
+			"木曜",
+			"金曜",
+			"PDF",
+		]),
+	];
+	return `<caption>あ行の地域（令和8年度）</caption>${rows.map((r) => `<tr><td>${r.join("</td><td>")}</td></tr>`).join("")}`;
+}
+it("rejects mismatched years, incomplete headings, building exceptions and overlapping rows", () => {
+	const read = (page: string) => weeklySchedule([page], "架空町3丁目", 2026);
+	expect(read(table("1・3丁目", "2丁目"))?.rules[2]).toMatchObject({ weeks: [1, 3], weekday: 2 });
+	expect(read(table("1~3丁目", "3丁目"))).toBeNull();
+	expect(read(table("全域", "3丁目1番"))).toBeNull();
+	expect(read(table("全域").replace("びん", "別"))).toBeNull();
+	expect(weeklySchedule([table("全域")], "架空町", 2027)).toBeNull();
+});
+it("checks locally on a move, fences late reads and reuses only this area and year", async () => {
+	const group = "district";
+	const repo = briefingSettings(db, group);
+	const now = Date.parse("2026-09-01T00:00:00Z");
+	const spy = vi.spyOn(Date, "now").mockReturnValue(now);
+	const fetcher = vi
+		.spyOn(globalThis, "fetch")
+		.mockImplementation(
+			async (input) =>
+				new Response(
+					String(input).endsWith("/a_gyochiiki.html")
+						? table("1~3丁目")
+						: table("全域").replace("架空町", "別町"),
+					{ headers: { "content-type": "text/html" } },
+				),
+		);
+	try {
+		await changeSettings(repo, 0, { municipality: "架空市" });
+		const env = { DB: db, LINE_ALLOWED_GROUP_ID: group };
+		await checkCollection(env, group, now, "run");
+		expect(fetcher).not.toHaveBeenCalled();
+		await changeSettings(repo, 1, { municipality: "練馬区", district: "架空町1丁目" });
+		const stale = await collectionArea(db, group, "2026-09-01");
+		await changeSettings(repo, 2, { district: "架空町2丁目" });
+		await stale.update?.(now);
+		expect(fetcher).not.toHaveBeenCalled();
+		const prior = now - 86400000;
+		spy.mockReturnValue(prior);
+		fetcher.mockResolvedValueOnce(
+			new Response(table("全域").replace("令和8年度", "令和7年度"), {
+				headers: { "content-type": "text/html" },
+			}),
+		);
+		await checkCollection(env, group, prior, "run");
+		expect((await publicChecks(db, group, "district").load())?.status).toBe("unpublished");
+		spy.mockReturnValue(now);
+		fetcher.mockClear();
+		await checkCollection(env, group, now, "run");
+		await checkCollection(env, group, now, "run");
+		spy.mockReturnValue(now + 86400000);
+		await checkCollection(env, group, now + 86400000, "run");
+		spy.mockReturnValue(now);
+		expect(fetcher).toHaveBeenCalledTimes(7);
+		expect(JSON.stringify(fetcher.mock.calls)).not.toContain("架空");
+		expect((await collectionStore(db, group).load())?.rules).toHaveLength(6);
+		expect((await currentCollectionReply(env, group, "2026-09-03"))?.text).toContain("可燃ごみ");
+		expect(await collectionStore(db, group, "2027-04-01").load()).toBeNull();
+		await changeSettings(repo, 3, { district: "架空町3丁目" });
+		expect(await collectionStore(db, group).load()).toBeNull();
+		let moved = false;
+		fetcher.mockImplementation(async () => {
+			if (!moved) {
+				moved = true;
+				await changeSettings(repo, 4, { municipality: "別市" });
+			}
+			return new Response(table("全域"), { headers: { "content-type": "text/html" } });
+		});
+		await checkCollection(env, group, now, "run");
+		expect((await publicChecks(db, group, "district").load())?.status).toBe("stale");
+		expect(await collectionStore(db, group).load()).toBeNull();
+	} finally {
+		spy.mockRestore();
+		fetcher.mockRestore();
+	}
 });

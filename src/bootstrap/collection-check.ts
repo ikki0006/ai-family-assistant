@@ -8,19 +8,21 @@ import {
 	holidays,
 } from "../application/reminder/collection-check";
 
-import { manualArea } from "../domain/proactive/home";
+import { CALENDAR_URL, collectionOn } from "../application/reminder/garbage-reminder";
+import { formatJst } from "../core/jst";
 import { fresh } from "../domain/proactive/schedule";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
-import { createGarbageScheduleStore } from "../infrastructure/persistence/d1/garbage-schedule";
 import { publicChecks, recordCheck } from "../infrastructure/persistence/d1/public-checks";
 import { nerimaTables } from "../infrastructure/public/nerima";
+import { collectionArea } from "./collection-area";
 type Bindings = { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; JOBS_QUEUE?: Queue };
 
 export function collectionStore(db: D1Database, group: string, day?: string) {
 	return {
 		async load() {
-			if (!manualArea(await briefingSettings(db, group).load())) return null;
-			const schedule = await createGarbageScheduleStore(db).load();
+			const area = await collectionArea(db, group, day ?? formatJst(Date.now()).slice(0, 10));
+			const schedule = await area.load();
+			if (!(await area.current())) return null;
 			if (!schedule) return null;
 			if (!collectionOpportunity(Date.now(), null)) return schedule;
 			const result = applyClosure(
@@ -29,11 +31,12 @@ export function collectionStore(db: D1Database, group: string, day?: string) {
 					.load()
 					.catch(() => null),
 				Date.now(),
+				area.suffix,
 			);
 
 			if (result.closureYear && day && holidays(result.closureYear).includes(day))
 				await recordCheck(db, group, "collection", `use/${day}`, "reused", Date.now());
-			return result;
+			return (await area.current()) ? result : null;
 		},
 	};
 }
@@ -46,11 +49,29 @@ export async function checkCollection(
 	const db = env.DB;
 	if (!db || !group || env.LINE_ALLOWED_GROUP_ID?.trim() !== group || !fresh(tick, Date.now()))
 		return;
+	const area = await collectionArea(db, group, formatJst(tick).slice(0, 10));
+	const queue = async () => {
+		await env.JOBS_QUEUE?.send({ type: "collection-check", groupId: group, tick });
+	};
+	if (area.update && mode !== "request") {
+		const queued = await area.update(tick, mode === "schedule" ? queue : undefined);
+		if (queued) return;
+	}
+	return checkSeason(db, group, tick, area, mode, queue);
+}
+async function checkSeason(
+	db: D1Database,
+	group: string,
+	tick: number,
+	area: Awaited<ReturnType<typeof collectionArea>>,
+	mode: string,
+	queue: () => Promise<void>,
+) {
 	const explicit = mode === "request";
 	if (!collectionOpportunity(tick, null, explicit)) return;
 	const store = publicChecks(db, group, "collection");
 	const state = await store.load();
-	const op = collectionOpportunity(tick, state, explicit);
+	const op = collectionOpportunity(tick, state, explicit, area.suffix);
 	if (!op) {
 		if (explicit)
 			await recordCheck(
@@ -64,26 +85,22 @@ export async function checkCollection(
 		return;
 	}
 	if (!due(state, op, tick)) return;
-	if (!manualArea(await briefingSettings(db, group).load())) return;
-	const source = createGarbageScheduleStore(db);
-	const baseline = await source.load();
+	const baseline = await area.load();
+	const year = Number(op.scope.slice(0, 4));
 	if (
 		!baseline ||
-		!holidays(Number(op.scope)).some((d) => d >= baseline.validFrom && d <= baseline.validThrough)
+		!holidays(year).some((d) => d >= baseline.validFrom && d <= baseline.validThrough)
 	)
 		return;
 	const enabled = async () =>
-		manualArea(await briefingSettings(db, group).load()) &&
-		JSON.stringify(await source.load()) === JSON.stringify(baseline);
-	if (mode === "schedule") {
-		await env.JOBS_QUEUE?.send({ type: "collection-check", groupId: group, tick });
-		return;
-	}
+		(await area.current()) &&
+		JSON.stringify(await (await collectionArea(db, group, formatJst(tick).slice(0, 10))).load()) ===
+			JSON.stringify(baseline);
+	if (mode === "schedule") return queue();
 	return refresh(
 		store,
 		op,
 		async () => {
-			const year = Number(op.scope);
 			const tables = await nerimaTables(holidayUrl, year, districts);
 			if (!districts.every((d, i) => districtClosed(tables[i] ?? "", d, year))) return null;
 			return { value: "closed", expires: op.until };
@@ -92,23 +109,35 @@ export async function checkCollection(
 	);
 }
 
+export async function currentCollectionReply(env: Bindings, group: string, date: string) {
+	const db = env.DB;
+	if (!db || !(await briefingSettings(db, group).load()).locationVersion) return;
+	const reference = await holidayReference(env, group, date);
+	const schedule = await collectionStore(db, group, date).load();
+	const result = schedule && collectionOn(schedule, new Date(date));
+	if (!result || result.unconfirmed)
+		return {
+			text: "現在の地区の収集日程は未確認です。町丁目までで特定できない場合は案内を保留します。",
+			choices: [],
+		};
+	const labels = result.labels.join("・") || "収集なし";
+	return {
+		text: `現在の家族の拠点では、${date}は${labels}です。\n${reference?.url ?? CALENDAR_URL}`,
+		choices: [],
+	};
+}
 export async function holidayReference(env: Bindings, group: string, date: string) {
 	const now = Date.now();
 	const op = collectionOpportunity(now, null, true);
 	if (!env.DB || !op || !holidays(Number(op.scope)).includes(date)) return;
-	if (!manualArea(await briefingSettings(env.DB, group).load())) return;
+	const area = await collectionArea(env.DB, group, date);
 	const store = publicChecks(env.DB, group, "collection");
 	const initial = await store.load().catch(() => null);
-	if (
-		!initial &&
-		!(await createGarbageScheduleStore(env.DB)
-			.load()
-			.catch(() => null))
-	)
-		return;
+	if ((!initial || area.suffix) && !(await area.load().catch(() => null))) return;
 	await checkCollection(env, group, now, "request");
 	const state = await store.load();
-	const record = evidence(state, op.scope, Date.now());
+	if (!(await area.current())) return;
+	const record = evidence(state, op.scope + area.suffix, Date.now());
 	const known = record?.value === "closed";
 	const status =
 		state?.status === "active" ? "確認中" : state?.status === "failed" ? "再取得失敗" : "資料不足";

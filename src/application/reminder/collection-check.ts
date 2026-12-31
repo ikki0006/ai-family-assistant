@@ -59,14 +59,19 @@ function completeRow(line: string, width: number, year: number) {
 		return "日月火水木金土"[date.getUTCDay()] === weekday;
 	});
 }
-export function collectionOpportunity(now: number, state: CheckState | null, explicit = false) {
+export function collectionOpportunity(
+	now: number,
+	state: CheckState | null,
+	explicit = false,
+	suffix = "",
+) {
 	const date = formatJst(now).slice(0, 10);
 	const year = season(date);
 	const start = Date.parse(`${year}-11-24`);
 	const until = Date.parse(`${year + 1}-01-04T00:00:00+09:00`);
 	const offset = (Date.parse(date) - start) / day;
 	if (offset < 0 || now >= until) return;
-	const scope = String(year);
+	const scope = String(year) + suffix;
 	const cached = evidence(state, scope, now);
 	const critical = date >= `${year}-12-24`;
 	const window = critical ? date : String(Math.floor(offset / 7));
@@ -88,9 +93,10 @@ export function applyClosure(
 	schedule: GarbageSchedule,
 	state: CheckState | null,
 	now: number,
+	suffix = "",
 ): GarbageSchedule {
 	const year = season(formatJst(now));
-	if (evidence(state, String(year), now)?.value !== "closed") return schedule;
+	if (evidence(state, String(year) + suffix, now)?.value !== "closed") return schedule;
 	const days = holidays(year);
 	const overrides = { ...schedule.overrides };
 	for (const date of days) overrides[date] ??= [];

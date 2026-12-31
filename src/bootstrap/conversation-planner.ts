@@ -42,7 +42,7 @@ import { readToolsPrompt } from "../application/prompts/read-tools";
 import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
-import { departure, manualArea } from "../domain/proactive/home";
+import { departure } from "../domain/proactive/home";
 import { correctReminderClaim } from "../domain/reminders/review";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
@@ -55,7 +55,7 @@ import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
-import { collectionStore, holidayReference } from "./collection-check";
+import { collectionStore, currentCollectionReply, holidayReference } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
@@ -202,13 +202,22 @@ export class ConversationPlanner {
 			? "今回はWeb検索を実行していません。調べたい対象や条件を教えてください。"
 			: "Web検索の接続設定がないため、検索できません。";
 	}
+	private questionForJob(job: GenerationJob) {
+		return job.followupId ? this.questions.get(job.followupId, Date.now()) : undefined;
+	}
+	private async noticeReply(group: string, latest: string) {
+		if (!this.notice) return;
+		const topic = this.store.threads.anchor(latest);
+		const day = topic && this.store.threads.collectionDay(topic, this.notice, Date.now());
+		if (day) return currentCollectionReply(this.env, group, day);
+	}
 	private async prepareReply(job: GenerationJob, route: Routed) {
 		this.notice = route.notice;
 		const { snapshot, mode, requireApproval } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		const owner = latest.speaker;
-		const followup = job.followupId ? this.questions.get(job.followupId, Date.now()) : undefined;
+		const followup = this.questionForJob(job);
 
 		let stage: FailureCode = "conversation_context_failed";
 		try {
@@ -242,6 +251,8 @@ export class ConversationPlanner {
 					owner,
 				);
 			}
+			const local = await this.noticeReply(job.groupId, latest.id);
+			if (local) return preparedTurn({ answer: local.text }, owner);
 			const context = await this.conversationInput(job, snapshot, latest, followup);
 			if (mode !== "read" && this.env.DB) {
 				stage = "conversation_tool_failed";
@@ -683,8 +694,6 @@ export class ConversationPlanner {
 			this.topic && this.notice
 				? this.store.threads.collectionDay(this.topic, this.notice, Date.now())
 				: undefined;
-		if (day && this.env.DB && !manualArea(await briefingSettings(this.env.DB, job.groupId).load()))
-			return { text: "現在の地区の収集日程は未確認です。", choices: [] };
 		const previous = day
 			? [`練馬区 ごみ・資源 収集日程 ${day}`]
 			: this.searchConditions(snapshot, job, latest);

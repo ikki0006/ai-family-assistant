@@ -4,10 +4,11 @@
 
 | 知りたいこと | 参照先 |
 | --- | --- |
-| 秘書全体の再設計、機能の統合と廃止、実装順 | [家族の用事を会話の先まで引き受ける](secretary-design.md) |
+| 採点後の会話再設計、制約、実装順と合格条件 | [家族秘書の会話設計](secretary-design.md)・[Ph1〜7の実行計画](secretary-design.md#phases) |
+| 秘書として何ができれば合格か | [連続会話の32シナリオと採点方法](secretary-scenarios.md) |
 | 口座MCP・内訳・月次推移 | [家族の資産管理](family-assets.md) |
 | 朝夕の予定と自発提案、LINEでの反応 | [家族への声かけ](proactive.md) |
-| 自律行動の設計案・実装順と完了条件 | [自律行動の計画](autonomy-plan.md) |
+| 自律行動の検討経緯と個別の確認項目 | [以前の自律行動の計画](autonomy-plan.md) |
 | 家族プロフィール、Google OAuth、LINEでの予定操作 | [カレンダー設定](personal-calendar.md) |
 | レイヤー、保存先、処理の流れ | [アーキテクチャ](architecture.md) |
 | 初回構築、Secrets、LINE設定、Workers Builds、DB更新 | [配備・運用](deployment.md) |
@@ -17,7 +18,7 @@
 | お願いの実行履歴とスペースの実装順・完了条件 | [実行計画](space-plan.md) |
 | モデル接続、費用・予算、Web検索 | [AI運用](ai.md) |
 | 名前・呼び名の本人確認と削除 | [家族プロフィール](profiles.md) |
-| 会話で情報を集め、必要な検索から提案まで進める仕組み | [論文と再現試験に基づく設計案](agent-conversation-design.md) |
+| 会話から検索・提案につなぐ仕組みの検討経緯 | [以前の論文調査と再現試験](agent-conversation-design.md) |
 | 話題の振り分け、予定ツール、試験手順 | [話題別会話](conversation-threads.md) |
 | 直前20発言を使った話題選択・作業再開の設計案 | [実装計画](thread-routing-plan.md) |
 | 会話・長期記憶の保存、整理、一覧、削除 | [記憶](memory.md) |

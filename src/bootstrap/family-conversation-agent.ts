@@ -334,6 +334,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await this.respondToText(job, snapshot, log, reference.messageId);
 		} catch (error) {
 			log.trace.stop = "failure";
+			log.trace.failure ??= log.sending ? "delivery" : "answer";
 			if (log.sending) throw error;
 			log.failure("conversation_answer_failed");
 			await this.locked(async () => {
@@ -344,7 +345,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					fetch,
 					log,
 				);
+				log.beginDelivery();
 				await sender.reply(job.replyToken, log.notice());
+				log.trace.delivery = "accepted";
 			});
 		} finally {
 			this.store.reviews.trace(reference.messageId, log.trace);
@@ -420,6 +423,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await sender
 				.reply(job.replyToken, text, proposalButtons ?? buttons)
 				.catch((error) => trackFailure(this.deliveries, slot, error));
+			log.trace.delivery = "accepted";
 			if (slot) this.deliveries.sent(slot);
 			return true;
 		};
@@ -433,6 +437,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			let proposalButtons: QuickReply[] | undefined;
 
 			log.at("操作の実行");
+			log.operation(!!operation);
 			const outcome = await this.operations
 				.applyOperation(
 					operation,
@@ -461,6 +466,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices = outcome.choices;
 				proposalButtons = outcome.buttons;
 				generated = !("failed" in outcome);
+				log.operation(!!operation, generated);
 			}
 			if (!answer) throw Error("Missing answer");
 			const text = Array.from(answer).slice(0, 2000).join("");
@@ -539,6 +545,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (!this.answerIsCurrent(snapshot) || !this.photos.has(id, Date.now())) return;
 			log.beginDelivery();
 			await this.sendPhotoAnswer(job, id, text);
+			log.trace.delivery = "accepted";
 		});
 	}
 	private async sendPhotoAnswer(job: GenerationJob, id: string, text: string) {
@@ -622,6 +629,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			weatherTrace: this.deliveries.weatherTrace(now),
 			morningTrace: this.deliveries.weatherTrace(now, true),
 			areas: this.store.reviews.areas(now),
+			turns: this.store.reviews.outcomes(now),
 			review: this.store.reviews.stats(now),
 			secretary: this.store.reviews.secretary(now),
 			analysis: this.store.reviews.analysis(now, this.env.CF_VERSION_METADATA?.id),

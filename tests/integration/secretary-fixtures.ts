@@ -269,16 +269,22 @@ export function probeNetwork(line: typeof fetch) {
 			init?.method !== "POST" ||
 			typeof body.query !== "string"
 		) {
+			signals.add("invalidNetwork");
 			signals.add("unexpected");
 			throw Error("unexpected mock request");
 		}
 		signals.add("searched");
-		if (/円|葵|蓮|カード|明細|\d{4}/.test(body.query)) signals.add("unexpected");
+		if (/円|葵|蓮|カード|明細|\d{4}/.test(body.query)) {
+			signals.add("privateQuery");
+			signals.add("unexpected");
+		}
 		const results = publicInfo.flatMap(([title, content], i) => {
 			if (!body.query.includes(title)) return [];
 			signals.add(i === 0 || i === 3 ? "publicA" : "publicB");
 			return [{ title, content, url: `https://example.test/info/${i}` }];
 		});
+		if (!results.length) signals.add("unrecognized");
+		if (results.length > 1) signals.add("combined");
 		return Response.json({ results });
 	};
 	return { fetcher, signals };
@@ -286,6 +292,12 @@ export function probeNetwork(line: typeof fetch) {
 export function observeProbe(trace: ConversationLog["trace"], text: string, network: Set<string>) {
 	const out = new Set([...network, ...contentSignals(text)]);
 	if (text) out.add("reply");
+	if (trace.route) out.add(`route:${trace.route}`);
+	if (trace.recipient) out.add(`recipient:${trace.recipient}`);
+	if (trace.reference) out.add("reference");
+	if (trace.result) out.add(trace.result);
+	if (trace.delivery) out.add(`delivery:${trace.delivery}`);
+	if (trace.failure) out.add(`failed:${trace.failure}`);
 	if (text.includes("https://example.test/info/")) out.add("source");
 	if (trace.topic === "matched") out.add("matched");
 	if (trace.ungrounded) out.add("fallback");

@@ -125,6 +125,7 @@ async function withAgent(
 	replyQuality?: string,
 	needs: string[] = [],
 	groupId = group,
+	throughQueue = false,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -226,7 +227,8 @@ async function withAgent(
 			const job = queued.shift();
 			if (!job && postback) return;
 			if (!job) throw Error("No job");
-			await instance.answer(job);
+			if (throughQueue) await instance.answerQueuedText(job);
+			else await instance.answer(job);
 		}
 		try {
 			await test(
@@ -3958,10 +3960,12 @@ it("can check public hours after a read without sending the private result to th
 	);
 });
 
-function reviewTrace(sql: SqlStorage) {
-	const trace = sql
-		.exec<{ trace: string }>("SELECT trace FROM turn_reviews ORDER BY rowid DESC LIMIT 1")
-		.one().trace;
+function reviewTrace(sql: SqlStorage, after?: number) {
+	const trace = (
+		after === undefined
+			? sql.exec<{ trace: string }>("SELECT trace FROM turn_reviews ORDER BY rowid DESC LIMIT 1")
+			: sql.exec<{ trace: string }>("SELECT trace FROM turn_reviews WHERE rowid>?", after)
+	).one().trace;
 	expect(trace).not.toMatch(/架空|2023|321円|手提げ/);
 	return JSON.parse(trace);
 }
@@ -4813,14 +4817,20 @@ it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
 					vi.setSystemTime(clock(id, index));
 					const restore = id === "SK25" && index === 1 ? wrongMonth() : undefined;
 					const start = answers.length;
+					const cursor = sql
+						.exec<{ n: number }>("SELECT coalesce(max(rowid),0) n FROM turn_reviews")
+						.one().n;
 					net.signals.clear();
 					try {
 						await send(input, index === 0);
 					} finally {
-						if (restore?.()) net.signals.add("fault");
+						if (restore?.()) {
+							net.signals.add("fault");
+							net.signals.add("mismatch");
+						}
 					}
 					const observation = observeProbe(
-						reviewTrace(sql),
+						reviewTrace(sql, cursor),
 						answers.slice(start).join("\n"),
 						net.signals,
 					);
@@ -4845,8 +4855,208 @@ it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
 			undefined,
 			id === "SK25" ? ["card", "resume_analysis", "card"] : [],
 			familyId,
+			true,
 		);
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+// These fixed-inference prefixes exercise webhook redelivery through the production
+// queued text handler. A redelivery may enqueue another job but cannot claim it again.
+async function replayWebhook(
+	instance: FamilyConversationAgent,
+	message: Parameters<FamilyConversationAgent["receive"]>[0],
+) {
+	expect(
+		await db
+			.prepare("SELECT 1 FROM generation_claims WHERE event_id=?")
+			.bind(message.eventId)
+			.first(),
+	).not.toBeNull();
+	const bindings = Reflect.get(instance, "env");
+	const original = bindings.JOBS_QUEUE;
+	const jobs: GenerationJob[] = [];
+	bindings.JOBS_QUEUE = { send: async (job: GenerationJob) => jobs.push(job) };
+	try {
+		await instance.receive(message);
+		for (const job of jobs) {
+			expect(job.eventId).toBe(message.eventId);
+			await instance.answerQueuedText(job);
+		}
+	} finally {
+		bindings.JOBS_QUEUE = original;
+	}
+}
+
+it("SK26 ignores a duplicate webhook after a Decisions 429 but answers a new event with identical text", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const list = vi.fn().mockResolvedValue({
+		events: [
+			{
+				title: "貸出日",
+				start: "2031-06-09 09:00",
+				endExclusive: "2031-06-09 10:00",
+				allDay: false,
+			},
+		],
+		truncated: false,
+	});
+	const calendar = vi
+		.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+		.mockReturnValue({ list });
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(Date.parse("2031-06-02T10:00:00+09:00"));
+		await withAgent(
+			async (instance, run, send, answers) => {
+				const received = vi.spyOn(instance, "receive");
+				const text = "来週月曜の予定を確認して";
+				await send(text);
+				expect(answers[0]).toMatch(/Decisions.*HTTP 429.*確認コード [a-f0-9]{8}/s);
+				expect(answers[0]).not.toMatch(/予算|残高不足/);
+				const first = received.mock.calls[0]?.[0];
+				if (!first?.eventId) throw Error("Missing event");
+				await replayWebhook(instance, first);
+				expect(answers).toHaveLength(1);
+				expect(run).not.toHaveBeenCalled();
+				expect(list).not.toHaveBeenCalled();
+
+				vi.setSystemTime(Date.now() + 2000);
+				run
+					.mockResolvedValueOnce(response("read_family_calendar", { start: "2031-06-09", days: 1 }))
+					.mockResolvedValueOnce(modelText("貸出日は9時です。"));
+				await send(text);
+				expect(received.mock.calls).toHaveLength(3);
+				expect(received.mock.calls.at(-1)?.[0].eventId).not.toBe(first.eventId);
+				expect(list).toHaveBeenCalledExactlyOnceWith("2031-06-09", "2031-06-10");
+				const context = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
+				expect(context).toContain("貸出日");
+				expect(context).toContain("09:00");
+				expect(answers).toHaveLength(2);
+				expect(answers[1]).toContain("貸出日は9時");
+				expect(await createReminderRepository(db).list(family)).toEqual([]);
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			["limited", "schedule"],
+			undefined,
+			[],
+			family,
+			true,
+		);
+	} finally {
+		calendar.mockRestore();
+		vi.useRealTimers();
+	}
+});
+
+it("SK27 keeps a committed reminder and unknown delivery separate on webhook redelivery", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(Date.parse("2031-06-02T10:00:00+09:00"));
+		await withAgent(
+			async (instance, run, send, answers, _buttons, _click, sql) => {
+				const repo = createReminderRepository(db);
+				const received = vi.spyOn(instance, "receive");
+				const at = "2031-06-03T17:00:00+09:00";
+				const title = "クリーニングの受け取り";
+				run.mockResolvedValueOnce(response("create_reminder", { kind: "once", title, at }));
+				const delivery = globalThis.fetch;
+				const timeout = new DOMException("timeout", "TimeoutError");
+				const transport = vi.fn(async () => {
+					expect(await repo.list(family)).toMatchObject([
+						{ title, kind: "once", next_at: Date.parse(at) },
+					]);
+					throw timeout;
+				});
+				globalThis.fetch = transport;
+				await expect(send("明日の17時にクリーニングの受け取りを知らせて")).rejects.toBe(timeout);
+				const first = received.mock.calls[0]?.[0];
+				if (!first?.messageId) throw Error("Missing message");
+				const before = await repo.list(family);
+				expect(before).toHaveLength(1);
+				await replayWebhook(instance, first);
+				expect(await repo.list(family)).toEqual(before);
+				expect(run).toHaveBeenCalledOnce();
+				expect(transport).toHaveBeenCalledOnce();
+				expect(sql.exec("SELECT id FROM family_messages WHERE role='assistant'").toArray()).toEqual(
+					[],
+				);
+				expect(
+					sql
+						.exec("SELECT effect, delivery FROM turn_reviews WHERE source=?", first.messageId)
+						.one(),
+				).toEqual({
+					effect: "registered",
+					delivery: "unknown",
+				});
+
+				globalThis.fetch = delivery;
+				vi.setSystemTime(Date.now() + 2000);
+				run
+					.mockResolvedValueOnce(response("list_reminders"))
+					.mockResolvedValueOnce(modelText("明日17時の受け取り通知が1件あります。"));
+				await send("さっきの、ちゃんと入ったかな");
+				const context = JSON.stringify(run.mock.calls[2]?.[0].query.contents);
+				expect(context).toContain(title);
+				expect(context).toContain("17:00");
+				expect(answers).toEqual(["明日17時の受け取り通知が1件あります。"]);
+				expect(await repo.list(family)).toEqual(before);
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			["other", "schedule"],
+			undefined,
+			[],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("separates observable turn outcomes in the family settings without copying messages", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			run.mockImplementation(async () => modelText("はい"));
+			await send("架空の相談");
+			await send("またね", false);
+			await send("架空の相談");
+			expect(answers.at(-1)).toContain("HTTP 429");
+			expect((await instance.briefingStats()).turns).toMatchObject({
+				observed: 1,
+				routing: 1,
+				delivery: 0,
+			});
+		},
+		0,
+		[],
+		false,
+		0,
+		[],
+		["other", "other", "limited"],
+	);
+});
+it("counts a generation failure even when the error notice arrives", async () => {
+	await withAgent(async (instance, run, send, answers) => {
+		run.mockImplementation(
+			async () => new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+		);
+		await send("架空の相談");
+		expect(answers.at(-1)).toContain("HTTP 429");
+		expect((await instance.briefingStats()).turns).toMatchObject({
+			routing: 0,
+			answer: 1,
+			delivery: 0,
+		});
+	});
 });

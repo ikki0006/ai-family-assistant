@@ -162,6 +162,10 @@ export type WeatherTrace = {
 		| "limited";
 };
 export type BriefingStats = {
+	turns?: Record<
+		"observed" | "routing" | "read" | "answer" | "operation" | "delivery" | "incomplete",
+		number
+	> | null;
 	morningTrace?: (WeatherTrace & { at: number; status: string }) | null;
 	weatherTrace?: (WeatherTrace & { at: number; status: string }) | null;
 	morningFetch?: { at: number; outcome: string } | null;

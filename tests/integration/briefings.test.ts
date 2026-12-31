@@ -15,6 +15,7 @@ import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { FamilyDeliveries } from "../../src/infrastructure/memory/delivery-log";
+import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
 const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
@@ -1800,6 +1801,7 @@ it("counts a discarded unsupported answer once per delivered suggestion only on 
 				false,
 			);
 			reviews.trace(id, {
+				...conversationLog().trace,
 				ungrounded: true,
 				stop: "plain",
 				purpose: "advice",

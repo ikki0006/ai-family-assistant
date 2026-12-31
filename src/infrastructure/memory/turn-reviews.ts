@@ -655,6 +655,39 @@ WHERE source=? AND delivery='unknown'`,
 			source,
 		);
 	}
+	outcomes(now: number) {
+		try {
+			return this.sql
+				.exec<{
+					observed: number;
+					routing: number;
+					read: number;
+					answer: number;
+					operation: number;
+					delivery: number;
+					incomplete: number;
+				}>(
+					`WITH turns AS (
+ SELECT json_extract(trace,'$.failure') AS stage,json_extract(trace,'$.route') AS mode,
+ json_extract(trace,'$.delivery') AS sent,json_extract(trace,'$.ungrounded') AS gap
+ FROM turn_reviews JOIN family_messages m ON source=m.id
+ WHERE m.at BETWEEN ? AND ? AND json_valid(trace))
+ SELECT count(*) FILTER(WHERE mode='observe') observed,
+ count(*) FILTER(WHERE stage='routing') routing,
+ count(*) FILTER(WHERE stage='read') read,
+ count(*) FILTER(WHERE stage='answer') answer,
+ count(*) FILTER(WHERE stage='operation') operation,
+ count(*) FILTER(WHERE sent='unknown') delivery,
+ count(*) FILTER(WHERE gap=1) incomplete FROM turns`,
+					now - rawLifetime,
+					now,
+				)
+				.one();
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return null;
+		}
+	}
 	areas(now: number, forProposal = false): AreaReview[] | null {
 		try {
 			const rows = this.sql

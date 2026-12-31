@@ -183,6 +183,7 @@ export class FamilyDeliveries implements DeliveryLog {
 			.exec<
 				Omit<
 					BriefingStats,
+					| "turns"
 					| "morningFetch"
 					| "weatherFetch"
 					| "weatherTrace"

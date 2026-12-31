@@ -96,6 +96,7 @@ export async function runAgent(
 		input,
 		tools.map((tool) => keepEvidence(tool, evidence)),
 	);
+	for (const item of evidence) if (!item.isolated) turn.onRead?.(item.name);
 	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected } = result;
 	switch (selected.kind) {

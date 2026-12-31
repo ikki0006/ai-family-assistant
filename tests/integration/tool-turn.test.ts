@@ -4522,7 +4522,7 @@ it("rechecks the last task inventory on an implicit request for advice without a
 				.mockResolvedValueOnce(response("list_tasks"))
 				.mockResolvedValueOnce(modelText(task))
 				.mockResolvedValueOnce(modelText("登録がないため判断できません。"))
-				.mockResolvedValueOnce(modelText(task + "のため玄関に用意しましょう。"));
+				.mockResolvedValueOnce(modelText(`${task}のため玄関に用意しましょう。`));
 			await send("家族のタスクを確認して", false);
 			expect(answers[0]).toContain(task);
 			await send("どう準備しようか", false);

@@ -155,7 +155,9 @@ function references(
 	const pair = precedingExchange(snapshot.messages);
 	const related = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
 	const priorMonthly = !!(related && store.reviews.hasMonthly(related, pair.latest.occurredAt));
-	const previous = ((job.passive || priorMonthly) && related) || previousNotice(store, snapshot);
+	const hasTarget = related && pair && store.reviews.targets(related, pair.reply.id).length > 0;
+	const previous =
+		((job.passive || priorMonthly || hasTarget) && related) || previousNotice(store, snapshot);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	return {

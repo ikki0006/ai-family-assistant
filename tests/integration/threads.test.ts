@@ -940,3 +940,39 @@ it("orders simultaneous shares and follow-ups by insertion, independent of rando
 		expect(snap?.messages.map((m) => m.id)).toEqual(["z", "a"]);
 	});
 });
+
+it("indexes delivered same-topic references across restart, excludes uncertain sends and forgets removed roots", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const store = new SessionConversationStore(sql, instance.sessions);
+		for (let i = 0; i < 46; i++) {
+			const source = String(i);
+			await add(store, source, now - 200, "架空の月別集計", "first");
+			const id = `answer:${source}`;
+			sql.exec(
+				"INSERT INTO family_messages VALUES(?,?,'2024-04-01',?,'assistant')",
+				id,
+				id,
+				now - 100,
+			);
+			store.threads.link(id, i === 0 ? "different" : "first");
+			sql.exec(
+				"INSERT INTO turn_reviews(source,delivery,address,route,effect,asset_result) VALUES(?,?,'direct','read','other','available')",
+				source,
+				i === 1 ? "unknown" : "accepted",
+			);
+			sql.exec("INSERT INTO monthly_references VALUES(?,?,'2024-01','spending')", source, source);
+		}
+		sql.exec("DELETE FROM schema_steps WHERE name='delivered-targets-v1'");
+		for (let restart = 0; restart < 2; restart++) {
+			const next = new SessionConversationStore(sql, instance.sessions);
+			expect(sql.exec("SELECT count(*) AS n FROM reply_targets").one().n).toBe(44);
+			expect(next.reviews.targets("first", "answer:2")).toMatchObject([
+				{ kind: "spending", month: "2024-01" },
+			]);
+			expect(next.reviews.targets("different", "answer:2")).toEqual([]);
+		}
+		sql.exec("DELETE FROM family_messages WHERE id='2'");
+		expect(store.reviews.targets("first", "answer:2")).toEqual([]);
+	});
+});

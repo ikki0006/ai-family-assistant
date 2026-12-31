@@ -2,6 +2,7 @@ import { calendarAccessTool, calendarTool } from "../application/agent/calendar"
 import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
 import { savedDocumentTool } from "../application/agent/saved-document";
+import { inventory } from "../application/agent/verified-reply";
 import { answerWithSearch } from "../application/conversation/answer-with-search";
 import {
 	MessageTooLongError,
@@ -82,6 +83,8 @@ export class ConversationPlanner {
 		) => import("../application/ports/text-generator").TextGenerator,
 		private readonly reserve: () => Promise<boolean>,
 	) {}
+	readonly reads = new Set<string>();
+	localOnly = false;
 	private usedHistory = false;
 	private searched = false;
 	private notice: string | undefined;
@@ -234,6 +237,7 @@ export class ConversationPlanner {
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.directed = route.directed;
+		this.localOnly = route.need === "local";
 		this.monthly = this.resolveMonthly(route, job);
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
 		const latest = snapshot.messages.at(-1);
@@ -646,6 +650,9 @@ export class ConversationPlanner {
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			onRead: (name) => {
+				if (inventory(name)) this.reads.add(name);
+			},
 			requiredRead: required,
 			allowRecovery,
 			settings: route.intent === "preferences",

@@ -14,6 +14,7 @@ import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
 import { type TurnUsage, analysisCriteria, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
 import type { FinanceInbox } from "./finance-inbox";
+import { installTargets, recordTargets, replyTargets } from "./reply-targets";
 import { routingSignals } from "./routing-evidence";
 import { installOnce } from "./schema-steps";
 
@@ -167,9 +168,16 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 				}
 				return undefined;
 			});
+			installTargets(sql);
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 		}
+	}
+	targets(thread: string, reply: string) {
+		return replyTargets(this.sql, thread, reply);
+	}
+	rememberTargets(reply: string, source: string, reads: ReadonlySet<string>, local: boolean) {
+		recordTargets(this.sql, reply, source, reads, local);
 	}
 	private write(statement: string, ...params: (string | number | null)[]) {
 		try {

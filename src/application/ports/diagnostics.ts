@@ -1,6 +1,8 @@
 import type { ConfigurationIssue, FailureCode } from "../../core/diagnostics";
 
+export type ReadStage = "selected" | "returned" | "failed" | "included" | "direct";
 export interface Diagnostics {
+	evidence?(name: string, stage: ReadStage): void;
 	tool?(name: string, offeredOnly?: boolean): void;
 	usage?: {
 		calls: number;

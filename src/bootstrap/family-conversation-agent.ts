@@ -44,7 +44,11 @@ import { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import { PhotoReferences } from "../infrastructure/memory/photo-references";
 import { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
-import { conversationLog, diagnostics } from "../infrastructure/observability/diagnostics";
+import {
+	conversationLog,
+	diagnostics,
+	finishTrace,
+} from "../infrastructure/observability/diagnostics";
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
@@ -329,6 +333,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		try {
 			await this.respondToText(job, snapshot, log, reference.messageId);
 		} catch (error) {
+			log.trace.stop = "failure";
 			if (log.sending) throw error;
 			log.failure("conversation_answer_failed");
 			await this.locked(async () => {
@@ -342,6 +347,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				await sender.reply(job.replyToken, log.notice());
 			});
 		} finally {
+			this.store.reviews.trace(reference.messageId, log.trace);
 			if (this.env.CF_VERSION_METADATA)
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
@@ -477,6 +483,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices,
 				prepared.question,
 			);
+			log.trace.stop = finishTrace(log.trace, generated, !!commit, !!operation, !!questionId);
 			this.store.reviews.accepted(
 				messageId,
 				Boolean(questionId ?? proposalButtons),

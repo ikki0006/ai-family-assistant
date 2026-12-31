@@ -1,4 +1,4 @@
-import type { Diagnostics } from "../../application/ports/diagnostics";
+import type { Diagnostics, ReadStage } from "../../application/ports/diagnostics";
 import { type Area, type ObservedTools, toolArea } from "../../domain/proactive/turn-review";
 
 import { TurnUsage } from "../ai/turn-usage";
@@ -63,6 +63,27 @@ export function conversationLog(receivedAt?: number) {
 		console.info(JSON.stringify({ event: "context_lookup", reference, rounds, matched }));
 	}
 	const observed: ObservedTools = {};
+	const trace = {
+		topic: "new" as "new" | "matched" | "quoted",
+		purpose: "conversation",
+		stop: "pending" as
+			| "pending"
+			| "observe"
+			| "plain"
+			| "direct"
+			| "search"
+			| "operation"
+			| "clarify"
+			| "failure",
+		reads: {} as Partial<Record<Area, ReadStage[]>>,
+	};
+	function evidence(name: string, stage: ReadStage) {
+		const area = toolArea(name);
+		if (!area) return;
+		const stages = trace.reads[area] ?? [];
+		trace.reads[area] = stages;
+		if (!stages.includes(stage)) stages.push(stage);
+	}
 	function tool(name: string, offeredOnly = false) {
 		const area = toolArea(name);
 		if (area) observed[area] = offeredOnly ? (observed[area] ?? 0) : 1;
@@ -102,10 +123,27 @@ export function conversationLog(receivedAt?: number) {
 		context,
 		usage: new TurnUsage(receivedAt === undefined ? 0 : receivedAt + 45000),
 		tool,
+		trace,
+
+		evidence,
 		unavailable: (area: Area) => {
 			delete observed[area];
 		},
 		observations: (generated: boolean) => (generated ? observed : null),
 	};
+}
+export function finishTrace(
+	trace: ConversationLog["trace"],
+	generated: boolean,
+	commit: boolean,
+	operation: boolean,
+	question: boolean,
+): ConversationLog["trace"]["stop"] {
+	if (!generated) return "failure";
+	if (commit && (trace.reads.assets?.includes("direct") || trace.purpose === "memories"))
+		return "direct";
+	if (commit || operation) return "operation";
+	if (trace.reads.search) return "search";
+	return question ? "clarify" : "plain";
 }
 export type ConversationLog = ReturnType<typeof conversationLog>;

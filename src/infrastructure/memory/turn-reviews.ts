@@ -99,6 +99,14 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 				}
 				return undefined;
 			});
+			installOnce(sql, "review-trace", () => {
+				if (
+					!sql.exec("SELECT 1 FROM pragma_table_info('turn_reviews') WHERE name='trace'").toArray()
+						.length
+				)
+					sql.exec("ALTER TABLE turn_reviews ADD COLUMN trace TEXT");
+				return undefined;
+			});
 			installOnce(sql, "review-observed", () => {
 				if (
 					!sql
@@ -600,6 +608,9 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			diagnostics.failure("conversation_review_failed");
 			return false;
 		}
+	}
+	trace(source: string, trace: import("../observability/diagnostics").ConversationLog["trace"]) {
+		this.write("UPDATE turn_reviews SET trace=? WHERE source=?", JSON.stringify(trace), source);
 	}
 	accepted(
 		source: string,

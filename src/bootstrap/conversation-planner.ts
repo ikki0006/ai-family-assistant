@@ -77,6 +77,7 @@ export class ConversationPlanner {
 	private searched = false;
 	private notice: string | undefined;
 	correctedSearch = false;
+	rateLimited = false;
 	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
 		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
 	}
@@ -283,6 +284,7 @@ export class ConversationPlanner {
 				error instanceof MessageTooLongError ? "conversation_message_too_long" : stage,
 			);
 			if (job.passive && mode !== "respond") return;
+			this.rateLimited = isRateLimit(error);
 			return {
 				...preparedTurn({ answer: generationFailure(error, this.log.reference) }, owner),
 				generated: false,
@@ -759,6 +761,9 @@ function unsupportedSearchStatus(text: string) {
 	return /(?:Web検索|ウェブ検索|新しい検索|検索機能|検索サービス)(?:が|は|を)?(?:今は|現在|一時的に|今なら|今であれば|利用|使用|実行|使え|使える|復旧|でき|出来|停止|障害|不具合|不可能|可能){1,6}(?:ません|ない|なかった|ます|しました|です|中)/iu.test(
 		text,
 	);
+}
+function isRateLimit(error: unknown) {
+	return error instanceof AiUsageLimitError && error.status === 429;
 }
 function generationFailure(error: unknown, reference: string) {
 	if (error instanceof MessageTooLongError)

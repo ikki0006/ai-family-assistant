@@ -384,6 +384,12 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 					{checks.failed}回　失効 {checks.stale}回　保存済み情報の参照 {checks.reused}回
 				</p>
 			)}
+			{s.secretary?.retriedTurns !== undefined && (
+				<p>
+					AIの再試行があった会話 {s.secretary.retriedTurns}件　うち再試行で通信が成功した会話{" "}
+					{s.secretary.recoveredTurns}件
+				</p>
+			)}
 			{s.secretary?.assetAvailable !== undefined && (
 				<p>
 					家計・支出の照会　集計あり {s.secretary.assetAvailable}件　データなし{" "}

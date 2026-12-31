@@ -311,7 +311,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private async answerText(job: GenerationJob, queued: boolean) {
 		if (job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim() || !job.memory) return;
 		const reference = job.memory;
-		const log = conversationLog();
+		const log = conversationLog(job.receivedAt);
 		const snapshot = await this.locked(async () => {
 			await this.memory.flushMemoryDeletions(job.groupId);
 			const current = await this.store.snapshot(reference, Date.now()).catch(() => {
@@ -464,6 +464,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				planner.isPlainAnswer(generated, prepared),
 				log.observations(generated),
 				planner.correctedSearch,
+				planner.rateLimited,
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = markProposal(

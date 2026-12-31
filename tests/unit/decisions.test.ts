@@ -459,3 +459,70 @@ it("scores a correction in the same request without changing intent or granting 
 	).toBeUndefined();
 	expect((await route(quality, { ...turn, passive: true })).replyGap).toBeUndefined();
 });
+
+import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
+it("shares two retries across Decisions and generation without rerunning a tool", async () => {
+	vi.useFakeTimers();
+	try {
+		const { ai, run } = binding();
+		const read = vi.fn(async () => "予定なし");
+		const log = conversationLog(Date.now());
+		run
+			.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "2" } }))
+			.mockResolvedValueOnce(Response.json({ answers: result }))
+			.mockResolvedValueOnce(reply([call]))
+			.mockResolvedValueOnce(new Response(null, { status: 503 }))
+			.mockResolvedValueOnce(reply([{ text: "予定なし" }]))
+			.mockResolvedValueOnce(new Response(null, { status: 429 }));
+		const routing = createDecisionEngine(ai, "test", log).decide(decisionRequest(input));
+		await vi.advanceTimersByTimeAsync(1999);
+		expect(run).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await routing).toMatchObject(result);
+		const generator = createGeminiTextGenerator(ai, "test", log, 10000, [
+			{ name: "list_tasks", description: "予定", read },
+		]);
+		const answer = generator.generate(request);
+		await vi.advanceTimersByTimeAsync(2999);
+		expect(run).toHaveBeenCalledTimes(4);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await answer).toBe("予定なし");
+		expect(read).toHaveBeenCalledOnce();
+		expect(run.mock.calls[4]?.[0]).toEqual(run.mock.calls[3]?.[0]);
+		await expect(generator.generate(request)).rejects.toThrow("AI usage limit reached");
+		expect(run).toHaveBeenCalledTimes(6);
+		expect(log.usage).toMatchObject({ calls: 6, retries: 2, recovered: 2 });
+	} finally {
+		vi.useRealTimers();
+	}
+});
+it.each([402, 429, 502, 503, 504])("never extends a reply deadline for HTTP %i", async (status) => {
+	const { ai, run } = binding();
+	const log = conversationLog(Date.now() - 44900);
+	run.mockResolvedValueOnce(new Response(null, { status }));
+	await expect(
+		createDecisionEngine(ai, "test", log).decide(decisionRequest(input)),
+	).rejects.toThrow();
+	expect(run).toHaveBeenCalledOnce();
+	expect(log.usage.retries).toBe(0);
+});
+
+it("respects a long Retry-After date, 402, and ambiguous transport failure without replay", async () => {
+	const { ai, run } = binding();
+	const log = conversationLog(Date.now());
+	run
+		.mockResolvedValueOnce(
+			new Response(null, {
+				status: 429,
+				headers: { "Retry-After": new Date(Date.now() + 90000).toUTCString() },
+			}),
+		)
+		.mockResolvedValueOnce(new Response(null, { status: 402 }))
+		.mockRejectedValueOnce(new Error("timeout"));
+	const decide = () => createDecisionEngine(ai, "test", log).decide(decisionRequest(input));
+	await expect(decide()).rejects.toMatchObject({ status: 429 });
+	await expect(decide()).rejects.toMatchObject({ status: 402 });
+	await expect(decide()).rejects.toThrow("routing unavailable");
+	expect(run).toHaveBeenCalledTimes(3);
+	expect(log.usage.retries).toBe(0);
+});

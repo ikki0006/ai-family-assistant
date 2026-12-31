@@ -448,8 +448,13 @@ it("correlates upstream failures and LINE replies without logging private conten
 	await withAgent(async (_instance, run, send, answers) => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		try {
-			run.mockResolvedValueOnce(new Response("private-body", { status: 503 }));
+			run
+				.mockResolvedValueOnce(new Response("private-body", { status: 503 }))
+				.mockResolvedValueOnce(
+					new Response("private-body", { status: 503, headers: { "Retry-After": "60" } }),
+				);
 			await send("private-question");
+			expect(run).toHaveBeenCalledTimes(2);
 			const code = answers[0]?.match(/確認コード ([a-f0-9]{8})/)?.[1];
 			expect(code).toBeDefined();
 			const logs = errors.mock.calls.map(([line]) => JSON.parse(String(line)));
@@ -3101,7 +3106,9 @@ it.each([402, 429])(
 		});
 		await withAgent(
 			async (_, run, send, answers) => {
-				run.mockResolvedValueOnce(new Response("private upstream data", { status }));
+				run.mockResolvedValueOnce(
+					new Response("private upstream data", { status, headers: { "Retry-After": "60" } }),
+				);
 				await send("2024年3月の支出を確認して", false);
 				expect(answers[0]).toContain("利用先名から使い道を推定できなかった分");
 				await send("用途不明ってどんな分類？", false);
@@ -3122,6 +3129,33 @@ it.each([402, 429])(
 		);
 	},
 );
+it("acknowledges the same person's immediate resend after a delivered 429 even when routing is unavailable", async () => {
+	await withAgent(async (_, run, send, answers, _buttons, _click, sql) => {
+		const question = "説明の続きを聞かせて";
+		run.mockResolvedValueOnce(
+			new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+		);
+		await send(question, false);
+		expect(answers[0]).toContain("HTTP 429");
+		for (let i = 0; i < 4; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
+		await send(question, false);
+		expect(answers[1]).toContain("再送は届いています");
+		await send("家族の別の話です", false);
+		expect(answers).toHaveLength(2);
+		expect(run).toHaveBeenCalledOnce();
+	});
+});
+it("keeps family conversation silent when it is not a resend of the limited request", async () => {
+	await withAgent(async (_, run, send, answers, _buttons, _click, sql) => {
+		run.mockResolvedValueOnce(
+			new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+		);
+		await send("架空の質問");
+		for (let i = 0; i < 4; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
+		await send("散歩に行こう", false);
+		expect(answers).toHaveLength(1);
+	});
+});
 it("offers known transaction months without substituting their totals", async () => {
 	await assetPanel(db, group).saveSpending({
 		month: "2023-06",

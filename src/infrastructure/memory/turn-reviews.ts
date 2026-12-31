@@ -116,6 +116,17 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 					sql.exec("ALTER TABLE turn_reviews ADD COLUMN analysis_criteria TEXT");
 				return undefined;
 			});
+			installOnce(sql, "review-inference-retries", () => {
+				for (const name of ["retries", "recovered"]) {
+					if (
+						!sql
+							.exec("SELECT 1 FROM pragma_table_info('turn_reviews') WHERE name=?", name)
+							.toArray().length
+					)
+						sql.exec(`ALTER TABLE turn_reviews ADD COLUMN ${name} INTEGER`);
+				}
+				return undefined;
+			});
 			installOnce(sql, "review-releases", () => {
 				for (const column of ["release", "criteria", "calls", "priced", "nano_usd"]) {
 					if (
@@ -247,10 +258,12 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 	}
 	usage(source: string, release: string, usage: TurnUsage) {
 		this.write(
-			"UPDATE turn_reviews SET calls=?,priced=?,nano_usd=? WHERE source=? AND release=? AND calls IS NULL",
+			"UPDATE turn_reviews SET calls=?,priced=?,nano_usd=?,retries=?,recovered=? WHERE source=? AND release=? AND calls IS NULL",
 			usage.calls,
 			usage.priced,
 			usage.nanoUsd,
+			usage.retries,
+			usage.recovered,
 			source,
 			release,
 		);
@@ -372,6 +385,8 @@ SELECT count(DISTINCT f.source) AS evaluated,
  count(*) FILTER (WHERE notice='exhausted') AS exhausted,
  count(*) FILTER (WHERE status='failed' AND NOT stopped) AS failed,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='failed') AS assetFailures,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND retries>0) AS retriedTurns,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND recovered>0) AS recoveredTurns,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result IN ('available','limited')) AS assetAvailable,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id
  WHERE m.at BETWEEN ?1 AND ?2 AND t.asset_result='limited' AND t.delivery='accepted') AS assetLimited,
@@ -462,14 +477,28 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			source,
 		);
 	}
+	answeredWithLimit(source: string) {
+		try {
+			return !!this.sql
+				.exec(
+					"SELECT 1 FROM turn_reviews WHERE source=? AND effect='limited' AND delivery='accepted'",
+					source,
+				)
+				.toArray().length;
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return false;
+		}
+	}
 	accepted(
 		source: string,
 		question: boolean,
 		plain: boolean,
 		observed: ObservedTools | null = {},
 		correctedSearch = false,
+		rateLimited = false,
 	) {
-		const result = question ? "question" : plain ? "none" : "other";
+		const result = rateLimited ? "limited" : question ? "question" : plain ? "none" : "other";
 		this.write(
 			`UPDATE turn_reviews SET delivery='accepted', observed=?,
 effect=CASE WHEN effect='pending' THEN ? ELSE effect END

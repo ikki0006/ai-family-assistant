@@ -15,7 +15,7 @@ export const diagnostics: Diagnostics = {
 };
 
 // One random reference per turn. Never correlate with a LINE user, event, or thread ID.
-export function conversationLog() {
+export function conversationLog(receivedAt?: number) {
 	const reference = crypto.randomUUID().slice(0, 8);
 	const started = Date.now();
 	const log: Diagnostics = {
@@ -64,7 +64,7 @@ export function conversationLog() {
 		reference,
 		routing,
 		context,
-		usage: new TurnUsage(),
+		usage: new TurnUsage(receivedAt === undefined ? 0 : receivedAt + 45000),
 		tool,
 		unavailable: (area: Area) => {
 			delete observed[area];

@@ -714,7 +714,8 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 		const run = vi.fn(async ({ endpoint, query }) => {
 			if (endpoint === "v1beta/decisions") {
 				decisions++;
-				if (decisions === 5) return new Response(null, { status: 429 });
+				if (decisions === 5)
+					return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
 				return Response.json({
 					answers: {
 						directed_to_bot: decisions === 3 ? yes : no,

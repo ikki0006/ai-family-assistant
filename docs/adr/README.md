@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0064](0064-inference-retry.md) | inference-retry gemini decisions | 予算付きGatewayの一時エラーだけを家族LINEのテキスト応答内で再試行。宛先判定と生成で回数を共有し、ツールやイベント全体を再実行しない。 |
 | [0062](0062-line-finance.md) | line-finance line-input statement card | LINEの添付を自動判定。CSVは端末またはWorker内で解析。画像・PDFはGatewayで読み取り、口座データはモデルに渡さない。家計の更新は送信者の確認と版照合を必須にする。 |
 | [0061](0061-web-data.md) | web-data web-contract | WebApiは通信アダプター、WebDataはWebのdomain/api.tsだけで型として参照する。公開JSONと入力スキーマを型検査する。 |
 | [0060](0060-secretary.md) | workflow jobs proactive briefings | 完了条件付きのおしごとは承認した範囲で最大3回補足する。自発提案への反応と実行承認を分離する。 |
@@ -131,6 +132,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0061](0061-web-data.md) | 家族Webの公開データ型 | 採用 |
 | [0062](0062-line-finance.md) | 家族LINEから家計を入力する | 採用 |
 | [0063](0063-public-checks.md) | 公開情報の確認と配信の分離 | 採用 |
+| [0064](0064-inference-retry.md) | 家族LINEの推論の再試行 | 採用 |
 
 ## 新規ADRの基準
 

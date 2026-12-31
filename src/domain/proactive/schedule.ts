@@ -109,6 +109,8 @@ export type ReminderReviewStats = {
 	registered: number;
 };
 export type SecretaryReview = {
+	retriedTurns?: number;
+	recoveredTurns?: number;
 	statementFailures?: number;
 	assetFailures?: number;
 	assetAvailable?: number;

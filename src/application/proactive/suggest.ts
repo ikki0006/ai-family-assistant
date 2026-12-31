@@ -3,7 +3,7 @@ import { formatJst } from "../../domain/reminders/recurrence";
 import type { OpenAction } from "../../domain/threads/thread";
 import type { CalendarEvent } from "../ports/family-calendar";
 import type { TextGenerator } from "../ports/text-generator";
-import { briefingPrompt, budgetHint, investigationHint } from "../prompts/briefings";
+import { briefingPrompt, budgetHint, investigationHint, jobHint } from "../prompts/briefings";
 
 export type Topic = OpenAction & {
 	occurrenceRef?: string | null;
@@ -27,11 +27,11 @@ export function topicKey(topic: Topic) {
 		: `topic:${topic.source}`;
 }
 export type Candidate = { key: string; text: string } & (
-	| { kind: "topic"; topic: Topic }
+	| { kind: "topic"; topic: Topic; canPlan?: boolean }
 	| { kind: "calendar"; start: string; occurrence?: string }
 	| { kind: "improvement"; symptom: string }
 );
-export type Suggestion = Candidate & { message: string; budget?: boolean };
+export type Suggestion = Candidate & { message: string; budget?: boolean; job?: boolean };
 export function candidates(
 	p: Preferences,
 	slot: Slot,
@@ -88,6 +88,7 @@ function phrase(item: Candidate, hint: unknown, budget: boolean) {
 		return hint === "discuss"
 			? `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？\nよければこのメッセージに「お願い」と返信してください。`
 			: undefined;
+	if (item.kind === "topic" && hint === "job" && item.canPlan) return item.text;
 	if (item.kind === "topic") return topicMessage(item, hint, budget);
 	if (hint === "budget" && budget) return budgetMessage(item.text);
 	return calendarMessage(item, hint);
@@ -95,7 +96,14 @@ function phrase(item: Candidate, hint: unknown, budget: boolean) {
 function budgetMessage(text: string) {
 	return `「${text}」に向けて、必要な費用と支払いの時期を家族で確認しませんか？`;
 }
+function clarify(text: string, hint: unknown) {
+	if (hint === "date") return `「${text}」は、いつ頃を考えていますか？`;
+	if (hint === "priority" || hint === "discuss")
+		return `「${text}」で一番大事にしたい条件は何ですか？`;
+	if (hint === "scope") return `「${text}」はどこまで調べましょうか？`;
+}
 function topicMessage(item: Extract<Candidate, { kind: "topic" }>, hint: unknown, budget: boolean) {
+	if (item.canPlan) return clarify(item.text, hint);
 	if (item.topic.reminderAt) {
 		return hint === "discuss"
 			? `${formatJst(item.topic.reminderAt)}（日本時間）の通知はまだ必要ですか？ 必要ならこのメッセージに返信してください。`
@@ -146,6 +154,7 @@ export async function chooseSuggestion(
 				kind: i.kind,
 				text: i.text,
 				at: candidateTime(i),
+				canPlan: i.kind === "topic" ? i.canPlan : undefined,
 				changed: i.kind === "topic" ? i.topic.preparation?.changed : undefined,
 			})),
 		});
@@ -153,6 +162,7 @@ export async function chooseSuggestion(
 			system: [
 				briefingPrompt,
 				budget && budgetHint,
+				items.some((i) => i.kind === "topic" && i.canPlan) && jobHint,
 				items.some((i) => i.kind === "improvement") && investigationHint,
 			]
 				.filter(Boolean)
@@ -169,7 +179,12 @@ export async function chooseSuggestion(
 		const message = phrase(item, hint, budget);
 		return message
 			? {
-					choice: { ...item, message, ...(hint === "budget" ? { budget: true } : {}) },
+					choice: {
+						...item,
+						message,
+						...(hint === "job" ? { job: true } : {}),
+						...(hint === "budget" ? { budget: true } : {}),
+					},
 					decision: "selected",
 				}
 			: { decision: "failed" };

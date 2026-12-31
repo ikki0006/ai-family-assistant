@@ -7,3 +7,6 @@ export const budgetHint =
 
 export const investigationHint =
 	"improvement はくろひつじ自身の対応漏れ・おしごとの未達・声かけの頻度を見直すときの調査の提案です。急ぎの用件を優先し、調査を相談する価値があれば discuss を選べます。";
+
+export const jobHint =
+	"canPlan が true で、家族の未解決の用事を調査や準備の複数工程で具体的に進められる場合は job を選ぶ。判断に必要な希望が一つ足りない場合は、希望日なら date、優先条件なら priority、調べる範囲なら scope を選ぶ。実行は家族があとで承認します。";

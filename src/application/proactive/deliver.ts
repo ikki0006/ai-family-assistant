@@ -23,10 +23,14 @@ export async function deliverBriefings(
 	const p = await settings.load();
 	for (const slot of slots(p, tick)) {
 		if (!log.available(slot, p, clock())) continue;
+		// Take the optional slot synchronously before any model calls. An interrupted
+		// draft stays skipped instead of planning a second time on queue replay.
+		const release = slot.kind === "extra" ? log.claimExtra?.(slot, clock()) : undefined;
 		const draft = await prepare(slot, p);
 		await locked(async () => {
 			if (!(await valid(settings, p, draft))) return;
 			const now = clock();
+			release?.();
 			if (!stillDue(slot, p, tick, now) || !log.available(slot, p, now)) return;
 			try {
 				await commit(slot, log, draft, now);

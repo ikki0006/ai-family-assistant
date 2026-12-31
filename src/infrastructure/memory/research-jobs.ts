@@ -63,6 +63,9 @@ export class ResearchJobs {
 				.toArray().length === 1
 		);
 	}
+	hasSource(source: string) {
+		return this.sql.exec("SELECT 1 FROM research_jobs WHERE source=?", source).toArray().length > 0;
+	}
 	canSuggest(thread: string, now: number) {
 		return (
 			!this.sql.exec("SELECT 1 FROM job_suggestions WHERE at>? LIMIT 1", now - 86400000).toArray()

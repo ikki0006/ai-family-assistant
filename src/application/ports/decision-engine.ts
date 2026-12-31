@@ -10,6 +10,7 @@ export interface DecisionRequest {
 		reply_quality?: DecisionQuestion;
 		relation?: DecisionQuestion;
 		intent?: DecisionQuestion;
+		evidence?: DecisionQuestion;
 		should_propose_job?: DecisionQuestion;
 		improvement_request?: DecisionQuestion;
 	};
@@ -23,6 +24,7 @@ export interface DecisionEngine {
 		needs_history?: undefined | { noul: number; confidence: number };
 		reply_quality?: undefined | { choice: string; confidence: number };
 		relation?: undefined | { choice: string; confidence: number };
+		evidence?: undefined | { choice: string; confidence: number };
 		intent?: undefined | { choice: string; confidence: number };
 		schedule_read: { noul: number; confidence: number };
 		thread: { choice: string; confidence: number };

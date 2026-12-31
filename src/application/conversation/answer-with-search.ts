@@ -1,4 +1,5 @@
 import { formatJst } from "../../core/jst";
+
 import type { TextGenerator } from "../ports/text-generator";
 import type { SearchResult } from "../ports/web-search";
 import type { WebSearch } from "../ports/web-search";
@@ -17,21 +18,46 @@ type SearchContext = {
 	priorAnswer?: string;
 	advice?: boolean;
 	monthly?: boolean;
+	merchants?: readonly string[];
 };
 
-// Only share one public business name from the delivered card summary, never a transaction.
-function merchantCandidates(answer: string) {
-	const candidates = new Set<string>();
-	for (const line of answer.split("\n")) {
-		const name = /^・(.{2,45})　[\d,]+円（\d+回）$/u.exec(line)?.[1]?.normalize("NFKC").trim();
-		if (
-			name &&
-			/^[\p{L}\p{M} ー・&'’.-]+$/u.test(name) &&
-			!/丁目|番地|口座|カード|残高/u.test(name)
+function publicMerchant(value: string) {
+	const name = value.normalize("NFKC").trim();
+	if (name.replace(/\D/gu, "").length > 3) return;
+	if (
+		!/^[\p{L}\p{M}0-9 ー・&'’.-]{2,45}$/u.test(name) ||
+		/丁目|番地|口座|カード|残高|振込|送金|利用者|自宅|電話|会員|私的|メモ|[0-9]{4}|[0-9](?:円|月|日|年|番)|[0-9][- .][0-9]/u.test(
+			name,
 		)
-			candidates.add(name);
+	)
+		return;
+	if (
+		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|商店|ホテル|交通|鉄道|電鉄|パーク|館|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
+			name,
+		)
+	)
+		return;
+	return name;
+}
+
+// Only select a candidate, never accept search terms from the model for a card search.
+async function business(generator: TextGenerator, names: readonly string[]) {
+	const candidates = names
+		.map(publicMerchant)
+		.filter((name): name is string => !!name)
+		.map((name, i) => ({ id: `m${i}`, name }));
+	if (!candidates.length) return;
+	const raw = await generator.generate({
+		system: merchantQueryPrompt,
+		messages: [{ role: "user", content: JSON.stringify({ candidates }) }],
+	});
+	try {
+		const { id } = JSON.parse(raw.trim());
+		const selected = candidates.find((c) => c.id === id);
+		if (selected) return { query: `${selected.name} 公式 業種` };
+	} catch {
+		return;
 	}
-	return [...candidates];
 }
 
 async function searchTarget(
@@ -39,20 +65,7 @@ async function searchTarget(
 	input: GenerationInput,
 	request?: SearchContext,
 ) {
-	if (request?.monthly) {
-		const candidates = merchantCandidates(request.priorAnswer ?? "");
-		if (!candidates.length) return;
-		const target = parseTarget(
-			await generator.generate({
-				system: merchantQueryPrompt,
-				messages: [
-					{ role: "user", content: JSON.stringify({ candidates, latest: request.latest }) },
-				],
-			}),
-		);
-		if (!target || !candidates.includes(target.query)) return;
-		return { query: `${target.query} 公式 業種` };
-	}
+	if (request?.monthly) return business(generator, request.merchants ?? []);
 	return parseTarget(
 		await generator.generate({
 			system: SEARCH_QUERY_PROMPT,

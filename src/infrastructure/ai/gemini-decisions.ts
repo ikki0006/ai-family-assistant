@@ -24,6 +24,7 @@ const result = z.object({
 			.optional()
 			.catch(undefined),
 		relation: z.object({ choice: z.string(), confidence: probability }).optional(),
+		evidence: z.object({ choice: z.string(), confidence: probability }).optional().catch(undefined),
 		intent: z.object({ choice: z.string(), confidence: probability }).optional(),
 		thread: z.object({ choice: z.string(), confidence: probability }),
 	}),

@@ -18,7 +18,14 @@ import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
 import { investigationRequest } from "../application/improvements/investigation";
-import { familyAssetQuery, reviewMonth, verifiedMonth } from "./assets";
+import {
+	assetPanel,
+	familyAssetQuery,
+	reviewMonth,
+	spendingAdvice,
+	targetMonth,
+	verifiedMonth,
+} from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink, privateLinks } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
@@ -97,7 +104,7 @@ export class ConversationPlanner {
 	private memoryRead = false;
 	private preview = false;
 	private monthly: { month: string; origin: string } | null | undefined;
-	private spendingReply?: string;
+	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
 	private spendingDetail = false;
 	private directed = false;
 	private assetCommit?: () => Promise<string>;
@@ -141,10 +148,6 @@ export class ConversationPlanner {
 		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
 		if (!rows.length) return null;
 		const verified = verifiedMonth(rows, route.snapshot);
-		if (verified) {
-			const report = rows.find((row) => row.view === "spending" && row.month === verified.month);
-			if (report) this.spendingReply = report.reply;
-		}
 		if (
 			verified &&
 			this.canReadAssets(job, latest.speaker) &&
@@ -154,29 +157,89 @@ export class ConversationPlanner {
 		}
 		return verified;
 	}
+	private async analyze(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		const db = this.env.DB;
+		const answer = (answer: string) => preparedTurn({ answer }, latest.speaker);
+		if (!db || !this.canReadAssets(job, latest.speaker))
+			return answer("家族の資産を照会できる送信元を確認できませんでした。");
+		const month = targetMonth(latest.text, {
+			at: latest.occurredAt,
+			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
+			detail: route.need !== "analysis",
+		});
+		if (!month) return answer("どの月のカード利用を見直しますか？ 明細の再送は不要です。");
+		const panel = assetPanel(db, job.groupId);
+		this.log.tool("read_family_assets");
+		this.log.evidence("read_family_assets", "selected");
+		const data = await spendingAdvice(panel, month).catch(() => undefined);
+		if (!data) {
+			this.log.evidence("read_family_assets", "failed");
+			this.store.reviews.assetResult(latest.id, "failed");
+			return answer("カード集計の取得に失敗しました。登録の有無は未確認です。再送は不要です。");
+		}
+		this.log.evidence("read_family_assets", "returned");
+		const resumed =
+			this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
+		this.store.reviews.assetResult(latest.id, data.empty ? "empty" : "available", {
+			month,
+			view: "spending",
+			origin: resumed && this.monthly ? this.monthly.origin : latest.id,
+		});
+		if (!data.registered)
+			return answer(`${month}のカード明細は未登録です。利用月と請求月が異なる場合があります。`);
+		if (data.empty)
+			return answer(
+				`${month}の登録済みカード明細は0件です。利用月と請求月が違う場合は前後の月も確認できます。`,
+			);
+		this.analysis = data;
+
+		const response = await this.prepareReply(job, {
+			...route,
+			intent: undefined,
+			advice: true,
+			mode: "read",
+		});
+		if (!response?.generated) return response;
+		this.log.evidence("read_family_assets", "included");
+
+		return preparedTurn(
+			{
+				commit: async () =>
+					(await data.current())
+						? response.answer
+						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
+			},
+			latest.speaker,
+		);
+	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.directed = route.directed;
 		this.monthly = this.resolveMonthly(route, job);
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
 		const latest = snapshot.messages.at(-1);
-		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
+		if (!latest) return;
+		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
+		if (isCardAdvice(route)) return this.analyze(job, route, latest);
 		if (
 			route.intent &&
 			route.intent !== "remember" &&
 			route.intent !== "once" &&
 			route.intent !== "read_link" &&
-			route.intent !== "preferences" &&
-			latest
+			route.intent !== "preferences"
 		)
 			return this.prepareInquiry(job, latest, route.intent);
 		const reply = await this.prepareReply(job, route);
-		if (this.assetCommit && latest && reply?.generated)
+		if (this.assetCommit && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
-		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
+		if ((this.usedCalendar || this.documentStamp !== undefined) && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
-		if (mode === "respond" && reply && latest && this.isPlainAnswer(reply.generated, reply))
+		if (mode === "respond" && reply && this.isPlainAnswer(reply.generated, reply))
 			return this.correctPlain(reply, latest, route.intent === "once");
 		return reply;
 	}
@@ -484,7 +547,7 @@ export class ConversationPlanner {
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
 		const asset = this.directed && this.assetTool(job, latest);
-		if (asset) tools.push(asset);
+		if (asset) tools.push(this.analysis ? analysisTool(asset, this.analysis.output) : asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
 		});
@@ -539,6 +602,9 @@ export class ConversationPlanner {
 				return result;
 			},
 		}));
+	}
+	private canSearch(route: Routed) {
+		return !!this.env.TAVILY_API_KEY?.trim() && route.need !== "local";
 	}
 	private async planDirect(
 		job: GenerationJob,
@@ -596,7 +662,7 @@ export class ConversationPlanner {
 			input: planningInput,
 			group: job.groupId,
 			event: job.eventId,
-			...(this.env.TAVILY_API_KEY?.trim()
+			...(this.canSearch(route)
 				? {
 						search: (reads) =>
 							this.searchAnswer(context(instructions), deadline, route, job, reads),
@@ -672,7 +738,15 @@ export class ConversationPlanner {
 				{
 					jobs,
 					spaces,
-					instructions: this.spendingDetail ? [...instructions, monthlyReadPrompt] : instructions,
+					required: this.analysis?.output,
+					instructions: this.analysis
+						? [
+								...instructions,
+								"今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定は区別し、検索は必要な業種確認だけ。",
+							]
+						: this.spendingDetail
+							? [...instructions, monthlyReadPrompt]
+							: instructions,
 				},
 			);
 	}
@@ -701,20 +775,27 @@ export class ConversationPlanner {
 		return previous;
 	}
 	private publicContext(route: Routed, job: GenerationJob) {
+		if (this.analysis) return { monthly: true, advice: true, merchants: this.analysis.merchants };
+		if (this.monthly) return { monthly: route.advice, advice: route.advice };
 		if (!route.directed || job.quotedMessageId || this.notice || !this.topic) return;
 		const pair = precedingExchange(route.snapshot.messages);
 		if (!pair || this.store.threads.replyThread(pair.user.id, pair.reply.id) !== this.topic) return;
 		if (!pair.reply.id.startsWith("answer:")) return;
-		const report = route.snapshot.messages.find(
-			(m) => m.id === this.spendingReply && m.role === "assistant",
-		);
 		return {
-			priorAnswer: Array.from(this.spendingReply ? (report?.text ?? "") : pair.reply.text)
-				.slice(0, 1600)
-				.join(""),
-			monthly: !!this.spendingReply,
+			priorAnswer: Array.from(pair.reply.text).slice(0, 1600).join(""),
+
 			advice: route.advice,
 		};
+	}
+	private searchInput(
+		input: GenerationInput,
+		reads: import("../application/agent/run-agent").ReadEvidence[],
+	) {
+		if (!this.analysis) return input;
+		const output = this.analysis.output;
+		if (!reads.some((r) => r.name === "read_family_assets"))
+			reads.push({ name: "read_family_assets", output });
+		return { ...input, messages: input.messages.filter((m) => m.content !== output) };
 	}
 	private async searchAnswer(
 		input: GenerationInput,
@@ -743,7 +824,7 @@ export class ConversationPlanner {
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
 		return answerWithSearch(
-			input,
+			this.searchInput(input, reads),
 			generator,
 			{
 				search: (query) => {
@@ -759,7 +840,7 @@ export class ConversationPlanner {
 			},
 			Date.now(),
 			{
-				previous,
+				previous: this.monthly ? [] : previous,
 				latest: latest.text,
 				...this.publicContext(route, job),
 				onEvidence: (stage) => this.log.evidence("search_web", stage),
@@ -780,6 +861,29 @@ export class ConversationPlanner {
 			},
 		);
 	}
+}
+function isCardAdvice(route: Routed) {
+	if (!route.directed || route.mode === "suggest" || route.improvement || route.notice)
+		return false;
+	if (route.intent && route.intent !== "spending") return false;
+	return route.need === "analysis" || route.need === "resume_analysis" || route.need === "local";
+}
+function analysisTool(tool: ReadTool, output: string): ReadTool {
+	return {
+		name: tool.name,
+		description: "今回の対象月のカード集計を再確認。取得済み。",
+		parametersJsonSchema: {
+			type: "object",
+			properties: { view: { type: "string", enum: ["spending"] } },
+			required: ["view"],
+			additionalProperties: false,
+		},
+		async read(args) {
+			if (args?.view !== "spending" || Object.keys(args).length !== 1)
+				throw Error("Unexpected view");
+			return output;
+		},
+	};
 }
 function unsupportedSearchStatus(text: string) {
 	return /(?:Web検索|ウェブ検索|新しい検索|検索機能|検索サービス)(?:が|は|を)?(?:今は|現在|一時的に|今なら|今であれば|利用|使用|実行|使え|使える|復旧|でき|出来|停止|障害|不具合|不可能|可能){1,6}(?:ません|ない|なかった|ます|しました|です|中)/iu.test(

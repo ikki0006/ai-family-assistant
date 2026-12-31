@@ -140,6 +140,8 @@ export function finishTrace(
 	question: boolean,
 ): ConversationLog["trace"]["stop"] {
 	if (!generated) return "failure";
+	if (trace.reads.assets?.includes("included") && commit)
+		return trace.reads.search ? "search" : "plain";
 	if (commit && (trace.reads.assets?.includes("direct") || trace.purpose === "memories"))
 		return "direct";
 	if (commit || operation) return "operation";

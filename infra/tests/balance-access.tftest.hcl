@@ -38,3 +38,45 @@ run "mcp_only" {
     error_message = "Keep the configured owner and Google IdP."
   }
 }
+
+
+run "mcp_family" {
+  command = plan
+  variables {
+    balance_access = {
+      google_idp_id = "00000000-0000-0000-0000-000000000000"
+      emails        = ["owner@example.test", "other@example.test"]
+    }
+  }
+  assert {
+    condition     = toset([for rule in one(cloudflare_zero_trust_access_application.balances[0].policies).include : rule.email.email]) == var.balance_access.emails
+    error_message = "Allow exactly the configured family members."
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.web) == 0
+    error_message = "MCP membership does not activate Web access."
+  }
+}
+
+run "reject_empty_members" {
+  command = plan
+  variables {
+    balance_access = {
+      google_idp_id = "00000000-0000-0000-0000-000000000000"
+      emails        = []
+    }
+  }
+  expect_failures = [var.balance_access]
+}
+
+run "reject_ambiguous_members" {
+  command = plan
+  variables {
+    balance_access = {
+      google_idp_id = "00000000-0000-0000-0000-000000000000"
+      email         = "owner@example.test"
+      emails        = ["other@example.test"]
+    }
+  }
+  expect_failures = [var.balance_access]
+}

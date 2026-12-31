@@ -4,6 +4,8 @@
 
 Accepted (2026-12-24)
 
+MCP側のメンバー設定は[ADR-0074](0074-mcp-members.md)で拡張。
+
 ## Context
 
 AccessとWorkerの許可メールやAUDを別々に更新すると、設定の不一致でログインできなくなる。

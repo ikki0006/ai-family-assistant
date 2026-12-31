@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import reminders from "../../migrations/0003_reminders.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
@@ -21,6 +22,8 @@ import { manageTasks } from "../../src/application/tasks/manage-tasks";
 import { assetPanel } from "../../src/bootstrap/assets";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { createMcp } from "../../src/bootstrap/mcp";
+import { mcpMembers } from "../../src/bootstrap/mcp-members";
+import { createMcpAuthenticator } from "../../src/infrastructure/auth/mcp-oauth";
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 import { familyServer } from "../../src/presentation/mcp/contract";
@@ -40,10 +43,16 @@ const at = `${new Date(Date.now() + 86400000 + 9 * 3600000).toISOString().slice(
 const entry = { title: "架空の当番", kind: "weekly" as const, at };
 const repo = createReminderRepository(db);
 const taskRepo = createFamilyTasks(db);
+let jwtKey: Awaited<ReturnType<typeof generateKeyPair>>;
+let jwks: ReturnType<typeof createLocalJWKSet>;
 import collections from "../../migrations/0008_family_lists.sql?raw";
 import familySettings from "../../migrations/0015_family_briefings.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
+	jwtKey = await generateKeyPair("RS256", { extractable: true });
+	jwks = createLocalJWKSet({
+		keys: [{ ...(await exportJWK(jwtKey.publicKey)), kid: "schedule-test", alg: "RS256" }],
+	});
 	await db.exec(familySettings.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
@@ -70,7 +79,7 @@ beforeEach(async () => {
 		.bind(group, other, JSON.stringify(["架空B"]))
 		.run();
 });
-async function connect({ linked = true, research = false } = {}) {
+async function connect({ linked = true, research = false, member = actor, multi = false } = {}) {
 	const bindings = {
 		DB: db,
 		CONVERSATIONS: ns,
@@ -89,6 +98,15 @@ async function connect({ linked = true, research = false } = {}) {
 		MCP_ACCESS_AUD: "fake",
 		MCP_ACCESS_EMAIL: "fake@example.test",
 		MCP_LINE_USER_ID: linked ? actor : "",
+		...(multi
+			? {
+					MCP_ACCESS_MEMBERS: JSON.stringify([
+						{ email: "one@example.test", line_user_id: actor },
+						{ email: "two@example.test", line_user_id: other },
+						{ email: "unlinked@example.test" },
+					]),
+				}
+			: {}),
 	};
 	const stub = ns.get(ns.idFromName(group));
 	await runInDurableObject(stub, async (instance) => {
@@ -96,15 +114,39 @@ async function connect({ linked = true, research = false } = {}) {
 	});
 	const mcp = createMcp(bindings);
 	if (!mcp) throw Error("not configured");
+	const access = mcpMembers(bindings);
+	if (!access) throw Error("invalid fixture");
+	const issuer = "https://example.cloudflareaccess.com";
+	const memberEmail = multi
+		? member === actor
+			? "one@example.test"
+			: member === other
+				? "two@example.test"
+				: "unlinked@example.test"
+		: "fake@example.test";
+	const assertion = await new SignJWT({ email: memberEmail })
+		.setProtectedHeader({ alg: "RS256", kid: "schedule-test" })
+		.setIssuer(issuer)
+		.setAudience("fake")
+		.setSubject(`test-${member}`)
+		.setIssuedAt()
+		.setExpirationTime("5m")
+		.sign(jwtKey.privateKey);
 	const router = createRouter({
 		getHealth,
-		mcp: { ...mcp, authenticate: async () => ({ owner: "test" }) },
+		mcp: {
+			...mcp,
+			authenticate: createMcpAuthenticator(
+				{ issuer, audience: "fake", members: access.members },
+				jwks,
+			),
+		},
 	});
 	expect((await router.request(resource)).status).toBe(401);
 	const client = new Client({ name: "test", version: "1" });
 	await client.connect(
 		new StreamableHTTPClientTransport(new URL(resource), {
-			requestInit: { headers: { "Cf-Access-Jwt-Assertion": "fixture" } },
+			requestInit: { headers: { "Cf-Access-Jwt-Assertion": assertion } },
 			fetch: async (url, init) => router.fetch(new Request(url, init)),
 		}),
 	);
@@ -295,6 +337,58 @@ it("shares assigned tasks and completes only the linked user's specified occurre
 		await c.close();
 	}
 });
+it("separates self assignment, completion and operation keys for two MCP clients", async () => {
+	const a = await connect({ multi: true });
+	const b = await connect({ multi: true, member: other });
+	const unlinked = await connect({ multi: true, linked: false, member: "unlinked" });
+	try {
+		await call(a, "create_task", { ...entry, names: ["自分", "架空B"], key: "both-assigned" });
+		await call(b, "create_task", { ...entry, names: ["自分"], key: "only-second" });
+		const state = await taskRepo.load(group);
+		expect(state.tasks.map((task) => task.members.map((member) => member.speaker))).toEqual([
+			[actor, other],
+			[other],
+		]);
+		const due = at.slice(0, 16).replace("T", " ");
+		await call(
+			a,
+			"complete_task",
+			{ id: state.tasks[1]?.id, version: state.version, key: "not-mine", due },
+			"unresolved",
+		);
+		await call(a, "complete_task", {
+			id: state.tasks[0]?.id,
+			version: state.version,
+			key: "same-operation-key",
+			due,
+		});
+		const updated = await taskRepo.load(group);
+		expect(updated.tasks[0]?.occurrences.map((o) => o.doneAt === null)).toEqual([false, true]);
+		await call(b, "complete_task", {
+			id: updated.tasks[0]?.id,
+			version: updated.version,
+			key: "same-operation-key",
+			due,
+		});
+		expect(
+			(await taskRepo.load(group)).tasks[0]?.occurrences.map((o) => o.doneAt === null),
+		).toEqual([false, false]);
+		expect((await unlinked.listTools()).tools.map((tool) => tool.name)).not.toContain(
+			"complete_task",
+		);
+		await call(
+			unlinked,
+			"create_task",
+			{ ...entry, names: ["自分"], key: "unlinked-self" },
+			"unresolved",
+		);
+	} finally {
+		await a.close();
+		await b.close();
+		await unlinked.close();
+	}
+});
+
 it("requires a linked LINE identity for self and completion, and rejects ambiguous names", async () => {
 	const c = await connect({ linked: false });
 	try {

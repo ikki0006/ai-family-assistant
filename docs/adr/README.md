@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0074](0074-mcp-members.md) | mcp auth access members | 検証済みのMCPメールからLINE本人を解決し、操作キーは認証主体単位。AccessとWorkerへ同じ許可リストを同期。 |
 | [0071](0071-recipient-scope.md) | route-conversation route-thread conversation-planner | 宛先の三択と応答範囲を保ち、限定継続では単一の取得元だけを読む。 |
 | [0072](0072-delivered-order.md) | reply-targets delivered-order review-month | 送達した順番を保ち、現在の対象・期間を再照合する。 |
 | [0073](0073-card-references.md) | spending assets line-finance | 家族内のカードIDと月ごとに照合し、複数枚の取り違えを防ぐ。 |
@@ -36,7 +37,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0051](0051-personal-calendar.md) | calendar accounts web | 家族LINEには共有範囲だけを渡す。本人の登録は0052、カレンダーの操作権限は0053で更新。 |
 | [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。送信済み返信の扱いは0067参照。 |
 | [0031](0031-private-balance-mcp.md) | balance balances mcp | 個人残高は記憶・LINE用モデルへ渡さない。家族LINEへの共有は0055参照。 |
-| [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。資産の統合は0055参照。LINEの本人性をMCPから推定しない。 |
+| [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。資産の統合は0055、本人連携は0074参照。 |
 | [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
 | [0037](0037-thread-retention.md) | thread threads conversation memory session | 原文30日、話題要約180日。回答中の履歴ツール使用後は参照のみ。話題の削除はLINEの確認と版照合を必須とする。 |
 | [0035](0035-family-turns.md) | conversation decisions decision confirmation participation quick reply-choices pending thread application-agent tool-agent secretary identity | 話題別会話を標準とする。同じ許可グループで共有操作の確認を引き継げる。タスク完了とプロフィール変更は本人のみ。初回確定は0052参照。LINEの削除・上書きは別途確認する。 |
@@ -109,7 +110,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0029](0029-read-only-source-consultation.md) | 改善相談の読み取り専用ソース調査 | 採用 |
 | [0030](0030-complexity-and-dependency-maintenance.md) | 関数単位の複雑度制限と依存更新 | 採用 |
 | [0031](0031-private-balance-mcp.md) | 個人残高の認証付きRemote MCP | 採用 |
-| [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用 |
+| [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用。本人連携は0074で更新 |
 | [0033](0033-conversation-threads.md) | LINEの話題別会話と予定参照ツール | 話題分離は継続。0035で標準化 |
 | [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 実行検証は継続。フラグと自発参加は0035で更新 |
 | [0035](0035-family-turns.md) | 話題別会話の標準化と家族間の確認 | 採用 |
@@ -118,7 +119,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0038](0038-context-and-approval.md) | 原文を使った話題の再判定と提案の承認 | 採用 |
 | [0039](0039-terraform-dispatch.md) | Terraformの手動実行 | 採用 |
 | [0040](0040-web-reminders.md) | 家族用Webと認証境界 | 採用。公開型の参照は0061で補足 |
-| [0041](0041-access-sync.md) | AccessとWorkerの認証設定同期 | 採用 |
+| [0041](0041-access-sync.md) | AccessとWorkerの認証設定同期 | 採用。MCPメンバーは0074で拡張 |
 | [0042](0042-research-jobs.md) | 話題に紐づく予約調査の実行と保持 | 採用 |
 | [0043](0043-family-agent.md) | 話題別の計画実行と家族MCP | 採用 |
 | [0044](0044-report-storage.md) | 実行結果と資料の版の保存 | 採用 |
@@ -141,6 +142,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0061](0061-web-data.md) | 家族Webの公開データ型 | 採用 |
 | [0062](0062-line-finance.md) | 家族LINEから家計を入力する | 採用 |
 | [0063](0063-public-checks.md) | 公開情報の確認と配信の分離 | 採用 |
+| [0074](0074-mcp-members.md) | MCPの家族メンバーと本人連携 | 採用 |
 | [0064](0064-inference-retry.md) | 家族LINEの推論の再試行 | 採用 |
 | [0066](0066-automatic-improvements.md) | 固定仕様による対応漏れの自動改善 | 採用 |
 | [0067](0067-sent-replies.md) | 家族LINEに送信した回答を会話履歴に残す | 採用 |

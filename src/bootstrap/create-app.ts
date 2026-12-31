@@ -25,7 +25,10 @@ export interface Bindings extends McpBindings, WebBindings {
 			answerQueuedText(job: GenerationJob): Promise<void>;
 			deliver(job: ReminderJob): Promise<void>;
 			deliverTasks(): Promise<void>;
-			schedule(command: ScheduleCommand): Promise<import("../application/tools/result").ToolResult>;
+			schedule(
+				command: ScheduleCommand,
+				actor: string,
+			): Promise<import("../application/tools/result").ToolResult>;
 			research?: import("../application/ports/research").ResearchHandler;
 			webJobs?: import("../presentation/router/web").WebDependencies["webJobs"];
 			webTopics?: import("../presentation/router/web").WebDependencies["webTopics"];

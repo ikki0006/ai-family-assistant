@@ -100,3 +100,22 @@ it("accepts the actual isolated source and refuses a second read after isolation
 	).toContain("未確認");
 	expect(read).not.toHaveBeenCalled();
 });
+
+it("checks all delivered lists before answering a combined follow-up and only supplements missing sources", async () => {
+	const finishRead = vi.fn().mockResolvedValue("両方を確認");
+	const turn = {
+		input: { system: "", messages: [{ role: "user" as const, content: "両方は？" }] },
+		allowRecovery: true,
+		requiredRead: ["list_tasks", "list_collections"],
+		finishRead,
+	};
+	const supplied = [{ name: "list_tasks", output: "予定" }];
+	const read = vi.fn().mockResolvedValue("買い物");
+	const tools = [{ name: "list_collections", description: "", read }];
+	expect((await verifiedReply(turn, "未確認", supplied, tools)).answer).toBe("両方を確認");
+	expect(read).toHaveBeenCalledOnce();
+	for (const item of ["予定", "買い物"])
+		expect(JSON.stringify(finishRead.mock.calls)).toContain(item);
+	expect((await verifiedReply(turn, "確認済み", supplied, [])).answer).toContain("未確認");
+	expect(finishRead).toHaveBeenCalledOnce();
+});

@@ -5382,3 +5382,23 @@ it("SK05 only prices a tentative change for the shop supported by this turn's si
 		vi.useRealTimers();
 	}
 });
+
+it("does not expand a narrow previous read to a different month", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年4月のカード利用額を見せて");
+			await send("5月はどう？", false);
+			expect(answers[1]).toContain("メンション");
+			expect(run).not.toHaveBeenCalled();
+		},
+		0.91,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["spending", "other"],
+		undefined,
+		["card", "previous_result"],
+	);
+});

@@ -352,6 +352,7 @@ export async function routeThread(
 function scopeOf(passive: boolean, route: DecisionRoute) {
 	return {
 		sourceOnly: route.sourceOnly === "spending" ? "read_family_assets" : route.sourceOnly,
+		replyOnly: route.replyOnly,
 		generalOnly: passive && !route.directed && route.mode !== "suggest",
 	};
 }

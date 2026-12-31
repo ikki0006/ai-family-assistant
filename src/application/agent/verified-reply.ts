@@ -6,7 +6,7 @@ export type ReadEvidence = { name: string; output: string; isolated?: true };
 export interface ReplyPolicy {
 	onRead?: (name: string) => void;
 	input: GenerationInput;
-	requiredRead?: string | undefined;
+	requiredRead?: string | readonly string[] | undefined;
 	allowRecovery?: boolean;
 	diagnostic?: import("../ports/diagnostics").Diagnostics;
 	finishRead?: (input: GenerationInput) => Promise<string>;
@@ -37,27 +37,28 @@ export async function verifiedReply(
 	tools: ReadTool[],
 ) {
 	if (!turn.allowRecovery) return reply(raw);
-	const cited = replyReference(raw);
-	const name = turn.requiredRead ?? cited?.name;
-	if (!name || evidence.some((e) => e.name === name)) return checkReply(raw, evidence);
-	// An isolated read ends this round. It cannot attest to a different required source.
-	if (evidence.some((e) => e.isolated)) return unconfirmed;
-	if (!safeReads.has(name) || evidence.length >= 3) return unconfirmed;
-	const tool = tools.find((t) => t.name === name);
-	if (!tool) return unconfirmed;
-	if (name === "read_family_assets") {
-		if (tool.answerOnly !== "direct") return unconfirmed;
-		// This schedules the normal deferred, version-checked report and never reads rows into the model.
-		return { answer: await tool.read({ view: "spending" }) };
+	const names = missingReads(turn.requiredRead ?? replyReference(raw)?.name, evidence);
+	if (!names.length) return checkReply(raw, evidence);
+	if (names.length === 1 && names[0] === "read_family_assets" && !evidence.length) {
+		const tool = tools.find((t) => t.name === names[0] && t.answerOnly === "direct");
+		return tool ? { answer: await tool.read({ view: "spending" }) } : unconfirmed;
 	}
-	return recoverInventory(turn, tool, evidence);
+	if (!turn.finishRead) return unconfirmed;
+	const results = await collect(turn, evidence, tools, names);
+	if (!results) return unconfirmed;
+	return recoverInventory({ ...turn, finishRead: turn.finishRead }, names, results);
 }
 
-async function recoverInventory(turn: ReplyPolicy, tool: ReadTool, evidence: ReadEvidence[]) {
-	if (!turn.finishRead) return unconfirmed;
-	const data = await supplement(turn, tool);
-	if (!data) return unconfirmed;
-	const results = [...evidence, data];
+function missingReads(required: ReplyPolicy["requiredRead"], evidence: ReadEvidence[]) {
+	const names = typeof required === "string" ? [required] : (required ?? []);
+	return [...new Set(names)].filter((name) => !evidence.some((item) => item.name === name));
+}
+
+async function recoverInventory(
+	turn: ReplyPolicy & Required<Pick<ReplyPolicy, "finishRead">>,
+	names: string[],
+	results: ReadEvidence[],
+) {
 	const log = turn.diagnostic;
 	const input = {
 		...turn.input,
@@ -66,7 +67,7 @@ async function recoverInventory(turn: ReplyPolicy, tool: ReadTool, evidence: Rea
 	const pack = fitEvidence(input, [], JSON.stringify, JSON.stringify({ results }));
 	if (!pack) return unconfirmed;
 	const raw = await turn.finishRead(pack.input);
-	log?.evidence?.(tool.name, "included");
+	for (const name of names) log?.evidence?.(name, "included");
 	return checkReply(raw, results);
 }
 
@@ -95,12 +96,25 @@ export async function completeSearchReads(
 	evidence: ReadEvidence[],
 	tools: ReadTool[],
 ) {
+	return collect(turn, evidence, tools, missingReads(turn.requiredRead, evidence));
+}
+async function collect(
+	turn: ReplyPolicy,
+	evidence: ReadEvidence[],
+	tools: ReadTool[],
+	names: string[],
+) {
 	if (evidence.some((e) => e.isolated)) return;
-	const name = turn.requiredRead;
-	if (!name || evidence.some((e) => e.name === name)) return evidence;
-	if (!turn.allowRecovery || evidence.length >= 3 || !safeReads.has(name)) return;
-	const tool = tools.find((t) => t.name === name && !t.answerOnly);
-	if (!tool) return;
-	const result = await supplement(turn, tool);
-	if (result) return [...evidence, result];
+	if (!names.length) return evidence;
+	if (!turn.allowRecovery || evidence.length + names.length > 3) return;
+	const results = [...evidence];
+	for (const name of names) {
+		if (!safeReads.has(name)) return;
+		const tool = tools.find((t) => t.name === name && !t.answerOnly);
+		if (!tool) return;
+		const item = await supplement(turn, tool);
+		if (!item) return;
+		results.push(item);
+	}
+	return results;
 }

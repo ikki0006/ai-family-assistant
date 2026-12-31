@@ -16,6 +16,7 @@ export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
 	sourceOnly?: string;
+	replyOnly?: string;
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -167,6 +168,7 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	if (input.passive) route.directed = true;
 	const need = evidenceChoice(answers.evidence);
 	if (need) route.need = need;
+	if (need === "consult" || need === "previous_result") route = consultation(route);
 	const gap = answers.reply_quality;
 	if (
 		review &&
@@ -178,6 +180,19 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	)
 		route.replyGap = gap.choice;
 	return route;
+}
+
+function consultation(route: Route): Route {
+	// Intent and evidence are independent. Do not offer a mutation or accept
+	// pending approval when the same decision described a hypothetical question.
+	if (route.improvement || (route.intent && route.mode === "respond") || route.intent === "finish")
+		return {
+			mode: "respond",
+			approval: true,
+			clarification:
+				"今は試算や説明だけでよいですか？ 実際に変更する場合は、対象と変更内容を確認します。",
+		};
+	return { ...route, mode: "read" };
 }
 
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
@@ -212,6 +227,21 @@ function indirectRoute(
 		schedule_read: read,
 	} = answers;
 	if (input.pending) return { mode: "observe" };
+	// Same-speaker replies below the read threshold can only use what the
+	// assistant already said. No new source, search, command or approval.
+	if (
+		access === "limited" &&
+		answers.directed_to_bot.choice === "assistant" &&
+		input.previous &&
+		reviewable(input) &&
+		!input.hasQuote &&
+		thread.choice !== "new" &&
+		replyMatches(input, answers)
+	) {
+		const pair = precedingExchange(input.recent);
+		if (pair)
+			return { mode: "respond", approval: true, thread: input.previous, replyOnly: pair.reply.id };
+	}
 	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
 		return verifyRecipient(input, answers.directed_to_bot);
 	const match = matchThread(input, thread);
@@ -223,6 +253,17 @@ function indirectRoute(
 	return { mode: "observe", ...match };
 }
 
+function replyMatches(input: RoutingInput, answers: Answers) {
+	// An independent question in the very same exchange can still refer to
+	// a plain explanation. Never widen that exception to an earlier data read.
+	if (!conflictingTopic(input, answers)) return true;
+	return (
+		!input.previousSource &&
+		!input.priorMonthly &&
+		!certain(answers.schedule_read) &&
+		observedTopic(input, answers.thread).thread === input.previous
+	);
+}
 function ambiguousResponse(response: Route): Route {
 	return response.mode === "read" || response.intent === "once" ? response : { mode: "respond" };
 }

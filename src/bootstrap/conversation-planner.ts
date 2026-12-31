@@ -86,6 +86,7 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private readonly reads = new Set<string>();
+	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
 	private priorItems: PriorItem[] = [];
 	rememberTargets(reply: string, source: string, operation: boolean, text: string) {
@@ -166,8 +167,18 @@ export class ConversationPlanner {
 			const targets = this.store.reviews.targets(route.thread, active);
 			if (!route.sourceOnly || route.sourceOnly === "list_collections")
 				this.priorItems = this.store.reviews.order(route.thread, job.quotedMessageId);
+			if (
+				targets.length > 1 &&
+				usesPreviousResult(route) &&
+				!route.sourceOnly &&
+				targets.every((t) => inventory(t.kind))
+			)
+				this.inheritedReads = targets.map((t) => t.kind);
 			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
 		}
+		return this.noticeTarget(route);
+	}
+	private noticeTarget(route: Routed) {
 		if (!route.priorNotice || !route.continues) return;
 		const sources = this.store.threads.noticeTargets(route.thread, route.priorNotice, Date.now());
 		const kinds = [...new Set(sources.map((s) => s.kind))];
@@ -274,6 +285,24 @@ export class ConversationPlanner {
 			latest.speaker,
 		);
 	}
+	private previousCards(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		if (
+			!this.monthly ||
+			reviewMonth(latest.text, { at: latest.occurredAt, resolvedMonth: this.monthly.month }) !==
+				this.monthly.month
+		)
+			return preparedTurn(
+				{ answer: "前の結果とは対象が異なるため、メンションして対象月を指定してください。" },
+				latest.speaker,
+			);
+		return isCardAdvice(route)
+			? this.analyze(job, route, latest)
+			: this.readCards(job, route, latest);
+	}
 	private readCards(
 		job: GenerationJob,
 		route: Routed,
@@ -290,25 +319,30 @@ export class ConversationPlanner {
 	}
 	async prepareAnswer(job: GenerationJob, input: Routed) {
 		const latest = input.snapshot.messages.at(-1);
-		if (input.generalOnly && latest && !input.clarification)
+		if (input.generalOnly && latest && !input.clarification) {
+			const previous = precedingExchange(input.snapshot.messages)?.reply;
 			return this.generalReply(
 				latest,
 				input.intent === "once",
-				precedingExchange(input.snapshot.messages)?.reply.text,
+				previous && previous.id === input.replyOnly ? previous.text : undefined,
 			);
+		}
 		return this.prepareRequest(job, this.resolveGoal(input, job));
 	}
-	private async prepareRequest(job: GenerationJob, route: Routed) {
-		const { snapshot, mode, proposeJob, clarification } = route;
+	private bindSources(job: GenerationJob, route: Routed) {
 		this.directed = route.directed;
-
 		this.localOnly = route.need === "local";
 		this.monthly = this.resolveMonthly(route, job);
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
+	}
+	private async prepareRequest(job: GenerationJob, route: Routed) {
+		const { snapshot, mode, proposeJob, clarification } = route;
+		this.bindSources(job, route);
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
 
+		if (route.sourceOnly === "read_family_assets") return this.previousCards(job, route, latest);
 		if (proposeJob) return this.suggest(snapshot);
 		if (isCardAdvice(route)) return this.analyze(job, route, latest);
 		if (needsCardRead(route)) return this.readCards(job, route, latest);
@@ -330,7 +364,7 @@ export class ConversationPlanner {
 	) {
 		const answer = await this.generator(10000).generate({
 			system:
-				"このやり取りだけで答えられる一般的な情報に限り簡潔に答える。照会・登録・外部検索は行っていない。実行の約束をしない。",
+				"渡された直前の回答は参考データ。そこに明記した事実の説明と一般情報に限り簡潔に答える。新たな金額は推測しない。確認が必要な場合はメンションを案内する。照会・登録・外部検索は行っていない。実行の約束をしない。",
 			messages: [
 				{
 					role: "user",
@@ -720,7 +754,11 @@ export class ConversationPlanner {
 	): Promise<TurnPlan> {
 		const { snapshot, requireApproval, advice } = route;
 		const passiveSuggestion = route.mode === "suggest";
-		const { readOnly, required, allowRecovery } = readPolicy(route, !!this.analysis);
+		const { readOnly, required, allowRecovery } = readPolicy(
+			route,
+			!!this.analysis,
+			this.inheritedReads,
+		);
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
@@ -1015,9 +1053,9 @@ function needsCardRead(route: Routed) {
 		(route.need === "card" || route.need === "compare_periods" || route.need === "resume_card")
 	);
 }
-function readPolicy(route: Routed, analysis: boolean) {
+function readPolicy(route: Routed, analysis: boolean, inherited?: string[]) {
 	const allowRecovery = recoverable(route) && !analysis;
-	const required = allowRecovery ? requiredRead(route) : undefined;
+	const required = allowRecovery ? (requiredRead(route) ?? inherited) : undefined;
 	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
 }
 function recoverable(route: Routed) {

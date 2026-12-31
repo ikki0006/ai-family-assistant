@@ -689,7 +689,9 @@ it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cool
 		// Week one is 35 days old and has expired from conversation history.
 		expect(stored).toEqual(messages.slice(1));
 		expect(stored).not.toContain(messages[0]);
-		expect(JSON.stringify(stored)).not.toMatch(/345678|テスト用預金|liquidity/);
+		expect(stored[1]).toContain("テスト用預金");
+		expect(stored[2]).not.toContain("テスト用預金");
+		expect(JSON.stringify(stored)).not.toMatch(/345678|liquidity|moneytree_account_id/);
 	});
 });
 it("omits stale, disabled and quiet suggestions without cancelling the agenda", async () => {

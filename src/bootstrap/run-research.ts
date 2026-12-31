@@ -121,13 +121,7 @@ async function handleFailure(runtime: Runtime, job: ResearchJob) {
 	try {
 		await createLinePushSender(token, fetch, diagnostics).push(group, menu.text, key, buttons);
 		runtime.replies.link(buttons, key);
-		await runtime.store.appendAssistant(
-			key,
-			"資料の更新が競合したため、再確認をお願いしました。",
-			Date.now(),
-			undefined,
-			job.thread,
-		);
+		await runtime.store.appendAssistant(key, menu.text, Date.now(), undefined, job.thread);
 		repo.fail({ ...job, attempts: 3 }, Date.now());
 	} catch {
 		repo.fail(job, Date.now());

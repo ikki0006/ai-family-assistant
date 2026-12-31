@@ -247,7 +247,7 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			expect(JSON.stringify(run.mock.calls)).not.toMatch(/456,789|456789|例示口座/);
 			expect(
 				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_outgoing").toArray()),
-			).not.toContain("456,789");
+			).toContain("456,789");
 			items = JSON.parse(String(sent.mock.calls.at(-1)?.[1]?.body)).messages[0].quickReply.items;
 			await click(2);
 			await settings.save({ ...defaults, version: 2, level: "active", limit: 3 });
@@ -359,7 +359,7 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			expect(message.messages[0].text).toContain("取得できません");
 			expect(message.messages[0].text).not.toContain("別の家族");
 			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
-			expect(store.outgoing("morning", tick)).not.toContain("架空の荷物");
+			expect(store.outgoing("morning", tick)).toBe(message.messages[0].text);
 			expect(await instance.briefingStats()).toMatchObject({
 				scheduled: 1,
 				proposals: 0,
@@ -381,7 +381,7 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			const report = String(sent.mock.calls.at(-1)?.[1]?.body);
 			expect(report).toContain("456,789円");
 			expect(report).toContain("あと43,211円");
-			expect(store.outgoing("morning", mid)).not.toContain("456,789");
+			expect(store.outgoing("morning", mid)).toBe(JSON.parse(report).messages[0].text);
 		} finally {
 			clock.mockRestore();
 			globalThis.fetch = original;
@@ -679,11 +679,17 @@ it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cool
 		expect(messages[2]).not.toContain("3週続けて");
 		expect(messages[3]).toContain("目標期限は今月");
 		expect(run).not.toHaveBeenCalled();
-		for (const table of ["family_deliveries", "family_outgoing"]) {
-			expect(JSON.stringify(sql.exec(`SELECT * FROM ${table}`).toArray())).not.toMatch(
-				/345678|テスト用預金|引き落とし|liquidity/,
-			);
-		}
+		expect(JSON.stringify(sql.exec("SELECT * FROM family_deliveries").toArray())).not.toMatch(
+			/345678|テスト用預金|引き落とし|liquidity/,
+		);
+		const stored = sql
+			.exec("SELECT text FROM family_outgoing ORDER BY rowid")
+			.toArray()
+			.map((r) => r.text);
+		// Week one is 35 days old and has expired from conversation history.
+		expect(stored).toEqual(messages.slice(1));
+		expect(stored).not.toContain(messages[0]);
+		expect(JSON.stringify(stored)).not.toMatch(/345678|テスト用預金|liquidity/);
 	});
 });
 it("omits stale, disabled and quiet suggestions without cancelling the agenda", async () => {

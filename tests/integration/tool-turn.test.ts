@@ -2098,6 +2098,7 @@ it("proposes LINE calendar changes and checks actor, permission, source and Goog
 });
 
 import { assetPanel } from "../../src/bootstrap/assets";
+// The privacy assertion covers raw records. The sent reply is now part of the conversation.
 it("resolves family amounts after a single direct tool call and keeps them out of conversation memory", async () => {
 	const panel = assetPanel(db, group);
 	const id = crypto.randomUUID();
@@ -2129,8 +2130,9 @@ it("resolves family amounts after a single direct tool call and keeps them out o
 		expect(buttons[0]).toEqual([]);
 		expect(run).toHaveBeenCalledOnce();
 		const stored = JSON.stringify(sql.exec("SELECT text FROM family_outgoing").toArray());
-		expect(stored).toContain("家族の資産を照会");
-		expect(stored).not.toContain("8,765,432");
+		expect(stored).toContain("8,765,432円");
+		expect(sql.exec("SELECT text FROM family_outgoing").one().text).toBe(answers[0]);
+		expect(JSON.stringify(run.mock.calls)).not.toContain("8,765,432");
 		run.mockResolvedValueOnce(
 			response("read_family_assets", { view: "summary", group: "another" }),
 		);
@@ -2871,6 +2873,7 @@ it("resumes mentioned answers and reminder examples but releases unrelated direc
 });
 
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
+// Raw balance records stay in the ledger. The family can refer back to the delivered comparison.
 it("resolves weekly assets directly on a financial follow-up without retaining balances", async () => {
 	const repo = createBalanceRepository(db, group);
 	const moneytree = { institution_entity_key: "sample", moneytree_account_id: 202 };
@@ -2909,12 +2912,14 @@ it("resolves weekly assets directly on a financial follow-up without retaining b
 			await send("比較の基準日はどう決まるの？");
 			expect(run).toHaveBeenCalledTimes(3);
 			const stored = sql.exec("SELECT text FROM family_outgoing").toArray();
-			expect(JSON.stringify([stored, run.mock.calls])).not.toMatch(
+			expect(stored.map((r) => r.text)).toEqual(answers);
+			expect(JSON.stringify(run.mock.calls[0])).not.toMatch(
 				/575,?757|454,?545|121,?212|架空の週次預金/,
 			);
+			expect(JSON.stringify(run.mock.calls[2])).toContain("121,212円");
 		},
 		1,
-		["t0", "t0"],
+		["new", "t0", "t0"],
 	);
 });
 
@@ -3099,7 +3104,9 @@ it.each(["記録を見つけられませんでした。", "記録を見つけら
 				expect(answers[2]).toContain("架空堂で計5,430円");
 				expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
 				expect(answers[2]).toContain("公開情報");
-				expect(JSON.stringify(run.mock.calls)).not.toMatch(/架空堂|5,430/);
+				expect(JSON.stringify(run.mock.calls)).toContain("架空堂");
+				expect(JSON.stringify(run.mock.calls)).toContain("5,430円");
+				expect(JSON.stringify(run.mock.calls)).not.toContain("1回平均543円");
 				expect(run).toHaveBeenCalledOnce();
 			},
 			1,
@@ -3465,7 +3472,9 @@ it.each(["continuation", "history", "answer"])(
 					declared.find((t: { name: string }) => t.name === "read_family_assets")
 						.parametersJsonSchema.properties.view.enum,
 				).toEqual(expect.arrayContaining(["spending", "household", "summary"]));
-				expect(JSON.stringify(run.mock.calls)).not.toMatch(/架空商店甲|1,010|707円/);
+				expect(JSON.stringify(run.mock.calls)).toContain("架空商店甲");
+				expect(JSON.stringify(run.mock.calls)).toContain("1,010円");
+				expect(JSON.stringify(run.mock.calls)).not.toContain("上位2店で計1,010円");
 				expect(run).toHaveBeenCalledTimes(relation === "continuation" ? 1 : 2);
 			},
 			1,
@@ -3660,4 +3669,34 @@ it("does not repeat a stale rate-limit notice on another day", async () => {
 			clock.mockRestore();
 		}
 	}, 0);
+});
+
+it("keeps a history search answer verbatim for Web, quotes and the next turn", async () => {
+	await withAgent(
+		async (instance, run, send, answers, _buttons, _click, sql) => {
+			const reply = "前に候補に挙げたのは架空公園です。雨なら図書館も候補です。";
+			run
+				.mockResolvedValueOnce(response("search_conversations", { query: "公園" }))
+				.mockResolvedValueOnce(modelText(reply))
+				.mockResolvedValueOnce(modelText("雨の日の候補は図書館です。"));
+			await send("前に候補に挙げた公園を確認して");
+			expect(answers).toEqual([reply]);
+			const outgoing = sql
+				.exec<{ id: string; text: string }>("SELECT id,text FROM family_outgoing")
+				.one();
+			expect(outgoing.text).toBe(reply);
+			const topic = (await instance.webTopics({ page: 1 }))?.items[0]?.ref;
+			if (!topic) throw Error("missing topic");
+			const web = await instance.webTopics({ page: 1, topic });
+			expect(web?.messages).toContainEqual(
+				expect.objectContaining({ role: "assistant", text: reply }),
+			);
+			await send("雨ならどこだっけ？", true, outgoing.id);
+			expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain(reply);
+			expect(answers[1]).toContain("図書館");
+			expect(run).toHaveBeenCalledTimes(3);
+		},
+		1,
+		["new", "t0"],
+	);
 });

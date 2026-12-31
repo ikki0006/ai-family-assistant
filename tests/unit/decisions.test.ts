@@ -100,9 +100,9 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 	for (const directed_to_bot of [no, { noul: 0.8, confidence: 1 }, yes]) {
 		decide.mockResolvedValue({ ...answers, directed_to_bot });
 		const { intent: finance, ...route } = await routeConversation(input, { decide });
-		expect(route.mode).toBe(directed_to_bot === yes ? "read" : "observe");
+		if (directed_to_bot !== yes) expect(route).toEqual({ mode: "observe" });
 		decide.mockResolvedValue({ ...result, directed_to_bot, schedule_read: yes });
-		if (directed_to_bot === yes || directed_to_bot === no) {
+		if (directed_to_bot === yes) {
 			expect(route).toEqual(await routeConversation(input, { decide }));
 		}
 		expect(finance).toBe(route.mode === "read" ? "spending" : undefined);

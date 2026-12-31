@@ -721,7 +721,15 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 						directed_to_bot: decisions === 3 ? yes : no,
 						should_participate: no,
 						schedule_read: no,
-						thread: { choice: decisions < 3 ? "new" : "t1", confidence: 0.97 },
+						thread: {
+							choice:
+								decisions < 3
+									? "new"
+									: (JSON.parse(query.input).threads.find((t: { history: { ref?: number }[] }) =>
+											t.history.some((m) => m.ref === 0),
+										)?.key ?? "new"),
+							confidence: 0.97,
+						},
 					},
 				});
 			}

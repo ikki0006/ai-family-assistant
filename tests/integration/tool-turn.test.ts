@@ -4337,7 +4337,7 @@ async function seedReplay(shop: string) {
 		await panel.saveSpending({
 			month: "2023-04",
 			version: (await panel.spending("2023-04")).current.version,
-			source: "テスト",
+			source: "架空カード",
 			complete: true,
 			entries: [{ day: "2023-04-02", key: "private-row", shop, yen: 321 }],
 		}),

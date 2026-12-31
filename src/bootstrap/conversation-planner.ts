@@ -103,6 +103,7 @@ export class ConversationPlanner {
 	}
 	private memoryRead = false;
 	private preview = false;
+	private hasReports = false;
 	private monthly: { month: string; origin: string } | null | undefined;
 	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
 	private spendingDetail = false;
@@ -147,6 +148,7 @@ export class ConversationPlanner {
 		if (!latest || !route.resuming || !route.directed) return;
 		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
 		if (!rows.length) return null;
+		this.hasReports = true;
 		const verified = verifiedMonth(rows, route.snapshot);
 		if (
 			verified &&
@@ -776,7 +778,7 @@ export class ConversationPlanner {
 	}
 	private publicContext(route: Routed, job: GenerationJob) {
 		if (this.analysis) return { monthly: true, advice: true, merchants: this.analysis.merchants };
-		if (this.monthly) return { monthly: route.advice, advice: route.advice };
+		if (this.hasReports) return { monthly: route.advice, advice: route.advice };
 		if (!route.directed || job.quotedMessageId || this.notice || !this.topic) return;
 		const pair = precedingExchange(route.snapshot.messages);
 		if (!pair || this.store.threads.replyThread(pair.user.id, pair.reply.id) !== this.topic) return;
@@ -840,7 +842,7 @@ export class ConversationPlanner {
 			},
 			Date.now(),
 			{
-				previous: this.monthly ? [] : previous,
+				previous: this.hasReports ? [] : previous,
 				latest: latest.text,
 				...this.publicContext(route, job),
 				onEvidence: (stage) => this.log.evidence("search_web", stage),

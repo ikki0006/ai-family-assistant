@@ -4144,29 +4144,31 @@ it("leaves the spending report out of a subsequent public facility query", async
 		complete: true,
 		entries: [{ day: "2022-02-01", shop: "架空雑貨店", yen: 345, key: "private" }],
 	});
-	await withAgent(
-		async (instance, run, send, answers) => {
-			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
-			const original = globalThis.fetch;
-			globalThis.fetch = async (url, init) =>
-				String(url).includes("tavily") ? Response.json({ results: [] }) : original(url, init);
-			await send("2022年2月分の明細");
-			expect(answers[0]).toContain("架空雑貨店");
-			run
-				.mockResolvedValueOnce(response("search_web"))
-				.mockResolvedValueOnce(modelText('{"query":"架空公園 営業日"}'));
-			await send("あとは架空公園の営業日を調べて");
-			const query = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
-			expect(query).toContain("架空公園");
-			expect(query).not.toMatch(/架空雑貨店|345|2022年2月分/);
-		},
-		1,
-		["new", "t0"],
-		false,
-		0,
-		["independent"],
-		["spending", "other"],
-		undefined,
-		["card", "none"],
-	);
+	for (const multiple of [false, true])
+		await withAgent(
+			async (instance, run, send, answers) => {
+				Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+				const original = globalThis.fetch;
+				globalThis.fetch = async (url, init) =>
+					String(url).includes("tavily") ? Response.json({ results: [] }) : original(url, init);
+				if (multiple) await send("2022年1月分の明細");
+				await send("2022年2月分の明細");
+				expect(answers.at(-1)).toContain("架空雑貨店");
+				run
+					.mockResolvedValueOnce(response("search_web"))
+					.mockResolvedValueOnce(modelText('{"query":"架空公園 営業日"}'));
+				await send("あとは架空公園の営業日を調べて");
+				const query = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
+				expect(query).toContain("架空公園");
+				expect(query).not.toMatch(/架空雑貨店|345|2022年2月分/);
+			},
+			1,
+			multiple ? ["new", "t0", "t0"] : ["new", "t0"],
+			false,
+			0,
+			["independent"],
+			multiple ? ["spending", "spending", "other"] : ["spending", "other"],
+			undefined,
+			multiple ? ["card", "card", "none"] : ["card", "none"],
+		);
 });

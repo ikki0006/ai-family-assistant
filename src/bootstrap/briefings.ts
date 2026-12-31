@@ -94,6 +94,7 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 			(key) => ctx.log.disposition(key, now) === "new",
 			secretary,
 			ctx.store.reviews.areas(now),
+			ctx.log.stats(now).rejectionDays,
 		),
 	};
 }
@@ -272,10 +273,10 @@ function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: S
 		: "共有予定の準備を提案しました。";
 }
 export function trackFailure(log: FamilyDeliveries, slot: Slot | undefined, error: unknown): never {
-	if (slot && rejected(error)) log.rejected(slot);
+	if (slot && rejected(error)) log.rejected(slot, error.status === 401 || error.status === 403);
 	throw error;
 }
-function rejected(error: unknown) {
+function rejected(error: unknown): error is LineReplyError {
 	return (
 		error instanceof LineReplyError &&
 		error.status >= 400 &&

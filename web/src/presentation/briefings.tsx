@@ -302,6 +302,7 @@ function WeatherRecord({ stats: s }: { stats: BriefingStats }) {
 	const m = s.morningTrace;
 	const w = s.weatherTrace;
 	const f = s.weatherFetch;
+	const morning = s.morningFetch;
 	const stamp = (at: number) =>
 		new Date(at + 9 * 3600000).toISOString().slice(5, 16).replace("T", " ");
 	const reason: Record<string, string> = {
@@ -319,14 +320,18 @@ function WeatherRecord({ stats: s }: { stats: BriefingStats }) {
 		stale: "失効",
 		sent: "送信済み",
 		reserved: "送信結果不明",
-		rejected: "送信拒否",
+		rejected: "送信拒否（旧記録）",
+		refused: "送信拒否",
+		denied: "認証・権限エラー",
 	};
 	return (
 		<p>
-			天気の取得　{f ? `${stamp(f.at)} ${reason[f.outcome]}` : "記録なし"}
+			判定に使った取得記録　{f ? `${stamp(f.at)} ${reason[f.outcome]}` : "記録なし"}
 			<br />
 			{m && m.at !== w?.at && (
 				<>
+					朝の取得記録　{morning ? `${stamp(morning.at)} ${reason[morning.outcome]}` : "記録なし"}
+					<br />
 					朝の天気判定　{stamp(m.at)} {reason[m.reason === "selected" ? m.status : m.reason]}
 					<br />
 				</>
@@ -355,8 +360,17 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 				まとめのみ {s.plain}通　まとめに提案を同梱 {s.bundled}通　追加の提案 {s.extra}通
 			</p>
 			<p>
-				送信なし {s.skipped}回　送信失敗 {s.rejected}回　送信結果不明 {s.uncertain}回
+				送信なし {s.skipped}回　送信拒否 {s.rejected}回　送信結果不明 {s.uncertain}回
 			</p>
+			{!!s.denied && <p>認証・権限エラー {s.denied}回　LINEの接続設定を確認してください。</p>}
+			{s.rejected > 0 && s.rejectionDays !== undefined && (
+				<p>
+					改善相談の対象になった送信拒否の日数　{s.rejectionDays}日<br />
+					天気を含む配信 {s.weatherRejected}回　その他 {s.otherRejected}回　内訳不明{" "}
+					{s.rejected - s.weatherRejected - s.otherRejected}回<br />
+					送信拒否の原因は特定できません。自動再送はしません。
+				</p>
+			)}
 			<p>反応ボタン付きの提案 {s.proposals}件</p>
 			{rate !== null && (
 				<p>

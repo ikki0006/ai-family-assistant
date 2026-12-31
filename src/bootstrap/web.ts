@@ -9,7 +9,7 @@ import type { CalendarBindings } from "../infrastructure/google-calendar/oauth";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
-import { checkCounts, latestWeather } from "../infrastructure/persistence/d1/public-checks";
+import { checkCounts, weatherAtRevision } from "../infrastructure/persistence/d1/public-checks";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { WebDependencies } from "../presentation/router/web";
 import { assetPanel } from "./assets";
@@ -71,7 +71,8 @@ export function createWeb(
 				return stats
 					? {
 							...stats,
-							weatherFetch: await latestWeather(DB, group),
+							weatherFetch: await weatherAtRevision(DB, group, stats.weatherTrace?.revision),
+							morningFetch: await weatherAtRevision(DB, group, stats.morningTrace?.revision),
 							checks: await checkCounts(DB, group, Date.now()),
 						}
 					: null;

@@ -79,5 +79,5 @@ function finish(
 	}
 	if (!Number.isSafeInteger(result.expires) || result.expires <= now)
 		return { ...row, status: "stale" };
-	return { ...row, status: "ready", evidence: { ...result, checked: now } };
+	return { ...row, status: "ready", evidence: { ...result, checked: now, revision: row.revision } };
 }

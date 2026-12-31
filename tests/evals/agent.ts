@@ -7,6 +7,7 @@ import { investigation } from "../../src/application/improvements/reminder-inves
 import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { correctReminderClaim, reviewTime } from "../../src/domain/reminders/review";
+import { autonomy } from "./autonomy";
 import { deliveries, preparations } from "./briefings";
 import { reviews, workflows } from "./workflow";
 
@@ -260,6 +261,7 @@ const initiative: Scenario[] = [
 	},
 ];
 export const scenarios: Scenario[] = [
+	...autonomy,
 	...routing,
 	...line,
 	...approval,

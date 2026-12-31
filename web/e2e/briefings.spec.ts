@@ -42,7 +42,10 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 					plain: 3,
 					bundled: 1,
 					disabled: 0,
-					rejected: 0,
+					rejected: 3,
+					rejectionDays: 2,
+					weatherRejected: 1,
+					otherRejected: 1,
 					unknownReason: 0,
 					scheduled: 4,
 					extra: 2,
@@ -115,6 +118,9 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	const panel = page.getByRole("dialog");
 	await panel.getByRole("button", { name: /くろひつじの声かけ/ }).click();
 	await expect(panel.getByLabel("朝の配信時刻")).toHaveValue("08:00");
+	await expect(panel.getByText(/改善相談の対象になった送信拒否の日数/)).toContainText(
+		"内訳不明 1回",
+	);
 	await panel.getByText("家族の拠点と最寄り駅").click();
 	await panel.getByLabel("市区町村").fill("架空市");
 	await panel.getByLabel("最寄り駅（駅まで入力）").fill("架空駅");

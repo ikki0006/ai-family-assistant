@@ -6,7 +6,7 @@ export type CheckState = {
 	attempts: number;
 	next: number;
 	status: "active" | "failed" | "unpublished" | "ready" | "stale";
-	evidence?: { checked: number; expires: number; value: unknown };
+	evidence?: { revision?: number; checked: number; expires: number; value: unknown };
 };
 export interface PublicChecks {
 	load(): Promise<CheckState | null>;

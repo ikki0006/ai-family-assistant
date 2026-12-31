@@ -25,12 +25,17 @@ export async function recordCheck(
 		])
 		.catch(() => undefined);
 }
-export async function latestWeather(db: D1Database, group: string) {
+export async function weatherAtRevision(
+	db: D1Database,
+	group: string,
+	revision: number | null | undefined,
+) {
+	if (revision == null) return null;
 	return db
 		.prepare(
-			"SELECT at,outcome FROM public_check_activity WHERE family=? AND source='weather' AND outcome!='reused' AND at>=? ORDER BY at DESC LIMIT 1",
+			"SELECT at,outcome FROM public_check_activity WHERE family=? AND source='weather' AND sample=? AND at>=?",
 		)
-		.bind(group, Date.now() - period)
+		.bind(group, String(revision), Date.now() - period)
 		.first<{ at: number; outcome: string }>()
 		.catch(() => null);
 }

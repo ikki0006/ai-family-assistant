@@ -162,6 +162,23 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		suggestion,
 	};
 }
+// Reuse the monthly totals. A refund changes the net amount at its merchant,
+// so keep the whole merchant separate from the frequency comparison.
+export function frequencyBreakdown({ shops }: Pick<ReturnType<typeof spendingView>, "shops">) {
+	const repeated = shops.filter((s) => !s.refund && s.count > 1);
+	const single = shops.filter((s) => !s.refund && s.count === 1);
+	const refunded = shops.filter((s) => s.refund);
+	const sum = (group: typeof shops) => group.reduce((n, s) => n + s.yen, 0);
+	const focus = shops.find((s) => !s.refund && !s.necessary && s.yen > 0);
+	return {
+		repeated: sum(repeated),
+		single: sum(single),
+		refunded: sum(refunded),
+		hasRefund: refunded.length > 0,
+		focus,
+	};
+}
+
 export function validSpending(s: Spending, today: string) {
 	return (
 		s.month <= today.slice(0, 7) &&

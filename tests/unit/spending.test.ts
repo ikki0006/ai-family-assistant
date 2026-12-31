@@ -116,3 +116,41 @@ it("estimates usage categories locally including refunds and only compares compl
 	first.complete = false;
 	expect(view().purposes[0]?.average).toBeNull();
 });
+
+import { spendingInsight } from "../../src/application/balances/consult";
+import { reviewMonth } from "../../src/application/balances/review-month";
+it("keeps refunded shops separate and never targets necessary expenses", () => {
+	const month = "2025-01";
+	const cards = spendingView(
+		[
+			{
+				month,
+				source: "架空",
+				complete: false,
+				version: 1,
+				totals: [
+					{ shop: "必需", count: 1, yen: 10000, necessary: 1, refund: 0 },
+					{ shop: "返品", count: 2, yen: -300, refund: 1 },
+					{ shop: "例", count: 1, yen: 500, refund: 0 },
+				],
+			},
+		],
+		month,
+		"2025-02",
+	);
+	const result = spendingInsight(cards, true);
+	expect(result).toContain("1回のみ 10,500円");
+	expect(result).toContain("差引-300円");
+	expect(result).toContain("「例」");
+	expect(result).not.toMatch(/必需|固定費|浪費|業種/);
+});
+it("anchors an implicit month at the original request even across midnight JST", () => {
+	const ctx = {
+		at: Date.parse("2030-01-01T00:01:00+09:00"),
+		previous: { text: "支出は？", occurredAt: Date.parse("2029-12-31T23:59:00+09:00") },
+		detail: true,
+	};
+	expect(reviewMonth("もっと分析して", ctx)).toBe("2029-11");
+	expect(reviewMonth("先月は？", ctx)).toBe("2029-12");
+	expect(reviewMonth("もっと分析して", { ...ctx, previous: undefined })).toBeNull();
+});

@@ -3180,6 +3180,11 @@ it("reopens monthly data on a detail question and proposes only an anonymous inv
 			await send("もう一段詳しく見てくれる？", false);
 			expect(answers).toHaveLength(2);
 			for (const answer of answers) expect(answer).toContain("1,332円");
+			expect(answers[0]).toContain("月に複数回 1,221円、1回のみ 111円");
+			expect(answers[0]).not.toContain("1回平均");
+			expect(answers[1]).toContain("11回は1回平均111円");
+			expect(answers[1]).toContain("公開情報");
+			expect(answers[1]).not.toContain("4か月分");
 			expect(run).not.toHaveBeenCalled();
 			const stats = (await instance.briefingStats()).secretary;
 			expect(stats).toMatchObject({ assetAvailable: 2, assetLimited: 2, assetFollowups: 0 });

@@ -31,6 +31,7 @@ export interface RoutingInput {
 }
 export type Route = {
 	mode: ConversationMode;
+	spendingDetail?: boolean;
 	replyGap?: "context" | "initiative";
 	answered?: boolean;
 	continued?: boolean;
@@ -355,6 +356,7 @@ function spendingContinuation(
 	return {
 		mode: "read",
 		intent: "spending",
+		spendingDetail: true,
 		continued: true,
 		thread: input.previous,
 		approval: true,

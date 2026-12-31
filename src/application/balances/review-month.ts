@@ -2,6 +2,7 @@ import { formatJst } from "../../core/jst";
 import { shiftMonth } from "../../domain/assets/spending";
 export type ReviewContext = {
 	at: number;
+	detail?: boolean;
 	previous: { text: string; occurredAt: number } | undefined;
 };
 function period(text: string, at: number) {
@@ -25,6 +26,10 @@ function period(text: string, at: number) {
 }
 export function reviewMonth(text: string, ctx?: ReviewContext) {
 	const selected = period(text, ctx?.at ?? Date.now());
-	if (selected !== undefined || !ctx?.previous) return selected;
-	return period(ctx.previous.text, ctx.previous.occurredAt);
+	if (selected !== undefined) return selected;
+	if (!ctx?.previous) return ctx?.detail ? null : undefined;
+	const prior = period(ctx.previous.text, ctx.previous.occurredAt);
+	if (prior !== undefined || !ctx.detail) return prior;
+	// The original undated request defaulted to the preceding month in JST.
+	return shiftMonth(formatJst(ctx.previous.occurredAt).slice(0, 7), -1);
 }

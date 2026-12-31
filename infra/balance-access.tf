@@ -36,7 +36,7 @@ resource "cloudflare_zero_trust_access_application" "balances" {
       enabled                = true
       allow_any_on_localhost = false
       allow_any_on_loopback  = false
-      allowed_uris           = ["https://chatgpt.com/connector/oauth/*"]
+      allowed_uris           = ["https://chatgpt.com/connector/oauth/*", "https://claude.ai/api/mcp/auth_callback"]
     }
   }
 }

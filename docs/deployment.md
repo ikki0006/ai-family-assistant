@@ -44,9 +44,9 @@ Settings → Secrets and variables → Actions のRepository secretsを使用す
 
 R2用の鍵は実行時に生成する。本番stateにWorkerとD1がない場合や、管理中のAccess設定がSecretにない場合は停止する。GitHub上の実行は直列化し、ローカルとの競合にはR2のロックを使う。過去の実行を再利用せず、mainの最新コミットから起動する。失敗時は下記のローカル手順で詳細を確認する。
 
-### ChatGPTのMCP接続を追加するとき
+### ChatGPT・ClaudeのMCP接続を追加するとき
 
-[Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) の許可先は `https://chatgpt.com/connector/oauth/*` に固定する。ChatGPTで接続を作り直してもこのパス内のID変更に設定作業は不要。Google IdPと本人メールによる制限は維持する。別のコネクタも認可を開始できるので、承認するアプリと接続先を必ず確認する。
+[Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) の許可先は `https://chatgpt.com/connector/oauth/*` と `https://claude.ai/api/mcp/auth_callback` の2件に固定する。ChatGPTで接続を作り直してもこのパス内のID変更に設定作業は不要。Claudeでは同じ `/mcp` のURLを使い、OAuthの自動登録 (DCR) を選ぶ。Google IdPと本人メールによる制限は維持する（別の家族のメールを許可する変更ではない）。接続を追加する際は承認するアプリと接続先を必ず確認する。
 
 既存の `TF_MCP_ACCESS` 内の `redirect_uri` と `additional_redirect_uris` は無視される。次回のSecret更新時に削除してよい。Google側のコールバックは変えない。Terraformのジョブ概要とログには値を除いた差分要約が出る。
 

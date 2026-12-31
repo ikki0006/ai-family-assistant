@@ -136,25 +136,56 @@ function decisionSummary(answers) {
 		]),
 	};
 }
+// Only vetted, fixed prefixes on main. Never accept scripts or conversational text from inputs.
+async function probeFor(id) {
+	if (!/^SK[0-9]{2}$/.test(id)) return;
+	const { runnerImport } = await import("vite");
+	const {
+		module: { probes, probeLabels },
+	} = await runnerImport("./tests/evals/secretary-probes.ts");
+	if (!Object.hasOwn(probes, id)) throw Error();
+	return { count: probes[id].length, labels: new Set(probeLabels) };
+}
+export function observe(data, probe, seen, calls) {
+	const { index, observation } = data;
+	if (
+		!probe ||
+		index !== seen.length ||
+		index >= probe.count ||
+		calls !== data.calls ||
+		calls < 1 ||
+		calls > maxCalls ||
+		!Array.isArray(observation) ||
+		observation.length > probe.labels.size ||
+		!observation.every((label) => probe.labels.has(label))
+	)
+		throw Error();
+	seen.push(observation);
+}
+
 export async function trial(id, config, fetcher) {
-	if (!(await caseIds()).includes(id)) throw Error();
+	const probe = await probeFor(id);
+	const seen = [];
+	if (!probe && !(await caseIds()).includes(id)) throw Error();
 	const { meter, infer } = liveBudget(config, "conversation", fetcher);
 	const decisions = [];
 	let result;
+	function report(url, data) {
+		if (meter.reason || result) throw Error();
+		if (url === "https://eval.invalid/observation") {
+			observe(data, probe, seen, meter.calls);
+		} else {
+			if (url !== "https://eval.invalid/report" || probe || meter.calls !== data.calls)
+				throw Error();
+			result = validate(data, id);
+		}
+		return new Response(null, { status: 204 });
+	}
 	async function service(request) {
 		try {
 			const data = await request.json();
-			if (request.url === "https://eval.invalid/report") {
-				if (result || meter.reason || meter.calls !== data.calls) throw Error();
-				result = validate(data, id);
-				return new Response(null, { status: 204 });
-			}
-			if (
-				result ||
-				request.url !== "https://eval.invalid/infer" ||
-				data.provider !== "google-ai-studio"
-			)
-				throw Error();
+			if (request.url !== "https://eval.invalid/infer") return report(request.url, data);
+			if (result || data.provider !== "google-ai-studio") throw Error();
 			const model = resolveModel(data);
 			const reply = await infer(model, data.query);
 			if (model === DECISION_MODEL) decisions.push(decisionSummary(reply.answers));
@@ -174,7 +205,7 @@ export async function trial(id, config, fetcher) {
 			watch: false,
 			silent: true,
 			testTimeout: 100000,
-			testNamePattern: `conversation trial ${id}$`,
+			testNamePattern: probe ? `secretary probe ${id}$` : `conversation trial ${id}$`,
 		},
 		{
 			plugins: [
@@ -187,6 +218,11 @@ export async function trial(id, config, fetcher) {
 		},
 	);
 	await ctx.close();
+	if (probe) {
+		const reason =
+			meter.reason || (seen.length !== probe.count || process.exitCode ? "観測の途中で終了" : "");
+		return { prefix: { id, calls: meter.calls, seen, decisions, reason } };
+	}
 	if (
 		!result ||
 		meter.reason ||
@@ -205,15 +241,19 @@ if (import.meta.main && process.argv[2] === "--summary") {
 		.map((line) => JSON.parse(line));
 	process.stdout.write(JSON.stringify(aggregate(rows, await caseIds())));
 } else if (import.meta.main) {
-	const { result, reason } = await trial(process.env.TRIAL, {
+	const { result, reason, prefix } = await trial(process.env.TRIAL, {
 		gatewayId: "ai-family-assistant",
 		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
 		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
 	}).catch(() => ({ reason: "評価の設定またはケースID" }));
-	const passed = result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
-	const summary = result
-		? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
-		: `会話評価 未判定　${reason}\n`;
+	const passed = prefix
+		? !prefix.reason
+		: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
+	const summary = prefix
+		? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+		: result
+			? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+			: `会話評価 未判定　${reason}\n`;
 	process.stdout.write(summary);
 	if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
 	if (!passed) process.exitCode = 1;

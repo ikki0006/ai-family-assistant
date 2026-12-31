@@ -124,6 +124,7 @@ async function withAgent(
 	intents: string[] = [],
 	replyQuality?: string,
 	needs: string[] = [],
+	groupId = group,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -186,7 +187,7 @@ async function withAgent(
 			configurable: true,
 			value: {
 				DB: db,
-				LINE_ALLOWED_GROUP_ID: group,
+				LINE_ALLOWED_GROUP_ID: groupId,
 				AI: ai,
 				AI_GATEWAY_ID: "test",
 
@@ -210,7 +211,7 @@ async function withAgent(
 		) {
 			const id = crypto.randomUUID();
 			await instance.receive({
-				groupId: group,
+				groupId,
 				chatType: "group",
 				messageId: postback ? `postback:${id}` : id,
 				eventId: id,
@@ -4775,4 +4776,77 @@ it("fits the normal tool path and its follow-up in the same live evaluation budg
 		undefined,
 		["none", "none"],
 	);
+});
+
+import { type ProbeId, clock, probes } from "../evals/secretary-probes";
+import { observeProbe, probeNetwork, seedProbe, wrongMonth } from "./secretary-fixtures";
+
+// Run the same setup under fixed inference in CI. These observations don't contribute to
+// conversation trial passes, which require a separate, complete end-to-end rubric.
+it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(clock(id, 0));
+		const familyId = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await withAgent(
+			async (instance, run, send, answers, _buttons, _click, sql) => {
+				await seedProbe(id, db, familyId, (title, body) => savedFixture(sql, title, body));
+				const settings = Reflect.get(instance, "env");
+				settings.TAVILY_API_KEY = "synthetic";
+				const net = probeNetwork(globalThis.fetch);
+				globalThis.fetch = net.fetcher;
+				let calls = 0;
+				if (liveTrial)
+					settings.AI = {
+						gateway: () => ({
+							run: (input: unknown) => {
+								calls++;
+								return liveTrial.fetch("https://eval.invalid/infer", {
+									method: "POST",
+									body: JSON.stringify(input),
+								});
+							},
+						}),
+					};
+				else run.mockImplementation(async () => modelText("合成応答"));
+				for (const [index, input] of probes[id].entries()) {
+					vi.setSystemTime(clock(id, index));
+					const restore = id === "SK25" && index === 1 ? wrongMonth() : undefined;
+					const start = answers.length;
+					net.signals.clear();
+					try {
+						await send(input, index === 0);
+					} finally {
+						if (restore?.()) net.signals.add("fault");
+					}
+					const observation = observeProbe(
+						reviewTrace(sql),
+						answers.slice(start).join("\n"),
+						net.signals,
+					);
+					if (liveTrial) {
+						const r = await liveTrial.fetch("https://eval.invalid/observation", {
+							method: "POST",
+							body: JSON.stringify({ index, calls, observation }),
+						});
+						expect(r.ok).toBe(true);
+					} else {
+						expect(observation).not.toContain("unexpected");
+						if (restore) expect(observation).toContain("fault");
+					}
+				}
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["advice"],
+			id === "SK25" ? ["spending", "other", "spending"] : [],
+			undefined,
+			id === "SK25" ? ["card", "resume_analysis", "card"] : [],
+			familyId,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
 });

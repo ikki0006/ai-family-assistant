@@ -88,6 +88,14 @@ export const calendarApi: CalendarApi = {
 	},
 };
 export const briefingApi: import("../application/briefings").BriefingApi = {
+	async memoryRules() {
+		const response = await client.api.briefings.rules.$get(
+			{},
+			{ init: { cache: "no-store", redirect: "error" } },
+		);
+		if (!response.ok) throw Error("Rules unavailable");
+		return response.json();
+	},
 	async read() {
 		const response = await client.api.briefings.$get(
 			{},

@@ -9,6 +9,9 @@ function money(n: number) {
 }
 function Breakdown({ view: v }: { view: SpendingView }) {
 	const s = v.suggestion;
+	const [unknownOnly, filter] = useState(false);
+	const unknown = v.shops.filter((r) => r.purpose === "用途不明");
+	const shops = unknownOnly && unknown.length ? unknown : v.shops;
 	return (
 		<div className="space-y-2">
 			<p className="text-xl font-bold">
@@ -33,7 +36,7 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			{!!v.purposes?.length && (
 				<div className="space-y-1 text-sm">
 					<h3 className="font-bold">
-						{v.shops.some((r) => "familyPurpose" in r)
+						{v.shops.some((r) => r.familyPurpose)
 							? "使い道（家族の設定と店名からの推定）"
 							: "使い道（店名から推定）"}
 					</h3>
@@ -59,10 +62,31 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			)}
 			<details>
 				<summary className="cursor-pointer text-primary">利用先ごとの内訳</summary>
-				{v.shops.map((r) => (
+				{unknown.length > 0 && (
+					<div className="my-2 rounded-xl bg-secondary px-3 py-2">
+						<label className="flex min-h-11 items-center gap-2 font-bold">
+							<input
+								type="checkbox"
+								className="size-5"
+								checked={unknownOnly}
+								onChange={(e) => filter(e.target.checked)}
+							/>
+							用途不明だけ表示（{unknown.length}店）
+						</label>
+						<p>
+							店名から使い道を判断できなかった分も合計に含まれます。家族LINEで利用先と費目を伝えて設定したら「明細を再読み込み」で反映できます。
+						</p>
+					</div>
+				)}
+				{shops.map((r) => (
 					<div key={r.shop} className="border-t py-2 break-all">
 						<strong>{r.shop}</strong>
-						{"familyPurpose" in r && `（家族設定　${r.familyPurpose}）`}{" "}
+						{r.purpose && (
+							<span className="ml-2 inline-block rounded-lg bg-secondary px-2 py-1 text-xs font-bold">
+								{r.purpose}
+								{r.familyPurpose ? "（家族設定）" : r.purpose === "用途不明" ? "" : "（推定）"}
+							</span>
+						)}{" "}
 						{r.recurring && "・4か月同額"}
 						<br />
 						{money(r.yen)} ・ {r.count}回{" "}

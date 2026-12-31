@@ -398,6 +398,26 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 					)}
 				</p>
 			)}
+			{s.analysis !== undefined && (
+				<p>
+					{s.analysis
+						? `現在の配備版で確認できた支出の追加質問 ${s.analysis.evaluated}件中、再照会漏れの疑い ${s.analysis.missed}件`
+						: "現在の配備版で評価できる支出の追加質問はまだありません。"}
+				</p>
+			)}
+			{s.secretary?.contextMisses !== undefined && s.secretary.initiativeMisses !== undefined && (
+				<section className="space-y-1 border-t pt-3" aria-label="返信からの推定">
+					<h3 className="font-bold">返信からの推定（過去30日）</h3>
+					<p>
+						伝えた情報の見落とし {s.secretary.contextMisses}件　調査や提案の不足{" "}
+						{s.secretary.initiativeMisses}件
+					</p>
+					<p className="text-muted-foreground">
+						本人の訂正からAIが推定した件数です。機能別の対応漏れとは重なる場合があります。
+					</p>
+				</section>
+			)}
+			<h3 className="font-bold">提案ボタンへの反応</h3>
 			<Counts
 				items={[
 					["役立った", s.helpful],

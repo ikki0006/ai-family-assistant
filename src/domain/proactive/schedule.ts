@@ -172,6 +172,7 @@ export type BriefingStats = {
 
 	areas: import("./turn-review").AreaReview[] | null;
 	secretary: SecretaryReview | null;
+	analysis?: { evaluated: number; missed: number } | null;
 	comparison: import("./release-review").ReleaseComparison | null;
 	review: ReminderReviewStats | null;
 	scheduled: number;

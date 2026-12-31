@@ -1465,6 +1465,8 @@ it("counts only confirmed LINE rejections on distinct JST dates and offers inves
 it("offers a traceable monthly investigation once after an unfulfilled asset follow-up", async () => {
 	await withMondays(async ({ store, sql, deliver, messages, run }) => {
 		const { reviews } = store;
+		const current = crypto.randomUUID();
+		const other = crypto.randomUUID();
 		function addPair(suffix: string, observed: { assets?: 0 }) {
 			for (const [id, role] of [
 				[`first${suffix}`, "user"],
@@ -1481,20 +1483,42 @@ it("offers a traceable monthly investigation once after an unfulfilled asset fol
 				);
 				sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
 			}
-			reviews.start(`first${suffix}`, "read", "direct", true);
+			reviews.start(`first${suffix}`, "read", "direct", true, undefined, undefined, current);
 			reviews.assetResult(`first${suffix}`, "available");
 			reviews.sending(`first${suffix}`);
 			reviews.accepted(`first${suffix}`, false, false);
-			reviews.start(`next${suffix}`, "respond", "continuation", true, `answer:first${suffix}`);
+			reviews.start(
+				`next${suffix}`,
+				"respond",
+				"continuation",
+				true,
+				`answer:first${suffix}`,
+				undefined,
+				current,
+			);
 			reviews.classify([{ source: `next${suffix}`, expected: "assets" }]);
 			reviews.sending(`next${suffix}`);
 			reviews.accepted(`next${suffix}`, false, true, observed);
 		}
 		addPair("missing", {});
+		expect(reviews.analysis(monday, current)).toBeNull();
+		addPair("checked", {});
+		reviews.assetResult("nextchecked", "limited");
+		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 1, missed: 0 });
+		expect(reviews.analysis(monday)).toBeNull();
+		expect(reviews.analysis(monday, other)).toBeNull();
+		sql.exec("UPDATE turn_reviews SET release=? WHERE source='firstchecked'", other);
+		expect(reviews.analysis(monday, current)).toBeNull();
+		sql.exec(
+			"UPDATE turn_reviews SET release=?,analysis_criteria='past' WHERE source='firstchecked'",
+			current,
+		);
+		expect(reviews.analysis(monday, current)).toBeNull();
 		expect(reviews.secretary(monday)?.assetFollowups).toBe(0);
 		addPair("one", { assets: 0 });
 		expect(reviews.secretary(monday)?.assetFollowups).toBe(1);
 		addPair("two", { assets: 0 });
+		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 2, missed: 2 });
 		expect(reviews.secretary(monday)?.assetFollowups).toBe(2);
 		expect(reviews.areas(monday)?.find((row) => row.area === "assets")?.unused).toBe(2);
 		expect(reviews.areas(monday, true)?.some((row) => row.unused)).toBe(false);
@@ -1544,6 +1568,8 @@ it("offers a traceable monthly investigation once after an unfulfilled asset fol
 		expect(JSON.stringify(run.mock.calls)).not.toContain("answer:first");
 		await deliver(monday + 86400000);
 		expect(messages.filter((t) => t.includes("支出の追加質問"))).toHaveLength(1);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:firsttwo'");
+		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 1, missed: 1 });
 	}, true);
 });
 
@@ -1557,6 +1583,11 @@ it("installs the optional review column on existing stores once without backfill
 			monday,
 		);
 		first.reviews.start("old", "respond", "direct", false);
+		sql.exec("UPDATE turn_reviews SET analysis_criteria='different-model' WHERE source='old'");
+		first.reviews.classify([{ source: "old", expected: "assets" }]);
+		expect(
+			sql.exec("SELECT expected,analysis_criteria FROM turn_reviews WHERE source='old'").one(),
+		).toEqual({ expected: "assets", analysis_criteria: null });
 		sql.exec("ALTER TABLE turn_reviews DROP COLUMN reply_gap");
 		sql.exec("DELETE FROM schema_steps WHERE name='review-reply-gap'");
 		for (let i = 0; i < 2; i++) {

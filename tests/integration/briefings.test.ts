@@ -1517,7 +1517,14 @@ it("offers a traceable monthly investigation once after an unfulfilled asset fol
 		expect(reviews.secretary(monday)?.assetFollowups).toBe(0);
 		addPair("one", { assets: 0 });
 		expect(reviews.secretary(monday)?.assetFollowups).toBe(1);
+		expect(reviews.repeatedIssues(monday, current)).toEqual([]);
 		addPair("two", { assets: 0 });
+		expect(reviews.repeatedIssues(monday, current)).toEqual(["improvement:analysis"]);
+		expect(reviews.repeatedIssues(monday, other)).toEqual([]);
+		expect(reviews.repeatedIssues(monday, "")).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET release=? WHERE source='firstone'", other);
+		expect(reviews.repeatedIssues(monday, current)).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET release=? WHERE source='firstone'", current);
 		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 2, missed: 2 });
 		expect(reviews.secretary(monday)?.assetFollowups).toBe(2);
 		expect(reviews.areas(monday)?.find((row) => row.area === "assets")?.unused).toBe(2);
@@ -1570,6 +1577,7 @@ it("offers a traceable monthly investigation once after an unfulfilled asset fol
 		expect(messages.filter((t) => t.includes("支出の追加質問"))).toHaveLength(1);
 		sql.exec("DELETE FROM family_messages WHERE id='answer:firsttwo'");
 		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 1, missed: 1 });
+		expect(reviews.repeatedIssues(monday, current)).toEqual([]);
 	}, true);
 });
 
@@ -1599,5 +1607,73 @@ it("installs the optional review column on existing stores once without backfill
 				sql.exec("SELECT name FROM schema_steps WHERE name='review-reply-gap'").toArray(),
 			).toHaveLength(1);
 		}
+	});
+});
+
+it("requires distinct verified replies or observable misses and forgets withdrawn evidence", async () => {
+	await withMondays(async ({ store, sql }) => {
+		const release = crypto.randomUUID();
+		const { reviews } = store;
+		const evidence = () => reviews.repeatedIssues(monday, release);
+		function add(id: string, role = "user") {
+			sql.exec(
+				"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+				id,
+				id,
+				"2030-03-04",
+				monday - 60000,
+				role,
+			);
+			sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+		}
+		for (const id of ["a", "b"]) {
+			add(id);
+			reviews.start(id, "respond", "direct", false, undefined, undefined, release);
+			reviews.sending(id);
+			reviews.accepted(id, false, true);
+			add(`answer:${id}`, "assistant");
+			for (const suffix of ["1", "2"]) {
+				const next = id + suffix;
+				add(next);
+				reviews.start(
+					next,
+					"respond",
+					"continuation",
+					false,
+					`answer:${id}`,
+					undefined,
+					release,
+					"context",
+				);
+				reviews.sending(next);
+				reviews.accepted(next, false, true);
+			}
+			expect(evidence()).toEqual(id === "a" ? [] : ["improvement:context"]);
+		}
+		sql.exec("UPDATE turn_reviews SET reply_gap='initiative' WHERE reply_gap IS NOT NULL");
+		expect(evidence()).toEqual(["improvement:initiative"]);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:b'");
+		expect(evidence()).toEqual([]);
+		for (const id of ["passive", "silent", "used", "unused"]) {
+			add(id);
+			const plain = id === "used" || id === "unused";
+			reviews.start(
+				id,
+				plain ? "respond" : "observe",
+				id === "passive" ? "passive" : "direct",
+				false,
+				undefined,
+				undefined,
+				release,
+			);
+			reviews.classify([{ source: id, expected: "calendar" }]);
+			if (plain) {
+				reviews.sending(id);
+				reviews.accepted(id, false, true, { calendar: id === "used" ? 1 : 0 });
+			}
+			expect(evidence()).toEqual(id === "unused" ? ["improvement:area:calendar"] : []);
+		}
+		sql.exec("UPDATE turn_reviews SET delivery='unknown' WHERE source='unused'");
+		expect(evidence()).toEqual([]);
 	});
 });

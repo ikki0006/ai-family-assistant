@@ -19,6 +19,7 @@ import { pendingCollections } from "../application/reminder/garbage-reminder";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
+import { recentAutomaticIssues } from "../infrastructure/persistence/d1/improvement-repository";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
@@ -84,6 +85,10 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 	const reviews = await reminderReviews(ctx.store, ctx.db, ctx.group, now);
 	if (!reviews || reviews.length || slot.kind === "extra" || !ctx.env.GH_IMPROVEMENT_TOKEN?.trim())
 		return { reviews: reviews ?? [] };
+	const recent =
+		p.autoImprove && ctx.env.CF_VERSION_METADATA?.id
+			? await recentAutomaticIssues(ctx.db, ctx.group, ctx.env.CF_VERSION_METADATA?.id)
+			: undefined;
 	const secretary = ctx.store.reviews.secretary(now);
 	if (secretary)
 		secretary.publicFailures = (await checkCounts(ctx.db, ctx.group, now))?.failureDays ?? 0;
@@ -91,7 +96,7 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 		reviews,
 		proposal: investigation(
 			ctx.store.reviews.stats(now),
-			(key) => ctx.log.disposition(key, now) === "new",
+			(key) => !recent?.has(key) && ctx.log.disposition(key, now) === "new",
 			secretary,
 			ctx.store.reviews.areas(now, true),
 			ctx.log.stats(now).rejectionDays,

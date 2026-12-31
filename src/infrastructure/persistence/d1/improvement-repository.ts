@@ -55,6 +55,45 @@ export function createImprovementRepository(db: D1Database): ImprovementReposito
 	};
 }
 
+// The setting check and reservation must be atomic even across overlapping cron ticks.
+// The first 42 characters are "auto:" + deployment UUID + ":".
+export async function recentAutomaticIssues(db: D1Database, group: string, release?: string) {
+	const { results } = await db
+		.prepare(
+			"SELECT substr(event_id,43) AS issue FROM improvements WHERE group_id=? AND event_id LIKE 'auto:%' AND (created_at>unixepoch()-2592000 OR event_id LIKE ?)",
+		)
+		.bind(group, release ? `auto:${release}:%` : null)
+		.all<{ issue: string }>();
+	return new Set(results.map((r) => r.issue));
+}
+
+export async function reserveAutomaticImprovement(
+	db: D1Database,
+	group: string,
+	release: string,
+	issue: string,
+	specification: string,
+) {
+	return db
+		.prepare(`INSERT OR IGNORE INTO improvements
+ (id,group_id,event_id,specification,version,status,approved_at,pr_check_at)
+ SELECT ?,?,?,?,1,'dispatching',unixepoch(),unixepoch()
+ WHERE NOT EXISTS (SELECT 1 FROM family_briefings WHERE group_id=? AND coalesce(json_type(settings,'$.autoImprove'),'true')!='true')
+ AND NOT EXISTS (SELECT 1 FROM improvements WHERE group_id=? AND event_id LIKE 'auto:%'
+ AND (created_at>unixepoch()-86400 OR (created_at>unixepoch()-2592000 AND substr(event_id,43)=?)))
+ RETURNING id,group_id AS groupId,specification,version,status`)
+		.bind(
+			crypto.randomUUID(),
+			group,
+			`auto:${release}:${issue}`,
+			specification,
+			group,
+			group,
+			issue,
+		)
+		.first<Improvement>();
+}
+
 // Reserve a small batch before network I/O. Only approvals made after migration
 // have a due time. A missing dispatch response can still result in a real PR.
 export async function reserveImprovementChecks(db: D1Database, group: string) {

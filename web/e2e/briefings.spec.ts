@@ -9,6 +9,7 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 		level: "standard",
 		limit: 2,
 		conversations: true,
+		autoImprove: true,
 		preparation: true,
 		quietFrom: "22:00",
 		quietTo: "08:00",
@@ -140,8 +141,13 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByLabel("朝の配信時刻").fill("08:15");
 	await panel.getByRole("radio", { name: /積極的/ }).check();
 	await panel.getByLabel("追加の提案は1日").selectOption("3");
+	const automation = panel.getByLabel("繰り返す対応漏れの修正案を自動で作る");
+	await expect(automation).toBeChecked();
+	await automation.uncheck();
 	await panel.getByText("声かけ設定を保存").click();
 	await expect(panel.getByText("家族の設定を保存しました。")).toBeVisible();
+	await expect(automation).not.toBeChecked();
+	expect(settings.autoImprove).toBe(false);
 	await expect(panel.getByText("反応ボタン付きの提案 3件")).toBeVisible();
 	await expect(panel).toContainText("まとめに提案を同梱 1通");
 	await expect(panel).toContainText("反応率 67%");

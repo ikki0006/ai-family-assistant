@@ -20,6 +20,7 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
+import { scheduleImprovement } from "./automatic-improvement";
 import { collectionStore } from "./collection-check";
 import type { Bindings } from "./create-app";
 
@@ -76,6 +77,7 @@ export class ConversationMemory {
 				throw error;
 			}
 		});
+		await scheduleImprovement(this.env, this.store.reviews, now);
 	}
 	async organize(token: string) {
 		if (this.organizing) return;

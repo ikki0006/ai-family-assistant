@@ -45,12 +45,24 @@ export async function handleImprovement(
 	if (!(await dependencies.repository.claim(input.groupId, id, version))) {
 		return "この依頼はすでに実行依頼済みです。GitHub Actionsの実行履歴を確認してください。";
 	}
+	return (await dispatchClaimed(request, dependencies))
+		? "確認した内容の実装を依頼しました。GitHub Actionsで検証し、改善PRができたらこのトークにリンクをお送りします。失敗時はPRを作りません。"
+		: "実行受付を確認できませんでした。重複実行を避けるため自動再送しません。GitHub Actionsの実行履歴を確認してください。";
+}
+
+export async function dispatchClaimed(
+	request: Improvement,
+	{
+		repository,
+		dispatcher,
+	}: { repository: ImprovementRepository; dispatcher: ImprovementDispatcher },
+) {
 	try {
-		await dependencies.dispatcher.dispatch(request);
-		await dependencies.repository.finish(input.groupId, id, "dispatched");
-		return "確認した内容の実装を依頼しました。GitHub Actionsで検証し、改善PRができたらこのトークにリンクをお送りします。失敗時はPRを作りません。";
+		await dispatcher.dispatch(request);
+		await repository.finish(request.groupId, request.id, "dispatched");
+		return true;
 	} catch {
-		await dependencies.repository.finish(input.groupId, id, "uncertain");
-		return "実行受付を確認できませんでした。重複実行を避けるため自動再送しません。GitHub Actionsの実行履歴を確認してください。";
+		await repository.finish(request.groupId, request.id, "uncertain");
+		return false;
 	}
 }

@@ -10,6 +10,7 @@ const preferences = z
 		version: z.int().nonnegative(),
 		...homeFields,
 		locationVersion: z.int().nonnegative().optional(),
+		autoImprove: z.boolean().optional(),
 		assetReminder: z.boolean().default(false),
 		morning: z.boolean(),
 		morningAt: time,

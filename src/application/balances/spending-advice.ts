@@ -57,6 +57,13 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 // Validate currency literals, never infer intent from user wording.
 function amountsMatch(text: string, amounts: Set<number | undefined>) {
 	const value = text.normalize("NFKC").replaceAll(",", "");
+	// For other money formats use the verified display instead of guessing at a conversion.
+	if (
+		/[〇零一二三四五六七八九十百千壱弐参拾][〇零一二三四五六七八九十百千万億0-9]*\s*円|[万億]\d+円|\d+\s*千円/u.test(
+			value,
+		)
+	)
+		return false;
 	for (const m of value.matchAll(/([+-]?\d+(?:\.\d+)?)\s*(万|億)?円|¥\s*([+-]?\d+(?:\.\d+)?)/gu)) {
 		const scale = m[2] === "万" ? 10000 : m[2] === "億" ? 100000000 : 1;
 		if (!amounts.has(Number(m[1] ?? m[3]) * scale)) return false;

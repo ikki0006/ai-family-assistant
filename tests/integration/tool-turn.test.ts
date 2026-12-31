@@ -4277,10 +4277,12 @@ it("uses the verified aggregate instead of a generated unsupported yen figure", 
 	});
 	await withAgent(
 		async (_, run, send, answers) => {
-			run.mockResolvedValueOnce(modelText("外食が1.2万円です"));
-			await send("2022年1月の分類を検討して");
-			expect(answers[0]).toContain("512円");
-			expect(answers[0]).not.toContain("1.2万");
+			for (const amount of ["1.2万円", "9万9千円", "十万円"]) {
+				run.mockResolvedValueOnce(modelText(`外食が${amount}です`));
+				await send("2022年1月の分類を検討して");
+				expect(answers.at(-1)).toContain("512円");
+				expect(answers.at(-1)).not.toContain(amount);
+			}
 		},
 		1,
 		[],
@@ -4289,6 +4291,6 @@ it("uses the verified aggregate instead of a generated unsupported yen figure", 
 		[],
 		["spending"],
 		undefined,
-		["analysis"],
+		["analysis", "analysis", "analysis"],
 	);
 });

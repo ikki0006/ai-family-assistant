@@ -68,9 +68,9 @@ export function createDecisionEngine(
 
 function checkResponse(response: Response, log?: Diagnostics) {
 	if (response.ok) return;
-	if ([402, 429].includes(response.status)) {
+	if (response.status === 402 || response.status === 429) {
 		log?.failure("llm_rate_or_budget_limited", response.status);
-		throw new AiUsageLimitError();
+		throw new AiUsageLimitError(response.status);
 	}
 	log?.failure("llm_api_failed", response.status);
 	throw new Error("Decision rejected");

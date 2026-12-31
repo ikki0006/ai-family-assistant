@@ -32,8 +32,7 @@ export async function analyzePhoto(
 				return "この画像形式は読み取れませんでした。JPEG・PNG・WebPの写真を送り直してください。";
 			return "写真を取得できませんでした。写真を送り直してください。";
 		}
-		if (error instanceof AiUsageLimitError)
-			return "AIの残高・利用上限により、今は写真を解析できません。";
+		if (error instanceof AiUsageLimitError) return error.guidance;
 		return "今は写真を読み取れませんでした。少し待ってから、もう一度写真を送ってください。";
 	}
 }

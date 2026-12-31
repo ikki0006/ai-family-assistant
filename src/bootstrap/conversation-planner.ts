@@ -765,7 +765,7 @@ function generationFailure(error: unknown, reference: string) {
 		return "メッセージが長いため、内容を分けて送ってください。";
 	const message =
 		error instanceof AiUsageLimitError
-			? "AIの残高不足、または予算・利用回数の上限により、今は回答できません。"
+			? error.guidance
 			: "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
 	return `${message}（確認コード ${reference}）`;
 }

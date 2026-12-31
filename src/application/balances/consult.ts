@@ -169,6 +169,9 @@ function cardSummary({ current, shops, total, previous, purposes }: CardReview) 
 				(p) =>
 					`${p.name}（推定） ${yen(p.yen)}${p.average === null ? "" : `（直前3か月平均 ${yen(p.average)}）`}`,
 			),
+		purposes.some((p) => p.name === "用途不明")
+			? "「用途不明」は、明細はあるものの、利用先名から使い道を推定できなかった分です。合計に含んでいます。"
+			: "",
 		top.length ? "利用額の多い順" : "",
 		...top.map((r) => `・${r.shop}　${yen(r.yen)}（${r.count}回）`),
 	]
@@ -270,7 +273,7 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 		...split,
 		advice,
 		limitedBreakdown(cards) && unclassified.length
-			? `用途不明のうち、${unclassified.map((s) => s.shop).join("・")}で計${yen(unclassified.reduce((n, s) => n + s.yen, 0))}です。まずこの${unclassified.length}件の利用先について、公開情報で業種を確認し、用途を絞れる分から分類を見直すのがおすすめです。`
+			? `用途不明のうち、${unclassified.map((s) => s.shop).join("・")}で計${yen(unclassified.reduce((n, s) => n + s.yen, 0))}です。まずこの利用先について、公開情報で業種を確認し、用途を絞れる分から分類を見直すのがおすすめです。`
 			: "",
 	]
 		.filter(Boolean)
@@ -281,8 +284,8 @@ function cardNote(cards: CardReview, card: string, detail: boolean) {
 	if (!card) {
 		const months = cards.nearbyMonths;
 		return months?.length
-			? `この月のカード明細は見つかりませんでした。${months.join("、")}の明細はあります。請求月と利用月がずれることがあるので、${months[0]}の支出を利用先別の金額と回数で見るのがおすすめです。`
-			: "この月のカード明細は見つかりませんでした。請求月と利用月がずれることがあるので、利用日を基準に前後の月を確認できます。";
+			? `この月のカード明細は未登録です。${months.join("、")}の明細はあります。請求月と利用月がずれることがあるので、${months[0]}の支出を利用先別の金額と回数で見るのがおすすめです。`
+			: "この月のカード明細は未登録です。請求月と利用月がずれることがあるので、まず利用日を基準に前後の月を確認できます。同じカードの確認済み明細が4か月分そろうと、支出の増加も比較できます。";
 	}
 	if (review && !detail) return suggestion(review);
 	return [

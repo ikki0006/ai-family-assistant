@@ -38,7 +38,7 @@ import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
-import { readToolsPrompt } from "../application/prompts/read-tools";
+import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
 import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
@@ -96,6 +96,7 @@ export class ConversationPlanner {
 	private preview = false;
 	private priorRequest: ConversationSnapshot["messages"][number] | undefined;
 	private monthlyRead = false;
+	private spendingDetail = false;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -157,6 +158,7 @@ export class ConversationPlanner {
 	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
+		this.spendingDetail = route.spendingDetail;
 		if (route.continues) {
 			const quote = job.quotedMessageId ?? precedingExchange(snapshot.messages)?.reply.id;
 			const source = this.store.threads.requestForReply(route.thread, quote, job.followupId);
@@ -173,7 +175,7 @@ export class ConversationPlanner {
 			route.intent !== "preferences" &&
 			latest
 		)
-			return this.prepareInquiry(job, latest, route.intent, route.spendingDetail);
+			return this.prepareInquiry(job, latest, route.intent);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
@@ -439,7 +441,6 @@ export class ConversationPlanner {
 			NonNullable<Routed["intent"]>,
 			"remember" | "once" | "read_link" | "preferences"
 		>,
-		detail: boolean,
 	) {
 		const db = this.env.DB;
 		if (intent === "leave_home" && db) {
@@ -449,7 +450,7 @@ export class ConversationPlanner {
 		if (intent === "leave_home") return;
 		const plan = await directInquiry(intent, {
 			assets: async (view) => {
-				const tool = this.assetTool(job, latest, detail);
+				const tool = this.assetTool(job, latest);
 				if (!tool) return;
 				await tool.read({ view });
 				if (this.assetCommit) return { commit: this.assetCommit };
@@ -475,18 +476,18 @@ export class ConversationPlanner {
 		this.preview = plan.operation?.action === "finance_preview";
 		return preparedTurn(plan, latest.speaker);
 	}
-	private assetTool(
-		job: GenerationJob,
-		latest: ConversationSnapshot["messages"][number],
-		detail = false,
-	) {
+	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
 		if (
 			!this.env.DB ||
 			latest.speaker === "unknown" ||
 			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		)
 			return;
-		const context = { at: latest.occurredAt, previous: this.priorRequest, detail };
+		const context = {
+			at: latest.occurredAt,
+			previous: this.priorRequest,
+			detail: this.spendingDetail,
+		};
 		return familyAssetQuery(
 			this.env.DB,
 			job.groupId,
@@ -508,7 +509,7 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
-		const asset = !job.passive && this.assetTool(job, latest);
+		const asset = (!job.passive || this.spendingDetail) && this.assetTool(job, latest);
 		if (asset) tools.push(asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
@@ -685,7 +686,11 @@ export class ConversationPlanner {
 					facts: selected,
 					...(quote ? { quotedBotMessage: Array.from(quote).slice(0, 2000).join("") } : {}),
 				},
-				{ jobs, spaces, instructions },
+				{
+					jobs,
+					spaces,
+					instructions: this.spendingDetail ? [...instructions, monthlyReadPrompt] : instructions,
+				},
 			);
 	}
 	private searchConditions(

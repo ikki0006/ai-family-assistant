@@ -3412,3 +3412,58 @@ it("does not send a second model request after a definitive routing limit", asyn
 		["limited", "limited"],
 	);
 });
+
+it.each(["continuation", "history", "answer"])(
+	"keeps ordinary tools and reopens verified spending after an indirect correction (%s)",
+	async (relation) => {
+		await assetPanel(db, group).saveSpending({
+			month: "2024-02",
+			version: 0,
+			source: "架空明細",
+			complete: true,
+			entries: Array.from({ length: 10 }, (_, i) => ({
+				day: "2024-02-01",
+				key: String(i),
+				shop: i < 7 ? "架空商店甲" : "架空商店乙",
+				yen: 101,
+			})),
+		});
+		await withAgent(
+			async (_, run, send, answers) => {
+				await send("2024年2月の支出を振り返って", false);
+				if (relation !== "continuation") {
+					run.mockResolvedValueOnce(modelText("内訳の情報を教えてください。明細はありますか？"));
+					await send("分類の根拠を知りたい", false);
+				}
+				run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+				await send(
+					relation === "continuation"
+						? "どうして分類できないの？ 分析をお願い"
+						: "ファイルでもう共有したよね",
+					false,
+				);
+				const last = answers.at(-1);
+				expect(last).toContain("2024-02");
+				expect(last).toContain("架空商店甲　707円（7回）");
+				expect(last).toContain("上位2店で計1,010円");
+				expect(last).toContain("残り0円");
+				const declared = run.mock.calls.at(-1)?.[0].query.tools[0].functionDeclarations;
+				expect(declared.map((t: { name: string }) => t.name)).toEqual(
+					expect.arrayContaining(["read_family_assets", "search_conversations", "list_tasks"]),
+				);
+				expect(
+					declared.find((t: { name: string }) => t.name === "read_family_assets")
+						.parametersJsonSchema.properties.view.enum,
+				).toEqual(expect.arrayContaining(["spending", "household", "summary"]));
+				expect(JSON.stringify(run.mock.calls)).not.toMatch(/架空商店甲|1,010|707円/);
+				expect(run).toHaveBeenCalledTimes(relation === "continuation" ? 1 : 2);
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", relation],
+			["spending", "other", "other"],
+		);
+	},
+);

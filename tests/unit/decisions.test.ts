@@ -399,12 +399,57 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		intent: "spending",
 		continued: true,
 	});
+	expect(JSON.parse(decisionRequest(current).input).monthlyReview).toBe(true);
+	expect(
+		JSON.parse(
+			decisionRequest({
+				...current,
+				recent: [message, reply, { ...next, speaker: "someone-else" }],
+			}).input,
+		).monthlyReview,
+	).toBeUndefined();
 	const pending = {
 		thread: current.previous,
 		text: "明細はありますか？",
 		improvement: false,
 		latest: true,
 	};
+	decide.mockResolvedValueOnce({ ...answers, directed_to_bot: { noul: 0.8, confidence: 1 } });
+	const ambiguous = await routeConversation(current, { decide });
+	expect(ambiguous.clarification).toContain("メンション");
+	expect(ambiguous.intent).toBeUndefined();
+	expect(ambiguous.spendingDetail).toBeUndefined();
+	decide.mockResolvedValueOnce({ ...answers, relation: { choice: "history", confidence: 1 } });
+	expect(await routeConversation(current, { decide })).toMatchObject({
+		mode: "read",
+		spendingDetail: true,
+	});
+	for (const choice of ["history", "answer", "continuation"]) {
+		const relation = { choice, confidence: 1 };
+		decide.mockResolvedValueOnce({
+			...answers,
+			relation,
+			intent: { choice: "spending", confidence: 1 },
+		});
+		expect(await routeConversation({ ...current, pending }, { decide })).toMatchObject({
+			mode: "read",
+			intent: "spending",
+			spendingDetail: true,
+			answered: true,
+		});
+		decide.mockResolvedValueOnce({ ...answers, relation });
+		const planned = await routeConversation({ ...current, pending }, { decide });
+		expect(planned).toMatchObject({
+			mode: choice === "history" ? "read" : "respond",
+			spendingDetail: true,
+			answered: true,
+		});
+		expect(planned.intent).toBeUndefined();
+	}
+	decide.mockResolvedValueOnce({ ...answers, relation: { choice: "unclear", confidence: 1 } });
+	expect((await routeConversation({ ...current, pending }, { decide })).clarification).toContain(
+		"再送は不要",
+	);
 	for (const change of [{ latest: false }, { thread: "another" }, { improvement: true }]) {
 		const held = await routeConversation(
 			{ ...current, priorMonthly: true, pending: { ...pending, ...change } },

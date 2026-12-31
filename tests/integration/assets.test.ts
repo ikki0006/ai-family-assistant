@@ -1172,6 +1172,9 @@ it("selects private plan answers after routing and never writes a hypothetical a
 		complete: true,
 		entries: [{ day: "2025-11-05", key: "sample", shop: "別カード店", yen: 1300 }],
 	});
+	const earlier = await ask("spending", "2025年11月の振り返り");
+	expect(earlier).toContain("1,300円");
+	expect(earlier).not.toMatch(/架空商店|5,400円/);
 	const answer = await ask("household", "家計の様子は？");
 	expect(answer).toContain("5,400円");
 	expect(answer).toContain("80,000円");

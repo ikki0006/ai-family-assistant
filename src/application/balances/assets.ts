@@ -46,8 +46,12 @@ export async function reviewFor(
 		spendingReview(shiftMonth(month, -1), cards ?? (await cardReview(store, month, "comparison")));
 	return { funds, household, review };
 }
-async function cardReview(store: AssetStore, today: string, scope: "comparison" | "available") {
-	const month = shiftMonth(today, -1);
+async function cardReview(
+	store: AssetStore,
+	today: string,
+	scope: "comparison" | "available",
+	month = shiftMonth(today, -1),
+) {
 	const totals = await store.spendingSummary(shiftMonth(month, -3), month, scope);
 	return spendingView(totals, month, today);
 }
@@ -80,12 +84,12 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				new Date(now + 32400000).toISOString().slice(0, 7),
 			);
 		},
-		async monthlyReview() {
+		async monthlyReview(target) {
 			const now = clock();
 			const month = new Date(now + 32400000).toISOString().slice(0, 7);
 			const [accounts, cards] = await Promise.all([
 				store.accounts(new Date(now).toISOString(), "monthly"),
-				cardReview(store, month, "available"),
+				cardReview(store, month, "available", target),
 			]);
 			return { ...(await reviewFor(store, accounts, month, cards)), cards };
 		},

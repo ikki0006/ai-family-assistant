@@ -207,6 +207,7 @@ export async function routeThread(
 	);
 	const thread = route.thread ?? crypto.randomUUID();
 	const proposal = needsApproval(route);
+	const continues = !!(route.continued || route.answered || effective.quotedMessageId);
 
 	return locked(async () => {
 		const meta = store.meta();
@@ -226,6 +227,7 @@ export async function routeThread(
 			mode: route.mode,
 			job: effective,
 			notice,
+			continues,
 			clarification: route.clarification,
 			improvement: route.improvement,
 			intent: route.intent,

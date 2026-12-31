@@ -1,4 +1,3 @@
-import { scheduleContext } from "../conversation/schedule-context";
 import { collectionRows } from "../lists/manage-lists";
 import type { ListAction } from "../lists/manage-lists";
 import { scopedFacts } from "../memory/memory-commands";
@@ -7,10 +6,11 @@ import type { GarbageScheduleStore } from "../ports/garbage-schedule";
 import type { LongTermMemory } from "../ports/long-term-memory";
 import type { ReadTool } from "../ports/read-tools";
 import type { ScheduleCommand } from "../ports/schedule-command";
+import { scheduleReadTools } from "./schedule-tools";
 
 import { reminderRows, taskRows } from "../schedules/inventory";
 import type { ScheduleContext } from "../schedules/manage-schedule";
-import { garbageTool, lineTools, scheduleTools } from "../tools/registry";
+import { lineTools, scheduleTools } from "../tools/registry";
 
 export type Repositories = ScheduleContext & {
 	lists: FamilyLists;
@@ -19,12 +19,13 @@ export type Repositories = ScheduleContext & {
 };
 
 // The inventory belongs to one turn only. A model cannot target an unseen row.
-export function lineInventory(ctx: Repositories, question: string) {
+export function lineInventory(ctx: Repositories, question: string, readOnly = false) {
 	const { group, now } = ctx;
 	const tasks = new Map<string, { version: number; title: string }>();
 	const reminders = new Map<string, { version: number; title: string }>();
 	let state: ListState | undefined;
-	const reads: ReadTool[] = [
+	const schedule = scheduleReadTools(group, question, now, ctx);
+	const inventory: ReadTool[] = [
 		{
 			name: "list_tasks",
 			description: scheduleTools.list_tasks.description,
@@ -51,12 +52,11 @@ export function lineInventory(ctx: Repositories, question: string) {
 				);
 			},
 		},
-		{
-			...garbageTool,
-			async read() {
-				return JSON.stringify(scheduleContext([], await ctx.garbage.load(), question, now));
-			},
-		},
+	];
+	const reads: ReadTool[] = [
+		...schedule.map((tool) =>
+			readOnly ? tool : (inventory.find((item) => item.name === tool.name) ?? tool),
+		),
 		{
 			name: "list_collections",
 			description: lineTools.list_collections,

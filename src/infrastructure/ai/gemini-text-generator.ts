@@ -219,57 +219,45 @@ async function runTurns(
 	commands: CommandTool[],
 	diagnostics?: Diagnostics,
 ): Promise<AgentResult> {
-	const initial = commands.filter((t) => !t.afterRead);
-	const declarations = [...tools, ...initial];
-	for (const tool of declarations) diagnostics?.tool?.(tool.name, true);
-	const raw = await readResponse(await request(history, declarations), diagnostics);
-	if (!declarations.length) return { text: readCompletion(raw) };
-	const command = selectedCommand(raw, initial);
-	if (command) return command;
+	let turns = history;
+	let available = tools;
+	let allowed = commands.filter((t) => !t.afterRead);
 	const seen = new Set<string>();
-	const followup = await readCalls(raw, tools, seen, diagnostics);
-	if (!followup || followup === "repeat") return { text: readCompletion(raw) };
-	if (followup.directReply !== undefined) return { text: followup.directReply };
-	const historyTools = tools.filter((t) => t.parametersJsonSchema && !t.answerOnly);
-	if (historyTools.some((t) => followup.names.includes(t.name)))
-		return historyAnswer(
-			request,
-			[...history, ...followup.turns],
-			[...historyTools, ...tools.flatMap((t) => t.afterHistory ?? [])],
-			seen,
-			diagnostics,
-		);
-	const allowed = followup.answerOnly
-		? []
-		: commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
-	const final = await readResponse(
-		await request([...history, ...followup.turns], allowed),
-		diagnostics,
-	);
-	const selected = selectedCommand(final, allowed);
-	if (selected) return selected;
+	for (const tool of [...tools, ...allowed]) diagnostics?.tool?.(tool.name, true);
+	// Reads can refine the next lookup. A write can only follow its own initial inventory.
+	for (let round = 0; round < 3; round++) {
+		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
+		if (!available.length && !allowed.length) return { text: readCompletion(raw) };
+		const command = selectedCommand(raw, allowed);
+		if (command) return command;
+		const next = await readCalls(raw, available, seen, diagnostics);
+		if (!next) return { text: readCompletion(raw) };
+		if (next === "repeat") break;
+		if (next.directReply !== undefined) return { text: next.directReply };
+		turns = [...turns, ...next.turns];
+		if (next.answerOnly) break;
+		allowed = followupCommands(commands, next.names, round);
+		available = remainingReads(tools, seen);
+	}
+	return finalAnswer(await readResponse(await request(turns, []), diagnostics));
+}
+
+function finalAnswer(final: unknown): AgentResult {
 	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
 		throw new ModelFailure("llm_unexpected_tool");
 	return { text: readCompletion(final) };
 }
 
-// A history lookup may need search → topic → exact quote. Never offer writes after reading history.
-async function historyAnswer(
-	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
-	history: unknown[],
-	tools: ReadTool[],
-	seen: Set<string>,
-	diagnostics?: Diagnostics,
-): Promise<AgentResult> {
-	for (let i = 0; i < 2; i++) {
-		const raw = await readResponse(await request(history, tools), diagnostics);
-		const next = await readCalls(raw, tools, seen, diagnostics);
-		if (next === "repeat") break;
-		if (!next) return { text: readCompletion(raw) };
-		if (next.directReply !== undefined) return { text: next.directReply };
-		history.push(...next.turns);
-	}
-	return { text: readCompletion(await readResponse(await request(history, []), diagnostics)) };
+function remainingReads(tools: ReadTool[], seen: Set<string>) {
+	return tools.filter((t) => t.parametersJsonSchema || !seen.has(t.name));
+}
+
+function followupCommands(commands: CommandTool[], reads: string[], round: number) {
+	return commands.filter(
+		(t) =>
+			t.name === "search_web" ||
+			(round === 0 && reads.length === 1 && t.afterRead && t.afterRead === reads[0]),
+	);
 }
 
 async function readCalls(

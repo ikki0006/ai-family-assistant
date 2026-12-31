@@ -35,6 +35,7 @@ export interface TurnPlan {
 	commit?: () => Promise<string>;
 }
 export interface AgentTurn {
+	readOnly?: boolean;
 	calendar?:
 		| ((intent: import("../ports/calendar-accounts").CalendarIntent) => Promise<TurnPlan>)
 		| undefined;
@@ -67,7 +68,7 @@ export async function runAgent(
 		channel: "line" as const,
 		now: Date.now(),
 	};
-	const inventory = lineInventory(ctx, latest.text);
+	const inventory = lineInventory(ctx, latest.text, turn.readOnly);
 	const result = await select(input, [...inventory.reads, ...(turn.historyTools ?? [])]);
 	if ("text" in result) return answer(result.text);
 	const { selected } = result;

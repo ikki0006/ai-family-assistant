@@ -126,3 +126,42 @@ it("rejects personal identifiers before reserving quota or contacting search", a
 	expect(search).not.toHaveBeenCalled();
 	expect(reserve).not.toHaveBeenCalled();
 });
+
+it.each(["架空店 876円", "架空店 2024年2月", "家族の私的なメモ", "カード番号", "別の施設"])(
+	"does not disclose non-candidate terms in a financial follow-up (%s)",
+	async (query) => {
+		const search = vi.fn();
+		const reserve = vi.fn();
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce(JSON.stringify({ query }))
+			.mockResolvedValueOnce("手元での候補を示します。");
+		const answer = await answerWithSearch(input, { generate }, { search }, reserve, 0, {
+			latest: "どこから手を付けよう",
+			previous: [],
+			monthly: true,
+			priorAnswer: "・架空店　876円（1回）\n・カード番号　12円（1回）",
+		});
+		expect(search).not.toHaveBeenCalled();
+		expect(reserve).not.toHaveBeenCalled();
+		expect(answer.text).toContain("手元での候補");
+		expect(answer.text).not.toContain("参考URL");
+	},
+);
+it("gives a tentative recommendation without claiming a source when advice search fails", async () => {
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"query":"架空駅 施設"}')
+		.mockResolvedValueOnce("天候に左右されない案を優先します。");
+	const search = vi.fn().mockRejectedValue(Error("private"));
+	const answer = await answerWithSearch(input, { generate }, { search }, async () => true, 0, {
+		latest: "どうしよう",
+		previous: [],
+		advice: true,
+		priorAnswer: "架空駅の予定",
+	});
+	expect(answer.text).toContain("検索に失敗");
+	expect(answer.text).toContain("天候に左右されない");
+	expect(answer.text).not.toMatch(/参考URL|private/);
+	expect(search).toHaveBeenCalledOnce();
+});

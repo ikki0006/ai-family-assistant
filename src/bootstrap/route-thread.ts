@@ -193,6 +193,8 @@ function acknowledgeResend(
 	const pair = precedingExchange(input.recent);
 	if (
 		!pair ||
+		// This is a short-lived delivery acknowledgement, never a topic selection rule.
+		pair.latest.occurredAt - pair.reply.occurredAt > 5 * 60000 ||
 		pair.user.text !== pair.latest.text ||
 		pair.user.id === pair.latest.id ||
 		!store.reviews.answeredWithLimit(pair.user.id)
@@ -313,7 +315,7 @@ export async function routeThread(
 			directed: !passive || route.directed === true,
 			notice,
 			continues,
-			resuming: !!route.thread,
+			resuming: !!route.thread || !!route.lookup,
 			clarification: route.clarification,
 			improvement: route.improvement,
 			intent: route.intent,

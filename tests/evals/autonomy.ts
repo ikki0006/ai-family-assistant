@@ -41,7 +41,7 @@ async function month(text: string, prior?: string) {
 	if (result.intent !== "spending" || result.mode !== "read") return false;
 	const plan = await directInquiry(result.intent, {
 		assets: async (view) => ({
-			answer: `${view}/${reviewMonth(text, { at: now, previous: prior ? { text: prior, occurredAt: now - 10000 } : undefined })}`,
+			answer: `${view}/${reviewMonth(text, { at: now, resolvedMonth: prior ? reviewMonth(prior, { at: now - 10000 }) : undefined })}`,
 		}),
 		memory: undefined,
 		calendar: false,

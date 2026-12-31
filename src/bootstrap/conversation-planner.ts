@@ -155,7 +155,7 @@ export class ConversationPlanner {
 		if (
 			verified &&
 			this.canReadAssets(job, latest.speaker) &&
-			reviewMonth(latest.text, { at: latest.occurredAt, previous: undefined }) === undefined
+			reviewMonth(latest.text, { at: latest.occurredAt }) === undefined
 		) {
 			this.store.reviews.resuming(latest.id, verified.origin);
 		}
@@ -482,7 +482,7 @@ export class ConversationPlanner {
 		if (!this.env.DB || !this.canReadAssets(job, latest.speaker)) return;
 		const context = {
 			at: latest.occurredAt,
-			previous: undefined,
+
 			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
 			detail: this.spendingDetail,
 		};
@@ -499,8 +499,7 @@ export class ConversationPlanner {
 			(result, target) => {
 				this.monthlyRead = true;
 				const resumed =
-					this.monthly &&
-					reviewMonth(latest.text, { at: latest.occurredAt, previous: undefined }) === undefined;
+					this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 				const origin = resumed && this.monthly ? this.monthly.origin : latest.id;
 				this.store.reviews.assetResult(latest.id, result, target && { ...target, origin });
 			},

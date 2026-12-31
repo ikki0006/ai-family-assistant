@@ -78,7 +78,11 @@ export function routingContext(input: RoutingInput, monthly = false) {
 		}));
 		const body = JSON.stringify({
 			...fixed,
-			recent: earlier.map((m, n) => ({ n, ...excerpt(m, size) })),
+			recent: earlier.map((m, n) => {
+				// Keep the previous answer's reasoning when older turns need clipping.
+				const priorAnswer = n === earlier.length - 1 && m.role === "assistant";
+				return { n, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
+			}),
 			threads,
 		});
 		if (contextSize(body) <= conversationBudgetBytes) return body;

@@ -179,7 +179,7 @@ WorkerのConnect to Gitから対象リポジトリを接続する。GitHub App�
 旧環境で `NODE_VERSION` と `PNPM_VERSION` を固定している場合は、更新のマージ前にBuild変数から両方を削除する。次のビルドログで選ばれたバージョンを確認する。
 
 Build用の認証トークンと実行時Secretは別管理。`.env.cloudflare`はアップロードしない。
-Terraform applyは自動実行しない。D1の更新は下記のDeploy commandで行う。push後はBuild履歴と`/health`を確認する。現在Git連携設定をTerraformで管理する実装はない。
+Terraform applyは自動実行しない。D1の更新は下記のDeploy commandで行う。push後はWorkers BuildsのVersion IDの先頭8文字と`/health`の応答ヘッダー`X-Worker-Version`を照合する。ここで確認できるのは応答したWorkerの版まで。個別のLINE処理は該当時刻のログで実行した版を確認する。現在Git連携設定をTerraformで管理する実装はない。
 
 ## DB更新・旧版からの移行
 

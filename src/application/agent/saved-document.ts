@@ -19,6 +19,7 @@ type Source = {
 type Context = {
 	text: string;
 	thread: string;
+	monthly: boolean;
 	link: Link | null | undefined;
 	quote: string | undefined;
 };
@@ -77,6 +78,10 @@ export function savedDocumentTool(
 				term(ctx.text, args.query, 100),
 			);
 			const first = rows[0];
+			if (!first && ctx.monthly && ctx.link === undefined && !ctx.quote && !args.space) {
+				record();
+				return "資料は該当なし。支出の集計は保存資料とは別です。前の回答についての相談ならその内容から具体策を提案し、保存資料自体を求めている場合だけ資料名を確認してください。";
+			}
 			if (!first || rows.length > 1) {
 				record(
 					!first

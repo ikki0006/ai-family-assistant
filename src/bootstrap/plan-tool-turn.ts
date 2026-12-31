@@ -65,7 +65,22 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 	);
 	if (turn.settings) return settingsPlan(turn, run);
 	return runAgent(
-		turn,
+		{
+			...turn,
+			diagnostic: turn.log,
+			finishRead: async (input) => {
+				if (Date.now() >= turn.deadline) throw Error("Read deadline");
+				const finish = createGeminiToolAgent(
+					turn.ai,
+					turn.gateway,
+					turn.log,
+					turn.deadline - Date.now(),
+				);
+				const result = await finish(input, [], []);
+				if (!("text" in result)) throw Error("Unexpected command");
+				return result.text;
+			},
+		},
 		{
 			...scheduleRepositories(db),
 			...(turn.onRegistration ? { onRegistration: turn.onRegistration } : {}),

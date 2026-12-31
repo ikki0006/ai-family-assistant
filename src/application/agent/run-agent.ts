@@ -1,10 +1,16 @@
 import type { ConversationMessage, GenerationInput } from "../conversation/conversation";
-import { type ConversationReply, parseReplyChoices } from "../conversation/reply-choices";
+import type { ConversationReply } from "../conversation/reply-choices";
 import type { SourceConsultation } from "../improvements/consult-source";
 import { type ListAction, parseListAction } from "../lists/manage-lists";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
 import type { ScheduleCommand } from "../ports/schedule-command";
+import {
+	type ReadEvidence,
+	type ReplyPolicy,
+	completeSearchReads,
+	verifiedReply,
+} from "./verified-reply";
 
 import { manageSchedule } from "../schedules/manage-schedule";
 import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval-policy";
@@ -34,19 +40,22 @@ export interface TurnPlan {
 	listVersion?: number;
 	commit?: () => Promise<string>;
 }
-export type ReadEvidence = { name: string; output: string };
+export type { ReadEvidence };
 function keepEvidence(tool: ReadTool, evidence: ReadEvidence[]): ReadTool {
-	if (tool.answerOnly) return tool;
 	return {
 		...tool,
 		async read(args) {
 			const output = await tool.read(args);
-			evidence.push({ name: tool.name, output });
+			evidence.push(
+				tool.answerOnly
+					? { name: tool.name, output: "", isolated: true }
+					: { name: tool.name, output },
+			);
 			return output;
 		},
 	};
 }
-export interface AgentTurn {
+export interface AgentTurn extends ReplyPolicy {
 	readOnly?: boolean;
 	calendar?:
 		| ((intent: import("../ports/calendar-accounts").CalendarIntent) => Promise<TurnPlan>)
@@ -87,7 +96,7 @@ export async function runAgent(
 		input,
 		tools.map((tool) => keepEvidence(tool, evidence)),
 	);
-	if ("text" in result) return answer(result.text);
+	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected } = result;
 	switch (selected.kind) {
 		case "calendar":
@@ -123,22 +132,27 @@ export async function runAgent(
 			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 		}
 		case "search_web": {
-			const reply = await turn.search?.(evidence);
-			return {
-				answer: reply?.text ?? "検索は現在利用できません。",
-				choices: reply?.choices ?? [],
-				question: reply?.question,
-			};
+			return searchPlan(turn, evidence, tools);
 		}
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}
 }
-function answer(raw: string) {
-	const { text, ...details } = parseReplyChoices(raw);
-	return { answer: text, ...details };
+async function searchPlan(
+	turn: AgentTurn,
+	evidence: ReadEvidence[],
+	tools: ReadTool[],
+): Promise<TurnPlan> {
+	const reads = await completeSearchReads(turn, evidence, tools);
+	if (!reads)
+		return { answer: "必要な登録情報を確認できなかったため、検索結果との照合は未完了です。" };
+	const reply = await turn.search?.(reads);
+	return {
+		answer: reply?.text ?? "検索は現在利用できません。",
+		choices: reply?.choices ?? [],
+		question: reply?.question,
+	};
 }
-
 function collectionPlan(
 	action: unknown,
 	inventory: ReturnType<typeof lineInventory>,

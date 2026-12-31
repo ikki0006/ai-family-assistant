@@ -4047,10 +4047,14 @@ it("probe C: unsupported refusal passes if a plain response is selected", async 
 			const reply = "台帳へのアクセス手段がありません。";
 			run.mockResolvedValueOnce(modelText(reply));
 			await send("修正済みだよ。2023年4月の利用明細も見せて");
-			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("read_family_assets");
-			expect(answers[0]).toEqual(reply);
-			expect(run).toHaveBeenCalledTimes(1);
-			expect(reviewTrace(sql)).toMatchObject({ purpose: "respond", stop: "plain", reads: {} });
+			expect(answers[0]).toContain("2023-04");
+			expect(answers[0]).not.toEqual(reply);
+			expect(run).not.toHaveBeenCalled();
+			expect(reviewTrace(sql)).toMatchObject({
+				purpose: "card",
+				stop: "direct",
+				reads: { assets: ["selected", "direct"] },
+			});
 		},
 		1,
 		["new"],
@@ -4058,6 +4062,8 @@ it("probe C: unsupported refusal passes if a plain response is selected", async 
 		0,
 		[],
 		["other"],
+		undefined,
+		["card"],
 	);
 });
 it("probe D: direct spending returns the right month without generation", async () => {
@@ -4171,4 +4177,118 @@ it("leaves the spending report out of a subsequent public facility query", async
 			undefined,
 			multiple ? ["card", "card", "none"] : ["card", "none"],
 		);
+});
+
+it("recovers a structured unsupported denial once, including after a failed topic choice", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(
+			modelText('確認します。\n{"text":"照会不能","missing":"read_family_assets"}'),
+		);
+		await send("2023年4月のカード利用を確認して");
+		expect(run).toHaveBeenCalledOnce();
+		expect(answers[0]).toContain("2023-04");
+		expect(answers[0]).not.toContain("照会不能");
+	});
+});
+it.each(["list_tasks", "list_reminders", "get_garbage_schedule"])(
+	"checks a missed %s once without enabling commands",
+	async (name) => {
+		await withAgent(
+			async (_, run, send, answers, _b, _c, sql) => {
+				run
+					.mockResolvedValueOnce(modelText("確認できません"))
+					.mockResolvedValueOnce(modelText("確認結果です"));
+				await send("登録分を確認して");
+				expect(answers[0]).toBe("確認結果です");
+				expect(run).toHaveBeenCalledTimes(2);
+				expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
+				expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain(name);
+				expect(JSON.stringify(reviewTrace(sql))).toContain("included");
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			["schedule"],
+			undefined,
+			[name],
+		);
+	},
+);
+it("never promotes an invented source to a write or replays a correction", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(modelText('{"text":"未登録","source":"create_task"}'));
+		await send("何がある？");
+		expect(answers[0]).toContain("未確認");
+		expect(run).toHaveBeenCalledOnce();
+	});
+});
+
+it("adds required local task evidence before Web search without copying it to the query", async () => {
+	await withAgent(
+		async (instance, run, send, answers, _b, _c, sql) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+			const original = globalThis.fetch;
+			globalThis.fetch = async (url, init) =>
+				String(url).includes("tavily")
+					? Response.json({
+							results: [{ title: "営業日", url: "https://example.test/page", content: "水曜休み" }],
+						})
+					: original(url, init);
+			run
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"query":"架空施設 営業日"}'))
+				.mockResolvedValueOnce(modelText("水曜は避けます"));
+			await send("用事と休館日を確認して");
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).not.toContain("list_tasks");
+			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("list_tasks");
+			expect(answers[0]).toContain("水曜");
+			expect(reviewTrace(sql).reads.tasks).toEqual(["selected", "returned", "included"]);
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["schedule"],
+		undefined,
+		["list_tasks"],
+	);
+});
+
+it("stops after one recovery if the reply still requests the same data", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		const missing = () => modelText('{"text":"なし","missing":"list_tasks"}');
+		run.mockResolvedValueOnce(missing()).mockResolvedValueOnce(missing());
+		await send("タスク一覧を知りたい");
+		expect(answers[0]).toContain("未確認");
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+});
+
+it("uses the verified aggregate instead of a generated unsupported yen figure", async () => {
+	await assetPanel(db, group).saveSpending({
+		month: "2022-01",
+		version: 0,
+		source: "テスト",
+		complete: true,
+		entries: [{ day: "2022-01-10", shop: "架空文具店", yen: 512, key: "private" }],
+	});
+	await withAgent(
+		async (_, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("外食が1.2万円です"));
+			await send("2022年1月の分類を検討して");
+			expect(answers[0]).toContain("512円");
+			expect(answers[0]).not.toContain("1.2万");
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["spending"],
+		undefined,
+		["analysis"],
+	);
 });

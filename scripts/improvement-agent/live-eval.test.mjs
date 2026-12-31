@@ -468,3 +468,17 @@ test("aggregate only independent scored trials, rejecting added data and mixed r
 	assert.deepEqual(validate({ ...rows[0], stages: ["matched"] }, "A1").stages, ["matched"]);
 	assert.throws(() => validate({ ...rows[0], calls: 0 }, "A1"));
 });
+
+test("prefix reports contain only fixed observations, in sequence, separate from full trials", async () => {
+	const { observe } = await import("./conversation.mjs");
+	const probe = { count: 1, labels: new Set(["reply"]) };
+	const seen = [];
+	const data = { index: 0, calls: 1, observation: ["reply"] };
+	assert.throws(() => observe(data, undefined, seen, 1));
+	assert.throws(() => observe({ ...data, observation: ["free-form"] }, probe, seen, 1));
+	assert.throws(() => observe({ ...data, index: 1 }, probe, seen, 1));
+	assert.throws(() => observe(data, probe, seen, 2));
+	observe(data, probe, seen, 1);
+	assert.deepEqual(seen, [["reply"]]);
+	assert.throws(() => observe(data, probe, seen, 1));
+});

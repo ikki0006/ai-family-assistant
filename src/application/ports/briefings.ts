@@ -41,7 +41,20 @@ export type BriefingPanel = BriefingSettings & {
 };
 
 export type SettingsPatch = Partial<
-	Pick<Preferences, "morning" | "morningAt" | "evening" | "eveningAt" | "level" | "weather">
+	Pick<
+		Preferences,
+		| "morning"
+		| "morningAt"
+		| "evening"
+		| "eveningAt"
+		| "level"
+		| "weather"
+		| "municipality"
+		| "district"
+		| "station"
+		| "walkMinutes"
+		| "weatherLinked"
+	>
 >;
 export type PreferenceChange = {
 	type: "preferences";

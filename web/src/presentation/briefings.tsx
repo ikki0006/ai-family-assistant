@@ -16,6 +16,57 @@ const levels = [
 	["active", "積極的", "30分ごとに、期限のない話や少し先の準備も検討します。"],
 ] as const;
 const field = "rounded-xl border bg-background min-h-11 px-2 text-base min-w-0";
+function HomeFields({
+	p,
+	change,
+}: { p: Preferences; change: (next: Partial<Preferences>) => void }) {
+	return (
+		<details className="space-y-3">
+			<summary className="cursor-pointer font-medium">家族の拠点と最寄り駅</summary>
+			<p className="text-sm text-muted-foreground">
+				番地や建物名は入力しないでください。地域を変更すると以前の収集表の案内を止め、徒歩分数をリセットします。市区町村の変更時は町名・駅も再設定してください。経路サービスには送信しません。
+			</p>
+			<label className="grid gap-1">
+				市区町村
+				<input
+					className={field}
+					maxLength={32}
+					value={p.municipality ?? ""}
+					onChange={(e) => change({ municipality: e.target.value })}
+				/>
+			</label>
+			<label className="grid gap-1">
+				町名・丁目（任意）
+				<input
+					className={field}
+					maxLength={32}
+					value={p.district ?? ""}
+					onChange={(e) => change({ district: e.target.value })}
+				/>
+			</label>
+			<label className="grid gap-1">
+				最寄り駅（駅まで入力）
+				<input
+					className={field}
+					maxLength={32}
+					value={p.station ?? ""}
+					onChange={(e) => change({ station: e.target.value })}
+				/>
+			</label>
+			<label className="grid gap-1">
+				徒歩分数（任意）
+				<input
+					type="number"
+					className={field}
+					min={1}
+					max={180}
+					value={p.walkMinutes ?? ""}
+					onChange={(e) => change({ walkMinutes: e.target.value ? Number(e.target.value) : null })}
+				/>
+			</label>
+		</details>
+	);
+}
 function Form({
 	settings,
 	api,
@@ -58,9 +109,12 @@ function Form({
 	async function save() {
 		if (p.morning && p.evening && p.morningAt === p.eveningAt)
 			return say("朝と夜は別の時刻にしてください。");
+		if ((p.weatherLinked || p.district) && !p.municipality)
+			return say("市区町村を入力してください。");
+		if (p.walkMinutes && !p.station) return say("最寄り駅を入力してください。");
 		busy(true);
 		try {
-			const result = await api.save(p);
+			const result = await api.save(settingsPatch(p, settings));
 			await reload();
 			set(undefined);
 			say(
@@ -124,17 +178,24 @@ function Form({
 					))}
 				</fieldset>
 				<div>
+					<HomeFields p={p} change={change} />
 					{check("conversations", "会話の続きから提案")}
 					{check("preparation", "予定の準備を提案")}
 					<label className="grid gap-2 font-medium">
 						天気の提案エリア
 						<select
 							className={field}
-							value={p.weather ?? "off"}
+							value={p.weatherLinked ? "home" : (p.weather ?? "off")}
 							onChange={(e) =>
-								change({ weather: e.target.value as NonNullable<Preferences["weather"]> })
+								e.target.value === "home"
+									? change({ weatherLinked: true })
+									: change({
+											weatherLinked: false,
+											weather: e.target.value as NonNullable<Preferences["weather"]>,
+										})
 							}
 						>
+							<option value="home">拠点に合わせる（未対応地域はオフ）</option>
 							<option value="off">提案しない</option>
 							<option value="tokyo">東京地方</option>
 							<option value="saitama">埼玉県南部</option>
@@ -512,4 +573,12 @@ function Counts({ items }: { items: [string, string | number][] }) {
 			))}
 		</dl>
 	);
+}
+
+function settingsPatch(p: Preferences, settings: Preferences) {
+	const patch = { ...p };
+	if (p.station === settings.station) patch.station = undefined;
+	if (p.walkMinutes === settings.walkMinutes) patch.walkMinutes = undefined;
+	if (p.district === settings.district) patch.district = undefined;
+	return patch;
 }

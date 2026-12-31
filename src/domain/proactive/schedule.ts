@@ -2,6 +2,12 @@ import { formatJst } from "../reminders/recurrence";
 
 export interface Preferences {
 	version: number;
+	municipality?: string | undefined;
+	district?: string | undefined;
+	station?: string | undefined;
+	walkMinutes?: number | null | undefined;
+	weatherLinked?: boolean | undefined;
+	locationVersion?: number | undefined;
 	assetReminder: boolean;
 	weather?: "off" | "tokyo" | "saitama" | "chiba" | "yokohama" | undefined;
 	morning: boolean;

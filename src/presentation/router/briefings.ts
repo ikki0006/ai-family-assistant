@@ -2,11 +2,14 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { BriefingPanel } from "../../application/ports/briefings";
 import { changeSettings } from "../../application/proactive/preferences";
+import { homeFields } from "../home";
 import type { WebContext } from "./calendar";
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5][05]$/);
 const preferences = z
 	.strictObject({
 		version: z.int().nonnegative(),
+		...homeFields,
+		locationVersion: z.int().nonnegative().optional(),
 		assetReminder: z.boolean().default(false),
 		morning: z.boolean(),
 		morningAt: time,

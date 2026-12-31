@@ -3113,3 +3113,35 @@ it.each(["apply", "stale", "unsend", "collection"])(
 		);
 	},
 );
+
+it("uses a confirmed family station and walk time for explicit departures", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, buttons, click) => {
+			run.mockResolvedValueOnce(
+				response("change_briefings", {
+					municipality: "架空市",
+					district: "架空町1丁目",
+					station: "架空駅",
+					walkMinutes: 12,
+				}),
+			);
+			await send("家族の拠点を架空市架空町1丁目、最寄りは架空駅で徒歩12分にして", false);
+			expect(answers[0]).toContain("架空駅");
+			const ok = buttons[0]?.[0];
+			if (!ok) throw Error("no confirmation");
+			await click(ok);
+			expect(await briefingSettings(db, group).load()).toMatchObject({
+				station: "架空駅",
+				walkMinutes: 12,
+			});
+			await send("架空駅の08:30発に乗るには余裕5分で何時に出ればいい？", false);
+			expect(answers.at(-1)).toContain("08:13");
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["preferences", "leave_home"],
+	);
+});

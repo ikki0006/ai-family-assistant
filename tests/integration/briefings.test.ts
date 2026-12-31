@@ -829,7 +829,7 @@ it("backs off once on network failure and never treats unpublished as confirmed"
 	expect(await check(3600000)).toBe("skipped");
 });
 
-import { refreshWeather, weatherFor } from "../../src/bootstrap/weather";
+import { refreshWeather, scheduleWeather, weatherFor } from "../../src/bootstrap/weather";
 import { slots } from "../../src/domain/proactive/schedule";
 it("reuses a single public forecast and isolates new settings", async () => {
 	await db.exec(checksMigration.replaceAll("\n", " "));
@@ -1166,5 +1166,58 @@ it("does not adopt a forecast when the family switches regions during the fetch"
 		await deliver(monday);
 		expect(messages[0]).not.toContain("傘");
 		expect(messages).toHaveLength(1);
+	});
+});
+
+it("recovers a transient outage before the morning briefing and tracks the 80% evening rain separately", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	await withMondays(async ({ group, deliver, messages, sql }) => {
+		await briefingSettings(db, group).save({ ...defaults, weather: "tokyo" });
+		const morning = Date.parse("2031-12-31T08:00:00+09:00");
+		const send = globalThis.fetch;
+		let reads = 0;
+		globalThis.fetch = async () => {
+			if (++reads <= 2) throw Error("temporary outage");
+			return Response.json([
+				{
+					reportDatetime: "2031-12-31T05:00:00+09:00",
+					timeSeries: [
+						{
+							timeDefines: ["2031-12-31T18:00:00+09:00"],
+							areas: [{ area: { code: "130010" }, pops: ["80"] }],
+						},
+					],
+				},
+			]);
+		};
+		for (const min of [30, 25, 20, 15, 10, 5]) {
+			const tick = morning - min * 60000;
+			vi.mocked(Date.now).mockReturnValue(tick + 400);
+			const post = vi.fn();
+			const prefs = await briefingSettings(db, group).load();
+			await scheduleWeather(
+				db,
+				{ send: post } as unknown as Queue,
+				group,
+				tick,
+				prefs,
+				(slot, at) => new FamilyDeliveries(sql).available(slot, prefs, at),
+			);
+			if (post.mock.calls.length)
+				await refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, tick);
+		}
+		globalThis.fetch = send;
+		expect(reads).toBe(3);
+		await deliver(morning);
+		await deliver(morning);
+		expect(messages).toHaveLength(1);
+		expect(messages[0]).toContain("18〜24時の降水確率が80%");
+		expect(new FamilyDeliveries(sql).weatherTrace(morning)).toMatchObject({
+			reason: "selected",
+			status: "sent",
+			revision: 6,
+		});
 	});
 });

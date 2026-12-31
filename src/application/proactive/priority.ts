@@ -4,6 +4,7 @@ import type { Decision } from "../ports/briefings";
 import type { Suggestion as AgentSuggestion, Candidate } from "./suggest";
 export type Suggestion = AgentSuggestion | WeatherAdvice;
 export type Selection = {
+	trace?: import("../../domain/proactive/schedule").WeatherTrace | undefined;
 	decision: Decision;
 	choice?: Suggestion | undefined;
 	linked?: boolean | undefined;

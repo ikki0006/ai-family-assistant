@@ -4,6 +4,7 @@ export type Opportunity = {
 	window: string;
 	until: number;
 	retryUnpublished?: boolean;
+	recoveryAfter?: number;
 };
 export function evidence(state: CheckState | null, scope: string, now: number) {
 	if (
@@ -19,8 +20,12 @@ export function due(state: CheckState | null, op: Opportunity, now: number) {
 	if (!state || state.scope !== op.scope) return true;
 	if (state.status === "active" && now < state.next) return false;
 	if (state.window !== op.window) return true;
+	// A later opportunity may recover a missed forecast, once per publication.
+	if (op.recoveryAfter && state.status !== "ready" && state.attempts === 2)
+		return now >= state.next + op.recoveryAfter;
 	return (
 		(state.status === "active" ||
+			(op.recoveryAfter !== undefined && state.status === "stale") ||
 			state.status === "failed" ||
 			(op.retryUnpublished === true && state.status === "unpublished")) &&
 		state.attempts < 2 &&

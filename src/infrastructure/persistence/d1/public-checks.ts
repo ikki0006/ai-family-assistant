@@ -25,6 +25,15 @@ export async function recordCheck(
 		])
 		.catch(() => undefined);
 }
+export async function latestWeather(db: D1Database, group: string) {
+	return db
+		.prepare(
+			"SELECT at,outcome FROM public_check_activity WHERE family=? AND source='weather' AND outcome!='reused' AND at>=? ORDER BY at DESC LIMIT 1",
+		)
+		.bind(group, Date.now() - period)
+		.first<{ at: number; outcome: string }>()
+		.catch(() => null);
+}
 export async function checkCounts(db: D1Database, family: string, now: number) {
 	return db
 		.prepare(`SELECT count(*) FILTER(WHERE outcome='ready') ready,

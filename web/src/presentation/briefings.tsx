@@ -235,6 +235,51 @@ export function Briefings({ api }: { api: BriefingApi }) {
 	);
 }
 
+function WeatherRecord({ stats: s }: { stats: BriefingStats }) {
+	const m = s.morningTrace;
+	const w = s.weatherTrace;
+	const f = s.weatherFetch;
+	const stamp = (at: number) =>
+		new Date(at + 9 * 3600000).toISOString().slice(5, 16).replace("T", " ");
+	const reason: Record<string, string> = {
+		ready: "取得成功",
+		active: "取得中",
+		missing: "保存した予報なし",
+		unpublished: "未掲載",
+		expired: "期限切れ",
+		quiet: "対象時間外",
+		failed: "取得・参照失敗",
+		clear: "提案条件外",
+		duplicate: "同じ提案を抑止",
+		priority: "別の提案を優先",
+		limited: "直近の提案により未評価",
+		stale: "失効",
+		sent: "送信済み",
+		reserved: "送信結果不明",
+		rejected: "送信拒否",
+	};
+	return (
+		<p>
+			天気の取得　{f ? `${stamp(f.at)} ${reason[f.outcome]}` : "記録なし"}
+			<br />
+			{m && m.at !== w?.at && (
+				<>
+					朝の天気判定　{stamp(m.at)} {reason[m.reason === "selected" ? m.status : m.reason]}
+					<br />
+				</>
+			)}
+			天気の判定　
+			{w ? (
+				<>
+					{stamp(w.at)} {reason[w.reason === "selected" ? w.status : w.reason]}
+					{w.revision !== null && `（取得処理 第${w.revision}版）`}
+				</>
+			) : (
+				"記録なし"
+			)}
+		</p>
+	);
+}
 function Results({ stats: s }: { stats: BriefingStats }) {
 	const reacted = s.helpful + s.later + s.dismiss;
 	const rate = s.proposals ? Math.round((reacted * 100) / s.proposals) : null;
@@ -255,6 +300,7 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 					反応率 {rate}%（{reacted}件）　反応なし {s.proposals - reacted}件は未評価
 				</p>
 			)}
+			<WeatherRecord stats={s} />
 			{checks && (
 				<p>
 					公開情報の確認　取得成功 {checks.ready}回　未掲載 {checks.unpublished}回　取得失敗{" "}

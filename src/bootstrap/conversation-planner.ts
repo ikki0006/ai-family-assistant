@@ -212,11 +212,24 @@ export class ConversationPlanner {
 			{
 				commit: async () =>
 					(await data.current())
-						? response.answer
+						? data.checkedAnswer(response.answer)
 						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
 			},
 			latest.speaker,
 		);
+	}
+	private readCards(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		if (route.need === "resume_card") this.spendingDetail = true;
+		if (!this.canReadAssets(job, latest.speaker))
+			return preparedTurn(
+				{ answer: "家族の資産を照会できる送信元を確認できませんでした。" },
+				latest.speaker,
+			);
+		return this.prepareInquiry(job, latest, "spending");
 	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
@@ -228,14 +241,9 @@ export class ConversationPlanner {
 		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
 		if (isCardAdvice(route)) return this.analyze(job, route, latest);
-		if (
-			route.intent &&
-			route.intent !== "remember" &&
-			route.intent !== "once" &&
-			route.intent !== "read_link" &&
-			route.intent !== "preferences"
-		)
-			return this.prepareInquiry(job, latest, route.intent);
+		if (needsCardRead(route)) return this.readCards(job, route, latest);
+		const inquiry = directIntent(route.intent);
+		if (inquiry) return this.prepareInquiry(job, latest, inquiry);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
@@ -616,7 +624,7 @@ export class ConversationPlanner {
 	): Promise<TurnPlan> {
 		const { snapshot, requireApproval, advice } = route;
 		const passiveSuggestion = route.mode === "suggest";
-		const readOnly = route.mode === "read";
+		const { readOnly, required, allowRecovery } = readPolicy(route, !!this.analysis);
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
@@ -638,6 +646,8 @@ export class ConversationPlanner {
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			requiredRead: required,
+			allowRecovery,
 			settings: route.intent === "preferences",
 			readOnly,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
@@ -863,6 +873,47 @@ export class ConversationPlanner {
 			},
 		);
 	}
+}
+function directIntent(intent: Routed["intent"]) {
+	if (
+		intent !== "remember" &&
+		intent !== "once" &&
+		intent !== "read_link" &&
+		intent !== "preferences"
+	)
+		return intent;
+}
+function needsCardRead(route: Routed) {
+	return (
+		route.directed &&
+		route.mode !== "suggest" &&
+		!route.improvement &&
+		!route.notice &&
+		(!route.intent || route.intent === "spending") &&
+		(route.need === "card" || route.need === "resume_card")
+	);
+}
+function readPolicy(route: Routed, analysis: boolean) {
+	const allowRecovery = recoverable(route) && !analysis;
+	const required = allowRecovery ? requiredRead(route) : undefined;
+	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
+}
+function recoverable(route: Routed) {
+	return (
+		route.directed &&
+		route.mode !== "suggest" &&
+		!route.intent &&
+		!route.improvement &&
+		!route.notice
+	);
+}
+function requiredRead(route: Routed) {
+	if (
+		route.need === "list_tasks" ||
+		route.need === "list_reminders" ||
+		route.need === "get_garbage_schedule"
+	)
+		return route.need;
 }
 function isCardAdvice(route: Routed) {
 	if (!route.directed || route.mode === "suggest" || route.improvement || route.notice)

@@ -78,3 +78,25 @@ it("does not call the model again or send a second reply after a LINE error", as
 	expect(generate).toHaveBeenCalledOnce();
 	expect(reply).toHaveBeenCalledOnce();
 });
+
+import { verifiedReply } from "../../src/application/agent/verified-reply";
+it("accepts the actual isolated source and refuses a second read after isolation", async () => {
+	const read = vi.fn();
+	const tools = [{ name: "list_tasks", read, description: "" }];
+	const evidence = [{ name: "read_family_calendar", isolated: true as const, output: "" }];
+	const turn = { input: { system: "", messages: [] }, allowRecovery: true };
+	expect(
+		(
+			await verifiedReply(
+				turn,
+				'{"text":"確認済み","source":"read_family_calendar"}',
+				evidence,
+				tools,
+			)
+		).answer,
+	).toBe("確認済み");
+	expect(
+		(await verifiedReply(turn, '{"text":"再照会","missing":"list_tasks"}', evidence, tools)).answer,
+	).toContain("未確認");
+	expect(read).not.toHaveBeenCalled();
+});

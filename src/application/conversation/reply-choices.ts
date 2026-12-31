@@ -41,12 +41,27 @@ export interface ConversationReply {
 	question?: boolean;
 }
 
-export function parseReplyChoices(raw: string): ConversationReply {
+function envelope(raw: string) {
 	const value = raw.trim();
 	const block =
-		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?(\{\s*"(?:text|choices|question)"[\s\S]*?\})[ \t]*(?:\s*\x60{3})?(?=\r?\n|$)/i.exec(
+		/(?:^|\n)[ \t]*(?:\x60{3}(?:json)?\s*)?(\{\s*"(?:text|choices|question|missing|source)"[\s\S]*?\})[ \t]*(?:\s*\x60{3})?(?=\r?\n|$)/i.exec(
 			value,
 		);
+	return { value, block };
+}
+export function replyReference(raw: string) {
+	const { value, block } = envelope(raw);
+	try {
+		const body = JSON.parse(block?.[1] ?? value);
+		if (typeof body?.text !== "string") return;
+		if (typeof body.missing === "string") return { name: body.missing, missing: true };
+		if (typeof body.source === "string") return { name: body.source, missing: false };
+	} catch {
+		return;
+	}
+}
+export function parseReplyChoices(raw: string): ConversationReply {
+	const { value, block } = envelope(raw);
 	try {
 		const v = JSON.parse(block?.[1] ?? value);
 		const prefix = plainText(value.slice(0, block?.index ?? 0));

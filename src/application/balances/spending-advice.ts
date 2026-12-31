@@ -27,7 +27,24 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		shops,
 		purposes: data.purposes.map(({ name, yen }) => ({ name, yen })),
 	});
+	const amounts = new Set([
+		data.total,
+		unknown,
+		...data.purposes.map((p) => p.yen),
+		...shops.flatMap((s) => [s.yen, s.remainingIfClassified]),
+	]);
 	return {
+		checkedAnswer: (text: string) =>
+			amountsMatch(text, amounts)
+				? text
+				: [
+						`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
+						`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
+						"提案の金額を集計と照合できなかったため、確認できた内訳を示します。",
+						...shops
+							.filter((s) => s.unclassified)
+							.map((s) => `${s.shop} ${s.yen.toLocaleString("ja-JP")}円`),
+					].join("\n"),
 		month,
 		merchants,
 		output,
@@ -35,4 +52,21 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		registered: version > 0,
 		current: async () => (await panel.spending(month)).current.version === version,
 	};
+}
+
+// Validate currency literals, never infer intent from user wording.
+function amountsMatch(text: string, amounts: Set<number | undefined>) {
+	const value = text.normalize("NFKC").replaceAll(",", "");
+	// For other money formats use the verified display instead of guessing at a conversion.
+	if (
+		/[〇零一二三四五六七八九十百千壱弐参拾][〇零一二三四五六七八九十百千万億0-9]*\s*円|[万億]\d+円|\d+\s*千円/u.test(
+			value,
+		)
+	)
+		return false;
+	for (const m of value.matchAll(/([+-]?\d+(?:\.\d+)?)\s*(万|億)?円|¥\s*([+-]?\d+(?:\.\d+)?)/gu)) {
+		const scale = m[2] === "万" ? 10000 : m[2] === "億" ? 100000000 : 1;
+		if (!amounts.has(Number(m[1] ?? m[3]) * scale)) return false;
+	}
+	return true;
 }

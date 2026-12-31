@@ -69,6 +69,14 @@ export class SessionConversationStore implements ConversationStore {
 		);
 		sql.exec("CREATE TABLE IF NOT EXISTS family_resets (id TEXT PRIMARY KEY,at INTEGER NOT NULL)");
 	}
+	// Retain the original for summaries, excluding preference settings from learned facts.
+	settingsSource(id: string) {
+		this.sql.exec(
+			"INSERT OR IGNORE INTO memory_processed SELECT id,at FROM family_messages WHERE id=? AND role='user'",
+			id,
+		);
+		this.sql.exec("DELETE FROM memory_lease");
+	}
 	hasUserMessage(id: string) {
 		return (
 			this.sql.exec("SELECT 1 FROM family_messages WHERE id=? AND role='user'", id).toArray()

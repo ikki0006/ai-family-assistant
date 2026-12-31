@@ -14,7 +14,7 @@ export type Forecast = {
 	temperatures: { at: number; c: number }[];
 };
 export function weatherScope(p: Preferences) {
-	return p.weather && p.weather !== "off" ? `${p.weather}/${p.version}` : undefined;
+	return p.weather && p.weather !== "off" ? p.weather : undefined;
 }
 function cycle(at: number) {
 	const start = dayStart(formatJst(at).slice(0, 10));

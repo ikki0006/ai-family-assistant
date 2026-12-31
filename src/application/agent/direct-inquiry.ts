@@ -2,7 +2,10 @@ import type { Route } from "../decisions/route-conversation";
 import { scheduleHelp } from "../tools/registry";
 import type { TurnPlan } from "./run-agent";
 
-type Inquiry = Exclude<NonNullable<Route["intent"]>, "remember" | "once" | "read_link">;
+type Inquiry = Exclude<
+	NonNullable<Route["intent"]>,
+	"remember" | "once" | "read_link" | "preferences"
+>;
 export async function directInquiry(
 	intent: Inquiry,
 	deps: {

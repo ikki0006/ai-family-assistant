@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { BriefingPanel } from "../../application/ports/briefings";
+import { changeSettings } from "../../application/proactive/preferences";
 import type { WebContext } from "./calendar";
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5][05]$/);
 const preferences = z
@@ -40,7 +41,8 @@ export function briefingRouter(service?: BriefingPanel) {
 				return c.json({ error: "forbidden" }, 403);
 			const value = preferences.safeParse(await c.req.json().catch(() => null));
 			if (!value.success) return c.json({ error: "invalid" }, 400);
-			if (!(await service.save(value.data))) return c.json({ error: "conflict" }, 409);
+			if (!(await changeSettings(service, value.data.version, value.data)))
+				return c.json({ error: "conflict" }, 409);
 			return c.json({ ok: true }, 200);
 		});
 }

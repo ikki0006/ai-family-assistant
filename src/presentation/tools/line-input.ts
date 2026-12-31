@@ -40,6 +40,31 @@ function parameters(schema: z.ZodObject) {
 	const { $schema, ...json } = z.toJSONSchema(schema, { io: "input" });
 	return json;
 }
+const settings = z.strictObject({
+	morning: z.boolean().optional(),
+	evening: z.boolean().optional(),
+	morningAt: z
+		.string()
+		.regex(/^([01]\d|2[0-3]):[0-5][05]$/)
+		.optional(),
+	eveningAt: z
+		.string()
+		.regex(/^([01]\d|2[0-3]):[0-5][05]$/)
+		.optional(),
+	weather: z.enum(["tokyo", "saitama", "chiba", "yokohama", "off"]).optional(),
+	level: z.enum(["quiet", "standard", "active"]).optional(),
+	collectionOnly: z.boolean().optional(),
+});
+export const settingCommand: CommandTool = {
+	name: "change_briefings",
+	description:
+		"家族の朝夜まとめと声かけの恒久設定を変更する案。明示した変更項目だけ指定、時刻は日本時間HH:mm（5分単位）。時刻だけの指定で有効・無効を変えない。ごみだけの変更はcollectionOnly=trueのみ。単発や曖昧な要望なら質問する。保存には確認が必要。",
+	parametersJsonSchema: parameters(settings),
+};
+export function settingsInput(call: ToolCall) {
+	if (call.name !== settingCommand.name) return;
+	return settings.safeParse(call.args).data;
+}
 export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 	const tools: CommandTool[] = (Object.keys(scheduleInputs) as WriteName[]).map((name) => {
 		const afterRead = requires[name];

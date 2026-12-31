@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BellRing } from "lucide-react";
 import { useState } from "react";
+import { nextBriefing } from "../../../shared/briefings";
 import type {
 	BriefingApi,
 	BriefingStats,
@@ -94,8 +95,9 @@ function Form({
 						{time("eveningAt", "夜の配信時刻")}
 					</div>
 					<p className="text-sm text-muted-foreground">
-						朝は今日、夜は明日の共有予定と通知、未完了のタスクをまとめます。
+						朝は今日、夜は明日の共有予定・通知・タスク・ごみの収集をまとめます。
 					</p>
+					<p className="font-medium">{nextBriefing(p, Date.now())}</p>
 					<p className="text-sm text-muted-foreground">
 						資産の月初の案内・金額の配信は「資産 → 将来 → 目標とLINE配信を設定」で変更できます。
 					</p>

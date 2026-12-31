@@ -147,14 +147,12 @@ it("keeps refunded shops separate and never targets necessary expenses", () => {
 it("anchors an implicit month at the original request even across midnight JST", () => {
 	const ctx = {
 		at: Date.parse("2030-01-01T00:01:00+09:00"),
-		previous: { text: "支出は？", occurredAt: Date.parse("2029-12-31T23:59:00+09:00") },
+		resolvedMonth: targetMonth("支出は？", { at: Date.parse("2029-12-31T23:59:00+09:00") }),
 		detail: true,
 	};
-	expect(targetMonth(ctx.previous.text, { at: ctx.previous.occurredAt, previous: undefined })).toBe(
-		"2029-11",
-	);
+	expect(ctx.resolvedMonth).toBe("2029-11");
 	expect(targetMonth("10月と11月", ctx)).toBeNull();
 	expect(reviewMonth("もっと分析して", ctx)).toBe("2029-11");
 	expect(reviewMonth("先月は？", ctx)).toBe("2029-12");
-	expect(reviewMonth("もっと分析して", { ...ctx, previous: undefined })).toBeNull();
+	expect(reviewMonth("もっと分析して", { ...ctx, resolvedMonth: undefined })).toBeNull();
 });

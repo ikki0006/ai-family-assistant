@@ -138,10 +138,7 @@ export function assetQuery(
 			return "家族の資産を確認します。";
 		},
 	};
-	if (
-		context &&
-		reviewMonth(latest, { ...context, previous: context.detail ? context.previous : undefined })
-	) {
+	if (context && reviewMonth(latest, context)) {
 		tool.afterHistory = {
 			name: tool.name,
 			answerOnly: "direct",

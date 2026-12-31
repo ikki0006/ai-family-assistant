@@ -332,7 +332,7 @@ import { reviewMonth } from "../../src/application/balances/review-month";
 it("keeps an addressed card correction on the original month", async () => {
 	const ctx = {
 		at: Date.parse("2030-01-01"),
-		previous: { text: "１１月の使い道は", occurredAt: Date.parse("2029-12-31") },
+		resolvedMonth: reviewMonth("１１月の使い道は", { at: Date.parse("2029-12-31") }),
 	};
 	expect(reviewMonth("明細入れたよね", ctx)).toBe("2029-11");
 	expect(reviewMonth("今月", ctx)).toBe("2030-01");
@@ -647,4 +647,47 @@ it("shares the twenty preceding turns with lookup and bounds overlapping long ca
 		async () => [],
 	);
 	expect(JSON.parse(generate.mock.calls[0]?.[0].messages[0].content).recent).toHaveLength(20);
+});
+
+it.each(["家計", "予定", "通知", "資料", "おしごと"])(
+	"keeps the selected %s topic across elapsed times and candidate permutations",
+	async (title) => {
+		const task = { id: "wanted", title, messages: [message] };
+		const other = { id: "other", title: "別の相談", messages: [] };
+		const decide = vi.fn(async ({ input }: { input: string }) => {
+			const item = JSON.parse(input).threads.find((t: { title: string }) => t.title === title);
+			return { ...result, directed_to_bot: yes, thread: { choice: item.key, confidence: 1 } };
+		});
+		for (const delay of [10000, 51 * 60000, 86400000]) {
+			for (const candidates of [
+				[task, other],
+				[other, task],
+			]) {
+				const recent = [
+					message,
+					{
+						...message,
+						id: "latest",
+						text: `${title}の続き`,
+						occurredAt: message.occurredAt + delay,
+					},
+				];
+				const route = await routeConversation({ ...input, recent, candidates }, { decide });
+				expect(route).toMatchObject({ mode: "respond", directed: true, thread: "wanted" });
+				expect(route.replyGap).toBeUndefined();
+			}
+		}
+		expect(decide).toHaveBeenCalledTimes(6);
+	},
+);
+it.each([0, 19, 20, 21])("separates the current request from %i preceding utterances", (count) => {
+	const recent = Array.from({ length: count + 1 }, (_, i) => ({
+		...message,
+		id: String(i),
+		text: `発言${i}件目`,
+	}));
+	const parsed = JSON.parse(decisionRequest({ ...input, recent }).input);
+	expect(parsed.recent).toHaveLength(Math.min(count, 20));
+	expect(parsed.latest.text).toBe(`発言${count}件目`);
+	expect(JSON.stringify(parsed.recent)).not.toContain(parsed.latest.text);
 });

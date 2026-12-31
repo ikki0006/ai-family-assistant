@@ -5,7 +5,6 @@ export type ReviewContext = {
 	at: number;
 	detail?: boolean;
 	resolvedMonth?: string | null | undefined;
-	previous: { text: string; occurredAt: number } | undefined;
 };
 function period(text: string, at: number) {
 	const now = formatJst(at).slice(0, 7);
@@ -30,11 +29,7 @@ export function reviewMonth(text: string, ctx?: ReviewContext) {
 	const selected = period(text, ctx?.at ?? Date.now());
 	if (selected !== undefined) return selected;
 	if (ctx?.resolvedMonth !== undefined) return ctx.resolvedMonth;
-	if (!ctx?.previous) return ctx?.detail ? null : undefined;
-	const prior = period(ctx.previous.text, ctx.previous.occurredAt);
-	if (prior !== undefined || !ctx.detail) return prior;
-	// The original undated request defaulted to the preceding month in JST.
-	return shiftMonth(formatJst(ctx.previous.occurredAt).slice(0, 7), -1);
+	return ctx?.detail ? null : undefined;
 }
 
 export function targetMonth(text: string, ctx?: ReviewContext) {
@@ -58,7 +53,7 @@ export function verifiedMonth(
 		// Pre-migration reads require an explicit period on the verified original request.
 		const prior = snapshot.messages.find((m) => m.id === row.source && m.role === "user");
 		if (!prior) return null;
-		const month = reviewMonth(prior.text, { at: prior.occurredAt, previous: undefined });
+		const month = reviewMonth(prior.text, { at: prior.occurredAt });
 		if (!month) return null;
 		months.set(month, prior.id);
 	}

@@ -107,7 +107,7 @@ async function withAgent(
 		sql: SqlStorage,
 	) => Promise<void>,
 	directed = 1,
-	threadChoices: string[] = [],
+	threadChoices: (string | ((input: string) => string))[] = [],
 	propose = false,
 	improvement: number | number[] = 0,
 	relations: string[] = [],
@@ -124,13 +124,14 @@ async function withAgent(
 			gateway: () => ({
 				run: (request: {
 					endpoint: string;
-					query: { questions?: { relation?: unknown; reply_quality?: unknown } };
+					query: { input: string; questions?: { relation?: unknown; reply_quality?: unknown } };
 				}) => {
 					if (request.endpoint !== "v1beta/decisions") return run(request);
 					const choice = request.query.questions?.relation
 						? (relations.shift() ?? "independent")
 						: "independent";
 					const intent = intents.shift();
+					const topic = threadChoices.shift() ?? "new";
 					if (intent === "limited")
 						return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
 					if (choice === "timeout" || intent === "timeout") throw new Error("timeout");
@@ -140,7 +141,10 @@ async function withAgent(
 								? { reply_quality: { choice: replyQuality, confidence: 1 } }
 								: {}),
 							relation: { choice, confidence: 1 },
-							thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
+							thread: {
+								choice: typeof topic === "string" ? topic : topic(request.query.input),
+								confidence: 1,
+							},
 							directed_to_bot: { noul: directed, confidence: 1 },
 							intent: { choice: intent ?? "other", confidence: 1 },
 							schedule_read: { noul: Number(intent === "schedule"), confidence: 1 },
@@ -3562,4 +3566,98 @@ it("links a same-speaker explicit topic correction to the actual quoted request"
 		["tools", "tools", "tools"],
 		"topic",
 	);
+});
+
+it.each([19, 20, 25])(
+	"reopens the selected analysis after %i messages from another speaker",
+	async (count) => {
+		const choose = vi.fn((input: string) => {
+			const context = JSON.parse(input);
+			return context.threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
+		});
+		await withAgentAt(
+			Date.parse("2026-06-07T11:00:00+09:00"),
+			async (instance, run, send, answers, _b, _c, sql) => {
+				await send("2024年6月のカード支出は？", false);
+				const store = new SessionConversationStore(sql, instance.sessions);
+				for (let i = 0; i < count; i++) {
+					const at = Date.now();
+					const id = `other-${i}`;
+					await store.append(
+						{
+							id,
+							occurredAt: at,
+							day: new Date(at).toISOString().slice(0, 10),
+							speaker: "someone-else",
+							text: "別件の献立",
+							role: "user",
+						},
+						id,
+						at,
+					);
+				}
+				await send("今度こそ分析いける？", false);
+				expect(choose).toHaveBeenCalledOnce();
+				const body = JSON.parse(choose.mock.calls[0]?.[0] ?? "{}");
+				expect(body.recent).toHaveLength(20);
+				expect(body.recent[0].speaker === "bot").toBe(count === 19);
+				expect(answers).toHaveLength(2);
+				expect(answers[1]).toContain("2024-06");
+				expect(run).not.toHaveBeenCalled();
+				expect(
+					sql.exec("SELECT count(*) AS n FROM monthly_references WHERE month='2024-06'").one().n,
+				).toBe(2);
+			},
+			1,
+			["new", choose],
+			false,
+			0,
+			[],
+			["spending", "spending"],
+		);
+	},
+);
+it("asks just for the month when a search for the original analysis finds nothing", async () => {
+	await withAgent(
+		async (_, run, send, answers, _b, _c, sql) => {
+			run.mockResolvedValueOnce(
+				Response.json({
+					candidates: [
+						{
+							finishReason: "STOP",
+							content: { role: "model", parts: [{ text: "架空の購入記録" }] },
+						},
+					],
+				}),
+			);
+			await send("この間の分析の続きできる？", false);
+			expect(answers[0]).toContain("年月を一つ");
+			expect(run).toHaveBeenCalledOnce();
+			expect(sql.exec("SELECT * FROM monthly_references").toArray()).toEqual([]);
+		},
+		1,
+		["search"],
+		false,
+		0,
+		[],
+		["spending"],
+	);
+});
+
+it("does not repeat a stale rate-limit notice on another day", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(
+			new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+		);
+		await send("架空の質問");
+		expect(answers[0]).toContain("HTTP 429");
+		const tomorrow = Date.now() + 86400000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(tomorrow);
+		try {
+			await send("架空の質問", false);
+			expect(answers).toHaveLength(1);
+		} finally {
+			clock.mockRestore();
+		}
+	}, 0);
 });

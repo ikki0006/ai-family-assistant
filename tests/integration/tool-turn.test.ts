@@ -4302,7 +4302,7 @@ it("uses the verified aggregate instead of a generated unsupported yen figure", 
 });
 
 import { type Trial, conversationCases } from "../evals/live";
-import { grade, merchant, searchStage, simulateWeb, task } from "../evals/replay";
+import { grade, merchant, resumes, searchStage, simulateWeb, task } from "../evals/replay";
 
 async function replayState() {
 	return JSON.stringify(
@@ -4349,6 +4349,7 @@ function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
 	const next = (r: Response) => run.mockResolvedValueOnce(r);
 	if (goal === "tasks" || goal === "outing") next(response("list_tasks"));
 	if (goal === "tasks") next(modelText(task));
+	if (goal === "resumeAdvice") next(modelText(`${shop}は衣料費の候補です。`));
 	if (goal === "local") next(modelText(`${shop}のレシートと照合し分類を見直すのがおすすめです。`));
 	if (goal === "outing") {
 		next(response("search_web"));
@@ -4366,6 +4367,7 @@ function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
 	}
 }
 function needsFor(goal: Trial[2]) {
+	if (goal === "resumeAdvice") return ["card", "none"];
 	if (goal === "resume") return ["card", "resume_card"];
 	if (goal === "card" || goal === "local") return [goal];
 	if (goal === "tasks" || goal === "outing") return ["list_tasks"];
@@ -4406,11 +4408,11 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 			globalThis.fetch = web.fetcher;
 			if (!liveTrial) fixedTrial(goal, run);
 			const start = Date.now();
-			if (goal === "resume") await send("2023年4月のカード利用合計はいくら？");
-			const initial = goal === "resume" ? reviewTrace(sql) : undefined;
+			if (resumes(goal)) await send("2023年4月のカード利用合計はいくら？");
+			const initial = resumes(goal) ? reviewTrace(sql) : undefined;
 			await send(
 				text,
-				goal !== "silent" && id !== "C2" && id !== "B2",
+				goal !== "silent" && goal !== "resumeAdvice" && id !== "C2" && id !== "B2",
 				undefined,
 				id === "C4" ? `U${"b".repeat(32)}` : speaker,
 			);
@@ -4447,9 +4449,94 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 		["new", thread],
 		false,
 		0,
-		[],
+		goal === "resumeAdvice" ? ["advice"] : [],
 		[],
 		undefined,
 		needsFor(goal),
+	);
+});
+
+it.each(["none", "resume_analysis"])(
+	"grounds immediate advice after a card report even if generation denies access (%s)",
+	async (need) => {
+		await seedReplay("架空専門店");
+		await withAgent(
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				await send("2023年4月のカードの内訳は？", false);
+				expect(answers[0]).toContain("用途不明");
+				run.mockResolvedValueOnce(modelText("明細を開けません。データを再提出してください。"));
+				await send("まだ分けられない支払いを仕分けしたい", false);
+				const input = JSON.stringify(run.mock.calls[0]?.[0].query.contents);
+				expect(input).toContain("登録済みのカード月次集計");
+				expect(input).not.toContain("private-row");
+				expect(answers[1]).toContain("架空専門店");
+				expect(answers[1]).toContain("321円");
+				expect(answers[1]).not.toContain("再提出");
+				expect(reviewTrace(sql).reads.assets).toContain("included");
+				expect(run).toHaveBeenCalledOnce();
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["advice"],
+			["spending", "other"],
+			undefined,
+			["card", need],
+		);
+	},
+);
+
+it("does not carry a card report across another exchange when advice targets the new answer", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			await send("2023年4月のカードを見せて");
+			run
+				.mockResolvedValueOnce(modelText("書類は保管期間ごとに分けると便利です。"))
+				.mockResolvedValueOnce(modelText("まず保証書を一つにまとめましょう。"));
+			await send("ところで書類の整理はどうすればいい？");
+			await send("それを始めるなら何から？", false);
+			expect(answers[2]).toContain("保証書");
+			expect(reviewTrace(sql).reads.assets).toBeUndefined();
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).not.toContain(
+				"登録済みのカード月次集計",
+			);
+		},
+		1,
+		["new", "t0", "t0"],
+		false,
+		0,
+		["independent", "advice"],
+		["spending", "other", "other"],
+		undefined,
+		["card", "none", "none"],
+	);
+});
+
+it("rechecks the last task inventory on an implicit request for advice without a second domain match", async () => {
+	await seedReplay("架空書店");
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			run
+				.mockResolvedValueOnce(response("list_tasks"))
+				.mockResolvedValueOnce(modelText(task))
+				.mockResolvedValueOnce(modelText("登録がないため判断できません。"))
+				.mockResolvedValueOnce(modelText(`${task}のため玄関に用意しましょう。`));
+			await send("家族のタスクを確認して", false);
+			expect(answers[0]).toContain(task);
+			await send("どう準備しようか", false);
+			expect(answers[1]).toContain("玄関");
+			expect(reviewTrace(sql).reads.tasks).toContain("included");
+			expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain("list_tasks");
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["advice"],
+		["other", "other"],
+		undefined,
+		["list_tasks", "none"],
 	);
 });

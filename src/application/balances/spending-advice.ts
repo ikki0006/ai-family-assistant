@@ -8,7 +8,8 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 	const { unclassified, hasRefund } = frequencyBreakdown(data);
 	const unknown = data.purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
 	const top = data.shops.slice(0, 3);
-	const shops = [...new Set([...unclassified, ...top])].map((s) => ({
+	const shops = [...new Set([...unclassified, ...top])].map((s, id) => ({
+		id,
 		shop: s.shop,
 		count: s.count,
 		yen: s.yen,
@@ -34,17 +35,20 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		...shops.flatMap((s) => [s.yen, s.remainingIfClassified]),
 	]);
 	return {
-		checkedAnswer: (text: string) =>
-			amountsMatch(text, amounts)
-				? text
+		checkedAnswer: (text: string, searched = false) => {
+			const proposal = render(text, shops, searched);
+			return proposal && amountsMatch(proposal, amounts)
+				? proposal
 				: [
 						`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
 						`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
-						"提案の金額を集計と照合できなかったため、確認できた内訳を示します。",
+						"提案を集計と照合できなかったため、確認できた内訳を示します。",
 						...shops
-							.filter((s) => s.unclassified)
+							.filter((s) => !unclassified.length || s.unclassified)
 							.map((s) => `${s.shop} ${s.yen.toLocaleString("ja-JP")}円`),
-					].join("\n"),
+						"まず金額の大きい利用先から業種を確かめ、複数の用途が考えられる分は保留にしましょう。",
+					].join("\n");
+		},
 		month,
 		merchants,
 		output,
@@ -54,6 +58,29 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 	};
 }
 
+function render(text: string, shops: { shop: string; yen: number }[], searched: boolean) {
+	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
+	if (!raw.startsWith("{"))
+		return searched || shops.some((s) => text.includes(s.shop)) ? text : undefined;
+	try {
+		const { recommendations } = JSON.parse(raw);
+		if (!Array.isArray(recommendations) || recommendations.length > shops.length) return;
+		const rows = new Map<number, string>();
+		for (const { id, category, reason } of recommendations) {
+			const item = shops[id];
+			if (!item || !Number.isInteger(id) || rows.has(id)) return;
+			if (![category, reason].every((s) => typeof s === "string" && s.trim() && s.length <= 180))
+				return;
+			rows.set(
+				id,
+				`${item.shop}（${item.yen.toLocaleString("ja-JP")}円）の候補は${category}。${reason}`,
+			);
+		}
+		return [...rows.values()].join("\n");
+	} catch {
+		return;
+	}
+}
 // Validate currency literals, never infer intent from user wording.
 function amountsMatch(text: string, amounts: Set<number | undefined>) {
 	const value = text.normalize("NFKC").replaceAll(",", "");

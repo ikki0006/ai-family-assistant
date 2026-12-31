@@ -505,6 +505,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					log.failure("conversation_record_failed");
 					throw new Error("Answer recording failed");
 				});
+			planner.rememberTargets(id, messageId, !!operation);
 		});
 	}
 

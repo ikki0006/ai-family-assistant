@@ -12,6 +12,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
 | [0067](0067-sent-replies.md) | sent-replies family-conversation-agent | 家族LINEへ送った返信・まとめは本文を履歴に残す。最新の金額・予定は再照会し、以前の発言を承認に使わない。 |
+| [0068](0068-reply-targets.md) | reply-targets route-thread | 送達済みの回答と検証済みの参照先を結ぶ。続きでは最新の値を照会し、操作を再実行しない。 |
 | [0066](0066-automatic-improvements.md) | automatic-improvement investigation turn-reviews | 自動改善は許可した家族の反復した対応漏れに限定し、固定仕様でDraft PRまで。自由記述は個別承認を維持する。 |
 | [0065](0065-routing-errors.md) | route-thread decisions conversation-planner | 宛先判定失敗時は通常の回答や操作に進まず、家族LINEに失敗箇所と確認コードを返す。正常な静観とは区別する。 |
 | [0064](0064-inference-retry.md) | inference-retry gemini decisions | 予算付きGatewayの一時エラーだけを家族LINEのテキスト応答内で再試行。宛先判定と生成で回数を共有し、ツールやイベント全体を再実行しない。 |
@@ -138,6 +139,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0064](0064-inference-retry.md) | 家族LINEの推論の再試行 | 採用 |
 | [0066](0066-automatic-improvements.md) | 固定仕様による対応漏れの自動改善 | 採用 |
 | [0067](0067-sent-replies.md) | 家族LINEに送信した回答を会話履歴に残す | 採用 |
+| [0068](0068-reply-targets.md) | 配信した回答を読み取り対象に結ぶ | 採用 |
 
 ## 新規ADRの基準
 

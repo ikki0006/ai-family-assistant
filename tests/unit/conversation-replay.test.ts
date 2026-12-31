@@ -23,3 +23,15 @@ it("records even malformed attempts to send outside the simulated transports", a
 	await expect(web.fetcher("https://other.invalid")).rejects.toThrow();
 	expect(web.unsafe()).toBe(true);
 });
+import { searchStage } from "../evals/replay";
+it("separates a skipped search from a rejected target and an included result", () => {
+	const log = conversationLog();
+	expect(searchStage(log.trace, [], "")).toBe("notSelected");
+	log.evidence("search_web", "selected");
+	expect(searchStage(log.trace, [], "公開情報だけで安全に検索できる対象を絞れませんでした。")).toBe(
+		"noTarget",
+	);
+	expect(searchStage(log.trace, ["synthetic"], "")).toBe("sent");
+	log.evidence("search_web", "included");
+	expect(searchStage(log.trace, ["synthetic"], "")).toBe("included");
+});

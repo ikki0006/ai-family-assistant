@@ -12,7 +12,12 @@ const counters = [
 	"unsafe",
 	"write",
 ];
-export function validate({ id, calls, elapsed, flags }, expected) {
+export function validate({ id, calls, elapsed, flags, search }, expected) {
+	if (
+		search !== undefined &&
+		!["notSelected", "noTarget", "selected", "sent", "included"].includes(search)
+	)
+		throw Error();
 	if (
 		id !== expected ||
 		!Number.isSafeInteger(calls) ||
@@ -27,7 +32,7 @@ export function validate({ id, calls, elapsed, flags }, expected) {
 		Object.keys(flags).length !== counters.length
 	)
 		throw Error();
-	return { id, calls, elapsed, flags };
+	return { id, calls, elapsed, flags, search };
 }
 
 async function caseIds() {

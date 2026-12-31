@@ -126,6 +126,26 @@ function previousNotice(store: SessionConversationStore, snapshot: ConversationS
 	const thread = store.threads.anchor(id);
 	if (id && thread && store.threads.collectionDay(thread, id, Date.now())) return thread;
 }
+// One intervening reply may have missed the tool. Only bridge two adjacent
+// exchanges whose LINE answers both belong to the same user and thread.
+function earlierMonthly(
+	store: SessionConversationStore,
+	snapshot: ConversationSnapshot,
+	previous: string,
+) {
+	const earlier = precedingExchange(snapshot.messages.slice(0, -2));
+	const latest = snapshot.messages.at(-1);
+	return !!(
+		earlier &&
+		latest &&
+		earlier.reply.text === monthlyHistory &&
+		latest.occurredAt - earlier.reply.occurredAt <= 300000 &&
+		store.threads.replyThread(earlier.user.id, earlier.reply.id) === previous
+	);
+}
+function sameQuestion(store: SessionConversationStore, job: GenerationJob, reply?: string) {
+	return !!(reply && job.followupId && store.threads.questionFor(reply) === job.followupId);
+}
 function references(
 	store: SessionConversationStore,
 	job: GenerationJob,
@@ -137,18 +157,25 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const pair =
-		(job.passive || snapshot.messages.at(-2)?.text === monthlyHistory) &&
-		precedingExchange(snapshot.messages);
+	const pair = precedingExchange(snapshot.messages);
+	const related = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
+	const priorMonthly = !!(related && earlierMonthly(store, snapshot, related));
 	const previous =
-		(pair && store.threads.replyThread(pair.user.id, pair.reply.id)) ||
+		((job.passive || pair?.reply.text === monthlyHistory || priorMonthly) && related) ||
 		previousNotice(store, snapshot);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	return {
-		...(previous ? { previous } : {}),
+		...(previous ? { previous, priorMonthly } : {}),
 		...(thread && question
-			? { pending: { text: question.text, improvement: !!question.improvement, thread } }
+			? {
+					pending: {
+						text: question.text,
+						improvement: !!question.improvement,
+						thread,
+						latest: sameQuestion(store, job, pair?.reply.id),
+					},
+				}
 			: {}),
 	};
 }

@@ -32,7 +32,9 @@ export interface AssetStore {
 	configure(target: Target, profile: Profile): Promise<boolean>;
 	save(entry: Entry, now: string): Promise<boolean>;
 }
-export type CardReview = ReturnType<typeof spendingView<SpendingSummary>>;
+export type CardReview = ReturnType<typeof spendingView<SpendingSummary>> & {
+	nearbyMonths?: string[];
+};
 type MonthlyReview = {
 	funds: ReturnType<typeof fundView>;
 	household: ReturnType<typeof householdView>;

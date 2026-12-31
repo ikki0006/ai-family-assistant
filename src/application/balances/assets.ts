@@ -53,7 +53,16 @@ async function cardReview(
 	month = shiftMonth(today, -1),
 ) {
 	const totals = await store.spendingSummary(shiftMonth(month, -3), month, scope);
-	return spendingView(totals, month, today);
+	const cards = spendingView(totals, month, today);
+	if (scope === "comparison" || cards.current.source) return cards;
+	return {
+		...cards,
+		nearbyMonths: totals
+			.filter((r) => r.month !== month && r.totals.length)
+			.map((r) => r.month)
+			.sort()
+			.reverse(),
+	};
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {

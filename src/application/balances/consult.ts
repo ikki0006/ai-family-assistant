@@ -169,6 +169,9 @@ function cardSummary({ current, shops, total, previous, purposes }: CardReview) 
 				(p) =>
 					`${p.name}（推定） ${yen(p.yen)}${p.average === null ? "" : `（直前3か月平均 ${yen(p.average)}）`}`,
 			),
+		purposes.some((p) => p.name === "用途不明")
+			? "「用途不明」は、明細はあるものの、利用先名から使い道を推定できなかった分です。合計に含んでいます。"
+			: "",
 		top.length ? "利用額の多い順" : "",
 		...top.map((r) => `・${r.shop}　${yen(r.yen)}（${r.count}回）`),
 	]
@@ -201,7 +204,7 @@ export async function consult(
 	const data = await panel.monthlyReview(target).catch(() => undefined);
 	if (!data) {
 		observe?.("failed");
-		return "資産データを取得できませんでした。時間をおいてもう一度お試しください。";
+		return "家計データの取得に失敗し、明細の有無は未確認です。再送は不要です。復旧後に同じ月を再照会して、利用先ごとの回数と金額から見直せます。";
 	}
 	return monthlyAnswer(data, view, observe, context?.detail);
 }
@@ -255,7 +258,7 @@ function availability(found: boolean) {
 
 export function spendingInsight(cards: CardReview, detail: boolean) {
 	if (!cards.shops.length) return "";
-	const { repeated, single, refunded, hasRefund, focus } = frequencyBreakdown(cards);
+	const { repeated, single, refunded, hasRefund, focus, unclassified } = frequencyBreakdown(cards);
 	const split = [
 		`同じ利用先で月に複数回 ${yen(repeated)}、1回のみ ${yen(single)}`,
 		hasRefund ? `返金のある利用先は別集計で差引${yen(refunded)}です。` : "",
@@ -269,8 +272,8 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 	return [
 		...split,
 		advice,
-		limitedBreakdown(cards)
-			? "用途が分からない分は、金額の大きい利用先から公開情報で業種を確認する方法もあります。"
+		limitedBreakdown(cards) && unclassified.length
+			? `用途不明のうち、${unclassified.map((s) => s.shop).join("・")}で計${yen(unclassified.reduce((n, s) => n + s.yen, 0))}です。まずこの利用先について、公開情報で業種を確認し、用途を絞れる分から分類を見直すのがおすすめです。`
 			: "",
 	]
 		.filter(Boolean)
@@ -278,8 +281,12 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 }
 function cardNote(cards: CardReview, card: string, detail: boolean) {
 	const review = spendingReview(cards.current.month, cards);
-	if (!card)
-		return "この月のカード明細は未登録です。1か月分で利用先、確認済み4か月分で支出の増加を確認できます。";
+	if (!card) {
+		const months = cards.nearbyMonths;
+		return months?.length
+			? `この月のカード明細は未登録です。${months.join("、")}の明細はあります。請求月と利用月がずれることがあるので、${months[0]}の支出を利用先別の金額と回数で見るのがおすすめです。`
+			: "この月のカード明細は未登録です。請求月と利用月がずれることがあるので、まず利用日を基準に前後の月を確認できます。同じカードの確認済み明細が4か月分そろうと、支出の増加も比較できます。";
+	}
 	if (review && !detail) return suggestion(review);
 	return [
 		spendingInsight(cards, detail),

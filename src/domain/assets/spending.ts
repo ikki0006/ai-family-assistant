@@ -64,11 +64,14 @@ const categories: [RegExp, string][] = [
 	[/携帯電話|ドコモ料金|ソフトバンク利用料|楽天モバイル/, "通信"],
 	[/映画館|シネマ|netflix|spotify/i, "娯楽"],
 ];
+function purpose(shop: string) {
+	const label = shop.normalize("NFKC");
+	return categories.find(([pattern]) => pattern.test(label))?.[1] ?? "用途不明";
+}
 function categoryTotals({ shops }: ReturnType<typeof grouped>) {
 	const totals = new Map<string, number>();
 	for (const [shop, { yen }] of shops) {
-		const label = shop.normalize("NFKC");
-		const name = categories.find(([pattern]) => pattern.test(label))?.[1] ?? "用途不明";
+		const name = purpose(shop);
 		totals.set(name, (totals.get(name) ?? 0) + yen);
 	}
 	return totals;
@@ -176,6 +179,9 @@ export function frequencyBreakdown({ shops }: Pick<ReturnType<typeof spendingVie
 		refunded: sum(refunded),
 		hasRefund: refunded.length > 0,
 		focus,
+		unclassified: shops
+			.filter((s) => !s.refund && s.yen > 0 && purpose(s.shop) === "用途不明")
+			.slice(0, 3),
 	};
 }
 

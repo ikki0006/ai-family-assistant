@@ -17,7 +17,7 @@ Workers Buildsのビルドログと、Workerの実行時ログは別のもの。
 | `reply_failed` | 同じ実行のLINE API・通信エラー |
 | `llm_not_configured` | `AI` bindingと`AI_GATEWAY_ID` |
 | `llm_api_failed` | `upstreamStatus` が401/403ならGatewayの認証とGoogle AI Studio Stored Keyの有効性・利用権限を確認 |
-| `llm_rate_or_budget_limited` | Gateway・Googleの残高、予算・回数制限。[AI運用](ai.md)を確認 |
+| `llm_rate_or_budget_limited` | HTTP 429 はリクエストの制限。短時間の集中や上流の割当などを含み、残高不足とは断定できない。402 は支払いに関する応答。確認コードと同じログのステータスを参照する。[AI運用](ai.md)を確認 |
 | `reminder_operation_failed` / `garbage_reminder_failed` | D1 migration、設定有効期間、同じ実行のLINE・AIエラー |
 | `llm_timeout` | 120秒以内に生成が完了しなかった |
 | `llm_empty_response` / `llm_generation_failed` | 空の回答・応答形式・接続失敗 |

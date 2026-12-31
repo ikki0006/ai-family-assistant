@@ -150,7 +150,8 @@ async function readResponse(
 			[402, 429].includes(response.status) ? "llm_rate_or_budget_limited" : "llm_api_failed",
 			response.status,
 		);
-		if ([402, 429].includes(response.status)) throw new AiUsageLimitError();
+		if (response.status === 402 || response.status === 429)
+			throw new AiUsageLimitError(response.status);
 		throw new Error("AI request rejected");
 	}
 	const result = await response.json<{ usageMetadata?: unknown }>();

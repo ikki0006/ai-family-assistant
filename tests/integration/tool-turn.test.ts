@@ -3048,6 +3048,108 @@ it.each([0, 1, 2])(
 	},
 );
 
+it.each(["記録を見つけられませんでした。", "記録を見つけられませんでした。明細はありますか？"])(
+	"recovers a verified monthly source after a miss: %s",
+	async (miss) => {
+		await assetPanel(db, group).saveSpending({
+			month: "2024-04",
+			version: 0,
+			source: "架空カード",
+			complete: true,
+			entries: Array.from({ length: 10 }, (_, i) => ({
+				day: "2024-04-03",
+				key: String(i),
+				shop: "架空堂",
+				yen: 543,
+			})),
+		});
+		await withAgent(
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				run.mockResolvedValueOnce(modelText(miss));
+				await send("2024年4月のカード支出は？", false);
+				await send("もう少し掘り下げて", false);
+				expect(answers[1]).toContain("見つけられません");
+				expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(
+					miss.endsWith("？") ? 1 : 0,
+				);
+				await send("データはもうあるよ", false);
+				expect(answers[2]).toContain("10回は1回平均543円");
+				expect(answers[2]).toContain("架空堂で計5,430円");
+				expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+				expect(answers[2]).toContain("公開情報");
+				expect(JSON.stringify(run.mock.calls)).not.toMatch(/架空堂|5,430/);
+				expect(run).toHaveBeenCalledOnce();
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "spending_detail"],
+			["spending", "other", "other"],
+		);
+	},
+);
+it.each([402, 429])(
+	"separates AI HTTP %i and resolves the unanswered category question",
+	async (status) => {
+		await assetPanel(db, group).saveSpending({
+			month: "2024-03",
+			version: 0,
+			source: "架空カード",
+			complete: true,
+			entries: [{ day: "2024-03-07", key: "k", shop: "架空堂", yen: 7210 }],
+		});
+		await withAgent(
+			async (_, run, send, answers) => {
+				run.mockResolvedValueOnce(new Response("private upstream data", { status }));
+				await send("2024年3月の支出を確認して", false);
+				expect(answers[0]).toContain("利用先名から使い道を推定できなかった分");
+				await send("用途不明ってどんな分類？", false);
+				expect(answers[1]).toContain(`HTTP ${status}`);
+				expect(answers[1]).not.toMatch(/private|残高不足|予算/);
+				if (status === 429) expect(answers[1]).not.toContain("支払い");
+				await send("さっきの回答はできそう？", false);
+				expect(answers[2]).toContain("利用先名から使い道を推定できなかった分");
+				expect(answers[2]).toContain("7,210円");
+				expect(run).toHaveBeenCalledOnce();
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "spending_detail"],
+			["spending", "other", "other"],
+		);
+	},
+);
+it("offers known transaction months without substituting their totals", async () => {
+	await assetPanel(db, group).saveSpending({
+		month: "2023-06",
+		version: 0,
+		source: "架空カード",
+		complete: true,
+		entries: [{ day: "2023-06-05", key: "k", shop: "架空商会", yen: 9992 }],
+	});
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年7月の支出を確認して", false);
+			await send("前に登録したよ", false);
+			expect(answers).toHaveLength(2);
+			for (const answer of answers) {
+				expect(answer).toContain("2023-06の明細はあります");
+				expect(answer).not.toMatch(/架空商会|9,992/);
+			}
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["spending_detail"],
+		["spending", "other"],
+	);
+});
+
 it("rechecks the requested month on a card correction without giving the amounts to the planner", async () => {
 	const month = "2024-08";
 	await assetPanel(db, group).saveSpending({

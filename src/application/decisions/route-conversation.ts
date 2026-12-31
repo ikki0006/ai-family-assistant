@@ -25,8 +25,9 @@ export interface RoutingInput {
 	quotedThread?: string;
 	investigation?: boolean;
 	quotedBot?: string;
-	pending?: { text: string; improvement: boolean; thread: string };
+	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
 	previous?: string;
+	priorMonthly?: boolean;
 	photos?: { id: string; at: number }[];
 }
 export type Route = {
@@ -329,6 +330,15 @@ function continuedRoute(
 	};
 }
 
+function blocksReview(input: RoutingInput) {
+	return (
+		input.quotedThread ||
+		(input.pending &&
+			(!input.pending.latest ||
+				input.pending.improvement ||
+				input.pending.thread !== input.previous))
+	);
+}
 function spendingContinuation(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -337,8 +347,7 @@ function spendingContinuation(
 	const { relation, intent, directed_to_bot: direct } = answers;
 	if (
 		!input.previous ||
-		input.pending ||
-		input.quotedThread ||
+		blocksReview(input) ||
 		relation?.choice !== "spending_detail" ||
 		!(relation.confidence >= 0.9)
 	)
@@ -352,11 +361,13 @@ function spendingContinuation(
 		!["other", "spending"].includes(intent.choice)
 	)
 		return;
-	if (precedingExchange(input.recent)?.reply.text !== monthlyHistory) return;
+	const exchange = precedingExchange(input.recent);
+	if (!exchange || !(input.priorMonthly || exchange.reply.text === monthlyHistory)) return;
 	return {
 		mode: "read",
 		intent: "spending",
 		spendingDetail: true,
+		...(input.pending ? { answered: true } : {}),
 		continued: true,
 		thread: input.previous,
 		approval: true,

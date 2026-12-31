@@ -6,6 +6,7 @@ export type Purchase = {
 	necessary?: boolean | undefined;
 };
 export type Spending = {
+	cardId?: string | undefined;
 	month: string;
 	version: number;
 	source: string;
@@ -22,43 +23,61 @@ export function shiftMonth(month: string, by: number) {
 		.toISOString()
 		.slice(0, 7);
 }
-export type SpendingSummary = Pick<Spending, "month" | "source" | "complete"> & {
+export type SpendingSummary = Pick<Spending, "month" | "source" | "complete" | "cardId"> & {
 	totals: { shop: string; count: number; yen: number; refund: number; necessary?: number }[];
 };
 export type PurposeRule = { target: string; from: string; through: string; label: string };
 export function merchantKey(shop: string) {
 	return shop.normalize("NFKC").trim().toLowerCase();
 }
-function grouped(period: Spending | SpendingSummary, rules: PurposeRule[]) {
+type Statement = Spending | SpendingSummary;
+type Merchant = { count: number; yen: number; refund: boolean; necessary: boolean };
+function add(shops: Map<string, Merchant>, shop: string, next: Merchant) {
+	const value = shops.get(shop);
+	if (!value) return shops.set(shop, next);
+	value.count += next.count;
+	value.yen += next.yen;
+	value.refund ||= next.refund;
+	value.necessary ||= next.necessary;
+}
+function grouped(periods: Statement[], rules: PurposeRule[]) {
 	const decisions = new Map<string, string>();
-	const day = `${period.month}-01`;
+	const day = periods[0] ? `${periods[0].month}-01` : "";
 	for (const r of rules) {
 		if (r.from <= day && day <= r.through && !decisions.has(r.target))
 			decisions.set(r.target, r.label);
 	}
-
-	const shops = new Map<
-		string,
-		{ count: number; yen: number; refund: boolean; necessary: boolean }
-	>();
-	let total = 0;
-	if ("totals" in period) {
-		for (const { shop, count, yen, refund, necessary } of period.totals) {
-			shops.set(shop, { count, yen, refund: !!refund, necessary: !!necessary });
-			total += yen;
+	const shops = new Map<string, Merchant>();
+	for (const period of periods) {
+		if ("totals" in period) {
+			for (const { shop, count, yen, refund, necessary } of period.totals)
+				add(shops, shop, { count, yen, refund: !!refund, necessary: !!necessary });
+		} else {
+			for (const { shop, yen, necessary } of period.entries)
+				add(shops, shop, { count: Number(yen > 0), yen, refund: yen < 0, necessary: !!necessary });
 		}
-		return { shops, total, decisions };
 	}
-	for (const r of period.entries) {
-		const s = shops.get(r.shop) ?? { count: 0, yen: 0, refund: false, necessary: false };
-		s.yen += r.yen;
-		s.necessary ||= !!r.necessary;
-		if (r.yen < 0) s.refund = true;
-		else s.count++;
-		shops.set(r.shop, s);
-		total += r.yen;
-	}
-	return { total, shops, decisions };
+	return { total: [...shops.values()].reduce((sum, s) => sum + s.yen, 0), shops, decisions };
+}
+// Keep an emptied, unconfirmed version for editing and replay protection.
+// An explicitly confirmed zero remains a real month in comparisons.
+export function isStatement(s: Statement) {
+	return s.complete || ("entries" in s ? s.entries.length > 0 : s.totals.length > 0);
+}
+export function statementId(s: Statement) {
+	return s.cardId ?? cardName(s.source);
+}
+function cardTotals(s: Statement, rules: PurposeRule[]) {
+	const stats = grouped([s], rules);
+	return {
+		cardId: s.cardId,
+		active: isStatement(s),
+		source: s.source,
+		complete: s.complete,
+		version: "version" in s ? s.version : undefined,
+		total: stats.total,
+		purposes: Array.from(categoryTotals(stats), ([name, yen]) => ({ name, yen })),
+	};
 }
 // CSV stays local. Only estimate when the merchant gives a useful signal.
 const categories: [RegExp, string][] = [
@@ -150,19 +169,28 @@ export function spendingView<T extends Spending | SpendingSummary>(
 	today: string,
 	rules: PurposeRule[] = [],
 ) {
-	const current = rows.find((r) => r.month === month) ?? {
+	const editable = rows.filter((s) => s.month === month);
+	const selected = editable.filter(isStatement);
+	// A combined statement is a read-only view. Never return merged ledger rows as an editable card.
+	const current = (editable.length === 1 ? editable[0] : undefined) ?? {
 		month,
+		cardId: undefined,
 		version: 0,
-		source: "",
-		complete: false,
+		source: selected.length ? `登録カード${selected.length}枚` : "",
+		complete: selected.length > 0 && selected.every((s) => s.complete),
 		entries: [],
 	};
-	const stats = grouped(current, rules);
+	const stats = grouped(selected, rules);
 	const past: ReturnType<typeof grouped>[] = [];
 	if (current.complete && month < today) {
+		const scope = new Set(selected.map(statementId));
 		for (let i = 1; i <= 3; i++) {
-			const old = rows.find((r) => r.month === shiftMonth(month, -i));
-			if (!old?.complete || cardName(old.source) !== cardName(current.source)) break;
+			const old = rows.filter((r) => r.month === shiftMonth(month, -i) && isStatement(r));
+			if (
+				old.length !== selected.length ||
+				!old.every((s) => s.complete && scope.has(statementId(s)))
+			)
+				break;
 			past.push(grouped(old, rules));
 		}
 	}
@@ -190,6 +218,7 @@ export function spendingView<T extends Spending | SpendingSummary>(
 			.sort((a, b) => Number(b.sustained) - Number(a.sustained) || b.delta - a.delta)[0] ?? null;
 	return {
 		current,
+		cards: editable.map((s) => cardTotals(s, rules)),
 		total: stats.total,
 		previous: past[0]?.total ?? null,
 		differences,

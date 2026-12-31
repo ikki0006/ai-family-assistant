@@ -15,7 +15,10 @@ import householdMigration from "../../migrations/0025_family_asset_household.sql
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
 import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
+import memoryRules from "../../migrations/0031_memory_rules.sql?raw";
+import spendingCards from "../../migrations/0032_spending_cards.sql?raw";
 import { assetQuery, reportSource } from "../../src/application/balances/asset-report";
+import { consult } from "../../src/application/balances/consult";
 import { manageBalances } from "../../src/application/balances/manage-balances";
 import {
 	investigation,
@@ -24,6 +27,7 @@ import {
 import { assetPanel } from "../../src/bootstrap/assets";
 import { spendingView } from "../../src/domain/assets/spending";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
+import { saveRule } from "../../src/infrastructure/persistence/d1/memory-rules";
 import { assetRouter } from "../../src/presentation/router/assets";
 import type { WebContext } from "../../src/presentation/router/calendar";
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -31,6 +35,7 @@ import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	await db.exec(profileMigration.replaceAll("\n", " "));
 	await db.exec(memoryMigration.replaceAll("\n", " "));
+	await db.exec(memoryRules.replace(/--[^\n]*/g, "").replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
 	await db.exec(reviewMigration.replaceAll("\n", " "));
@@ -38,13 +43,15 @@ beforeAll(async () => {
 	await db.exec(principalMigration);
 	await db.exec(proposalMigration);
 	await db.exec(spendingMigration.replaceAll("\n", " "));
+	await db.exec(spendingCards.replaceAll("\n", " "));
 	await db.exec(fundsMigration.replaceAll("\n", " "));
 	for (const sql of [accounts, assets, moneytreeMigration, moneytreeIdMigration, balanceVersion])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 beforeEach(async () => {
 	await db.exec("DELETE FROM family_asset_review");
-	await db.exec("DELETE FROM family_asset_spending");
+	await db.exec("DELETE FROM family_asset_spending_cards");
+	await db.exec("DELETE FROM family_asset_cards");
 	await db.exec("DELETE FROM family_asset_household");
 	await db.exec("DELETE FROM family_asset_funds");
 	await db.exec("DELETE FROM family_asset_settings");
@@ -1366,4 +1373,297 @@ it("keeps incomplete money assignments and unsafe card labels out of AI without 
 			});
 		},
 	);
+});
+
+it("SK21 totals both cards and protects ambiguous legacy writes and cross-card replays", async () => {
+	const month = "2024-06";
+	const shop = "夕凪マート";
+	const row = { day: "2024-06-02", key: "a".repeat(64), shop, yen: 3000 };
+	const blue = { month, complete: true, entries: [row], source: "青カード", version: 0 };
+	const white = {
+		...blue,
+		cardId: "new",
+		source: "白カード",
+		complete: false,
+		entries: [{ ...row, yen: 1000, key: "b".repeat(64) }],
+	};
+	const save = (value: unknown) =>
+		api.request("/api/spending", {
+			method: "POST",
+			headers: {
+				Origin: "http://localhost",
+				"X-Family-Request": "1",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(value),
+		});
+	const read = (cardId?: string) =>
+		api.request("/api/spending", {
+			headers: { "X-Family-Month": month, ...(cardId ? { "X-Family-Card": cardId } : {}) },
+		});
+	expect((await save(blue)).status).toBe(200);
+	expect((await read()).status).toBe(200);
+	expect((await save({ ...blue, version: 1 })).status).toBe(200);
+	expect((await save(white)).status).toBe(200);
+	expect((await read()).status).toBe(409);
+	expect((await save({ ...blue, version: 2 })).status).toBe(409);
+	expect((await save({ ...blue, version: 2, entries: [] })).status).toBe(409);
+	expect((await save({ ...white, entries: [row], source: "重複" })).status).toBe(409);
+	expect((await save({ ...blue, cardId: "f".repeat(32), version: 2 })).status).toBe(409);
+	const together = await panel.spending(month);
+	expect(together.total).toBe(4000);
+	expect(together.current.complete).toBe(false);
+	expect(together.shops).toMatchObject([{ shop, yen: 4000, count: 2 }]);
+	expect(together.purposes).toMatchObject([{ name: "用途不明", yen: 4000 }]);
+	expect(await (await read("all")).json()).toMatchObject({ total: 4000 });
+	const card = together.cards.find((c) => c.source === white.source);
+	if (!card?.cardId) throw Error("missing card");
+	const target = { ...white, version: 1, cardId: card.cardId, complete: true };
+	expect(await (await read(card.cardId)).json()).toMatchObject({
+		total: 1000,
+		current: { ...target, complete: false },
+	});
+	expect((await save({ ...target, entries: [row] })).status).toBe(409);
+	expect((await save(target)).status).toBe(200);
+	expect((await save(target)).status).toBe(409);
+	expect((await panel.spending(month)).current.complete).toBe(true);
+	expect(await assetPanel(db, "other").saveSpending({ ...target, version: 0 })).toBe("conflict");
+});
+
+it("preserves legacy rows, versions, stable card references and later edits on migration replay", async () => {
+	// Recreate the pre-upgrade table in this test's isolated database.
+	await db.exec("DELETE FROM spending_cards_migration");
+	await db.exec("DROP TABLE family_asset_spending");
+	await db.exec(spendingMigration.replaceAll("\n", " "));
+	const old = db.prepare("INSERT INTO family_asset_spending VALUES(?,?,?,?,?,?)");
+	const entries = JSON.stringify([
+		{ day: "2023-01-10", shop: "架空", yen: 765, key: "old-id", necessary: true },
+	]);
+	await db.batch([
+		old.bind("old", "2023-01", 5, "PayPay", 1, entries),
+		old.bind("old", "2023-02", 1, "ＰａｙＰａｙ カード", 0, "[]"),
+		old.bind("old", "2023-03", 2, "別カード", 0, "[]"),
+		old.bind("other", "2023-01", 1, "PayPay", 1, entries),
+	]);
+	const migrate = () => db.exec(spendingCards.replaceAll("\n", " "));
+	await migrate();
+	// Old Worker upserts report a conflict during the migration/deployment gap.
+	const late = await db
+		.prepare(
+			"INSERT INTO family_asset_spending VALUES(?,?,?,?,?,?) ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version",
+		)
+		.bind("old", "2023-01", 6, "旧カード", 1, entries)
+		.run();
+	expect(late.meta.changes).toBe(0);
+	const store = assetStore(db, "old");
+	const [jan, feb, mar] = await store.spending("2023-01", "2023-03");
+	if (!jan?.cardId) throw Error("missing migrated row");
+	expect(jan).toMatchObject({
+		source: "PayPay",
+		version: 5,
+		complete: true,
+		entries: JSON.parse(entries),
+	});
+	expect(feb?.cardId).toBe(jan.cardId);
+	expect(feb?.source).toBe("ＰａｙＰａｙ カード");
+	expect(
+		(await db.prepare("SELECT verified FROM spending_cards_migration").first())?.verified,
+	).toBe(1);
+	expect(
+		await store.saveSpending({
+			...jan,
+			cardId: "new",
+			version: 0,
+			source: "PayPayカード",
+			entries: [],
+		}),
+	).toBe(false);
+	expect(mar?.cardId).not.toBe(jan.cardId);
+	expect((await assetStore(db, "other").spending("2023-01", "2023-01"))[0]?.cardId).not.toBe(
+		jan.cardId,
+	);
+	expect(await store.saveSpending({ ...jan, entries: [] })).toBe(true);
+	const updated = await store.spending("2023-01", "2023-03");
+	expect(updated[0]).toMatchObject({ version: 6, entries: [] });
+	await migrate();
+	expect(await store.spending("2023-01", "2023-03")).toEqual(updated);
+});
+
+it("SK21 shares the approved rule across cards from June only, without modifying imported rows", async () => {
+	const group = "scenario";
+	const store = assetStore(db, group);
+	const card = (month: string, source: string, yen: number) =>
+		store.saveSpending({
+			month,
+			source,
+			version: 0,
+			cardId: "new",
+			complete: true,
+			entries: [{ day: `${month}-01`, shop: "夕凪マート", yen, key: source }],
+		});
+	const view = familyAssets(store, () => Date.parse("2031-08-02T08:00:00+09:00"));
+	expect(await card("2031-05", "青カード", 2000)).toBe(true);
+	expect(await card("2031-06", "青カード", 3000)).toBe(true);
+	expect(await card("2031-06", "白カード", 1000)).toBe(true);
+	const rows = await store.spending("2031-05", "2031-06");
+	const first = await view.spending("2031-06");
+	expect(first.total).toBe(4000);
+	expect(first.previous).toBeNull();
+	expect(first.purposes).toMatchObject([{ name: "用途不明", yen: 4000 }]);
+	await saveRule(
+		db,
+		group,
+		{
+			type: "rule",
+			source: "approved",
+			description: "夕凪マートは6月から食料品",
+			previous: null,
+			rule: {
+				kind: "purpose",
+				target: "夕凪マート",
+				label: "食料品",
+				from: "2031-06-01",
+				through: "2099-12-31",
+			},
+		},
+		Date.now(),
+	);
+	const june = (await view.monthlyReview("2031-06")).cards;
+	expect(june.total).toBe(4000);
+	expect(june.purposes).toMatchObject([{ name: "食料品", yen: 4000 }]);
+	expect(june.shops).toEqual((await view.spending("2031-06")).shops);
+	expect((await view.spending("2031-05")).purposes).toMatchObject([
+		{ name: "用途不明", yen: 2000 },
+	]);
+	expect(await store.spending("2031-05", "2031-06")).toEqual(rows);
+	const white = june.cards.find((c) => c.source === "白カード")?.cardId;
+	if (!white) throw Error("missing card");
+	expect(await card("2031-07", "白カード", 800)).toBe(true);
+	const july = await view.spending("2031-07", white);
+	expect(july.purposes).toMatchObject([{ name: "食料品", yen: 800 }]);
+	expect(july.previous).toBe(1000);
+	expect((await view.spending("2031-07")).previous).toBeNull();
+	const summary = await consult(view, "spending", "2031年6月の支出", undefined, {
+		at: Date.parse("2031-08-02T08:00:00+09:00"),
+	});
+	expect(summary).toContain("4,000円");
+	expect(summary).toContain("白カード（確認済み）1,000円");
+});
+
+it("LINE asks which card to mark complete and commits only the chosen version", async () => {
+	const month = shiftMonth(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7), -1);
+	await runInDurableObject(
+		namespace.get(namespace.idFromName(crypto.randomUUID())),
+		async (agent) => {
+			await lineHarness(agent, async (c) => {
+				for (const [name, amount] of [
+					["青カード", 3000],
+					["白カード", 1000],
+				] as const) {
+					await c.file(
+						String(amount),
+						"sample.csv",
+						`利用日,利用店名,利用金額\n${month}-01,夕凪マート,${amount}`,
+					);
+					await c.process();
+					await c.text(`カード名は${name}`);
+					expect(c.latest()?.text).toContain(name);
+					await c.press(c.button("登録する"));
+				}
+				await c.text("くろちゃん、先月の明細はこれで全部");
+				await c.process("", "finish");
+				expect(c.latest()?.text).toContain("どのカード");
+				await c.text("カード名は白カード");
+				expect(c.latest()?.text).toContain("1,000");
+				const button = c.button("この月を確認済みにする");
+				await c.press(button, "b");
+				expect((await linePanel.spending(month)).cards.every((x) => !x.complete)).toBe(true);
+				await c.press(button);
+				const result = await linePanel.spending(month);
+				expect(result.total).toBe(4000);
+				expect(result.current.complete).toBe(false);
+				expect(result.cards.find((x) => x.source === "白カード")).toMatchObject({
+					complete: true,
+					version: 2,
+				});
+				expect(result.cards.find((x) => x.source === "青カード")).toMatchObject({
+					complete: false,
+					version: 1,
+				});
+			});
+		},
+	);
+});
+
+it("rejects inconsistent copies, resumes a partial copy with the same IDs, and only verifies complete imports", async () => {
+	await db.exec("DROP TABLE family_asset_spending");
+	await db.exec("DELETE FROM spending_cards_migration");
+	await db.exec(spendingMigration.replaceAll("\n", " "));
+	const id = "a".repeat(32);
+	await db.exec(
+		"INSERT INTO family_asset_spending VALUES ('g','2023-05',7,'PayPay',0,'[]'),('g','2023-06',4,'PayPayカード',1,'[]')",
+	);
+	await db.prepare("INSERT INTO family_asset_cards VALUES ('g',?,'PayPayカード')").bind(id).run();
+	await db
+		.prepare("INSERT INTO family_asset_spending_cards VALUES ('g','2023-05',?,9,'PayPay',0,'[]')")
+		.bind(id)
+		.run();
+	const migrate = () => db.exec(spendingCards.replaceAll("\n", " "));
+	await expect(migrate()).rejects.toThrow();
+	expect(await db.prepare("SELECT * FROM spending_cards_migration").first()).toBeNull();
+	await db.exec("UPDATE family_asset_spending_cards SET version=7 WHERE month='2023-05'");
+	await migrate();
+	const store = assetStore(db, "g");
+	expect(await store.spending("2023-05", "2023-06")).toMatchObject([
+		{ month: "2023-05", version: 7, cardId: id, source: "PayPay" },
+		{ month: "2023-06", version: 4, cardId: id, source: "PayPayカード" },
+	]);
+	expect(await db.prepare("SELECT verified FROM spending_cards_migration").first("verified")).toBe(
+		1,
+	);
+});
+it("keeps emptied drafts editable without blocking other comparisons, including confirmed zero usage", async () => {
+	const store = assetStore(db, "family");
+	const add = (
+		month: string,
+		source: string,
+		cardId: string,
+		version = 0,
+		complete = true,
+		amount = 0,
+	) =>
+		store.saveSpending({
+			month,
+			source,
+			cardId,
+			version,
+			complete,
+			entries: amount ? [{ day: `${month}-01`, shop: "夕凪マート", key: source, yen: amount }] : [],
+		});
+	expect(await add("2023-05", "PayPay", "new", 0, true, 500)).toBe(true);
+	expect(await add("2023-05", "青カード", "new", 0, false, 900)).toBe(true);
+	const initial = (await panel.spending("2023-05")).cards;
+	const paypay = initial.find((c) => c.source === "PayPay")?.cardId;
+	const blue = initial.find((c) => c.source === "青カード")?.cardId;
+	if (!paypay || !blue) throw Error("missing card IDs");
+	expect(await add("2023-06", "PayPayカード", blue)).toBe(false);
+	expect(await add("2023-06", "PayPayカード", paypay)).toBe(true);
+	expect(await add("2023-06", "paypaycard", "new")).toBe(false);
+	expect((await panel.spending("2023-06")).previous).toBeNull();
+	expect(await add("2023-05", "青カード", blue, 1, false)).toBe(true);
+	expect((await panel.spending("2023-05")).current.complete).toBe(true);
+	expect(await panel.spending("2023-06")).toMatchObject({
+		total: 0,
+		previous: 500,
+		current: { cardId: paypay, complete: true },
+	});
+	expect((await panel.monthlyReview("2023-06")).cards.previous).toBe(500);
+	expect((await panel.spending("2023-05", blue)).current).toMatchObject({
+		version: 2,
+		entries: [],
+	});
+	expect(await add("2023-05", "青カード", "new", 0, true, 900)).toBe(false);
+	expect(await add("2023-05", "青カード", blue, 1, true, 900)).toBe(false);
+	expect(await add("2023-05", "青カード", blue, 2, true, 900)).toBe(true);
+	expect((await panel.spending("2023-06")).previous).toBeNull();
 });

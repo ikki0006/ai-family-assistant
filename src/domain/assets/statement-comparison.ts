@@ -1,4 +1,4 @@
-import { type Spending, cardName, shiftMonth } from "./spending";
+import { type Spending, isStatement, shiftMonth, statementId } from "./spending";
 function through(rows: Spending[], day: number) {
 	let gross = 0;
 	let refund = 0;
@@ -15,11 +15,11 @@ function through(rows: Spending[], day: number) {
 	return { gross, refund, count, net: gross - refund };
 }
 function sources(rows: Spending[]) {
-	return JSON.stringify(rows.map((r) => cardName(r.source)).sort());
+	return JSON.stringify(rows.map((r) => statementId(r)).sort());
 }
 export function comparedPeriod(rows: Spending[], month: string, today: string) {
-	const current = rows.filter((r) => r.month === month);
-	const previous = rows.filter((r) => r.month === shiftMonth(month, -1));
+	const current = rows.filter(isStatement).filter((r) => r.month === month);
+	const previous = rows.filter(isStatement).filter((r) => r.month === shiftMonth(month, -1));
 	const partial = current.some((r) => !r.complete);
 	if (!current.length) return;
 	const day =

@@ -58,19 +58,19 @@ async function cardReview(
 	if (scope === "comparison" || cards.current.source) return cards;
 	return {
 		...cards,
-		nearbyMonths: totals
-			.filter((r) => r.month !== month && r.totals.length)
-			.map((r) => r.month)
+		nearbyMonths: [
+			...new Set(totals.filter((r) => r.month !== month && r.totals.length).map((r) => r.month)),
+		]
 			.sort()
 			.reverse(),
 	};
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
-		async spending(month) {
+		async spending(month, cardId) {
 			const rows = await store.spending(shiftMonth(month, -3), month);
 			return spendingView(
-				rows,
+				cardId ? rows.filter((r) => r.cardId === cardId) : rows,
 				month,
 				new Date(clock() + 9 * 3600000).toISOString().slice(0, 7),
 				await store.purposeRules?.(),

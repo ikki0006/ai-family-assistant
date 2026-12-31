@@ -11,7 +11,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		(row) => row.current.month === month,
 		check,
 	);
-	const { version, complete } = data.current;
+	const { complete } = data.current;
 	const { unclassified, hasRefund } = frequencyBreakdown(data);
 	const unknown = data.purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
 	const top = data.shops.slice(0, 3);
@@ -65,13 +65,13 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		merchants,
 		output,
 		empty: !shops.length,
-		registered: version > 0,
+		registered: data.cards.some((c) => c.active),
 		current: async () => {
 			const latest = await panel.spending(month);
 			return (
 				latest.current.month === month &&
 				latest.current.complete === complete &&
-				latest.current.version === version &&
+				JSON.stringify(latest.cards) === JSON.stringify(data.cards) &&
 				JSON.stringify(latest.shops) === JSON.stringify(data.shops)
 			);
 		},

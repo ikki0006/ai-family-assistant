@@ -17,6 +17,7 @@ import householdMigration from "../../migrations/0025_family_asset_household.sql
 import reviewMigration from "../../migrations/0026_family_asset_review.sql?raw";
 import principalMigration from "../../migrations/0027_household_principal.sql?raw";
 import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
+import spendingCards from "../../migrations/0032_spending_cards.sql?raw";
 import { reportSource } from "../../src/application/balances/asset-report";
 import { familyAssets } from "../../src/application/balances/assets";
 import { consult } from "../../src/application/balances/consult";
@@ -60,6 +61,7 @@ beforeAll(async () => {
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
 	await db.exec(spendingMigration.replaceAll("\n", " "));
+	await db.exec(spendingCards.replaceAll("\n", " "));
 	await db.exec(reviewMigration.replaceAll("\n", " "));
 	await db.exec(householdMigration.replaceAll("\n", " "));
 	await db.exec(principalMigration);
@@ -77,7 +79,7 @@ beforeAll(async () => {
 	});
 });
 beforeEach(async () => {
-	await db.prepare("DELETE FROM family_asset_spending").run();
+	await db.prepare("DELETE FROM family_asset_spending_cards").run();
 	await db.prepare("DELETE FROM family_asset_household").run();
 	await db.prepare("DELETE FROM private_balance_records").run();
 	await db.prepare("DELETE FROM private_balance_accounts").run();

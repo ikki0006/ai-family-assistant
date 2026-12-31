@@ -15,6 +15,7 @@ import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import memoryRules from "../../migrations/0031_memory_rules.sql?raw";
+import spendingCards from "../../migrations/0032_spending_cards.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -63,6 +64,7 @@ beforeAll(async () => {
 		balanceVersion,
 		fundsMigration,
 		spendingMigration,
+		spendingCards,
 		householdMigration,
 		reviewMigration,
 		principalMigration,

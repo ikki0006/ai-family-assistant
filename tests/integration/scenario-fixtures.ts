@@ -100,10 +100,12 @@ async function purchases(
 	month: string,
 	entries: [string, number][],
 	source = "青カード",
+	cardId?: string,
 ) {
 	return assetStore(db, group).saveSpending({
 		month,
 		source,
+		...(cardId ? { cardId } : {}),
 		version: 0,
 		complete: true,
 		entries: entries.map(([shop, yen], i) => ({
@@ -184,7 +186,7 @@ async function seedMoney(id: string, db: D1Database, group: string) {
 	if (id === "SK21") {
 		expect(await purchases(db, group, "2031-05", [["夕凪マート", 2000]])).toBe(true);
 		expect(await purchases(db, group, "2031-06", [["夕凪マート", 3000]])).toBe(true);
-		return purchases(db, group, "2031-06", [["夕凪マート", 1000]], "白カード");
+		return purchases(db, group, "2031-06", [["夕凪マート", 1000]], "白カード", "new");
 	}
 	if (id === "SK22") {
 		expect(

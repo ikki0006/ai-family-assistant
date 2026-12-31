@@ -1,6 +1,6 @@
 import { formatJst } from "../../core/jst";
-import { daysIn, shiftDay, validPeriod } from "../../domain/reminders/period";
-import type { GarbageSchedule } from "../ports/garbage-schedule";
+import { covers, daysIn, shiftDay, validDay, validPeriod } from "../../domain/reminders/period";
+import type { CollectionMove, GarbageSchedule } from "../ports/garbage-schedule";
 import type { CheckState } from "../ports/public-checks";
 import { evidence } from "../proactive/refresh";
 export const holidayUrl =
@@ -17,7 +17,7 @@ export function season(date: string) {
 export function reviewWindow(year: number) {
 	return { from: `${year}-12-31`, through: `${year + 1}-01-03` };
 }
-export function confirmedPeriod(state: CheckState | null, scope: string, now: number) {
+function confirmedRecord(state: CheckState | null, scope: string, now: number) {
 	const record = evidence(state, scope, now);
 	if (!record || !state || state.status === "stale") return;
 	if (
@@ -26,8 +26,11 @@ export function confirmedPeriod(state: CheckState | null, scope: string, now: nu
 			(state.status === "ready" && record.revision !== state.revision))
 	)
 		return;
+	return record;
+}
+export function confirmedPeriod(state: CheckState | null, scope: string, now: number) {
 	const year = Number(scope.slice(0, 4));
-	const value = record.value;
+	const value = confirmedRecord(state, scope, now)?.value;
 	// Only the old all-district proof covered this exact interval.
 	const period =
 		value === "closed" ? { from: `${year}-12-31`, through: `${year + 1}-01-03` } : value;
@@ -37,6 +40,79 @@ export function confirmedPeriod(state: CheckState | null, scope: string, now: nu
 		period.through.startsWith(`${year + 1}-01-`)
 	)
 		return period;
+}
+// A source must positively confirm the unchanged services. Omitted rows are not proof.
+export interface PublishedChanges {
+	scope: string;
+	source: typeof holidayUrl;
+	othersUnchanged: true;
+	moves: CollectionMove[];
+}
+function validLabel(label: unknown) {
+	return (
+		typeof label === "string" && label === label.trim() && label.length > 0 && label.length <= 100
+	);
+}
+function publishedChanges(value: unknown, scope: string): value is PublishedChanges {
+	if (!value || typeof value !== "object" || !scope.includes("/")) return false;
+	const record = value as Partial<PublishedChanges>;
+	return (
+		record.scope === scope &&
+		record.source === holidayUrl &&
+		record.othersUnchanged === true &&
+		Array.isArray(record.moves) &&
+		record.moves.length > 0 &&
+		record.moves.length <= 30 &&
+		record.moves.every(
+			(m) =>
+				validLabel(m?.label) &&
+				Array.isArray(m.includes) &&
+				m.includes.length <= 10 &&
+				m.includes.every(validLabel),
+		)
+	);
+}
+export function verifiedMoves(value: unknown, scope: string) {
+	if (!publishedChanges(value, scope)) return;
+	const { moves } = value;
+	const period = reviewWindow(Number(scope.slice(0, 4)));
+	const affected = new Set<string>();
+	for (const { from, to, label } of moves) {
+		if (from === to) return;
+		for (const date of [from, to]) {
+			const key = JSON.stringify([date, label]);
+			if (!validDay(date) || !covers(period, date) || affected.has(key)) return;
+			affected.add(key);
+		}
+	}
+	return moves;
+}
+export function regularLabels(schedule: GarbageSchedule, target: Date) {
+	return schedule.rules
+		.filter(
+			(rule) =>
+				rule.weekday === target.getUTCDay() &&
+				(!rule.weeks || rule.weeks.includes(Math.ceil(target.getUTCDate() / 7))),
+		)
+		.map((rule) => rule.label);
+}
+function applicableMoves(schedule: GarbageSchedule, value: unknown, scope: string) {
+	const moves = verifiedMoves(value, scope);
+	const available = (date: string) =>
+		schedule.validFrom <= date &&
+		date <= schedule.validThrough &&
+		schedule.overrides[date] === undefined &&
+		!schedule.pauses?.some((period) => covers(period, date));
+	if (
+		moves?.every(
+			({ from, to, label }) =>
+				available(from) &&
+				available(to) &&
+				regularLabels(schedule, new Date(from)).includes(label) &&
+				!regularLabels(schedule, new Date(to)).includes(label),
+		)
+	)
+		return moves;
 }
 // Intersection of the actual gaps between the last and first collections across every district.
 export function commonBreak(tables: string[], year: number) {
@@ -122,7 +198,9 @@ export function collectionOpportunity(
 	const offset = (Date.parse(date) - start) / day;
 	if (offset < 0 || now >= until) return;
 	const scope = String(year) + suffix;
-	const cached = confirmedPeriod(state, scope, now) && evidence(state, scope, now);
+	const record = confirmedRecord(state, scope, now);
+	const cached =
+		(confirmedPeriod(state, scope, now) || verifiedMoves(record?.value, scope)) && record;
 	const critical = date >= shiftDay(review.from, -7);
 	const window = critical ? date : String(Math.floor(offset / 7));
 	if (
@@ -146,7 +224,10 @@ export function applyClosure(
 	suffix = "",
 ): GarbageSchedule {
 	const year = season(formatJst(now));
-	const closure = confirmedPeriod(state, String(year) + suffix, now);
+	const scope = String(year) + suffix;
+	const moves = applicableMoves(schedule, confirmedRecord(state, scope, now)?.value, scope);
+	if (moves) return { ...schedule, moves };
+	const closure = confirmedPeriod(state, scope, now);
 	if (!closure) return schedule;
 	const days = daysIn(closure);
 	const overrides = { ...schedule.overrides };

@@ -17,6 +17,35 @@ export class JobDocuments {
 		sql.exec(`CREATE TRIGGER IF NOT EXISTS clear_derived_report AFTER DELETE ON job_documents
  BEGIN UPDATE research_jobs SET last='',pending=NULL WHERE id=OLD.job; END`);
 	}
+	// Compare two adjacent, complete publications, never an in-progress job or a watch append.
+	recentEditions(now: number) {
+		return this.sql
+			.exec<{
+				key: string;
+				version: number;
+				parent: string;
+				space: string;
+				thread: string;
+				title: string;
+				before: string;
+				after: string;
+			}>(
+				`SELECT d.locator AS key,r.revision AS version,r.source_job AS parent,d.space,s.thread,
+ first.goal AS title,b.markdown AS before,r.markdown AS after
+ FROM document_revisions r JOIN documents d ON d.locator=r.locator
+ JOIN document_revisions b ON b.locator=d.locator AND b.source_job=r.parent_job AND b.revision=r.revision-1
+ JOIN document_revisions first ON first.locator=d.locator AND first.revision=1
+ JOIN revision_sources s ON s.job=r.source_job JOIN threads t ON t.id=s.thread
+ WHERE d.space IS NOT NULL AND t.status IN ('active','waiting') AND r.created_at BETWEEN ? AND ?
+ AND length(r.markdown)<=2000 AND length(b.markdown)<=2000
+ AND NOT EXISTS(SELECT 1 FROM watch_publications w WHERE w.source=r.source_job)
+ AND r.revision=(SELECT max(revision) FROM document_revisions WHERE locator=d.locator)
+ ORDER BY r.created_at DESC,r.locator LIMIT 8`,
+				now - 86400000,
+				now,
+			)
+			.toArray();
+	}
 	revisionTargets(thread: string, title: string) {
 		return this.sql
 			.exec<{ key: string; parent: string; space: string; version: number }>(

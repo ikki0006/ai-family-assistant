@@ -5051,6 +5051,70 @@ async function replayWebhook(
 	}
 }
 
+import { FamilyDeliveries } from "../../src/infrastructure/memory/delivery-log";
+it.each([1, 0])(
+	"SK32 grounded dismissal uses the exact proposal button only when addressed to the assistant (%i)",
+	async (directed) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await withAgent(
+			async (instance, run, send, answers, _buttons, _click, sql) => {
+				const now = Date.now();
+				const store = new SessionConversationStore(sql, instance.sessions);
+				const log = new FamilyDeliveries(sql);
+				const qr = new QuickReplies(sql);
+				const slot = { kind: "morning" as const, key: "visit", day: "2031-06-03" };
+				expect(log.reserve(slot, now, "optional", "selected", { occurrence: "visit" })).toBe(true);
+				log.sent(slot);
+				const origin = "push:visit";
+				await store.appendAssistant(
+					origin,
+					"明日は見学です。出発前に準備を確認しませんか？",
+					now - 1000,
+					"visit",
+					"trip",
+					undefined,
+					true,
+				);
+				const actions = qr.issue(
+					[
+						{
+							label: "今回は不要",
+							choice: { kind: "briefing", slot: "visit", reaction: "dismiss" },
+						},
+					],
+					"family",
+					now,
+				);
+				qr.link(actions, origin);
+				expect(qr.declinable("visit", now)).toBeDefined();
+				expect(qr.declinable("other", now)).toBeUndefined();
+				expect(qr.declinable("visit", now + 86400000)).toBeUndefined();
+				const repo = createReminderRepository(db);
+				await repo.create(family, crypto.randomUUID(), "見学証を出す", {
+					kind: "once",
+					at: now + 3600000,
+				});
+				await send("今回の準備の提案はもういらないよ", false);
+				expect(run).not.toHaveBeenCalled();
+				expect(log.stats(now + 60000).dismiss).toBe(directed);
+				expect(log.allowed({ occurrence: "visit", newAction: true }, now + 60000)).toBe(!directed);
+				expect(answers).toEqual(directed ? ["この件の声かけはここまでにします。"] : []);
+				expect(await repo.active(family)).toMatchObject([{ title: "見学証を出す" }]);
+			},
+			directed,
+			[],
+			false,
+			0,
+			["dismiss_suggestion"],
+			[],
+			undefined,
+			[],
+			family,
+			true,
+		);
+	},
+);
+
 it("SK26 ignores a duplicate webhook after a Decisions 429 but answers a new event with identical text", async () => {
 	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
 	const list = vi.fn().mockResolvedValue({

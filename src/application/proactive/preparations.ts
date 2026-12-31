@@ -2,7 +2,7 @@ import { formatJst } from "../../core/jst";
 import type { Preferences, Slot } from "../../domain/proactive/schedule";
 import { type FamilyTask, taskAt } from "../../domain/tasks/task";
 import type { CalendarEvent } from "../ports/family-calendar";
-import { type Topic, upcoming } from "./suggest";
+import { type ActionWindow, type Topic, upcoming } from "./suggest";
 
 type Evidence = {
 	observe(
@@ -108,6 +108,7 @@ export async function linkPreparations(
 	slot: Slot,
 	now: number,
 	proof: Evidence,
+	change?: ActionWindow,
 ) {
 	if (!p.preparation || !p.conversations)
 		return { topics: topics.filter((t) => !t.occurrenceRef), events, matched: undefined };
@@ -117,7 +118,7 @@ export async function linkPreparations(
 			if (topic.reminderAt) return topic;
 			const found = events.filter((e) => refers(topic, e));
 			const event = found[0];
-			if (!event?.occurrence || found.length !== 1 || !upcoming(event, now, p, slot))
+			if (!event?.occurrence || found.length !== 1 || !upcoming(event, now, p, slot, change))
 				return topic.occurrenceRef ? undefined : topic;
 			if (!topic.occurrenceRef && topics.filter((t) => refers(t, event)).length !== 1) return topic;
 			paired.add(event);
@@ -128,7 +129,7 @@ export async function linkPreparations(
 	// Count slots, not possible pairs. Unrelated events and topics need not match.
 	const comparable =
 		topics.some((t) => !t.reminderAt) &&
-		events.some((e) => e.occurrence && upcoming(e, now, p, slot));
+		events.some((e) => e.occurrence && upcoming(e, now, p, slot, change));
 	return {
 		topics: linked,
 		events: events.filter((e) => !paired.has(e)),

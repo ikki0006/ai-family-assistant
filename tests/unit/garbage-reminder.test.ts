@@ -348,3 +348,18 @@ it("uses actual last and first pickups and invalidates a correction across scope
 	expect(confirmedPeriod(state, state.scope, 20)).toBeUndefined();
 	expect(confirmedPeriod({ ...state, revision: 3 }, state.scope, 10)).toBeUndefined();
 });
+import { holidayUrl, verifiedMoves } from "../../src/application/reminder/collection-check";
+it("does not infer an unchanged service without source, area, year and completeness proof", () => {
+	const scope = "2031/fixture";
+	const move = { label: "紙", from: "2031-12-31", to: "2032-01-02", includes: ["段ボール"] };
+	const value = { scope, moves: [move], othersUnchanged: true, source: holidayUrl };
+	expect(verifiedMoves(value, scope)).toEqual([move]);
+	for (const invalid of [
+		{ source: "https://example.invalid" },
+		{ othersUnchanged: false },
+		{ scope: "2031/other" },
+		{ moves: [move, move] },
+		{ moves: [{ ...move, to: "2031-01-02" }] },
+	])
+		expect(verifiedMoves({ ...value, ...invalid }, scope)).toBeUndefined();
+});

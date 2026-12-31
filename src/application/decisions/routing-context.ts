@@ -23,6 +23,8 @@ export interface RoutingInput {
 	quotedThread?: string;
 	investigation?: boolean;
 	quotedBot?: string;
+	// Opaque button data stays on the server, outside routingContext.
+	declinable?: { thread: string; button: string } | undefined;
 	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
 	previous?: string;
 	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.

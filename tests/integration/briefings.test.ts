@@ -1817,3 +1817,296 @@ it("counts a discarded unsupported answer once per delivered suggestion only on 
 		expect(evidence()).toEqual([]);
 	});
 });
+
+it.each([
+	{ start: 12, duration: 6, interval: "12〜18時" },
+	{ start: 14, duration: 2, interval: "14〜16時" },
+])(
+	"SK29 refreshes at publication and delivers one changed action for an overlapping event in $interval",
+	async ({ start, duration, interval }) => {
+		await db.exec(checksMigration.replaceAll("\n", " "));
+		for (const statement of activityMigration.split(";").filter((s) => s.trim()))
+			await db.prepare(statement).run();
+		await withMondays(async ({ group, deliver, messages, sql, run }) => {
+			const at = (hour: number) => Date.parse("2031-06-03T00:00:00+09:00") + hour * 3600000;
+			let transport = "自転車";
+			const calendar = vi
+				.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+				.mockReturnValue({
+					list: async () => ({
+						events: [
+							{
+								title: `${transport}で通院`,
+								occurrence: "visit",
+								start: "2031-06-03 15:00",
+								endExclusive: "2031-06-03 16:00",
+								allDay: false,
+							},
+						],
+						truncated: false,
+					}),
+				});
+			const forecast = vi
+				.spyOn(await import("../../src/infrastructure/public/weather"), "readWeather")
+				.mockResolvedValueOnce({
+					issued: at(5),
+					rain: [{ at: at(12), chance: 0 }],
+					temperatures: [],
+				})
+				.mockResolvedValue({
+					issued: at(11),
+					rain: [
+						{ at: at(start), chance: 90, ...(duration === 6 ? {} : { end: at(start + duration) }) },
+					],
+					temperatures: [],
+				});
+			try {
+				await briefingSettings(db, group).save({ ...defaults, weather: "tokyo" });
+				run.mockImplementation(async () => modelText('{"index":0,"hint":"prepare"}'));
+				vi.mocked(Date.now).mockReturnValue(at(7.5));
+				await refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, at(7.5));
+				await deliver(at(8));
+				expect(messages[0]).toContain("通院");
+				expect(messages[0]).not.toMatch(/降水|雨/);
+				const queue: unknown[] = [];
+				const tick = at(11);
+				vi.mocked(Date.now).mockReturnValue(tick);
+				const bindings = {
+					DB: db,
+					LINE_ALLOWED_GROUP_ID: group,
+					LINE_CHANNEL_ACCESS_TOKEN: "test",
+					JOBS_QUEUE: { send: async (job: unknown) => queue.push(job) },
+					CONVERSATIONS: { idFromName: () => group, get: () => ({ runBriefings: deliver }) },
+				} as unknown as Bindings;
+				const { scheduleBriefings } = await import("../../src/bootstrap/briefings");
+				await scheduleBriefings(bindings, new FamilyDeliveries(sql), tick);
+				expect(queue).toHaveLength(1);
+				expect(queue[0]).toMatchObject({ type: "weather-check" });
+				const retry = vi.fn();
+				const jobs = [...queue, ...queue].map((body) => ({ body, ack: vi.fn(), retry }));
+				await processGenerationBatch(
+					{ messages: jobs } as unknown as MessageBatch<unknown>,
+					bindings,
+				);
+				expect(retry).not.toHaveBeenCalled();
+				expect(forecast).toHaveBeenCalledTimes(2);
+				expect(messages).toHaveLength(2);
+				expect(messages[1]).toContain("15:00");
+				expect(messages[1]).toContain("通院");
+				expect(messages[1]).toContain(interval);
+				expect(messages[1]).toContain("交通手段");
+				expect(messages[1]).not.toMatch(/強い雨|14時から/);
+				transport = "バス";
+				await deliver(at(13));
+				expect(messages).toHaveLength(2);
+			} finally {
+				calendar.mockRestore();
+				forecast.mockRestore();
+			}
+		});
+	},
+);
+import { holidayUrl } from "../../src/application/reminder/collection-check";
+import { collectionDays } from "../../src/application/reminder/garbage-reminder";
+import {
+	checkCollection,
+	collectionStore,
+	currentCollectionReply,
+	holidayReference,
+} from "../../src/bootstrap/collection-check";
+it("SK30 shares a verified item transfer with the evening, morning, dated reply and schedule reads", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const statement of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(statement).run();
+	await withMondays(async ({ group, deliver, messages }) => {
+		const at = (date: string, hour: number) =>
+			Date.parse(`${date}T00:00:00+09:00`) + hour * 3600000;
+		const from = "2031-12-31";
+		const to = "2032-01-02";
+		const eve = "2031-12-30";
+		await briefingSettings(db, group).save({
+			...defaults,
+			evening: true,
+			locationVersion: 1,
+			municipality: "練馬区",
+			district: "架空1丁目",
+		});
+		await db
+			.prepare("INSERT OR REPLACE INTO garbage_schedule(id,config_json) VALUES(1,?)")
+			.bind(
+				JSON.stringify({
+					validFrom: "2031-04-01",
+					validThrough: "2032-03-31",
+					overrides: {},
+					rules: ["紙", "缶"].map((label) => ({ label, weekday: 3 })),
+				}),
+			)
+			.run();
+		const read = vi.fn(async (year: number, scope: string) => {
+			expect(year).toBe(2031);
+			expect(scope).toMatch(/^2031\//);
+			return {
+				scope,
+				source: holidayUrl as typeof holidayUrl,
+				othersUnchanged: true as const,
+				moves: [{ label: "紙", includes: ["段ボール"], from, to }],
+			};
+		});
+		const tick = at(eve, 7);
+		vi.mocked(Date.now).mockReturnValue(tick);
+		const bindings = { DB: db, LINE_ALLOWED_GROUP_ID: group };
+		expect(await checkCollection(bindings, group, tick, "run", read)).toBe("ready");
+		expect(read).toHaveBeenCalledOnce();
+		const reply = await currentCollectionReply(bindings, group, from);
+		expect(reply?.text).toContain("缶");
+		expect(reply?.text).toContain("紙（段ボールを含む）");
+		expect(reply?.text).toContain(to);
+		expect((await holidayReference(bindings, group, from))?.url).toBe(holidayUrl);
+		const schedule = await collectionStore(db, group).load();
+		expect(schedule && collectionDays(schedule, tick).days).toMatchObject([
+			{ date: from, labels: ["缶"], source: holidayUrl },
+			{ date: to, labels: ["紙"], source: holidayUrl },
+			{ date: "2032-01-07", labels: ["紙", "缶"] },
+		]);
+		for (const t of [at(eve, 21), at(eve, 23), at(from, 8), at(to, 8), at(to, 8)]) await deliver(t);
+		expect(messages).toHaveLength(3);
+		expect(messages[0]).toContain("缶");
+		expect(messages[0]).toContain(`${to}に振替`);
+		expect(messages[1]).toContain("・缶");
+		expect(messages[1]).not.toContain("・紙");
+		expect(messages[2]).toContain("・紙");
+		expect(messages[2]).not.toContain("・缶");
+	});
+});
+import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
+import { FamilyNotifications } from "../../src/bootstrap/family-notifications";
+async function replayDue(
+	group: string,
+	store: SessionConversationStore,
+	sql: SqlStorage,
+	now: number,
+) {
+	vi.mocked(Date.now).mockReturnValue(now);
+	const queue: { body: unknown }[] = [];
+	const bindings = {
+		DB: db,
+		LINE_ALLOWED_GROUP_ID: group,
+		LINE_CHANNEL_ACCESS_TOKEN: "test",
+		JOBS_QUEUE: { sendBatch: async (batch: { body: unknown }[]) => queue.push(...batch) },
+		CONVERSATIONS: {
+			idFromName: () => group,
+			get: () =>
+				new FamilyNotifications(
+					() => bindings,
+					store,
+					new QuickReplies(sql),
+					async (fn) => fn(),
+				),
+		},
+	} as unknown as Bindings;
+	await dispatchReminders(now, bindings);
+	expect(queue).toHaveLength(1);
+	const retry = vi.fn();
+	const jobs = [...queue, ...queue].map(({ body }) => ({ body, retry, ack: vi.fn() }));
+	await processGenerationBatch({ messages: jobs } as unknown as MessageBatch<unknown>, bindings);
+	expect(retry).not.toHaveBeenCalled();
+	await dispatchReminders(now + 300000, bindings);
+	expect(queue).toHaveLength(1);
+}
+it("SK31 publishes just the changed preparation from a new edition and keeps an independent reminder", async () => {
+	await withMondays(async ({ group, deliver, messages, sql, store }) => {
+		const tick = Date.parse("2031-06-05T08:00:00+09:00");
+		await briefingSettings(db, group).save({ ...defaults, evening: true });
+		const repo = createReminderRepository(db);
+		await repo.create(group, "pharmacy", "薬局へ行く", { kind: "once", at: tick + 10 * 3600000 });
+		sql.exec(
+			"INSERT INTO threads(id,created_at,last_message_at) VALUES ('trip',?,?)",
+			tick - 86400000,
+			tick - 86400000,
+		);
+		sql.exec("INSERT INTO spaces VALUES ('s','学校',?)", tick - 86400000);
+		sql.exec("INSERT INTO documents VALUES ('checklist','s')");
+		sql.exec(
+			"INSERT INTO document_revisions VALUES('checklist',1,'a',1,NULL,?,'校外学習',?)",
+			tick - 86400000,
+			"- [ ] 弁当\n- [x] 水筒",
+		);
+		sql.exec(
+			"INSERT INTO document_revisions VALUES('checklist',2,'b',1,'a',?,'給食に変更',?)",
+			tick - 3600000,
+			"- [x] 水筒\n- [ ] 雨具",
+		);
+		sql.exec("INSERT INTO revision_sources VALUES('b','trip',NULL)");
+		await deliver(tick);
+		expect(messages[0]).toContain("校外学習");
+		expect(messages[0]).toContain("第1版から第2版");
+		expect(messages[0]).toContain("弁当は準備リストから外れました");
+		expect(messages[0]).toContain("雨具が追加されました");
+		expect(messages[0]).not.toContain("水筒");
+		expect(sql.exec("SELECT parent FROM revision_prompts").one().parent).toBe("b");
+		expect(store.threads.jobs.documents.latest("checklist")?.markdown).toBe(
+			"- [x] 水筒\n- [ ] 雨具",
+		);
+		await replayDue(group, store, sql, tick + 10 * 3600000);
+		await deliver(tick + 13 * 3600000);
+		expect(messages).toHaveLength(3);
+		expect(messages[1]).toContain("🔔 薬局へ行く");
+		expect(messages[2]).not.toMatch(/弁当|水筒|雨具/);
+	});
+});
+it("SK32 separates a declined suggestion and a failed AI choice from a promised delivery", async () => {
+	await withMondays(async ({ group, store, sql, messages, run, deliver }) => {
+		const tick = Date.parse("2031-06-03T08:00:00+09:00");
+		const due = tick + 12 * 3600000;
+		await briefingSettings(db, group).save({ ...defaults, evening: true });
+		const repo = createReminderRepository(db);
+		await repo.create(group, "pass", "見学証を出す", { kind: "once", at: due });
+		const event = {
+			title: "見学",
+			occurrence: "tour",
+			start: "2031-06-04 10:00",
+			endExclusive: "2031-06-04 11:00",
+			allDay: false,
+		};
+		const calendar = vi
+			.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+			.mockReturnValue({ list: async () => ({ events: [event], truncated: false }) });
+		try {
+			run.mockImplementation(async () => modelText('{"index":0,"hint":"prepare"}'));
+			await deliver(tick);
+			expect(messages[0]).toContain("見学");
+			const log = new FamilyDeliveries(sql);
+			expect(log.react("2031-06-03/morning", "dismiss", tick + 60000)).toBe(true);
+			expect(log.allowed({ occurrence: "tour", newAction: true }, due)).toBe(false);
+			expect(await repo.active(group)).toMatchObject([{ title: "見学証を出す", next_at: due }]);
+			run.mockReset().mockRejectedValue(new Error("AI unavailable"));
+			calendar.mockReturnValue({
+				list: async () => ({
+					events: [
+						{
+							...event,
+							title: "別件",
+							occurrence: "other",
+							start: "2031-06-03 21:00",
+							endExclusive: "2031-06-03 22:00",
+						},
+					],
+					truncated: false,
+				}),
+			});
+			await deliver(due);
+			expect(run).toHaveBeenCalled();
+			await replayDue(group, store, sql, due);
+			run.mockImplementation(async () => modelText('{"index":0,"hint":"pack"}'));
+			calendar.mockReturnValue({ list: async () => ({ events: [event], truncated: false }) });
+			await deliver(due + 3600000);
+			expect(messages).toHaveLength(3);
+			expect(messages[1]).toContain("🔔 見学証を出す");
+			expect(messages[2]).toContain("見学");
+			expect(messages[2]).not.toMatch(/持ち物|集合場所|見学証/);
+			expect(await repo.active(group)).toHaveLength(0);
+		} finally {
+			calendar.mockRestore();
+		}
+	});
+});

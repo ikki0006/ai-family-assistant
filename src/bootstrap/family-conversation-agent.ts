@@ -52,7 +52,7 @@ import {
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
-import { ConversationPlanner } from "./conversation-planner";
+import { ConversationPlanner, preparedTurn } from "./conversation-planner";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { type Routed, routeThread } from "./route-thread";
@@ -355,6 +355,16 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
 	}
+	private prepareReply(planner: ConversationPlanner, routed: Routed) {
+		const { declineButton } = routed;
+		const speakerId = routed.snapshot.messages.at(-1)?.speaker ?? "unknown";
+		return declineButton
+			? preparedTurn(
+					{ commit: async () => this.postbacks.decline(declineButton, speakerId) },
+					speakerId,
+				)
+			: planner.prepareAnswer(routed.job, routed);
+	}
 	private async respondToText(
 		incoming: GenerationJob,
 		snapshot: ConversationSnapshot,
@@ -377,6 +387,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			log,
 			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
 			question,
+			this.quickReplies,
 		);
 		if (!routed) return;
 		const { job } = routed;
@@ -402,7 +413,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			(timeout, tools) => this.generator(timeout, tools, log),
 			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
 		);
-		const prepared = await planner.prepareAnswer(job, routed);
+		const prepared = await this.prepareReply(planner, routed);
 		if (!prepared) {
 			if (routed.mode === "suggest") return;
 			throw Error("Missing answer plan");

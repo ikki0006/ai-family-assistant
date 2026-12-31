@@ -92,6 +92,15 @@ export const relationQuestion = {
 	},
 };
 
+export const suggestionRelation = {
+	...relationQuestion,
+	criteria: {
+		...relationQuestion.criteria,
+		dismiss_suggestion:
+			"quotedBotまたは直前のbotの任意提案だけを今回は断る明確な返事。登録済みの予定・通知の変更や中止、恒久的な設定変更、承認、別件、家族への返事、対象不明は含めない。",
+	},
+};
+
 export const evidenceQuestion = {
 	type: "choice",
 	instructions:

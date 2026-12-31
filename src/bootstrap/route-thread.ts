@@ -233,6 +233,7 @@ export async function routeThread(
 	log: ConversationLog,
 	photos: { id: string; at: number }[] = [],
 	question?: { text: string; improvement: number },
+	replies?: import("../infrastructure/memory/quick-replies").QuickReplies,
 ) {
 	const latest = snapshot.messages.at(-1);
 	if (!latest) return;
@@ -270,6 +271,10 @@ export async function routeThread(
 			photos,
 			recent: snapshot.messages,
 			moreCandidates: all.length > 8,
+			declinable:
+				question || refs.investigation || latest.speaker === "unknown"
+					? undefined
+					: replies?.declinable(job.quotedMessageId ?? recentPush(snapshot), Date.now()),
 			hasQuote: !!job.quotedMessageId,
 			candidates,
 			...refs,
@@ -332,6 +337,7 @@ export async function routeThread(
 			continues,
 			resuming: !!route.thread || !!route.lookup,
 			clarification: route.clarification,
+			declineButton: route.declineButton,
 			improvement: route.improvement,
 			intent: route.intent,
 			need: route.need,

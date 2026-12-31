@@ -1,12 +1,13 @@
 import { formatJst } from "../../core/jst";
 import type {
+	CollectionMove,
 	GarbageSchedule,
 	GarbageScheduleStore,
 	ReminderLedger,
 } from "../ports/garbage-schedule";
 
 import { covers, daysIn } from "../../domain/reminders/period";
-import { holidayUrl, reviewWindow, season } from "./collection-check";
+import { holidayUrl, regularLabels, reviewWindow, season } from "./collection-check";
 const DAY = 86_400_000;
 
 export const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
@@ -18,18 +19,29 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 	const override = schedule.overrides[date];
 	if (override === undefined && schedule.pauses?.some((p) => covers(p, date)))
 		return { labels: [], unconfirmed: false };
+	if (override !== undefined) return { labels: [...new Set(override)], unconfirmed: false };
 	const specialPeriod = covers(reviewWindow(season(date)), date);
-	if (specialPeriod && override === undefined) return { labels: [], unconfirmed: true };
-	const labels =
-		override ??
-		schedule.rules
-			.filter(
-				(rule) =>
-					rule.weekday === target.getUTCDay() &&
-					(!rule.weeks || rule.weeks.includes(Math.ceil(target.getUTCDate() / 7))),
-			)
-			.map((rule) => rule.label);
-	return { labels: [...new Set(labels)], unconfirmed: false };
+	if (specialPeriod && !schedule.moves?.some((m) => season(m.from) === season(date)))
+		return { labels: [], unconfirmed: true };
+	const moves = schedule.moves?.filter((m) => m.from === date || m.to === date) ?? [];
+	const labels = new Set(regularLabels(schedule, target));
+	for (const move of moves) {
+		if (move.from === date) labels.delete(move.label);
+		else labels.add(move.label);
+	}
+	return {
+		labels: [...labels],
+		unconfirmed: false,
+		...(moves.length ? { moves, source: holidayUrl } : {}),
+	};
+}
+export function describeTransfers(moves: CollectionMove[] = []) {
+	return moves
+		.map(
+			(m) =>
+				`${m.label}${m.includes.length ? `（${m.includes.join("・")}を含む）` : ""}は${m.from}から${m.to}に振替。`,
+		)
+		.join("\n");
 }
 
 export function collectionNotice(schedule: GarbageSchedule, date: string, evening: boolean) {
@@ -64,6 +76,12 @@ export function collectionNotice(schedule: GarbageSchedule, date: string, evenin
 		};
 	}
 	const { labels } = collection;
+	const transfers = evening ? describeTransfers(collection.moves) : "";
+	if (transfers)
+		return {
+			key,
+			text: [title, ...labels.map((label) => `・${label}`), transfers, holidayUrl].join("\n"),
+		};
 	if (labels.length === 0) return null;
 	return {
 		key,
@@ -103,7 +121,10 @@ export function collectionDays(schedule: GarbageSchedule, now: number) {
 		const target = new Date(start + i * 86400000);
 		const entry = collectionOn(schedule, target);
 		const date = target.toISOString().slice(0, 10);
-		if (entry && (entry.labels.length || entry.unconfirmed || schedule.overrides[date])) {
+		if (
+			entry &&
+			(entry.labels.length || entry.moves?.length || entry.unconfirmed || schedule.overrides[date])
+		) {
 			days.push({ date, ...entry });
 		}
 	}

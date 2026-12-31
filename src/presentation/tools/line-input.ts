@@ -92,7 +92,7 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		tools.push({
 			name: "propose_calendar_change",
 			description:
-				"Googleカレンダーの単発予定を追加・変更・削除する前の確認。日時は日本時間 YYYY-MM-DDTHH:mm。ownerは本人なら省略、他の人なら確定した呼び名。calendarは指定された場合だけ。createはtitle,start,end必須。update/deleteは元のtitle,start必須。updateは新しい値だけnewTitle,newStart,endで指定。終了省略は元の長さを維持。日時や対象が不明なら先に聞く。",
+				"Google単発予定の確認。日本時間YYYY-MM-DDTHH:mm。本人はowner省略、他は確定名。指定時のみcalendar。title,startは元の値。createはend必須、updateは変更分をnewTitle,newStart,endに入れる。終了省略は元の長さを維持。",
 			parametersJsonSchema: parameters(calendarIntent),
 		});
 	tools.push(
@@ -120,7 +120,7 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		tools.push({
 			name: "schedule_research",
 			description:
-				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、比較が必要なら追加検索語extraQueryを1件まで提案、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。既存の保存資料に変化を自動追記する明示依頼だけappendToに依頼文中の資料名や特徴語を入れる。リンク指定なら「直前」。不明点は先に尋ねる。",
+				"未来のWeb調査。日本時間at、単発days=1、毎日は最大30日。queryと比較用extraQueryに個人情報禁止。追記指定時のみappendToに資料名・特徴語・リンクなら「直前」。不明点は確認。",
 			parametersJsonSchema: parameters(scheduled),
 		});
 	tools.push({

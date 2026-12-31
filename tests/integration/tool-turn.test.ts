@@ -4645,3 +4645,31 @@ it("uses a confirmed family category across months, never infers a rule from a r
 		["remember", "remember"],
 	);
 });
+
+it("fits the normal tool path and its follow-up in the same live evaluation budget", async () => {
+	await seedReplay("架空市場");
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+			run
+				.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }))
+				.mockResolvedValueOnce(modelText("集計の内容ですね。"));
+			await send("2023年4月のカード利用合計はいくら？");
+			expect(answers[0]).toContain("321円");
+			await send("その中で整理できそうな項目はあるかな？", false);
+			expect(run).toHaveBeenCalledTimes(2);
+			for (const [request] of run.mock.calls)
+				expect(new TextEncoder().encode(JSON.stringify(request.query)).length).toBeLessThanOrEqual(
+					20000,
+				);
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["other", "other"],
+		undefined,
+		["none", "none"],
+	);
+});

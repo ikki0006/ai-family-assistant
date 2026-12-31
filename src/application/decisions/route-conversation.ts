@@ -525,6 +525,30 @@ function previousNeed(input: RoutingInput, evidence?: { choice: string; confiden
 	if (input.priorMonthly && (choice === "resume_analysis" || choice === "resume_card"))
 		return choice;
 }
+// Only repeat the delivered read when intent and relation independently
+// identify that same source. A conflicting evidence choice takes priority.
+function repeatedRead(input: RoutingInput, answers: Answers) {
+	const { relation, intent, evidence, thread } = answers;
+	if (!input.passive || !input.previousSource || thread.choice === "new") return;
+	if (!relation || !(relation.confidence >= 0.9)) return;
+	if (evidence && evidence.confidence >= 0.9) {
+		if (
+			relation.choice === "continuation" &&
+			evidence.choice === input.previousSource &&
+			inventory(evidence.choice)
+		)
+			return "previous_result";
+		return;
+	}
+	if (
+		input.priorMonthly &&
+		relation.choice === "spending_detail" &&
+		intent?.choice === "spending" &&
+		intent.confidence >= 0.9 &&
+		intent.choice === input.previousSource
+	)
+		return "resume_card";
+}
 function canReadPrevious(
 	input: RoutingInput,
 	direct: { noul: number; confidence: number },
@@ -559,7 +583,7 @@ function verifiedContinuation(
 	if (!input.previous || input.hasQuote || !reviewable(input) || response.improvement) return;
 	if (response.intent && response.intent !== "spending") return;
 	if (response.intent && input.previousSource && response.intent !== input.previousSource) return;
-	const need = previousNeed(input, answers.evidence);
+	const need = previousNeed(input, answers.evidence) ?? repeatedRead(input, answers);
 	if (!need || conflictingTopic(input, answers)) return;
 	if (!canReadPrevious(input, answers.directed_to_bot, need)) return;
 	return {

@@ -7,6 +7,8 @@ export type ReviewContext = {
 	compare?: boolean;
 	periodTotal?: boolean;
 	detail?: boolean;
+	factsOnly?: boolean;
+	observedAt?: number | undefined;
 	resolvedMonth?: string | null | undefined;
 };
 function periods(text: string) {

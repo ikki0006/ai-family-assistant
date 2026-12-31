@@ -17,20 +17,22 @@ function through(rows: Spending[], day: number) {
 function sources(rows: Spending[]) {
 	return JSON.stringify(rows.map((r) => statementId(r)).sort());
 }
-export function comparedPeriod(rows: Spending[], month: string, today: string) {
+export function comparedPeriod(rows: Spending[], month: string, today: string, cutoff?: number) {
 	const current = rows.filter(isStatement).filter((r) => r.month === month);
 	const previous = rows.filter(isStatement).filter((r) => r.month === shiftMonth(month, -1));
 	const partial = current.some((r) => !r.complete);
 	if (!current.length) return;
-	const day =
-		partial && today.startsWith(month)
-			? Math.min(
-					Number(today.slice(-2)),
-					new Date(Date.parse(`${month}-01`) - 86400000).getUTCDate(),
-				)
-			: 31;
+	const end = new Date(Date.parse(`${shiftMonth(month, 1)}-01`) - 86400000).getUTCDate();
+	const bound = (n: number) =>
+		Math.min(n, new Date(Date.parse(`${month}-01`) - 86400000).getUTCDate());
+	const day = partial && today.startsWith(month) ? bound(Number(today.slice(-2))) : 31;
 	const now = through(current, day);
 	const same = sources(current) === sources(previous) && previous.every((r) => r.complete);
 	const prior = same && (!partial || day < 31) ? through(previous, day) : undefined;
-	return { day, now, prior, partial };
+	const first = cutoff && cutoff > 0 && cutoff < end ? bound(cutoff) : undefined;
+	const earlier =
+		!partial && same && first
+			? { day: first, now: through(current, first), prior: through(previous, first) }
+			: undefined;
+	return { day, now, prior, partial, earlier };
 }

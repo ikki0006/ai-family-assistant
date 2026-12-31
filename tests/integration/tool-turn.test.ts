@@ -5471,7 +5471,8 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					run.mockResolvedValueOnce(response("read_saved_document", { query: "発表会" }));
 				if (id === "SK28") adviceRecovery(run);
 				if (id === "SK17")
-					run.mockResolvedValueOnce(response("read_family_assets", { view: "plan" }));
+					for (const view of ["plan", "plan", "plan", "capacity"])
+						run.mockResolvedValueOnce(response("read_family_assets", { view }));
 				if (id === "SK21" || id === "SK24")
 					run.mockResolvedValueOnce(
 						response("remember", {
@@ -5617,7 +5618,17 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(input(6)).toContain("本番反映はこの記録では未確認");
 							expect(input(7)).toContain("候補は書籍");
 						}
-						if (id === "SK17") expect(observations[0]?.reply).toContain("270,000円");
+						if (id === "SK17") {
+							expect(observations[0]?.reply).toContain("270,000円");
+							expect(result.rows.slice(0, 4).map((r) => r.reason)).toEqual([
+								"ok",
+								"ok",
+								"ok",
+								"ok",
+							]);
+							expect(observations[3]?.reply).toContain("5,000円");
+							expect(observations.flatMap((x) => x.writes ?? [])).toEqual([]);
+						}
 						if (id === "SK09" || id === "SK20") {
 							expect(result.status, JSON.stringify(result.rows)).toBe("pass");
 							expect(observations.flatMap((x) => x.searches)).toEqual([]);

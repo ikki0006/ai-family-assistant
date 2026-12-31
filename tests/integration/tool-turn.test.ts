@@ -2139,6 +2139,12 @@ it("resolves family amounts after a single direct tool call and keeps them out o
 		await send("今の貯金はどれくらいかな", false);
 		expect(JSON.stringify(run.mock.calls)).not.toContain("read_family_assets");
 		expect(JSON.stringify(answers)).not.toContain("8,765,432");
+	}, 0.8);
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(response("read_family_assets", { view: "summary" }));
+		await send("家族のお金、どれくらいあるかな", false);
+		expect(answers[0]).toContain("8,765,432円");
+		expect(run).toHaveBeenCalledOnce();
 	});
 });
 
@@ -3467,3 +3473,20 @@ it.each(["continuation", "history", "answer"])(
 		);
 	},
 );
+
+it("reads the requested month once after a history lookup without exposing writes or amounts", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run
+			.mockResolvedValueOnce(response("search_conversations", { query: "架空の比較" }))
+			.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+		await send("2024年2月のカード利用を詳しく確認できる？", false);
+		expect(run).toHaveBeenCalledTimes(2);
+		const tools = run.mock.calls[1]?.[0].query.tools[0].functionDeclarations;
+		expect(tools.map((t: { name: string }) => t.name)).not.toContain("create_task");
+		expect(
+			tools.find((t: { name: string }) => t.name === "read_family_assets").parametersJsonSchema
+				.properties.view.enum,
+		).toEqual(["spending", "household"]);
+		expect(answers[0]).toContain("2024-02");
+	});
+});

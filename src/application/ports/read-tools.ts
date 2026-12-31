@@ -1,4 +1,5 @@
 export interface ReadTool {
+	afterHistory?: ReadTool & { answerOnly: "direct" };
 	// Read in isolation, then allow a single text response with no further tools.
 	// "direct" returns trusted application text without sending it to the model.
 	answerOnly?: true | "direct";

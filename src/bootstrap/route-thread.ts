@@ -314,6 +314,7 @@ export async function routeThread(
 			thread,
 			mode: route.mode,
 			job: effective,
+			directed: !passive || route.directed === true,
 			notice,
 			continues,
 			clarification: route.clarification,

@@ -40,6 +40,7 @@ export async function resolveContext(
 	return {
 		...resolved,
 		mode: initial.mode,
+		...(initial.directed ? { directed: true as const } : {}),
 		...(initial.improvement ? { improvement: initial.improvement } : {}),
 		...(initial.intent ? { intent: initial.intent } : {}),
 		rounds: queries.length,

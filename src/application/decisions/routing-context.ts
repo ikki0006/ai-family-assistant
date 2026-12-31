@@ -53,10 +53,13 @@ export function routingContext(input: RoutingInput, monthly = false) {
 		};
 	}
 	const refs = new Map(earlier.map((m, i) => [m.id, i]));
+	const previous = candidates.findIndex((c) => c.id === input.previous);
 	const fixed = {
 		assistant: assistantNames,
 		latest: excerpt(latest, 2000),
 		monthlyReview: monthly || undefined,
+		previousTopic: previous >= 0 ? `t${previous}` : undefined,
+		previousResult: input.previousSource ? true : undefined,
 		quotedTopic: input.quotedThread ? true : undefined,
 		quotedBot: quotedBot ? clip(quotedBot, 500) : undefined,
 		investigation: input.investigation || undefined,

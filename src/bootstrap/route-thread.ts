@@ -326,6 +326,7 @@ export async function routeThread(
 			mode: route.mode,
 			job: effective,
 			directed: !passive || route.directed === true,
+			...scopeOf(passive, route),
 			notice,
 			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
 			continues,
@@ -348,6 +349,12 @@ export async function routeThread(
 	});
 }
 
+function scopeOf(passive: boolean, route: DecisionRoute) {
+	return {
+		sourceOnly: route.sourceOnly === "spending" ? "read_family_assets" : route.sourceOnly,
+		generalOnly: passive && !route.directed && route.mode !== "suggest",
+	};
+}
 function observeOnly(
 	store: SessionConversationStore,
 	route: DecisionRoute,

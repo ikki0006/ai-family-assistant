@@ -116,7 +116,7 @@ async function withAgent(
 		click: (data: string) => Promise<void>,
 		sql: SqlStorage,
 	) => Promise<void>,
-	directed = 1,
+	directed: number | "proposal" = 1,
 	threadChoices: (string | ((input: string) => string))[] = [],
 	propose = false,
 	improvement: number | number[] = 0,
@@ -133,6 +133,7 @@ async function withAgent(
 		const original = globalThis.fetch;
 		const answers: string[] = [];
 		const buttons: string[][] = [];
+		const confidence = directed === "proposal" ? 1 : directed;
 		const ai = {
 			gateway: () => ({
 				run: (request: {
@@ -169,8 +170,8 @@ async function withAgent(
 							},
 							directed_to_bot:
 								request.query.questions?.directed_to_bot?.type === "choice"
-									? { choice: directed ? "assistant" : "family", confidence: directed || 1 }
-									: { noul: directed, confidence: 1 },
+									? { choice: directed ? "assistant" : "family", confidence: confidence || 1 }
+									: { noul: confidence, confidence: 1 },
 							intent: { choice: intent ?? "other", confidence: 1 },
 							schedule_read: { noul: Number(intent === "schedule"), confidence: 1 },
 							should_propose_job: { noul: Number(propose), confidence: 1 },
@@ -178,7 +179,7 @@ async function withAgent(
 								noul: Array.isArray(improvement) ? (improvement.shift() ?? 0) : improvement,
 								confidence: 1,
 							},
-							should_participate: { noul: 0, confidence: 1 },
+							should_participate: { noul: Number(directed === "proposal"), confidence: 1 },
 						},
 					});
 				},
@@ -385,7 +386,7 @@ it("keeps approval after a deterministic list clarification without a question m
 			expect(buttons[1]).toHaveLength(2);
 			expect(await createFamilyLists(db).load(group)).toEqual(before);
 		},
-		0.75,
+		"proposal",
 		[],
 		false,
 		0,
@@ -579,7 +580,7 @@ it("waits for confirmation before handing an ambiguous request to the tool agent
 		expect(answers.at(-1)).toContain("登録しました");
 		await click(ok);
 		expect(await repo.list(group)).toHaveLength(before + 1);
-	}, 0.7);
+	}, "proposal");
 });
 it("does not execute tools when family chat is unrelated or the user declines", async () => {
 	await withAgent(async (_, run, send, answers) => {
@@ -592,7 +593,7 @@ it("does not execute tools when family chat is unrelated or the user declines", 
 		await send("パンの通知はやめておくね", false);
 		expect(answers.at(-1)).toContain("操作はしません");
 		expect(buttons[0]).toEqual([]);
-		expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("remember");
+		expect(run.mock.calls[0]?.[0].query.tools).toBeUndefined();
 	}, 0.7);
 });
 it("keeps the preceding thread for explicit references and history corrections even when Decisions would choose new", async () => {
@@ -607,6 +608,25 @@ it("keeps the preceding thread for explicit references and history corrections e
 			await send("履歴にあるはず", false);
 			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("架空の上映会は14時");
 			expect(answers.at(-1)).toBe("開始は14時でした。");
+		},
+		1,
+		["new", "t0", "t0"],
+	);
+});
+
+it("keeps only the last delivered explanation when the recipient is uncertain", async () => {
+	await withAgent(
+		async (_, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("先々週の映画は12時です"));
+			await send("映画の予定を教えて");
+			run.mockResolvedValueOnce(modelText("上映会は14時です"));
+			await send("次の上映会の情報は？");
+			run.mockResolvedValueOnce(modelText("14時です"));
+			await send("開始はいつ？", false);
+			const request = JSON.stringify(run.mock.calls[2]?.[0].query.contents);
+			expect(request).toContain("上映会は14時");
+			expect(request).not.toContain("先々週");
+			expect(answers.at(-1)).toBe("14時です");
 		},
 		0.7,
 		["new", "t0", "t0"],
@@ -705,7 +725,7 @@ it("does not commit a declined proposal even when its approval button is replaye
 		await click(ok);
 		expect(answers.at(-1)).toContain("期限切れ");
 		expect(await repo.list(group)).toEqual(before);
-	}, 0.7);
+	}, "proposal");
 });
 
 it("sends one question and four LINE buttons when the model rewrites its closing question", async () => {
@@ -1169,7 +1189,7 @@ it("clarifies a departure range before a relative reminder even when Decisions w
 			).toBe("registered");
 			expect(await repo.list(group)).toHaveLength(before.length + 1);
 		},
-		0,
+		"proposal",
 		[],
 		false,
 		0,
@@ -1193,7 +1213,7 @@ it("keeps the preceding answer and requires approval for a relative reminder", a
 			expect(buttons.at(-1)).toHaveLength(2);
 			expect(await repo.list(group)).toEqual(before);
 		},
-		0,
+		"proposal",
 		[],
 		false,
 		0,
@@ -5059,4 +5079,38 @@ it("counts a generation failure even when the error notice arrives", async () =>
 			delivery: 0,
 		});
 	});
+});
+
+it("isolates intermediate recipient scores from tools, searches and personal context", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			run
+				.mockResolvedValueOnce(modelText("送った説明"))
+				.mockResolvedValueOnce(modelText("時間に余裕があると安心です。"));
+			await send("未送達の原文");
+			await send("どれくらい余裕がいる？", false);
+			expect(answers).toHaveLength(2);
+			expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
+			expect(JSON.stringify(run.mock.calls[1]?.[0])).not.toContain("未送達の原文");
+		},
+		0.6,
+		["new", "t0"],
+	);
+});
+it("never overrides a family recipient with a high-confidence time relation", async () => {
+	await withAgent(
+		async (_, run, send, answers) => {
+			run.mockResolvedValueOnce(modelText("9時に出発します。"));
+			await send("何時にする？");
+			await send("少し前に声をかけて", false);
+			expect(answers).toHaveLength(1);
+			expect(run).toHaveBeenCalledOnce();
+		},
+		0,
+		["new", "t0"],
+		false,
+		0,
+		["departure"],
+	);
 });

@@ -1065,7 +1065,9 @@ async function withAgentAt(time: number, ...args: Parameters<typeof withAgent>) 
 	const [test, ...options] = args;
 	await withAgent(
 		async (...context) => {
-			const clock = vi.spyOn(Date, "now").mockReturnValue(time);
+			// Preserve the order of user and assistant messages within a multi-turn test.
+			let elapsed = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => time + elapsed++);
 			try {
 				await test(...context);
 			} finally {

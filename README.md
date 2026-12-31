@@ -118,7 +118,7 @@ Cloudflare Accessの[Managed OAuth](https://developers.cloudflare.com/cloudflare
 
 1. Cloudflare Zero Trustでチーム名を確認する。Google CloudでOAuth同意画面を設定し、テスト中は本人をテストユーザーに追加する。ウェブアプリ用OAuthクライアントを作り、承認済みのJavaScript生成元に `https://<team>.cloudflareaccess.com`、Google側の承認済みリダイレクトURIに `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback` を登録する。
 2. [CloudflareのGoogle連携手順](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/google/)に従い、Zero TrustのIdentity providersにGoogleを追加する。Googleのclient IDとsecretはここに入力する。ログインテスト後、Cloudflare側のGoogle IdPのUUIDを控える。
-3. Accessの動的クライアント登録では [ChatGPTのコールバック](https://developers.openai.com/plugins/build/auth) の `https://chatgpt.com/connector/oauth/*` だけを許可する。複数のChatGPTアプリが認可を開始できるため、自分で作成した接続だけを承認する。
+3. Accessの動的クライアント登録では [ChatGPT](https://developers.openai.com/plugins/build/auth) の `https://chatgpt.com/connector/oauth/*` と [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) の `https://claude.ai/api/mcp/auth_callback` だけを許可する。ClaudeはカスタムコネクタでOAuthの自動登録 (DCR) を選ぶ。MCPのログイン許可は引き続き設定済みの本人メールに限定する。自分で作成した接続だけを承認する。
 4. Actionsで管理する場合は[Access設定の移行と同期](docs/deployment.md#access設定の移行と同期)でplanとapplyを実行し、次のローカル手順を省略する。下表の `MCP_ACCESS_*` 3件は自動同期される。
 
 ローカルで管理する場合のみ次を行う。

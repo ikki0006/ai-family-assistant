@@ -30,8 +30,8 @@ run "mcp_only" {
     error_message = "Protect the MCP path only with Managed OAuth."
   }
   assert {
-    condition     = one(cloudflare_zero_trust_access_application.balances[0].oauth_configuration.dynamic_client_registration.allowed_uris) == "https://chatgpt.com/connector/oauth/*" && !cloudflare_zero_trust_access_application.balances[0].oauth_configuration.dynamic_client_registration.allow_any_on_loopback && !cloudflare_zero_trust_access_application.balances[0].oauth_configuration.dynamic_client_registration.allow_any_on_localhost
-    error_message = "Allow only the ChatGPT connector callback path."
+    condition     = toset(cloudflare_zero_trust_access_application.balances[0].oauth_configuration.dynamic_client_registration.allowed_uris) == toset(["https://chatgpt.com/connector/oauth/*", "https://claude.ai/api/mcp/auth_callback"]) && !cloudflare_zero_trust_access_application.balances[0].oauth_configuration.dynamic_client_registration.allow_any_on_loopback && !cloudflare_zero_trust_access_application.balances[0].oauth_configuration.dynamic_client_registration.allow_any_on_localhost
+    error_message = "Allow only the ChatGPT connector callback path and exact Claude callback."
   }
   assert {
     condition     = one(one(cloudflare_zero_trust_access_application.balances[0].policies).include).email.email == var.balance_access.email && one(cloudflare_zero_trust_access_application.balances[0].allowed_idps) == var.balance_access.google_idp_id

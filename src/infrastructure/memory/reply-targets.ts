@@ -1,3 +1,4 @@
+import type { PriorItem } from "../../domain/threads/delivered-order";
 import { installOnce } from "./schema-steps";
 
 // Store a pointer to a verified read, never its output or permission to repeat an operation.
@@ -17,6 +18,10 @@ export function installTargets(sql: SqlStorage) {
  source TEXT NOT NULL REFERENCES turn_reviews(source) ON DELETE CASCADE,
  origin TEXT NOT NULL REFERENCES thread_members(message_id) ON DELETE CASCADE,
  kind TEXT NOT NULL, local_only INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(reply,kind))`);
+	sql.exec(`CREATE TABLE IF NOT EXISTS reply_items(
+ reply TEXT NOT NULL, kind TEXT NOT NULL, position INTEGER NOT NULL,
+ item TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(reply,kind,position),
+ FOREIGN KEY(reply,kind) REFERENCES reply_targets(reply,kind) ON DELETE CASCADE)`);
 	installOnce(sql, "delivered-targets-v1", () => {
 		sql.exec(`INSERT OR IGNORE INTO reply_targets(reply,source,origin,kind) ${prior}`);
 		if (
@@ -36,6 +41,7 @@ export function recordTargets(
 	source: string,
 	reads: ReadonlySet<string>,
 	local: boolean,
+	items: PriorItem[] = [],
 ) {
 	sql.exec(
 		`INSERT OR IGNORE INTO reply_targets(reply,source,origin,kind,local_only)
@@ -53,12 +59,32 @@ export function recordTargets(
 			Number(local),
 			source,
 		);
+	if (items.length)
+		sql.exec(
+			`INSERT OR IGNORE INTO reply_items(reply,kind,position,item,version)
+ SELECT p.reply,p.kind,value->>'position',value->>'id',value->>'version' FROM reply_targets p,json_each(?)
+ WHERE p.reply=? AND p.source=? AND p.kind='list_collections'`,
+			JSON.stringify(items),
+			reply,
+			source,
+		);
 }
 const targetJoins = ` JOIN reply_targets p ON p.reply=t.message_id
  JOIN thread_members u ON u.message_id=p.source AND u.thread=t.thread
  JOIN thread_members o ON o.message_id=p.origin AND o.thread=t.thread
  LEFT JOIN monthly_references x ON x.source=p.source
 `;
+export function orderedItems(sql: SqlStorage, thread: string, id: string) {
+	return sql
+		.exec<{ position: number; id: string; version: number }>(
+			`SELECT i.position,i.item AS id,i.version FROM thread_members t ${targetJoins}
+ JOIN reply_items i ON i.reply=p.reply AND i.kind=p.kind WHERE t.thread=? AND (t.message_id=? OR t.line_id=?) AND p.kind='list_collections' ORDER BY position`,
+			thread,
+			id,
+			id,
+		)
+		.toArray();
+}
 export function replyTargets(sql: SqlStorage, thread: string, id: string) {
 	return sql
 		.exec<{ kind: string; local_only: number; month: string | null }>(

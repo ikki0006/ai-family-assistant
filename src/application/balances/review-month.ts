@@ -3,6 +3,7 @@ import { shiftMonth } from "../../domain/assets/spending";
 export type MonthlyTarget = { month: string; view: "spending" | "household" };
 export type ReviewContext = {
 	at: number;
+	check?: Checked;
 	detail?: boolean;
 	resolvedMonth?: string | null | undefined;
 };
@@ -59,4 +60,23 @@ export function verifiedMonth(
 	}
 	const [first] = months;
 	return first && months.size === 1 ? { month: first[0], origin: first[1] } : null;
+}
+
+export type Checked = (status: "verified" | "mismatch" | "incomplete") => void;
+// Reissue only a mismatched read. I/O failures and empty rows are not evidence
+// for another attempt. Nothing from a mismatched result may reach a generator.
+export async function checkedRead<T>(
+	read: () => Promise<T>,
+	matches: (value: T) => boolean,
+	check?: Checked,
+): Promise<T> {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const value = await read();
+		if (matches(value)) {
+			check?.("verified");
+			return value;
+		}
+		check?.("mismatch");
+	}
+	throw Error("Unverified result");
 }

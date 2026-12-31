@@ -142,7 +142,7 @@ function recipient(input: RoutingInput, answers: Answers, response: Route) {
 	if (direct.choice === "family" || direct.choice === "unclear") return "observe";
 	if (certain(direct)) return "direct";
 	if (certain(direct, 0.9) && input.previousSource) {
-		const previous = resumePrevious(input, answers, response);
+		const previous = verifiedContinuation(input, answers, response);
 		if (previous) return { ...previous, sourceOnly: input.previousSource };
 	}
 	return certain(direct, 0.6, 0.6) ? "limited" : "passive";
@@ -183,7 +183,7 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
 	if (input.investigation && !input.passive)
 		return investigationRoute(input, response, answers.intent, answers.relation);
-	const linked = resumePrevious(input, answers, response) ?? relatedTopic(input, answers, response);
+	const linked = relatedTopic(input, answers, response);
 	if (linked && linked.mode !== "observe") return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
 	if (linked?.mode === "observe" && input.pending)
@@ -369,38 +369,52 @@ function verifyRecipient(input: RoutingInput, direct: { noul: number; confidence
 		};
 	return { mode: "observe" };
 }
-function spendingContinuation(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
+// Use the same link for advice, a more detailed read and an ordinary continuation.
+// Relation identifies what the user is doing. Source validation remains in the planner.
+function continuedRead(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
 	const { relation, intent } = answers;
-	if (!input.previous || !monthlyContext(input) || !relation || !(relation.confidence >= 0.9))
-		return;
+	if (!input.previous || response.improvement || !relation || !(relation.confidence >= 0.9)) return;
+	const link = {
+		thread: input.previous,
+		continued: true,
+		approval: true,
+		...(input.pending ? { answered: true } : {}),
+	};
+	if (relation.choice === "advice") {
+		if (!canAdvise(input, answers, response)) return;
+		return {
+			...link,
+			mode: "read",
+			advice: true,
+			...(response.intent ? { intent: response.intent } : {}),
+		};
+	}
 	if (
-		response.improvement ||
+		!monthlyContext(input) ||
 		certain(answers.schedule_read) ||
 		!intent ||
-		!(intent.confidence >= 0.9) ||
-		!["other", "spending"].includes(intent.choice)
+		!(intent.confidence >= 0.9)
 	)
 		return;
-	const detail = relation.choice === "spending_detail";
-	const linked =
-		["continuation", "history"].includes(relation.choice) ||
-		(input.pending && relation.choice === "answer");
-	if (!detail && !linked) return;
-
-	// A general follow-up keeps the usual planner and can consult the same month.
-	const directRead = detail || intent.choice === "spending";
+	return monthlyFollowup(link, relation.choice, intent.choice);
+}
+function monthlyFollowup(
+	link: Omit<Route, "mode">,
+	relation: string,
+	intent: string,
+): Route | undefined {
+	if (!["other", "spending"].includes(intent)) return;
+	if (
+		!["spending_detail", "continuation", "history"].includes(relation) &&
+		!(link.answered && relation === "answer")
+	)
+		return;
+	const read = relation === "spending_detail" || intent === "spending";
 	return {
-		mode: directRead || relation.choice === "history" ? "read" : "respond",
-		...(directRead ? { intent: "spending" as const } : {}),
+		...link,
+		mode: read || relation === "history" ? "read" : "respond",
+		...(read ? { intent: "spending" as const } : {}),
 		spendingDetail: true,
-		...(input.pending ? { answered: true } : {}),
-		continued: true,
-		thread: input.previous,
-		approval: true,
 	};
 }
 function linkedAsset(
@@ -453,7 +467,7 @@ function conflictingTopic(
 }
 // A verified reply supplies the topic when Decisions confidently requests the previous
 // result but cannot independently name the topic. Explicit and conflicting topics win.
-function resumePrevious(
+function verifiedContinuation(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
@@ -479,8 +493,7 @@ function resolveFollowup(
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	const followup =
-		previousAdvice(input, answers, response) ?? spendingContinuation(input, answers, response);
+	const followup = continuedRead(input, answers, response);
 	if (followup) return followup;
 	if (
 		input.pending &&
@@ -529,32 +542,11 @@ function compatibleAdvice(
 	if (response.intent === "spending") return monthlyContext(input);
 	return response.mode === "respond" && intent?.choice === "other" && intent.confidence >= 0.9;
 }
-function previousAdvice(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
-	const { relation, intent } = answers;
-	if (relation?.choice !== "advice" || !(relation.confidence >= 0.9)) return;
-	if (
-		response.improvement ||
-		!compatibleAdvice(input, intent, response) ||
-		(answers.needs_history && certain(answers.needs_history, 0.7, 0.7))
-	)
-		return;
-	if (!input.previous || input.hasQuote || blocksReview(input)) return;
-	const pair = precedingExchange(input.recent);
-	if (!pair?.reply.id.startsWith("answer:")) return;
-
-	return {
-		mode: "read",
-		thread: input.previous,
-		advice: true,
-		...(response.intent ? { intent: response.intent } : {}),
-		continued: true,
-		approval: true,
-		...(input.pending ? { answered: true } : {}),
-	};
+function canAdvise(input: RoutingInput, answers: Answers, response: Route) {
+	if (!compatibleAdvice(input, answers.intent, response) || input.hasQuote || blocksReview(input))
+		return false;
+	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
+	return precedingExchange(input.recent)?.reply.id.startsWith("answer:");
 }
 function relatedTopic(
 	input: RoutingInput,
@@ -566,7 +558,8 @@ function relatedTopic(
 		return quotedNotice(response, input.quotedThread, relation);
 	const conflict = topicConflict(input, answers, response);
 	if (conflict) return conflict;
-	const continuation = resolveFollowup(input, answers, response);
+	const continuation =
+		verifiedContinuation(input, answers, response) ?? resolveFollowup(input, answers, response);
 	if (continuation) return continuation;
 	const linked = relationRoute(input, relation, response);
 	const asset = linkedAsset(input, linked, response);

@@ -1,9 +1,14 @@
 import { frequencyBreakdown } from "../../domain/assets/spending";
 import type { AssetPanel } from "../ports/assets";
+import { type Checked, checkedRead } from "./review-month";
 
 // Select display fields explicitly. Never serialize the underlying ledger or its keys.
-export async function spendingAdvice(panel: AssetPanel, month: string) {
-	const data = await panel.spending(month);
+export async function spendingAdvice(panel: AssetPanel, month: string, check?: Checked) {
+	const data = await checkedRead(
+		() => panel.spending(month),
+		(row) => row.current.month === month,
+		check,
+	);
 	const { version, complete } = data.current;
 	const { unclassified, hasRefund } = frequencyBreakdown(data);
 	const unknown = data.purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
@@ -58,6 +63,8 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		current: async () => {
 			const latest = await panel.spending(month);
 			return (
+				latest.current.month === month &&
+				latest.current.complete === complete &&
 				latest.current.version === version &&
 				JSON.stringify(latest.shops) === JSON.stringify(data.shops)
 			);

@@ -14,7 +14,7 @@ import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
 import { type TurnUsage, analysisCriteria, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
 import type { FinanceInbox } from "./finance-inbox";
-import { installTargets, recordTargets, replyTargets } from "./reply-targets";
+import { installTargets, orderedItems, recordTargets, replyTargets } from "./reply-targets";
 import { routingSignals } from "./routing-evidence";
 import { installOnce } from "./schema-steps";
 
@@ -181,9 +181,18 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 			return [];
 		}
 	}
-	rememberTargets(reply: string, source: string, reads: ReadonlySet<string>, local: boolean) {
+	order(thread: string, reply: string) {
+		return orderedItems(this.sql, thread, reply);
+	}
+	rememberTargets(
+		reply: string,
+		source: string,
+		reads: ReadonlySet<string>,
+		local: boolean,
+		items?: Parameters<typeof recordTargets>[5],
+	) {
 		try {
-			recordTargets(this.sql, reply, source, reads, local);
+			recordTargets(this.sql, reply, source, reads, local, items);
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 		}

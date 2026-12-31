@@ -55,6 +55,7 @@ import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
 import { departure } from "../domain/proactive/home";
 import { correctReminderClaim } from "../domain/reminders/review";
+import { type Candidate, type PriorItem, displayedOrder } from "../domain/threads/delivered-order";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
@@ -85,9 +86,17 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private readonly reads = new Set<string>();
-	rememberTargets(reply: string, source: string, operation: boolean) {
+	private candidates: Candidate[] = [];
+	private priorItems: PriorItem[] = [];
+	rememberTargets(reply: string, source: string, operation: boolean, text: string) {
 		if (!operation && this.directed && !this.rateLimited)
-			this.store.reviews.rememberTargets(reply, source, this.reads, this.localOnly);
+			this.store.reviews.rememberTargets(
+				reply,
+				source,
+				this.reads,
+				this.localOnly,
+				displayedOrder(text, this.candidates),
+			);
 	}
 	localOnly = false;
 	private usedHistory = false;
@@ -155,6 +164,8 @@ export class ConversationPlanner {
 		const active = job.quotedMessageId ?? precedingExchange(route.snapshot.messages)?.reply.id;
 		if (active) {
 			const targets = this.store.reviews.targets(route.thread, active);
+			if (!route.sourceOnly || route.sourceOnly === "list_collections")
+				this.priorItems = this.store.reviews.order(route.thread, job.quotedMessageId);
 			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
 		}
 		if (!route.priorNotice || !route.continues) return;
@@ -196,6 +207,10 @@ export class ConversationPlanner {
 		}
 		return verified;
 	}
+	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
+		if (status === "mismatch") this.log.trace.mismatch = true;
+		this.log.trace.result = status;
+	};
 	private async analyze(
 		job: GenerationJob,
 		route: Routed,
@@ -214,8 +229,9 @@ export class ConversationPlanner {
 		const panel = assetPanel(db, job.groupId);
 		this.log.tool("read_family_assets");
 		this.log.evidence("read_family_assets", "selected");
-		const data = await spendingAdvice(panel, month).catch(() => undefined);
+		const data = await spendingAdvice(panel, month, this.checkResult).catch(() => undefined);
 		if (!data) {
+			this.checkResult("incomplete");
 			this.log.evidence("read_family_assets", "failed");
 			this.store.reviews.assetResult(latest.id, "failed");
 			return answer("カード集計の取得に失敗しました。登録の有無は未確認です。再送は不要です。");
@@ -609,6 +625,7 @@ export class ConversationPlanner {
 
 			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
 			detail: this.spendingDetail,
+			check: this.checkResult,
 		};
 		return familyAssetQuery(
 			this.env.DB,
@@ -726,6 +743,12 @@ export class ConversationPlanner {
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			references: {
+				prior: this.priorItems,
+				capture: (rows) => {
+					this.candidates = rows;
+				},
+			},
 			onRead: (name) => {
 				if (inventory(name)) this.reads.add(name);
 			},

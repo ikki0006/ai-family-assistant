@@ -67,6 +67,7 @@ export function conversationLog(receivedAt?: number) {
 		route: undefined as "unavailable" | "observe" | "read" | "respond" | "suggest" | undefined,
 		recipient: undefined as "direct" | "continuation" | "passive" | undefined,
 		reference: false,
+		mismatch: undefined as true | undefined,
 		result: undefined as "incomplete" | "mismatch" | "verified" | undefined,
 		delivery: "none" as "none" | "unknown" | "accepted",
 		operation: undefined as "attempt" | "failed" | "returned" | undefined,

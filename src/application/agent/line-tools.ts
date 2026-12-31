@@ -1,3 +1,4 @@
+import { type Candidate, type PriorItem, positions } from "../../domain/threads/delivered-order";
 import { collectionRows } from "../lists/manage-lists";
 import type { ListAction } from "../lists/manage-lists";
 import { scopedFacts } from "../memory/memory-commands";
@@ -19,7 +20,12 @@ export type Repositories = ScheduleContext & {
 };
 
 // The inventory belongs to one turn only. A model cannot target an unseen row.
-export function lineInventory(ctx: Repositories, question: string, readOnly = false) {
+export function lineInventory(
+	ctx: Repositories,
+	question: string,
+	readOnly = false,
+	references?: { prior: PriorItem[]; capture: (rows: Candidate[]) => void },
+) {
 	const { group, now } = ctx;
 	const tasks = new Map<string, { version: number; title: string }>();
 	const reminders = new Map<string, { version: number; title: string }>();
@@ -62,7 +68,20 @@ export function lineInventory(ctx: Repositories, question: string, readOnly = fa
 			description: lineTools.list_collections,
 			async read() {
 				state = await ctx.lists.load(group);
-				return JSON.stringify(collectionRows(state));
+				const lists = collectionRows(state);
+				const version = state.version;
+				const rows = lists.flatMap((list) =>
+					list.items.map(({ id, text }, index) => ({
+						id,
+						label: text,
+						version,
+						collection: list.id,
+						rank: index + 1,
+					})),
+				);
+				references?.capture(rows);
+				if (!references?.prior.length) return JSON.stringify(lists);
+				return JSON.stringify({ lists, deliveredOrder: positions(references.prior, rows) });
 			},
 		},
 		{

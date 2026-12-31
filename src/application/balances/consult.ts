@@ -4,6 +4,7 @@ import { spendingReview } from "../../domain/assets/review";
 import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
+import { checkedRead } from "./review-month";
 import { type ReviewContext, targetMonth } from "./review-month";
 
 export const questions = ["household", "spending", "plan", "expense", "extra"] as const;
@@ -205,8 +206,13 @@ export async function consult(
 		return simulate(await panel.planning(), view, latest.normalize("NFKC"));
 	const target = targetMonth(latest, context);
 	if (target === null) return "確認したい年月を一つ教えてください。";
-	const data = await panel.monthlyReview(target).catch(() => undefined);
+	const data = await checkedRead(
+		() => panel.monthlyReview(target),
+		(row) => target === undefined || row.cards.current.month === target,
+		context?.check,
+	).catch(() => undefined);
 	if (!data) {
+		context?.check?.("incomplete");
 		observe?.("failed");
 		return "家計データの取得に失敗し、明細の有無は未確認です。再送は不要です。復旧後に同じ月を再照会して、利用先ごとの回数と金額から見直せます。";
 	}

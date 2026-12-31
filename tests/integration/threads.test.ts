@@ -972,7 +972,20 @@ it("indexes delivered same-topic references across restart, excludes uncertain s
 			]);
 			expect(next.reviews.targets("different", "answer:2")).toEqual([]);
 		}
+		const items = [
+			{ position: 1, id: "a", version: 3 },
+			{ position: 2, id: "b", version: 3 },
+		];
+		for (let restart = 0; restart < 2; restart++) {
+			store.reviews.rememberTargets("answer:2", "2", new Set(["list_collections"]), false, items);
+			const reader = new SessionConversationStore(sql, instance.sessions).reviews;
+			expect(reader.order("first")).toEqual(items);
+			expect(reader.order("first", "answer:2")).toEqual(items);
+			expect(reader.order("first", "answer:3")).toEqual([]);
+			expect(reader.order("different")).toEqual([]);
+		}
 		sql.exec("DELETE FROM family_messages WHERE id='2'");
 		expect(store.reviews.targets("first", "answer:2")).toEqual([]);
+		expect(store.reviews.order("first")).toEqual([]);
 	});
 });

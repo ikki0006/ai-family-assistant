@@ -3499,7 +3499,7 @@ it("reads the requested month once after a history lookup without exposing write
 		expect(
 			tools.find((t: { name: string }) => t.name === "read_family_assets").parametersJsonSchema
 				.properties.view.enum,
-		).toEqual(["spending", "household"]);
+		).toEqual(expect.arrayContaining(["spending", "household", "summary", "weekly"]));
 		expect(answers[0]).toContain("2024-02");
 	});
 });
@@ -3743,7 +3743,10 @@ it.each(["advice", "continuation"])(
 				const request = run.mock.calls.at(-1)?.[0].query;
 				expect(JSON.stringify(request.contents)).toContain("架空文具店");
 				if (relation === "advice") {
-					expect(request.tools).toBeUndefined();
+					expect(JSON.stringify(request.tools)).toContain("read_family_assets");
+					expect(JSON.stringify(request.tools)).not.toMatch(
+						/create_task|change_reminder|plan_job|propose_improvement/,
+					);
 					expect(JSON.stringify(request)).toContain("候補と根拠");
 					expect(run).toHaveBeenCalledTimes(1);
 				} else {
@@ -3773,3 +3776,148 @@ it.each(["advice", "continuation"])(
 		);
 	},
 );
+
+it("checks a public business before advising on an unmentioned follow-up and keeps transactions local", async () => {
+	const month = "2023-08";
+	await assetPanel(db, group).saveSpending({
+		month,
+		version: 0,
+		source: "架空明細",
+		complete: true,
+		entries: Array.from({ length: 10 }, (_, i) => ({
+			day: "2023-08-21",
+			key: String(i),
+			shop: i < 8 ? "架空モール" : "架空店乙",
+			yen: 147,
+		})),
+	});
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+			const original = globalThis.fetch;
+			const queries: string[] = [];
+			globalThis.fetch = async (url, init) => {
+				if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+				queries.push(JSON.parse(String(init?.body)).query);
+				return Response.json({
+					results: [
+						{
+							title: "施設案内",
+							content: "飲食と雑貨の複合商業施設",
+							url: "https://example.test/shops",
+						},
+					],
+				});
+			};
+			await send("2023年8月のカード利用状況を見て", false);
+			expect(answers[0]).toContain("架空モール");
+			run
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"query":"架空モール"}'))
+				.mockResolvedValueOnce(modelText("複合施設なので分類は保留します。"));
+			await send("分からない分を減らすならどれから進めようか", false);
+			const planning = run.mock.calls[0]?.[0].query;
+			expect(JSON.stringify(planning.tools)).toContain("search_web");
+			expect(JSON.stringify(planning.tools)).toContain("read_family_assets");
+			expect(JSON.stringify(planning.tools)).not.toContain("create_reminder");
+			expect(JSON.stringify(planning.systemInstruction)).toContain("検索の明示がなくても");
+			expect(queries).toEqual(["架空モール 公式 業種"]);
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).not.toMatch(
+				/1,470|1,176|2023-08|明細|円/,
+			);
+			expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain(
+				"飲食と雑貨の複合商業施設",
+			);
+			expect(answers.at(-1)).toContain("保留");
+			expect(answers.at(-1)).toContain("https://example.test/shops");
+			expect(run).toHaveBeenCalledTimes(3);
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["advice"],
+		["spending", "other"],
+	);
+});
+
+it("can use a family lookup after history and an inventory even when advice was selected by mistake", async () => {
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年7月の支出を確認", false);
+			run
+				.mockResolvedValueOnce(response("search_conversations", { query: "会費" }))
+				.mockResolvedValueOnce(response("list_tasks"))
+				.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			await send("見直しておいたよ。2023年7月の利用内訳を出せる？", false);
+			expect(answers.at(-1)).toContain("2023-07");
+			expect(run).toHaveBeenCalledTimes(3);
+			for (const [req] of run.mock.calls) {
+				const tools = JSON.stringify(req.query.tools);
+				expect(tools).toContain("read_family_assets");
+				expect(tools).toContain("list_collections");
+				expect(tools).toContain("list_memories");
+				expect(tools).not.toMatch(/change_task|create_reminder|propose_improvement|plan_job/);
+			}
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["advice"],
+		["spending", "other"],
+	);
+});
+
+it("does not restore write access after looking up history and then a task", async () => {
+	await withAgent(async (_, run, send) => {
+		run
+			.mockResolvedValueOnce(response("search_threads"))
+			.mockResolvedValueOnce(response("list_tasks"))
+			.mockResolvedValueOnce(modelText("確認しました"));
+		await send("前に相談したこととタスクを確認して");
+		const tools = JSON.stringify(run.mock.calls[2]?.[0].query.tools);
+		expect(tools).toContain("read_family_assets");
+		expect(tools).not.toMatch(/complete_task|change_task|create_reminder|plan_job/);
+	});
+});
+
+it("can check public hours after a read without sending the private result to the query writer", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+			const original = globalThis.fetch;
+			const queries: string[] = [];
+			globalThis.fetch = async (url, init) => {
+				if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+				queries.push(JSON.parse(String(init?.body)).query);
+				return Response.json({
+					results: [
+						{ title: "架空公園の開園日", content: "休園日です", url: "https://example.test/open" },
+					],
+				});
+			};
+			run
+				.mockResolvedValueOnce(modelText("候補は架空公園です。"))
+				.mockResolvedValueOnce(response("list_tasks"))
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"query":"架空公園 5月6日 開園"}'))
+				.mockResolvedValueOnce(modelText("休園なので翌日をおすすめします。"));
+			await send("5月6日のお出かけ先を相談したい", false);
+			await send("そこにするのがいいかな", false);
+			expect(JSON.stringify(run.mock.calls[2]?.[0].query.tools)).toContain("search_web");
+			const queryWriter = JSON.stringify(run.mock.calls[3]?.[0].query.contents);
+			expect(queryWriter).toContain("架空公園");
+			expect(queryWriter).not.toMatch(/functionResponse|list_tasks/);
+			expect(queries).toEqual(["架空公園 5月6日 開園"]);
+			expect(answers.at(-1)).toContain("https://example.test/open");
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["advice"],
+		["other", "other"],
+	);
+});

@@ -1,5 +1,6 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
 import { proposeSettings } from "../application/proactive/preferences";
+import { lineTools } from "../application/tools/registry";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
@@ -73,20 +74,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			memory: createLongTermMemory(db),
 		},
 		async (input, reads) => {
-			const commands = lineCommands(
-				Boolean(turn.search),
-				Boolean(turn.calendar && !turn.passiveSuggestion),
-			).filter((tool) => {
-				if (
-					turn.passiveSuggestion &&
-					["plan_job", "schedule_research", "stop_research"].includes(tool.name)
-				)
-					return false;
-				if (tool.name === "remember") return turn.allowRemember && !turn.requireApproval;
-				if (tool.name === "inspect_code" || tool.name === "propose_improvement")
-					return turn.allowImprovement ?? !turn.requireApproval;
-				return true;
-			});
+			const commands = availableCommands(turn);
 			const result = await run(input, reads, commands);
 			if ("text" in result) return result;
 			try {
@@ -101,4 +89,23 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			}
 		},
 	);
+}
+
+function availableCommands(turn: Turn) {
+	if (turn.readOnly)
+		return turn.search ? [{ name: "search_web", description: lineTools.search_web }] : [];
+	return lineCommands(
+		Boolean(turn.search),
+		Boolean(turn.calendar && !turn.passiveSuggestion),
+	).filter((tool) => {
+		if (
+			turn.passiveSuggestion &&
+			["plan_job", "schedule_research", "stop_research"].includes(tool.name)
+		)
+			return false;
+		if (tool.name === "remember") return turn.allowRemember && !turn.requireApproval;
+		if (tool.name === "inspect_code" || tool.name === "propose_improvement")
+			return turn.allowImprovement ?? !turn.requireApproval;
+		return true;
+	});
 }

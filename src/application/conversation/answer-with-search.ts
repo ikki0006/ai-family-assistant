@@ -2,7 +2,7 @@ import { formatJst } from "../../core/jst";
 import type { TextGenerator } from "../ports/text-generator";
 import type { SearchResult } from "../ports/web-search";
 import type { WebSearch } from "../ports/web-search";
-import { SEARCH_QUERY_PROMPT } from "../prompts/search";
+import { SEARCH_QUERY_PROMPT, merchantQueryPrompt, searchAdvicePrompt } from "../prompts/search";
 import { holidayUrl } from "../reminder/collection-check";
 import { CALENDAR_URL } from "../reminder/garbage-reminder";
 import { fitEvidence } from "./build-context";
@@ -10,35 +10,92 @@ import { fitEvidence } from "./build-context";
 import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
+type SearchContext = {
+	previous: string[];
+	latest: string;
+	priorAnswer?: string;
+	advice?: boolean;
+	monthly?: boolean;
+};
+
+// Only share one public business name from the delivered card summary, never a transaction.
+function merchantCandidates(answer: string) {
+	const candidates = new Set<string>();
+	for (const line of answer.split("\n")) {
+		const name = /^・(.{2,45})　[\d,]+円（\d+回）$/u.exec(line)?.[1]?.normalize("NFKC").trim();
+		if (
+			name &&
+			/^[\p{L}\p{M} ー・&'’.-]+$/u.test(name) &&
+			!/丁目|番地|口座|カード|残高/u.test(name)
+		)
+			candidates.add(name);
+	}
+	return [...candidates];
+}
+
+async function searchTarget(
+	generator: TextGenerator,
+	input: GenerationInput,
+	request?: SearchContext,
+) {
+	if (request?.monthly) {
+		const candidates = merchantCandidates(request.priorAnswer ?? "");
+		if (!candidates.length) return;
+		const target = parseTarget(
+			await generator.generate({
+				system: merchantQueryPrompt,
+				messages: [
+					{ role: "user", content: JSON.stringify({ candidates, latest: request.latest }) },
+				],
+			}),
+		);
+		if (!target || !candidates.includes(target.query)) return;
+		return { query: `${target.query} 公式 業種` };
+	}
+	return parseTarget(
+		await generator.generate({
+			system: SEARCH_QUERY_PROMPT,
+			messages: request
+				? [{ role: "user", content: JSON.stringify(request) }]
+				: input.messages.slice(-1),
+		}),
+	);
+}
+
 export async function answerWithSearch(
 	input: GenerationInput,
 	generator: TextGenerator,
 	search: WebSearch,
 	reserve: () => Promise<boolean>,
 	now: number,
-	request?: { previous: string[]; latest: string },
+	request?: SearchContext,
 	official?: {
 		read(url: string): Promise<{ url: string; content: string; checked?: number | undefined }>;
 	},
 ): Promise<ConversationReply> {
-	const target = official
-		? { reader: official }
-		: parseTarget(
-				await generator.generate({
-					system: SEARCH_QUERY_PROMPT,
-					messages: request
-						? [{ role: "user", content: JSON.stringify(request) }]
-						: input.messages.slice(-1),
-				}),
-			);
-	if (!target)
+	const proposal = request?.advice || request?.monthly;
+	const context = proposal ? { ...input, system: `${input.system}\n${searchAdvicePrompt}` } : input;
+	async function unavailable(reason: string) {
+		if (!proposal) return { choices: [], text: reason };
+		const reply = parseReplyChoices(
+			await generator.generate({
+				...context,
+				system: `${context.system}\n今回の確認結果: ${reason} 検索結果はない。冒頭の状況説明はアプリが付ける。`,
+			}),
+		);
+		return { ...reply, text: `${reason}\n${reply.text}` };
+	}
+	const target = official ? { reader: official } : await searchTarget(generator, input, request);
+	if (!target) {
+		if (proposal) return unavailable("公開情報だけで安全に検索できる対象を絞れませんでした。");
 		return {
 			question: true,
 			choices: [],
 			text: "検索語を絞れませんでした。個人情報を含めずに、調べたい場所や条件を教えてください。",
 		};
+	}
 	if (!(await reserve()))
-		return { choices: [], text: "今月の検索回数の上限に達しました。最新情報を確認できません。" };
+		return unavailable("今月の検索回数の上限に達しました。最新情報を確認できません。");
 	let timing = `検索時点: ${new Date(now).toISOString().slice(0, 10)}`;
 	let results: Awaited<ReturnType<WebSearch["search"]>>;
 	try {
@@ -48,19 +105,11 @@ export async function answerWithSearch(
 			results = [{ title: request?.previous[0] ?? "収集日程", ...page }];
 		} else results = await search.search(target.query);
 	} catch {
-		return {
-			choices: [],
-			text: "検索に失敗しました。最新情報を確認できないため、少し待ってからもう一度試してください。",
-		};
+		return unavailable("検索に失敗しました。最新情報は未確認です。");
 	}
-	if (!results.length)
-		return { choices: [], text: "検索しましたが、参考になる情報が見つかりませんでした。" };
-	const evidence = withEvidence(input, results, now);
-	if (!evidence)
-		return {
-			choices: [],
-			text: "検索資料が収まりませんでした。質問を短くして、もう一度お願いします。",
-		};
+	if (!results.length) return unavailable("検索しましたが、参考になる情報が見つかりませんでした。");
+	const evidence = withEvidence(context, results, now);
+	if (!evidence) return unavailable("検索資料が収まりませんでした。");
 	const answer = await generator.generate(evidence.input);
 	const sources = evidence.sources
 		.slice(0, 3)
@@ -94,7 +143,7 @@ function parseTarget(raw: string) {
 			typeof query === "string" &&
 			query.trim() &&
 			query.length <= 300 &&
-			!/@|https?:|[\r\n]|(?:\d[\s-]*){9}|\d+丁目|\d+番地|\d+-\d+-\d+/iu.test(
+			!/@|https?:|[\r\n]|[¥￥$]\s*\d|\d[\d,]*\s*(?:万|億)?円|(?:\d[\s-]*){9}|\d+丁目|\d+番地|\d+-\d+-\d+/iu.test(
 				query.normalize("NFKC"),
 			)
 		)

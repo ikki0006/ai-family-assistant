@@ -2,7 +2,6 @@ import { calendarAccessTool, calendarTool } from "../application/agent/calendar"
 import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
 import { savedDocumentTool } from "../application/agent/saved-document";
-import { scheduleReadTools } from "../application/agent/schedule-tools";
 import { answerWithSearch } from "../application/conversation/answer-with-search";
 import {
 	MessageTooLongError,
@@ -39,6 +38,7 @@ import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
 import {
 	advicePrompt,
+	evidencePrompt,
 	monthlyReadPrompt,
 	readToolsPrompt,
 } from "../application/prompts/read-tools";
@@ -53,12 +53,11 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
-import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
-import { collectionStore, currentCollectionReply, holidayReference } from "./collection-check";
+import { currentCollectionReply, holidayReference } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
@@ -98,6 +97,7 @@ export class ConversationPlanner {
 	private memoryRead = false;
 	private preview = false;
 	private monthly: { month: string; origin: string } | null | undefined;
+	private spendingReply?: string;
 	private spendingDetail = false;
 	private directed = false;
 	private assetCommit?: () => Promise<string>;
@@ -141,6 +141,10 @@ export class ConversationPlanner {
 		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
 		if (!rows.length) return null;
 		const verified = verifiedMonth(rows, route.snapshot);
+		if (verified) {
+			const report = rows.find((row) => row.view === "spending" && row.month === verified.month);
+			if (report) this.spendingReply = report.reply;
+		}
 		if (
 			verified &&
 			this.canReadAssets(job, latest.speaker) &&
@@ -154,7 +158,7 @@ export class ConversationPlanner {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.directed = route.directed;
 		this.monthly = this.resolveMonthly(route, job);
-		this.spendingDetail = !route.advice && (route.spendingDetail || !!this.monthly);
+		this.spendingDetail = route.spendingDetail || !!this.monthly;
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
@@ -209,7 +213,7 @@ export class ConversationPlanner {
 	}
 	private async prepareReply(job: GenerationJob, route: Routed) {
 		this.notice = route.notice;
-		const { snapshot, mode, requireApproval } = route;
+		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		const owner = latest.speaker;
@@ -250,21 +254,9 @@ export class ConversationPlanner {
 			const local = await this.noticeReply(job.groupId, latest.id);
 			if (local) return preparedTurn({ answer: local.text }, owner);
 			const context = await this.conversationInput(job, snapshot, latest, followup);
-			if (mode !== "read" && this.env.DB) {
+			if (this.env.DB) {
 				stage = "conversation_tool_failed";
-				return preparedTurn(
-					await this.planDirect(
-						job,
-						snapshot,
-						context,
-						deadline,
-						requireApproval,
-						mode === "suggest",
-						route.intent === "remember",
-						route.intent === "preferences",
-					),
-					owner,
-				);
+				return preparedTurn(await this.planDirect(job, route, context, deadline), owner);
 			}
 			stage = "conversation_answer_failed";
 			const reply = await this.readAnswer(job, context, route, deadline);
@@ -318,11 +310,8 @@ export class ConversationPlanner {
 		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw new Error("Missing latest message");
-		const advice =
-			route.advice && documentAddress(latest.text, this.env.MCP_RESOURCE) === undefined;
-		const tools = advice ? [] : this.readTools(job, latest.text);
-		if (!advice && mode === "read") tools.push(...this.referenceTools(snapshot, job));
-		const input = context(advice ? [advicePrompt] : tools.length ? [readToolsPrompt] : []);
+		const tools = mode === "read" ? this.referenceTools(snapshot, job) : [];
+		const input = context(tools.length ? [readToolsPrompt] : []);
 		return parseReplyChoices(
 			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
 		);
@@ -415,15 +404,6 @@ export class ConversationPlanner {
 		}));
 	}
 
-	private readTools(job: GenerationJob, latest: string) {
-		const db = this.env.DB;
-		if (!db) return [];
-		return scheduleReadTools(job.groupId, latest, Date.now(), {
-			tasks: createFamilyTasks(db),
-			reminders: createReminderRepository(db),
-			garbage: collectionStore(db, job.groupId),
-		});
-	}
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
@@ -559,31 +539,36 @@ export class ConversationPlanner {
 	}
 	private async planDirect(
 		job: GenerationJob,
-		snapshot: ConversationSnapshot,
+		route: Routed,
 		context: BuildInput,
 		deadline: number,
-		requireApproval: boolean,
-		passiveSuggestion: boolean,
-		allowRemember: boolean,
-		settings: boolean,
 	): Promise<TurnPlan> {
+		const { snapshot, requireApproval, advice } = route;
+		const passiveSuggestion = route.mode === "suggest";
+		const readOnly = route.mode === "read";
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
 			throw new Error("Invalid agent context");
-		const instructions = requireApproval ? [proposalPrompt] : [];
-		const titles = passiveSuggestion
+		const instructions = readOnly ? [readToolsPrompt] : requireApproval ? [proposalPrompt] : [];
+		if (advice) instructions.push(advicePrompt);
+		const referencesOnly = passiveSuggestion || readOnly;
+		const titles = referencesOnly
 			? []
 			: this.store.threads.jobs.spaces
 					.list(0)
 					.slice(0, 5)
 					.map((s) => s.title);
-		const planningInput = context([...instructions, agentPrompt], titles);
-		const calendar = passiveSuggestion
+		const planningInput = context(
+			[...(readOnly ? instructions : [...instructions, agentPrompt]), evidencePrompt],
+			titles,
+		);
+		const calendar = referencesOnly
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
-			settings,
+			settings: route.intent === "preferences",
+			readOnly,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {
@@ -595,7 +580,7 @@ export class ConversationPlanner {
 				: undefined,
 			passiveSuggestion,
 			requireApproval,
-			allowRemember,
+			allowRemember: route.intent === "remember",
 			historyTools: passiveSuggestion
 				? this.historyTools(snapshot, latest.occurredAt)
 				: this.referenceTools(snapshot, job),
@@ -609,7 +594,7 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			...(this.env.TAVILY_API_KEY?.trim()
-				? { search: () => this.searchAnswer(context(instructions), deadline, snapshot, job) }
+				? { search: () => this.searchAnswer(context(instructions), deadline, route, job) }
 				: {}),
 			allowImprovement:
 				!job.passive && (!requireApproval || !job.followupId || Boolean(this.quoted(job))),
@@ -709,12 +694,29 @@ export class ConversationPlanner {
 		}
 		return previous;
 	}
+	private publicContext(route: Routed, job: GenerationJob) {
+		if (!route.directed || job.quotedMessageId || this.notice || !this.topic) return;
+		const pair = precedingExchange(route.snapshot.messages);
+		if (!pair || this.store.threads.replyThread(pair.user.id, pair.reply.id) !== this.topic) return;
+		if (!pair.reply.id.startsWith("answer:")) return;
+		const report = route.snapshot.messages.find(
+			(m) => m.id === this.spendingReply && m.role === "assistant",
+		);
+		return {
+			priorAnswer: Array.from(this.spendingReply ? (report?.text ?? "") : pair.reply.text)
+				.slice(0, 1600)
+				.join(""),
+			monthly: !!this.spendingReply,
+			advice: route.advice,
+		};
+	}
 	private async searchAnswer(
 		input: GenerationInput,
 		deadline: number,
-		snapshot: ConversationSnapshot,
+		route: Routed,
 		job: GenerationJob,
 	) {
+		const { snapshot } = route;
 		this.searched = true;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw Error("Missing search request");
@@ -748,7 +750,7 @@ export class ConversationPlanner {
 				return reserved;
 			},
 			Date.now(),
-			{ previous, latest: latest.text },
+			{ previous, latest: latest.text, ...this.publicContext(route, job) },
 			day
 				? {
 						read: async (url) => {

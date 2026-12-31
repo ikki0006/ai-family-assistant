@@ -159,10 +159,11 @@ export class ConversationPlanner {
 		const target = targets.length === 1 ? targets[0] : undefined;
 		if (!target) return route;
 		if (target.local_only && isCardAdvice(route)) return { ...route, need: "local" };
-		if (!((route.advice && !route.need) || route.need === "previous_result")) return route;
+		if (!usesPreviousResult(route)) return route;
 		const need = inventory(target.kind);
 		if (need) return { ...route, need, mode: "read", advice: true };
-		if (target.kind === "spending")
+		const latest = route.snapshot.messages.at(-1);
+		if (target.kind === "spending" && implicitPeriod(latest))
 			return {
 				...route,
 				need: target.local_only ? "local" : "resume_analysis",
@@ -916,6 +917,12 @@ function directIntent(intent: Routed["intent"]) {
 		intent !== "preferences"
 	)
 		return intent;
+}
+function usesPreviousResult(route: Routed) {
+	return (route.advice && !route.need) || route.need === "previous_result";
+}
+function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undefined) {
+	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 }
 function needsCardRead(route: Routed) {
 	return (

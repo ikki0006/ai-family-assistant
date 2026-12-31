@@ -1,13 +1,14 @@
 import { monthIndex, project } from "../../../shared/life-plan";
 
+import { allocate } from "../../domain/assets/allocation";
 import { spendingReview } from "../../domain/assets/review";
 import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
-import { checkedRead } from "./review-month";
+import { adjacentMonths, checkedRead } from "./review-month";
 import { type ReviewContext, targetMonth } from "./review-month";
 
-export const questions = ["household", "spending", "plan", "expense", "extra"] as const;
+export const questions = ["household", "spending", "capacity", "plan", "expense", "extra"] as const;
 type Data = Awaited<ReturnType<AssetPanel["review"]>>;
 type Funds = Data["funds"];
 const yen = (value: number | string | bigint) => `${BigInt(value).toLocaleString("ja-JP")}円`;
@@ -111,6 +112,36 @@ export function simulate(
 		available: last.available,
 	});
 }
+function alternatives(funds: Funds, available: string, explicit = false) {
+	if (funds.monthly === null) return "";
+	if (BigInt(funds.monthly) <= BigInt(available))
+		return explicit && funds.goals.length && funds.goals.every((g) => g.status?.monthly != null)
+			? `月${yen(funds.monthly)}で各期限に間に合います。`
+			: "";
+	const budget = Number(available);
+	const plan = allocate(funds.month, funds.goals, budget);
+	if (!plan) return "";
+	const gap = BigInt(funds.monthly) - BigInt(available);
+	const intro = `均等に積むと月${yen(gap)}不足します。`;
+	if (plan.extra)
+		return [
+			intro,
+			`期限順でも、${plan.last}か月の余力${yen(plan.last * budget)}に対し必要額は${yen(plan.total)}。${plan.shortage ? `総額で${yen(plan.shortage)}不足。` : ""}毎月${yen(plan.extra)}余力を増やせば各期限に間に合う試算です。`,
+		].join("\n");
+	if (plan.phases.length > 6 || plan.names.length > 5) return intro;
+	return [
+		intro,
+		"期限順の配分案です（試算のみ）。",
+		...plan.phases.map((p) => {
+			const title = p.from === p.through ? p.from : `${p.from}〜${p.through}`;
+			const amounts = p.amounts
+				.map((a, i) => (a ? `${plan.names[i]} ${yen(a)}` : ""))
+				.filter(Boolean);
+			const balances = p.balances.map((b, i) => `${plan.names[i]} ${yen(b)}`);
+			return `${title} 毎月${amounts.join("、")}。期末見込は${balances.join("、")}。`;
+		}),
+	].join("\n");
+}
 function scenario(
 	funds: Funds,
 	text: string,
@@ -124,7 +155,9 @@ function scenario(
 		month,
 		status,
 	}));
-	let heading = goalsText(funds, text);
+	let heading = [goalsText(funds, text), view === "plan" ? alternatives(funds, last.available) : ""]
+		.filter(Boolean)
+		.join("\n");
 	if (view === "expense" && amount) {
 		const month = expenseMonth(text, funds.month);
 		if (!month || month < funds.month || monthIndex(month) - monthIndex(funds.month) > 1200)
@@ -155,7 +188,19 @@ function suggestion(review: Data["review"]) {
 	return review ? [review.title, review.reason, review.action].join("\n") : "";
 }
 
-function cardSummary({ current, shops, total, previous, purposes }: CardReview) {
+function comparedText(row: CardReview["comparison"]) {
+	if (!row) return "";
+	const { now, prior, day, partial } = row;
+	if (!partial)
+		return now.refund ? `購入${yen(now.gross)} − 返金${yen(now.refund)} = 差引${yen(now.net)}` : "";
+	if (!prior) return "月途中のため月全体の増減は未確定です。";
+	const delta = now.net - prior.net;
+	return `両月の1〜${day}日の取込分は前月${yen(prior.net)}（${prior.count}件）、当月${yen(now.net)}（${now.count}件）。${delta ? `${yen(Math.abs(delta))}${delta > 0 ? "増" : "減"}` : "同額"}です。月全体の増減は未確定です。`;
+}
+function cardSummary(
+	{ current, shops, total, previous, purposes, comparison, differences }: CardReview,
+	detail: boolean,
+) {
 	if (!current.source) return "";
 	const basis = shops.some((s) => s.familyPurpose) ? "家族設定・推定" : "推定";
 	const uses = shops.reduce((count, item) => count + item.count, 0);
@@ -164,6 +209,13 @@ function cardSummary({ current, shops, total, previous, purposes }: CardReview) 
 		`${Number(current.month.slice(5))}月の${current.source}（${current.complete ? "確認済み" : "取込分のみ"}）`,
 		"利用日ベースです。家計収支には加算しません。",
 		`利用${uses}回、合計${yen(total)}${shops.some((r) => r.refund) ? "（返金を反映）" : ""}`,
+		comparedText(comparison),
+		...differences
+			.slice(0, 3)
+			.map(
+				(r) =>
+					`・${r.shop} ${yen(Math.abs(r.delta))}${r.delta > 0 ? "増" : "減"}（${r.previous}回→${r.current}回、平均${yen(r.oldUnit)}→${yen(r.unit)}）`,
+			),
 		previous === null ? "" : `前月差 ${total > previous ? "+" : ""}${yen(total - previous)}`,
 		...purposes
 			.slice(0, 3)
@@ -175,7 +227,10 @@ function cardSummary({ current, shops, total, previous, purposes }: CardReview) 
 			? "「用途不明」は、明細はあるものの、利用先名から使い道を推定できなかった分です。合計に含んでいます。"
 			: "",
 		top.length ? "利用額の多い順" : "",
-		...top.map((r) => `・${r.shop}　${yen(r.yen)}（${r.count}回）`),
+		...top.map(
+			(r) =>
+				`・${r.shop}　${yen(r.yen)}（${r.count}回）${detail && !r.refund && r.count > 1 ? ` 1回平均${yen(Math.round(r.yen / r.count))}` : ""}`,
+		),
 	]
 		.filter(Boolean)
 		.join("\n");
@@ -202,9 +257,20 @@ export async function consult(
 	) => void,
 	context?: ReviewContext,
 ) {
+	if (view === "capacity") {
+		const amount = singleAmount(latest.normalize("NFKC"));
+		if (amount === undefined) return "試算に使う毎月の積立余力を一つ教えてください。";
+		const { funds } = await panel.planning();
+		const result = alternatives(funds, String(amount), true);
+		return result
+			? `余力を月${yen(amount)}と仮定した試算です。設定は変更していません。\n${result}`
+			: "積立の残高・期限と配分を確認してから試算します。";
+	}
 	if (view !== "household" && view !== "spending")
 		return simulate(await panel.planning(), view, latest.normalize("NFKC"));
-	const target = targetMonth(latest, context);
+	const pair =
+		view === "spending" && context?.compare ? adjacentMonths(latest, context.at) : undefined;
+	const target = pair ?? targetMonth(latest, context);
 	if (target === null) return "確認したい年月を一つ教えてください。";
 	const data = await checkedRead(
 		() => panel.monthlyReview(target),
@@ -216,7 +282,13 @@ export async function consult(
 		observe?.("failed");
 		return "家計データの取得に失敗し、明細の有無は未確認です。再送は不要です。復旧後に同じ月を再照会して、利用先ごとの回数と金額から見直せます。";
 	}
-	return monthlyAnswer(data, view, observe, context?.detail);
+	const reply = monthlyAnswer(data, view, observe, context?.detail);
+	if (!pair || data.cards.comparison?.prior) return reply;
+	const comparison =
+		data.cards.previous === null
+			? "同じ条件の2か月分がそろわず、月全体の差は未確定です。"
+			: `${shiftMonth(pair, -1)}は${yen(data.cards.previous)}、${pair}は${yen(data.cards.total)}。`;
+	return [reply, comparison].join("\n");
 }
 function monthlyAnswer(
 	data: Awaited<ReturnType<AssetPanel["monthlyReview"]>>,
@@ -234,7 +306,7 @@ function monthlyAnswer(
 	const last = data.household.find((r) => r.month === cards.current.month);
 	const bank =
 		bankSummary(last) || (last?.consumption != null ? `消費支出 ${yen(last.consumption)}` : "");
-	const card = cardSummary(cards);
+	const card = cardSummary(cards, detail);
 	const hasData = Boolean(card || bank || (view === "household" && last?.result));
 	observe?.(limitedBreakdown(cards) ? "limited" : availability(hasData), { month, view });
 	if (view === "household") {

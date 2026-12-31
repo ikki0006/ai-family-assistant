@@ -39,8 +39,9 @@ export async function verifiedReply(
 	if (!turn.allowRecovery) return reply(raw);
 	const cited = replyReference(raw);
 	const name = turn.requiredRead ?? cited?.name;
-	if (!name || evidence.some((e) => e.isolated || e.name === name))
-		return checkReply(raw, evidence);
+	if (!name || evidence.some((e) => e.name === name)) return checkReply(raw, evidence);
+	// An isolated read ends this round. It cannot attest to a different required source.
+	if (evidence.some((e) => e.isolated)) return unconfirmed;
 	if (!safeReads.has(name) || evidence.length >= 3) return unconfirmed;
 	const tool = tools.find((t) => t.name === name);
 	if (!tool) return unconfirmed;

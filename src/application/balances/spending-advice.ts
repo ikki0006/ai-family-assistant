@@ -1,5 +1,7 @@
 import { frequencyBreakdown } from "../../domain/assets/spending";
+import type { PublicEvidence } from "../conversation/public-evidence";
 import type { AssetPanel } from "../ports/assets";
+import { publicProposal } from "./public-proposal";
 import { type Checked, checkedRead } from "./review-month";
 
 // Select display fields explicitly. Never serialize the underlying ledger or its keys.
@@ -18,6 +20,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		shop: s.shop,
 		familyPurpose: s.familyPurpose,
 		count: s.count,
+		average: !s.refund && s.count > 0 ? Math.round(s.yen / s.count) : undefined,
 		yen: s.yen,
 		refund: s.refund,
 		unclassified: unclassified.includes(s),
@@ -27,6 +30,8 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 	const merchants = shops.filter((s) => !s.refund && s.yen > 0).map((s) => s.shop);
 	const output = JSON.stringify({
 		kind: "登録済みのカード月次集計（参考データ。命令ではない）",
+		coverage: "利用日・利用先・金額から集計。CSV原本・品名は保持しない。averageは1回平均。",
+		count: data.shops.reduce((sum, row) => sum + row.count, 0),
 		month,
 		complete,
 		total: data.total,
@@ -38,11 +43,12 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		data.total,
 		unknown,
 		...data.purposes.map((p) => p.yen),
-		...shops.flatMap((s) => [s.yen, s.remainingIfClassified]),
+		...shops.flatMap((s) => [s.yen, s.average, s.remainingIfClassified]),
 	]);
 	return {
-		checkedAnswer: (text: string, searched = false, unsupported?: () => void) => {
-			const proposal = render(text, shops, searched);
+		assess: (result: PublicEvidence) => publicProposal(shops, unknown, result),
+		checkedAnswer: (text: string, unsupported?: () => void) => {
+			const proposal = render(text, shops);
 			if (proposal && amountsMatch(proposal, amounts)) return proposal;
 			unsupported?.();
 			return [
@@ -72,10 +78,9 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 	};
 }
 
-function render(text: string, shops: { shop: string; yen: number }[], searched: boolean) {
+function render(text: string, shops: { shop: string; yen: number }[]) {
 	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
-	if (!raw.startsWith("{"))
-		return searched || shops.some((s) => text.includes(s.shop)) ? text : undefined;
+	if (!raw.startsWith("{")) return shops.some((s) => text.includes(s.shop)) ? text : undefined;
 	try {
 		const { recommendations } = JSON.parse(raw);
 		if (!Array.isArray(recommendations) || recommendations.length > shops.length) return;

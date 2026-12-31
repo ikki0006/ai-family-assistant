@@ -1,0 +1,36 @@
+import { type Spending, cardName, shiftMonth } from "./spending";
+function through(rows: Spending[], day: number) {
+	let gross = 0;
+	let refund = 0;
+	let count = 0;
+	for (const row of rows)
+		for (const item of row.entries) {
+			if (Number(item.day.slice(-2)) > day) continue;
+			if (item.yen < 0) refund -= item.yen;
+			else {
+				gross += item.yen;
+				count++;
+			}
+		}
+	return { gross, refund, count, net: gross - refund };
+}
+function sources(rows: Spending[]) {
+	return JSON.stringify(rows.map((r) => cardName(r.source)).sort());
+}
+export function comparedPeriod(rows: Spending[], month: string, today: string) {
+	const current = rows.filter((r) => r.month === month);
+	const previous = rows.filter((r) => r.month === shiftMonth(month, -1));
+	const partial = current.some((r) => !r.complete);
+	if (!current.length) return;
+	const day =
+		partial && today.startsWith(month)
+			? Math.min(
+					Number(today.slice(-2)),
+					new Date(Date.parse(`${month}-01`) - 86400000).getUTCDate(),
+				)
+			: 31;
+	const now = through(current, day);
+	const same = sources(current) === sources(previous) && previous.every((r) => r.complete);
+	const prior = same && (!partial || day < 31) ? through(previous, day) : undefined;
+	return { day, now, prior, partial };
+}

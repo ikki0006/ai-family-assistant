@@ -1,6 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
 import { liveBudget, maxCalls } from "./live-budget.mjs";
+import { scenarioRecorder } from "./scenario.mjs";
 
 const counters = [
 	"failed",
@@ -164,15 +165,19 @@ export function observe(data, probe, seen, calls) {
 }
 
 export async function trial(id, config, fetcher) {
+	const scenario = scenarioRecorder(id);
 	const probe = await probeFor(id);
 	const seen = [];
-	if (!probe && !(await caseIds()).includes(id)) throw Error();
+	if (!scenario && !probe && !(await caseIds()).includes(id)) throw Error();
 	const { meter, infer } = liveBudget(config, "conversation", fetcher);
 	const decisions = [];
 	let result;
 	function report(url, data) {
 		if (meter.reason || result) throw Error();
-		if (url === "https://eval.invalid/observation") {
+		if (scenario) {
+			if (url !== "https://eval.invalid/scenario") throw Error();
+			scenario.record(data, meter.calls);
+		} else if (url === "https://eval.invalid/observation") {
 			observe(data, probe, seen, meter.calls);
 		} else {
 			if (url !== "https://eval.invalid/report" || probe || meter.calls !== data.calls)
@@ -205,7 +210,11 @@ export async function trial(id, config, fetcher) {
 			watch: false,
 			silent: true,
 			testTimeout: 100000,
-			testNamePattern: probe ? `secretary probe ${id}$` : `conversation trial ${id}$`,
+			testNamePattern: scenario
+				? `secretary scenario ${scenario.id}$`
+				: probe
+					? `secretary probe ${id}$`
+					: `conversation trial ${id}$`,
 		},
 		{
 			plugins: [
@@ -218,6 +227,7 @@ export async function trial(id, config, fetcher) {
 		},
 	);
 	await ctx.close();
+	if (scenario) return { scenario: scenario.summary(meter, process.exitCode) };
 	if (probe) {
 		const reason =
 			meter.reason || (seen.length !== probe.count || process.exitCode ? "観測の途中で終了" : "");
@@ -241,19 +251,23 @@ if (import.meta.main && process.argv[2] === "--summary") {
 		.map((line) => JSON.parse(line));
 	process.stdout.write(JSON.stringify(aggregate(rows, await caseIds())));
 } else if (import.meta.main) {
-	const { result, reason, prefix } = await trial(process.env.TRIAL, {
+	const { result, reason, prefix, scenario } = await trial(process.env.TRIAL, {
 		gatewayId: "ai-family-assistant",
 		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
 		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
 	}).catch(() => ({ reason: "評価の設定またはケースID" }));
-	const passed = prefix
-		? !prefix.reason
-		: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
-	const summary = prefix
-		? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
-		: result
-			? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
-			: `会話評価 未判定　${reason}\n`;
+	const passed = scenario
+		? scenario.assessment.status === "pass"
+		: prefix
+			? !prefix.reason
+			: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
+	const summary = scenario
+		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: "secretary-v1", sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+		: prefix
+			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+			: result
+				? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+				: `会話評価 未判定　${reason}\n`;
 	process.stdout.write(summary);
 	if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
 	if (!passed) process.exitCode = 1;

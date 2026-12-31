@@ -2,6 +2,7 @@ import { fundView } from "../../domain/assets/funds";
 import { householdView } from "../../domain/assets/household";
 import { planReview, spendingReview } from "../../domain/assets/review";
 import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
+import { comparedPeriod } from "../../domain/assets/statement-comparison";
 import { type AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import { type Account, type Entry, validEntry, validLabel } from "../../domain/assets/value";
 import type { AssetPanel, AssetStore, CardReview } from "../ports/assets";
@@ -105,7 +106,11 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				store.accounts(new Date(now).toISOString(), "monthly"),
 				cardReview(store, month, "available", target),
 			]);
-			return { ...(await reviewFor(store, accounts, month, cards)), cards };
+			const comparison = await compareTransactions(store, cards, now);
+			return {
+				...(await reviewFor(store, accounts, month, cards)),
+				cards: comparison ? { ...cards, comparison } : cards,
+			};
 		},
 		async web() {
 			const now = clock();
@@ -136,4 +141,20 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			);
 		},
 	};
+}
+
+async function compareTransactions(store: AssetStore, cards: CardReview, now: number) {
+	const { month, source, complete } = cards.current;
+	if (!source || (complete && !cards.shops.some((s) => s.refund))) return;
+	const rows = await store.spending(shiftMonth(month, -1), month);
+	const today = new Date(now + 32400000).toISOString().slice(0, 10);
+	const snapshot = spendingView(rows, month, today.slice(0, 7));
+	const shape = (view: Pick<CardReview, "current" | "shops"> | typeof snapshot) =>
+		JSON.stringify([
+			view.current.source,
+			view.current.complete,
+			view.shops.map((r) => [r.shop, r.count, r.yen, r.refund]),
+		]);
+	if (shape(cards) !== shape(snapshot)) throw Error("Statement changed during review");
+	return comparedPeriod(rows, month, today);
 }

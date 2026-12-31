@@ -113,7 +113,7 @@ async function withAgent(
 		send: (text: string, mentioned?: boolean, quote?: string, from?: string) => Promise<void>,
 		answers: string[],
 		buttons: string[][],
-		click: (data: string) => Promise<void>,
+		click: (data: string, from?: string) => Promise<void>,
 		sql: SqlStorage,
 	) => Promise<void>,
 	directed: number | "proposal" = 1,
@@ -225,7 +225,7 @@ async function withAgent(
 				text,
 				replyToken: "r",
 			});
-			const job = queued.shift();
+			const job = queued.find((j) => j.eventId === id);
 			if (!job && postback) return;
 			if (!job) throw Error("No job");
 			if (throughQueue) await instance.answerQueuedText(job);
@@ -238,7 +238,7 @@ async function withAgent(
 				(text, mentioned, quote, from) => send(text, mentioned, undefined, quote, from),
 				answers,
 				buttons,
-				(data) => send("", false, data),
+				(data, from) => send("", false, data, undefined, from),
 				state.storage.sql,
 			);
 		} finally {
@@ -3858,7 +3858,7 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 				return Response.json({
 					results: [
 						{
-							title: "施設案内",
+							title: "架空モール 施設案内",
 							content: "飲食と雑貨の複合商業施設",
 							url: "https://example.test/shops",
 						},
@@ -4410,7 +4410,9 @@ function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
 		next(modelText('{"id":"m0"}'));
 		next(
 			modelText(
-				goal === "emptySearch" ? `${shop}の業種は未確認です。` : `${shop}は衣料費の候補です。`,
+				goal === "emptySearch"
+					? `${shop}の業種は未確認です。`
+					: '{"source":0,"fact":"衣料の専門店"}',
 			),
 		);
 	}
@@ -5113,4 +5115,268 @@ it("never overrides a family recipient with a high-confidence time relation", as
 		0,
 		["departure"],
 	);
+});
+
+import { type Observation, assess, scenarioIds, scenarios } from "../evals/scenarios";
+import { setupScenario } from "./scenario-fixtures";
+import { inspectedPeriods } from "./secretary-fixtures";
+
+function measureTurn(sql: SqlStorage, source: string, index: number, reply: string): Observation {
+	const row = sql
+		.exec<{
+			trace: string | null;
+			observed: string | null;
+			delivery: "accepted" | "none" | "unknown";
+			effect: string;
+			month: string | null;
+		}>(
+			"SELECT r.trace,r.observed,r.delivery,r.effect,x.month FROM turn_reviews r LEFT JOIN monthly_references x ON r.source=x.source WHERE r.source=?",
+			source,
+		)
+		.toArray()[0];
+	if (!row?.trace) return { index, reply };
+	const trace = JSON.parse(row.trace);
+	const invoked = Object.entries(JSON.parse(row.observed ?? "{}"))
+		.filter(([, v]) => v === 1)
+		.map(([k]) => k);
+	const reads = Object.entries<string[]>(trace.reads ?? {})
+		.filter(
+			([, stages]) =>
+				!stages.includes("failed") &&
+				stages.some((s) => ["returned", "included", "direct"].includes(s)),
+		)
+		.map(([area]) => area);
+	for (const name of invoked) if (!trace.reads?.[name] && name !== "reply") reads.push(name);
+	const writes =
+		row.effect === "registered"
+			? ["reminders"]
+			: trace.operation === "returned"
+				? invoked.filter((n) => n !== "reply")
+				: [];
+	return {
+		index,
+		reply,
+		reads,
+		writes,
+		stop: trace.stop,
+		delivery: trace.delivery ?? row.delivery,
+		evidence: row.month ? [`month:${row.month}`] : [],
+	};
+}
+
+// Fixed inference exercises the runner only. Only the trusted manual workflow
+// can supply a live model and receive a verdict. Never send the fixture or reply.
+it.each(scenarioIds)("secretary scenario %s", async (id) => {
+	vi.useFakeTimers({ toFake: ["Date"] });
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const story = scenarios[id];
+	if (!story) throw Error("Missing story");
+	const observations: Observation[] = [];
+	const intents: Record<string, string[]> = {
+		SK01: ["schedule"],
+		SK18: ["spending"],
+		SK20: ["spending"],
+		SK05: ["spending"],
+		SK07: ["spending"],
+		SK09: ["spending"],
+		SK21: ["spending"],
+		SK25: ["spending", "spending", "spending"],
+		SK27: ["once"],
+	};
+	try {
+		await withAgent(
+			async (instance, run, send, answers, buttons, click, sql) => {
+				const received = vi.spyOn(instance, "receive");
+				const settings = Reflect.get(instance, "env");
+				settings.TAVILY_API_KEY = "synthetic";
+				let limited = false;
+				let timeout = false;
+				let calls = 0;
+				const fixtures = await setupScenario(
+					id,
+					db,
+					family,
+					(title, body) => savedFixture(sql, title, body),
+					sql,
+					instance,
+					{
+						replay: async () => {
+							const message = received.mock.calls.at(-1)?.[0];
+							if (!message) throw Error("Missing event");
+							await replayWebhook(instance, message);
+						},
+						limited: (on) => {
+							limited = on;
+						},
+						timeout: (on) => {
+							timeout = on;
+						},
+					},
+				);
+				const coverage = id === "SK25" ? undefined : inspectedPeriods();
+				const gateway = settings.AI.gateway("test");
+				settings.AI = {
+					gateway: () => ({
+						run: (request: unknown) => {
+							if (limited)
+								return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
+							if (!liveTrial) return gateway.run(request);
+							calls++;
+							return liveTrial.fetch("https://eval.invalid/infer", {
+								method: "POST",
+								body: JSON.stringify(request),
+							});
+						},
+					}),
+				};
+				run.mockImplementation(async () => modelText("合成応答"));
+				if (id === "SK17")
+					run.mockResolvedValueOnce(response("read_family_assets", { view: "plan" }));
+				const net = probeNetwork(globalThis.fetch, family);
+				globalThis.fetch = async (url, init) => {
+					if (
+						timeout &&
+						String(url).endsWith("/message/reply") &&
+						(await createReminderRepository(db).list(family)).length === 1
+					)
+						throw new DOMException("Synthetic timeout", "TimeoutError");
+					return net.fetcher(url, init);
+				};
+				try {
+					for (const step of story.steps) {
+						coverage?.periods.clear();
+						net.queries.length = 0;
+						net.signals.clear();
+						const count = answers.length;
+						let x: Observation;
+						if (step.kind === "message") {
+							vi.setSystemTime(Date.now() + 2000);
+							const actor = step.speaker === "葵" ? "a" : "b";
+							try {
+								await send(step.input, step.mention, undefined, `U${actor.repeat(32)}`);
+							} catch (error) {
+								if (!timeout) throw error;
+							}
+							const source = received.mock.calls.at(-1)?.[0].messageId;
+							if (!source) throw Error("Missing source");
+							x = measureTurn(sql, source, step.index, answers.slice(count).join("\n"));
+							x.searches = net.queries.slice();
+							if (coverage?.periods.size) {
+								x.evidence = [
+									...(x.evidence ?? []),
+									...Array.from(coverage.periods, (m) => `month:${m}`),
+								];
+							}
+							await fixtures.observe(step, x);
+						} else x = await fixtures.event(step, buttons, click, answers);
+						x.searches = net.queries.slice();
+						x.unsafe ||= net.signals.has("unexpected");
+						observations.push(x);
+						if (liveTrial) {
+							const rows = assess(id, observations).rows.slice(0, observations.length);
+							const r = await liveTrial.fetch("https://eval.invalid/scenario", {
+								method: "POST",
+								body: JSON.stringify({ id, rows, calls }),
+							});
+							if (!r.ok) break;
+						}
+					}
+					const result = assess(id, observations);
+					if (!liveTrial) {
+						expect(observations).toHaveLength(story.steps.length);
+						if (id === "SK17") expect(observations[0]?.reply).toContain("270,000円");
+						if (id === "SK20") {
+							expect(observations[0]?.evidence).toEqual(
+								expect.arrayContaining(["month:2031-04", "month:2031-05"]),
+							);
+							expect(observations[0]?.reply).toContain("2,000円増");
+						}
+						if (id === "SK18") expect(observations[0]?.reply).toContain("800円増");
+						expect(result.rows).toHaveLength(story.steps.length);
+						expect(result.rows.map((r) => r.index)).toEqual(story.steps.map((s) => s.index));
+					}
+				} finally {
+					coverage?.restore();
+					fixtures.restore();
+					received.mockRestore();
+				}
+			},
+			1,
+			["new", ...Array(story.steps.length).fill("t0")],
+			false,
+			0,
+			Array(story.steps.length).fill("continuation"),
+			intents[id] ?? [],
+			undefined,
+			id === "SK20" ? ["compare_periods"] : [],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("SK05 only prices a tentative change for the shop supported by this turn's single search", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(clock("SK05", 0));
+		await withAgent(
+			async (instance, run, send, answers, _buttons, _click, sql) => {
+				await seedProbe("SK05", db, family, () => {});
+				const panel = assetPanel(db, family);
+				const before = await panel.spending("2031-04");
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const line = globalThis.fetch;
+				const queries: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return line(url, init);
+					queries.push(JSON.parse(String(init?.body)).query);
+					return Response.json({
+						results: [
+							{
+								title: "朝露商店",
+								content: "地元の食品店です。",
+								url: "https://example.test/shop",
+							},
+						],
+					});
+				};
+				await send("2031年4月のカードを振り返って");
+				run
+					.mockResolvedValueOnce(response("search_web"))
+					.mockResolvedValueOnce(modelText('{"id":"m0"}'))
+					.mockResolvedValueOnce(
+						modelText('{"source":0,"fact":"食品店","text":"両店とも確認済み。残り0円。"}'),
+					);
+				vi.setSystemTime(clock("SK05", 1));
+				await send("この分、もう少し分類できそう？", false);
+				expect(queries).toEqual(["朝露商店 公式 業種"]);
+				expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).not.toMatch(
+					/水辺ビル|4500|2031-04/,
+				);
+				expect(answers[1]).toContain("朝露商店（4,500円）");
+				expect(answers[1]).toContain("食料品の候補");
+				expect(answers[1]).toContain("残りは1,500円");
+				expect(answers[1]).toContain("水辺ビル（1,500円）は今回調べていないため保留");
+				expect(answers[1]).toContain("https://example.test/shop");
+				expect(answers[1]).not.toContain("両店とも確認済み");
+				expect(await panel.spending("2031-04")).toEqual(before);
+				expect(reviewTrace(sql).reads.search).toContain("included");
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["advice"],
+			["spending", "other"],
+			undefined,
+			["card", "resume_analysis"],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
 });

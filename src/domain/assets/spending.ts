@@ -158,7 +158,7 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		entries: [],
 	};
 	const stats = grouped(current, rules);
-	const past = [];
+	const past: ReturnType<typeof grouped>[] = [];
 	if (current.complete && month < today) {
 		for (let i = 1; i <= 3; i++) {
 			const old = rows.find((r) => r.month === shiftMonth(month, -i));
@@ -167,6 +167,23 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		}
 	}
 	const shops = compare(stats, past);
+	const differences = shops
+		.flatMap((row) => {
+			const prior = past[0]?.shops.get(row.shop);
+			if (!prior || prior.refund || row.refund || !prior.count || !row.count) return [];
+			return [
+				{
+					shop: row.shop,
+					delta: row.yen - prior.yen,
+					previous: prior.count,
+					current: row.count,
+					unit: Math.round(row.yen / row.count),
+					oldUnit: Math.round(prior.yen / prior.count),
+				},
+			];
+		})
+		.filter((r) => r.delta !== 0)
+		.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 	const suggestion =
 		shops
 			.filter((s) => s.candidate)
@@ -175,6 +192,7 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		current,
 		total: stats.total,
 		previous: past[0]?.total ?? null,
+		differences,
 		periods: past.length,
 		average: past.length === 3 ? Math.round(past.reduce((n, r) => n + r.total, 0) / 3) : null,
 		shops,

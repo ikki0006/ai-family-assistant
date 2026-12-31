@@ -113,6 +113,7 @@ async function withAgent(
 	relations: string[] = [],
 	intents: string[] = [],
 	replyQuality?: string,
+	needs: string[] = [],
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -131,6 +132,7 @@ async function withAgent(
 						? (relations.shift() ?? "independent")
 						: "independent";
 					const intent = intents.shift();
+					const need = needs.shift();
 					const topic = threadChoices.shift() ?? "new";
 					if (intent === "limited")
 						return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
@@ -140,6 +142,7 @@ async function withAgent(
 							...(request.query.questions?.reply_quality && replyQuality
 								? { reply_quality: { choice: replyQuality, confidence: 1 } }
 								: {}),
+							...(need ? { evidence: { choice: need, confidence: 1 } } : {}),
 							relation: { choice, confidence: 1 },
 							thread: {
 								choice: typeof topic === "string" ? topic : topic(request.query.input),
@@ -3813,7 +3816,7 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 			expect(answers[0]).toContain("架空モール");
 			run
 				.mockResolvedValueOnce(response("search_web"))
-				.mockResolvedValueOnce(modelText('{"query":"架空モール"}'))
+				.mockResolvedValueOnce(modelText('{"id":"m0"}'))
 				.mockResolvedValueOnce(modelText("複合施設なので分類は保留します。"));
 			await send("分からない分を減らすならどれから進めようか", false);
 			const planning = run.mock.calls[0]?.[0].query;
@@ -3839,6 +3842,8 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 		0,
 		["advice"],
 		["spending", "other"],
+		undefined,
+		["none", "resume_analysis"],
 	);
 });
 
@@ -3999,19 +4004,31 @@ it("probe B: asset tool terminates without further planning", async () => {
 			globalThis.fetch = async (url, init) => {
 				if (String(url).includes("tavily")) {
 					count++;
-					return Response.json({ results: [] });
+					expect(JSON.parse(String(init?.body)).query).toBe("架空専門店 公式 業種");
+					return Response.json({
+						results: [{ title: "公式", url: "https://example.test/shop", content: "衣料の専門店" }],
+					});
 				}
 				return original(url, init);
 			};
-			run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			run
+				.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }))
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"id":"m0"}'))
+				.mockResolvedValueOnce(modelText("衣料の候補は321円です。"));
 			await send("2023年4月の支出を見て業種を確かめてから分類の案をお願い");
 			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("search_web");
 			expect(answers[0]).toContain("321円");
-			expect(run).toHaveBeenCalledTimes(1);
-			expect(count).toBe(0);
+			expect(run).toHaveBeenCalledTimes(4);
+			expect(count).toBe(1);
+			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).not.toMatch(
+				/321|2023|分類の案/,
+			);
+			expect(JSON.stringify(run.mock.calls[3]?.[0].query.contents)).toContain("衣料の専門店");
+			expect(JSON.stringify(run.mock.calls[3]?.[0].query.contents)).not.toContain("2023-04-02");
 			expect(reviewTrace(sql)).toMatchObject({
-				stop: "direct",
-				reads: { assets: ["selected", "direct"] },
+				stop: "search",
+				reads: { assets: ["selected", "returned", "included"] },
 			});
 		},
 		1,
@@ -4019,7 +4036,9 @@ it("probe B: asset tool terminates without further planning", async () => {
 		false,
 		0,
 		[],
-		["other"],
+		["spending"],
+		undefined,
+		["analysis"],
 	);
 });
 it("probe C: unsupported refusal passes if a plain response is selected", async () => {
@@ -4056,4 +4075,100 @@ it("probe D: direct spending returns the right month without generation", async 
 		[],
 		["spending"],
 	);
+});
+
+it("checks local-only advice without offering Web, even with another family turn in between", async () => {
+	const month = "2022-03";
+	await assetPanel(db, group).saveSpending({
+		month,
+		version: 0,
+		source: "テスト",
+		complete: true,
+		entries: [{ day: "2022-03-01", shop: "架空飯店", yen: 492, key: "not-shared-key" }],
+	});
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "test" });
+			await send("2022年3月のカード支出");
+			run
+				.mockResolvedValueOnce(modelText("了解です"))
+				.mockResolvedValueOnce(modelText("架空飯店は外食の候補です。"));
+			await send("別件です。ありがとう");
+			await send("さっきの分類、外部を使わずに考えて");
+			const request = run.mock.calls[1]?.[0].query;
+			expect(JSON.stringify(request.contents)).toContain("架空飯店");
+			expect(JSON.stringify(request.contents)).not.toContain("not-shared-key");
+			expect(JSON.stringify(request.tools)).not.toMatch(/search_web|create_task/);
+			expect(answers[2]).toContain("外食");
+		},
+		1,
+		[
+			"new",
+			"new",
+			(input) =>
+				JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new",
+		],
+		false,
+		0,
+		[],
+		["spending", "other", "other"],
+		undefined,
+		["none", "none", "local"],
+	);
+});
+it("does not default a lost analysis to last month or convert missing records to zero", async () => {
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("その分析を続けて");
+			await send("2011年3月の分類を考えて");
+			expect(answers[0]).toContain("どの月");
+			expect(answers[1]).toContain("未登録");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "new"],
+		false,
+		0,
+		[],
+		["other", "other"],
+		undefined,
+		["resume_analysis", "analysis"],
+	);
+});
+
+it("leaves the spending report out of a subsequent public facility query", async () => {
+	await assetPanel(db, group).saveSpending({
+		month: "2022-02",
+		version: 0,
+		source: "テスト",
+		complete: true,
+		entries: [{ day: "2022-02-01", shop: "架空雑貨店", yen: 345, key: "private" }],
+	});
+	for (const multiple of [false, true])
+		await withAgent(
+			async (instance, run, send, answers) => {
+				Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+				const original = globalThis.fetch;
+				globalThis.fetch = async (url, init) =>
+					String(url).includes("tavily") ? Response.json({ results: [] }) : original(url, init);
+				if (multiple) await send("2022年1月分の明細");
+				await send("2022年2月分の明細");
+				expect(answers.at(-1)).toContain("架空雑貨店");
+				run
+					.mockResolvedValueOnce(response("search_web"))
+					.mockResolvedValueOnce(modelText('{"query":"架空公園 営業日"}'));
+				await send("あとは架空公園の営業日を調べて");
+				const query = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
+				expect(query).toContain("架空公園");
+				expect(query).not.toMatch(/架空雑貨店|345|2022年2月分/);
+			},
+			1,
+			multiple ? ["new", "t0", "t0"] : ["new", "t0"],
+			false,
+			0,
+			["independent"],
+			multiple ? ["spending", "spending", "other"] : ["spending", "other"],
+			undefined,
+			multiple ? ["card", "card", "none"] : ["card", "none"],
+		);
 });

@@ -91,6 +91,7 @@ function reserveExchange(window: ContextWindow, turns: Turn[], quote?: string) {
 
 export interface ContextOptions {
 	instructions?: string[];
+	required?: string | undefined;
 	jobs?: readonly unknown[];
 	spaces?: readonly string[];
 }
@@ -148,12 +149,16 @@ export function buildContext(
 	const turns = snapshot.messages.map((m, i) => serialize(m, i === quoted));
 	const window = new ContextWindow(budget);
 	if (!window.take(turns.at(-1))) throw new MessageTooLongError();
+	const required = options.required ? reference(options.required) : undefined;
+	if (!window.take(required)) throw new MessageTooLongError();
 	window.take(turns[quoted]);
 	let refs = references;
 	if (typeof references !== "string" && quoted >= 0)
 		refs = { profiles: references.profiles, facts: references.facts };
 	reserveExchange(window, turns, quoted < 0 ? quote : undefined);
-	return { system, messages: selectHistory(window, turns, snapshot, refs, options) };
+	const messages = selectHistory(window, turns, snapshot, refs, options);
+	if (required) messages.splice(messages.length - 1, 0, required);
+	return { system, messages };
 }
 
 // Link and source readers send the current request separately.

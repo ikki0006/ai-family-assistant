@@ -43,10 +43,11 @@ export async function resolveContext(
 		if (!next.lookup || next.thread) best = next;
 	}
 	// A lookup can refine the topic, never the authority or intent of the turn.
-	const { improvement: _ignored, intent: _intent, ...resolved } = best;
+	const { improvement: _ignored, intent: _intent, need: _need, ...resolved } = best;
 	return {
 		...resolved,
 		mode: initial.mode,
+		...(initial.need ? { need: initial.need } : {}),
 		...(initial.directed ? { directed: true as const } : {}),
 		...(initial.improvement ? { improvement: initial.improvement } : {}),
 		...(initial.intent ? { intent: initial.intent } : {}),

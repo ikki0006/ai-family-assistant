@@ -319,6 +319,7 @@ export async function routeThread(
 			clarification: route.clarification,
 			improvement: route.improvement,
 			intent: route.intent,
+			need: route.need,
 			spendingDetail: route.spendingDetail === true,
 			advice: route.advice === true,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
@@ -345,7 +346,7 @@ function observeOnly(
 
 function traceRoute(log: ConversationLog, input: RoutingInput, route: DecisionRoute) {
 	log.trace.topic = input.quotedThread ? "quoted" : route.thread ? "matched" : "new";
-	log.trace.purpose = route.intent ?? (route.advice ? "advice" : route.mode);
+	log.trace.purpose = route.need ?? route.intent ?? (route.advice ? "advice" : route.mode);
 	if (route.mode === "observe") log.trace.stop = "observe";
 }
 function recordRoute(

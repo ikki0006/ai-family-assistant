@@ -2,6 +2,7 @@ import { clarification, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
 import {
+	evidenceQuestion,
 	intentCriteria,
 	relationQuestion,
 	replyQualityQuestion,
@@ -15,6 +16,7 @@ export type Route = {
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
+	need?: Exclude<keyof typeof evidenceQuestion.criteria, "none">;
 	replyGap?: "context" | "initiative" | "topic";
 	answered?: boolean;
 	continued?: boolean;
@@ -63,6 +65,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 	return {
 		input: routingContext(input, monthlyContext(input)),
 		questions: {
+			evidence: evidenceQuestion,
 			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
 			...(pending || previous ? { relation: relationQuestion } : {}),
 			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
@@ -122,6 +125,14 @@ function reviewedRoute(
 	review: boolean,
 ) {
 	const route = classify(input, answers);
+	const need = answers.evidence;
+	const choice =
+		need &&
+		need.confidence >= 0.9 &&
+		Object.keys(evidenceQuestion.criteria).find(
+			(k): k is NonNullable<Route["need"]> => k !== "none" && k === need.choice,
+		);
+	if (choice && (!input.passive || certain(answers.directed_to_bot))) route.need = choice;
 	if (
 		input.passive &&
 		certain(answers.directed_to_bot) &&

@@ -140,6 +140,7 @@ it.each(["架空店 876円", "架空店 2024年2月", "家族の私的なメモ"
 			latest: "どこから手を付けよう",
 			previous: [],
 			monthly: true,
+			merchants: ["架空店"],
 			priorAnswer: "・架空店　876円（1回）\n・カード番号　12円（1回）",
 		});
 		expect(search).not.toHaveBeenCalled();
@@ -216,4 +217,17 @@ it("keeps a quote and private evidence ahead of oversized history on empty resul
 		{ reads: [{ name: "list_tasks", output: "荷".repeat(2000) }], included: vi.fn() },
 	);
 	expect(generate.mock.calls[1]?.[0].messages).toContainEqual(quote);
+});
+
+it("only considers eligible business names, never transaction IDs or private labels", async () => {
+	const generate = vi.fn().mockResolvedValueOnce('{"id":"m0"}').mockResolvedValueOnce("参考");
+	const search = vi.fn().mockResolvedValue([]);
+	await answerWithSearch(input, { generate }, { search }, async () => true, 0, {
+		latest: "分析",
+		previous: [],
+		monthly: true,
+		merchants: ["家族の私的なメモ", "会員 123 456 789", "架空町1-2-3店", "架空2号店"],
+	});
+	expect(search).toHaveBeenCalledWith("架空2号店 公式 業種");
+	expect(JSON.stringify(generate.mock.calls[0])).not.toMatch(/会員|架空町|メモ/);
 });

@@ -15,6 +15,7 @@ import { type RoutingInput, routingContext } from "./routing-context";
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
+	sourceOnly?: string;
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -124,26 +125,48 @@ function validGap(input: RoutingInput, choice: string): choice is NonNullable<Ro
 	if (input.quotedThread) return choice === "topic";
 	return choice === "context" || choice === "initiative";
 }
-function reviewedRoute(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	review: boolean,
-) {
-	const route = classify(input, answers);
-	const need = answers.evidence;
-	const choice =
-		need &&
-		need.confidence >= 0.9 &&
-		Object.keys(evidenceQuestion.criteria).find(
-			(k): k is NonNullable<Route["need"]> => k !== "none" && k === need.choice,
-		);
-	if (choice && (!input.passive || certain(answers.directed_to_bot))) route.need = choice;
-	if (
-		input.passive &&
-		certain(answers.directed_to_bot) &&
-		(route.mode === "read" || route.mode === "respond")
-	)
-		route.directed = true;
+type Answers = Awaited<ReturnType<DecisionEngine["decide"]>>;
+
+function evidenceChoice(evidence: Answers["evidence"]) {
+	if (!evidence || !(evidence.confidence >= 0.9)) return;
+	return Object.keys(evidenceQuestion.criteria).find(
+		(k): k is NonNullable<Route["need"]> => k !== "none" && k === evidence.choice,
+	);
+}
+
+// An explicit recipient decision always wins over a topic match, including a pending topic.
+// Only the same speaker's single verified previous source can authorize a narrower read.
+function recipient(input: RoutingInput, answers: Answers, response: Route) {
+	if (!input.passive) return "direct";
+	const direct = answers.directed_to_bot;
+	if (direct.choice === "family" || direct.choice === "unclear") return "observe";
+	if (certain(direct)) return "direct";
+	if (certain(direct, 0.9) && input.previousSource) {
+		const previous = resumePrevious(input, answers, response);
+		if (previous) return { ...previous, sourceOnly: input.previousSource };
+	}
+	return certain(direct, 0.6, 0.6) ? "limited" : "passive";
+}
+
+function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): Route {
+	const response = responseRoute(
+		answers.schedule_read,
+		answers.improvement_request,
+		answers.intent,
+	);
+	const access = recipient(input, answers, response);
+	if (typeof access === "object") return access;
+	if (access === "observe") return { mode: "observe", ...observedTopic(input, answers.thread) };
+	if (access === "limited" || access === "passive")
+		return indirectRoute(input, answers, response, access);
+	let route = resolveRequest(input, answers, response);
+	if (input.passive && certain(answers.should_participate)) {
+		const { improvement: _ignored, ...proposal } = route;
+		route = { ...proposal, approval: true };
+	}
+	if (input.passive) route.directed = true;
+	const need = evidenceChoice(answers.evidence);
+	if (need) route.need = need;
 	const gap = answers.reply_quality;
 	if (
 		review &&
@@ -151,46 +174,53 @@ function reviewedRoute(
 		gap.confidence >= 0.95 &&
 		validGap(input, gap.choice) &&
 		route.thread &&
-		!route.improvement &&
-		(route.mode === "respond" || route.mode === "read") &&
-		(!input.passive || certain(answers.directed_to_bot))
+		!route.improvement
 	)
 		route.replyGap = gap.choice;
 	return route;
 }
-function classify(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-): Route {
-	const fallback = fallbackRoute(input.passive);
-	const {
-		directed_to_bot: direct,
-		should_participate: suggest,
-		schedule_read: read,
-		intent,
-		should_propose_job: propose,
-		improvement_request: improvement,
-		needs_history,
-		thread,
-	} = answers;
-	const response = responseRoute(read, improvement, intent);
+
+function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
 	if (input.investigation && !input.passive)
-		return investigationRoute(input, response, intent, answers.relation);
-	const linked = linkedRoute(input, answers, response);
-	if (linked) return linked;
+		return investigationRoute(input, response, answers.intent, answers.relation);
+	const linked = resumePrevious(input, answers, response) ?? relatedTopic(input, answers, response);
+	if (linked && linked.mode !== "observe") return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
-	const match = matchThread(input, thread, needs_history);
-	if (!input.passive || (certain(direct) && !certain(suggest))) return { ...response, ...match };
-	if (certain(direct, 0.6, 0.6))
+	if (linked?.mode === "observe" && input.pending)
 		return {
-			...ambiguousResponse(response),
+			mode: "respond",
 			approval: true,
-			...match,
+			clarification: "進めていた相談の続きですか？ 今回の用件だけ教えてください。",
 		};
+	return { ...response, ...matchThread(input, answers.thread, answers.needs_history) };
+}
+
+function observedTopic(input: RoutingInput, thread: Answers["thread"]) {
+	const match = matchThread(input, thread);
+	return "thread" in match ? { thread: match.thread } : {};
+}
+function indirectRoute(
+	input: RoutingInput,
+	answers: Answers,
+	response: Route,
+	access: "limited" | "passive",
+): Route {
+	const {
+		thread,
+		should_participate: suggest,
+		should_propose_job: propose,
+		schedule_read: read,
+	} = answers;
+	if (input.pending) return { mode: "observe" };
+	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
+		return verifyRecipient(input, answers.directed_to_bot);
+	const match = matchThread(input, thread);
+	if (access === "limited")
+		return { ...ambiguousResponse(response), approval: true, ...observedTopic(input, thread) };
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
-	return { ...fallback, ...match };
+	return { mode: "observe", ...match };
 }
 
 function ambiguousResponse(response: Route): Route {
@@ -344,7 +374,7 @@ function spendingContinuation(
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	const { relation, intent, directed_to_bot: direct } = answers;
+	const { relation, intent } = answers;
 	if (!input.previous || !monthlyContext(input) || !relation || !(relation.confidence >= 0.9))
 		return;
 	if (
@@ -360,7 +390,7 @@ function spendingContinuation(
 		["continuation", "history"].includes(relation.choice) ||
 		(input.pending && relation.choice === "answer");
 	if (!detail && !linked) return;
-	if (input.passive && !certain(direct)) return verifyRecipient(input, direct);
+
 	// A general follow-up keeps the usual planner and can consult the same month.
 	const directRead = detail || intent.choice === "spending";
 	return {
@@ -458,7 +488,6 @@ function resolveFollowup(
 		(!answers.relation ||
 			answers.relation.confidence < 0.9 ||
 			answers.relation.choice === "unclear") &&
-		certain(answers.directed_to_bot) &&
 		!response.improvement &&
 		!response.intent &&
 		response.mode === "respond"
@@ -481,16 +510,14 @@ function clarifyTopic(): Route {
 }
 function topicConflict(
 	input: RoutingInput,
-	{ thread, directed_to_bot: direct }: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	{ thread }: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	if (thread.choice === "ambiguous" && (!input.passive || certain(direct)) && !input.pending)
-		return clarifyTopic();
+	if (thread.choice === "ambiguous" && !input.pending) return clarifyTopic();
 	if (!input.pending && input.previous && thread.confidence >= 0.9) {
 		const selected = matchThread(input, thread);
 		if ("thread" in selected && selected.thread && selected.thread !== input.previous) {
-			if (!input.passive || certain(direct)) return { ...response, ...selected };
-			return { mode: "observe" };
+			return { ...response, ...selected };
 		}
 	}
 }
@@ -518,7 +545,7 @@ function previousAdvice(
 	if (!input.previous || input.hasQuote || blocksReview(input)) return;
 	const pair = precedingExchange(input.recent);
 	if (!pair?.reply.id.startsWith("answer:")) return;
-	if (input.passive && !certain(answers.directed_to_bot)) return;
+
 	return {
 		mode: "read",
 		thread: input.previous,
@@ -529,23 +556,12 @@ function previousAdvice(
 		...(input.pending ? { answered: true } : {}),
 	};
 }
-function linkedRoute(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
-	const resumed = resumePrevious(input, answers, response);
-	if (resumed) return resumed;
-	if (input.passive && !certain(answers.directed_to_bot) && requiresRecipient(response))
-		return verifyRecipient(input, answers.directed_to_bot);
-	return relatedTopic(input, answers, response);
-}
 function relatedTopic(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	const { relation, directed_to_bot: direct, thread } = answers;
+	const { relation, thread } = answers;
 	if (input.quotedThread && input.previous)
 		return quotedNotice(response, input.quotedThread, relation);
 	const conflict = topicConflict(input, answers, response);
@@ -556,7 +572,6 @@ function relatedTopic(
 	const asset = linkedAsset(input, linked, response);
 	if (asset) return asset;
 	if (linked?.continued && input.recent.at(-2)?.id.startsWith("push:")) {
-		if (input.passive && !certain(direct)) return { mode: "observe" };
 		const match = matchThread(input, thread);
 		const other = "thread" in match ? match.thread : undefined;
 		if (other && other !== linked.thread)

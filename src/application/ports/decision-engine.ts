@@ -17,7 +17,11 @@ export interface DecisionRequest {
 }
 export interface DecisionEngine {
 	decide(request: DecisionRequest): Promise<{
-		directed_to_bot: { noul: number; confidence: number };
+		directed_to_bot: {
+			noul: number;
+			confidence: number;
+			choice?: "assistant" | "family" | "unclear";
+		};
 		should_participate: { noul: number; confidence: number };
 		improvement_request?: undefined | { noul: number; confidence: number };
 		should_propose_job?: undefined | { noul: number; confidence: number };

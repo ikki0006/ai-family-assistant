@@ -869,3 +869,74 @@ it("requires a single matching source, recipient and goal for continuing a read"
 		).toBeUndefined();
 	}
 });
+
+it("does not let a matching topic or a proposed action override an explicit other recipient", async () => {
+	const { run, ai } = binding();
+	const turn = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "list_tasks",
+		recent: [
+			message,
+			{ ...message, role: "assistant" as const, id: "answer:1", text: "候補はこちらです" },
+			{ ...message, id: "next", text: "二つ目でいい？" },
+		],
+	};
+	for (const choice of ["unclear", "family"]) {
+		run.mockResolvedValueOnce(
+			Response.json({
+				answers: {
+					...result,
+					directed_to_bot: { choice, confidence: 1 },
+					relation: { choice: "continuation", confidence: 1 },
+					should_participate: yes,
+					should_propose_job: yes,
+				},
+			}),
+		);
+		expect(await routeConversation(turn, createDecisionEngine(ai, "test"))).toEqual({
+			mode: "observe",
+		});
+	}
+	expect(run).toHaveBeenCalledTimes(2);
+});
+it("keeps an addressed request answerable while another question is pending", async () => {
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: yes,
+		relation: { choice: "unclear", confidence: 1 },
+	});
+	const route = await routeConversation(
+		{ ...input, pending: { thread: "t", text: "どちらですか？", improvement: false } },
+		{ decide },
+	);
+	expect(route).toMatchObject({ mode: "respond", directed: true, approval: true });
+	expect(route.clarification).toBeTruthy();
+	expect(route.answered).toBeUndefined();
+});
+
+it("keeps an addressed read when proactive participation is also selected", async () => {
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: yes,
+		should_participate: yes,
+		intent: { choice: "spending", confidence: 1 },
+	});
+	expect(await routeConversation(input, { decide })).toMatchObject({
+		mode: "read",
+		intent: "spending",
+		approval: true,
+		directed: true,
+	});
+});
+it("does not clear an unanswered question on a family message", async () => {
+	const decide = vi
+		.fn()
+		.mockResolvedValue({ ...result, relation: { choice: "answer", confidence: 1 } });
+	expect(
+		await routeConversation(
+			{ ...input, pending: { thread: "internal-thread", text: "何時？", improvement: false } },
+			{ decide },
+		),
+	).toEqual({ mode: "observe" });
+});

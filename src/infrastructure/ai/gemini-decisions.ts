@@ -14,6 +14,7 @@ const continuation = z
 		confidence: probability,
 	})
 	.transform(({ choice, confidence }) => ({
+		choice,
 		noul: choice === "assistant" ? confidence : 0,
 		confidence,
 	}));

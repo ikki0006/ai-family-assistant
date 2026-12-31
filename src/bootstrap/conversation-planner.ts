@@ -275,7 +275,16 @@ export class ConversationPlanner {
 		return this.prepareInquiry(job, latest, "spending");
 	}
 	async prepareAnswer(job: GenerationJob, input: Routed) {
-		const route = this.resolveGoal(input, job);
+		const latest = input.snapshot.messages.at(-1);
+		if (input.generalOnly && latest && !input.clarification)
+			return this.generalReply(
+				latest,
+				input.intent === "once",
+				precedingExchange(input.snapshot.messages)?.reply.text,
+			);
+		return this.prepareRequest(job, this.resolveGoal(input, job));
+	}
+	private async prepareRequest(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.directed = route.directed;
 
@@ -285,6 +294,7 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
+
 		if (proposeJob) return this.suggest(snapshot);
 		if (isCardAdvice(route)) return this.analyze(job, route, latest);
 		if (needsCardRead(route)) return this.readCards(job, route, latest);
@@ -298,6 +308,23 @@ export class ConversationPlanner {
 		if (mode === "respond" && reply && this.isPlainAnswer(reply.generated, reply))
 			return this.correctPlain(reply, latest, route.intent === "once");
 		return reply;
+	}
+	private async generalReply(
+		latest: ConversationSnapshot["messages"][number],
+		once: boolean,
+		previous?: string,
+	) {
+		const answer = await this.generator(10000).generate({
+			system:
+				"このやり取りだけで答えられる一般的な情報に限り簡潔に答える。照会・登録・外部検索は行っていない。実行の約束をしない。",
+			messages: [
+				{
+					role: "user",
+					content: JSON.stringify({ previousReply: previous?.slice(0, 1200), latest: latest.text }),
+				},
+			],
+		});
+		return this.correctPlain(preparedTurn({ answer }, latest.speaker), latest, once);
 	}
 	private correctPlain(
 		reply: ReturnType<typeof preparedTurn>,
@@ -372,7 +399,13 @@ export class ConversationPlanner {
 			}
 			const local = await this.noticeReply(job.groupId, latest.id);
 			if (local) return preparedTurn({ answer: local.text }, owner);
-			const context = await this.conversationInput(job, snapshot, latest, followup);
+			const context = await this.conversationInput(
+				job,
+				snapshot,
+				latest,
+				followup,
+				route.sourceOnly,
+			);
 			if (this.env.DB) {
 				stage = "conversation_tool_failed";
 				return preparedTurn(await this.planDirect(job, route, context, deadline), owner);
@@ -661,7 +694,7 @@ export class ConversationPlanner {
 		}));
 	}
 	private canSearch(route: Routed) {
-		return !!this.env.TAVILY_API_KEY?.trim() && route.need !== "local";
+		return !route.sourceOnly && !!this.env.TAVILY_API_KEY?.trim() && route.need !== "local";
 	}
 	private async planDirect(
 		job: GenerationJob,
@@ -698,6 +731,7 @@ export class ConversationPlanner {
 			},
 			requiredRead: required,
 			allowRecovery,
+			sourceOnly: route.sourceOnly,
 			settings: route.intent === "preferences",
 			readOnly,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
@@ -770,12 +804,23 @@ export class ConversationPlanner {
 			},
 		);
 	}
+	private readContext(snapshot: ConversationSnapshot): BuildInput {
+		return (instructions) =>
+			buildContext(
+				snapshot,
+				Date.now(),
+				{ profiles: [], facts: [] },
+				{ jobs: [], spaces: [], required: this.analysis?.output, instructions },
+			);
+	}
 	private async conversationInput(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		latest: ConversationSnapshot["messages"][number],
 		followup: { text: string } | undefined,
+		sourceOnly: string | undefined,
 	): Promise<BuildInput> {
+		if (sourceOnly) return this.readContext(snapshot);
 		const profileContext = await this.profileContext(job.groupId);
 		const facts = this.env.DB
 			? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())

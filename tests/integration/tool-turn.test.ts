@@ -131,6 +131,8 @@ async function withAgent(
 						? (relations.shift() ?? "independent")
 						: "independent";
 					const intent = intents.shift();
+					if (intent === "limited")
+						return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
 					if (choice === "timeout" || intent === "timeout") throw new Error("timeout");
 					return Response.json({
 						answers: {
@@ -318,7 +320,9 @@ it("keeps quoted memory requests on their thread while classifying the new inten
 			run.mockResolvedValueOnce(response("create_reminder", entry));
 			await send("毎週風船を準備するよう通知して", false, quote);
 			expect(await repo.list(group)).toEqual(before);
-			expect(_buttons.at(-1)?.length).toBeGreaterThan(0);
+			expect(answers.at(-1)).toContain("Decisions");
+			expect(_buttons.at(-1)).toHaveLength(0);
+			expect(run).toHaveBeenCalledTimes(2);
 		},
 		1,
 		[],
@@ -455,6 +459,7 @@ it("correlates upstream failures and LINE replies without logging private conten
 				);
 			await send("private-question");
 			expect(run).toHaveBeenCalledTimes(2);
+			expect(answers[0]).toContain("回答生成・ツール／HTTP 503");
 			const code = answers[0]?.match(/確認コード ([a-f0-9]{8})/)?.[1];
 			expect(code).toBeDefined();
 			const logs = errors.mock.calls.map(([line]) => JSON.parse(String(line)));
@@ -690,7 +695,7 @@ it("passes the complete prior model turn once after an unmentioned short reply",
 				.mockResolvedValueOnce(modelText(question))
 				.mockResolvedValueOnce(modelText("もう一つの候補です。"));
 			await send("展示の候補を教えて");
-			for (let i = 0; i < 4; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
+			for (let i = 0; i < 10; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
 			await send("お願い", false);
 			expect(answers.at(-1)).toBe("もう一つの候補です。");
 			const contents = run.mock.calls.at(-1)?.[0].query.contents;
@@ -2792,7 +2797,8 @@ it("does not execute a quoted example on a failed consultation decision", async 
 				.one().line_id;
 			await send("明日8時に通知して", false, quote);
 			expect(run).not.toHaveBeenCalled();
-			expect(answers).toHaveLength(1);
+			expect(answers).toHaveLength(2);
+			expect(answers[1]).toContain("Decisions");
 		},
 		1,
 		[],
@@ -2836,13 +2842,14 @@ it("resumes mentioned answers and reminder examples but releases unrelated direc
 			expect(answers[1]).toBe("どんな文で依頼しますか？");
 			expect(JSON.stringify(run.mock.calls[1])).toContain("依頼の解釈");
 			await send("出発の10分前に通知して", false);
-			expect(answers).toHaveLength(2);
+			expect(answers[2]).toContain("Decisions");
+			expect(answers).toHaveLength(3);
 			expect(run).toHaveBeenCalledTimes(2);
 			await send("出発の20分前に通知して", false);
-			expect(answers[2]).toBe("どの部分を変えますか？");
+			expect(answers[3]).toBe("どの部分を変えますか？");
 			expect(JSON.stringify(run.mock.calls[2])).toContain("依頼の解釈");
 			await send("別件で架空の花について教えて");
-			expect(answers[3]).toBe("架空の草花です。");
+			expect(answers[4]).toBe("架空の草花です。");
 			expect(dispatch).not.toHaveBeenCalled();
 		},
 		1,
@@ -3137,24 +3144,24 @@ it("acknowledges the same person's immediate resend after a delivered 429 even w
 		);
 		await send(question, false);
 		expect(answers[0]).toContain("HTTP 429");
-		for (let i = 0; i < 4; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
+		for (let i = 0; i < 10; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
 		await send(question, false);
 		expect(answers[1]).toContain("再送は届いています");
 		await send("家族の別の話です", false);
-		expect(answers).toHaveLength(2);
+		expect(answers).toHaveLength(3);
+		expect(answers[2]).toContain("自動判定の回数制限");
 		expect(run).toHaveBeenCalledOnce();
 	});
 });
 it("keeps family conversation silent when it is not a resend of the limited request", async () => {
-	await withAgent(async (_, run, send, answers, _buttons, _click, sql) => {
+	await withAgent(async (_, run, send, answers) => {
 		run.mockResolvedValueOnce(
 			new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
 		);
 		await send("架空の質問");
-		for (let i = 0; i < 4; i++) sql.exec("INSERT INTO decision_scans VALUES(?)", Date.now());
 		await send("散歩に行こう", false);
 		expect(answers).toHaveLength(1);
-	});
+	}, 0);
 });
 it("offers known transaction months without substituting their totals", async () => {
 	await assetPanel(db, group).saveSpending({
@@ -3384,5 +3391,24 @@ it("uses a verified correction only as anonymous evidence until the source is re
 		["continuation"],
 		["tools", "tools"],
 		"context",
+	);
+});
+
+it("does not send a second model request after a definitive routing limit", async () => {
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("これをもう少し説明して");
+			expect(answers[0]).toContain("HTTP 429");
+			await send("家族で相談しよう", false);
+			expect(answers).toHaveLength(2);
+			expect(answers[1]).toMatch(/Decisions.*HTTP 429.*確認コード [a-f0-9]{8}/);
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["limited", "limited"],
 	);
 });

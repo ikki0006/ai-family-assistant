@@ -259,6 +259,50 @@ it("routes an old sixth topic by summary even when all original messages have ex
 	});
 });
 
+it("ends repeated history reads without replaying them or offering writes", async () => {
+	const read = vi.fn(async () => "[]");
+	const lookup = (args: unknown) =>
+		Response.json({
+			candidates: [
+				{
+					finishReason: "STOP",
+					content: {
+						role: "model",
+						parts: [{ functionCall: { name: "search_conversations", args } }],
+					},
+				},
+			],
+		});
+	const run = vi
+		.fn()
+		.mockResolvedValueOnce(lookup({ query: "星", limit: 2 }))
+		.mockResolvedValueOnce(lookup({ limit: 2, query: "星" }))
+		.mockResolvedValueOnce(modelText("見つかりません"));
+	const agent = createGeminiToolAgent(
+		{ gateway: () => ({ run }) } as unknown as Ai,
+		"test",
+		undefined,
+		5000,
+	);
+	expect(
+		await agent(
+			{ system: "test", messages: [] },
+			[
+				{
+					name: "search_conversations",
+					description: "test",
+					parametersJsonSchema: { type: "object" },
+					read,
+				},
+			],
+			[{ name: "write", description: "test" }],
+		),
+	).toEqual({ text: "見つかりません" });
+	expect(read).toHaveBeenCalledOnce();
+	expect(run).toHaveBeenCalledTimes(3);
+	expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+});
+
 it("allows distinct parallel history queries and keeps subsequent calls read-only", async () => {
 	const read = vi.fn(async () => "[]");
 	const run = vi
@@ -328,12 +372,14 @@ it("reassigns an initial topic after reading a month-retained original outside t
 		if (!ref) throw Error();
 		const snapshot = await store.snapshot(ref, now);
 		if (!snapshot) throw Error();
+		const hits = await store.originals({ query: ["星の話", "天文台", "17時"], limit: 2 }, now);
+		expect(hits.map((m) => m.id)).toEqual(["star24", "old", "star23"]);
 		const initial = (await decision("t0").json()) as { answers: Record<string, unknown> };
 		initial.answers.needs_history = { noul: 1, confidence: 1 };
 		const run = vi
 			.fn()
 			.mockResolvedValueOnce(Response.json(initial))
-			.mockResolvedValueOnce(modelText("天文台"))
+			.mockResolvedValueOnce(modelText("観測\n天文台\n17時"))
 			.mockResolvedValueOnce(decision("t0"));
 		const routed = await routeThread(
 			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
@@ -346,6 +392,7 @@ it("reassigns an initial topic after reading a month-retained original outside t
 		expect(run).toHaveBeenCalledTimes(3);
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query)).not.toContain("17時開館");
 		expect(JSON.stringify(run.mock.calls[2]?.[0].query)).toContain("17時開館");
+		expect(routed?.snapshot.messages.filter((m) => m.id === "old")).toHaveLength(1);
 		expect(routed?.thread).toBe("sky");
 		expect(store.threads.anchor("request")).toBe("sky");
 		expect(routed?.requireApproval).toBe(true);
@@ -787,6 +834,16 @@ it("attributes one outcome per original request to the running release, includin
 			},
 		});
 		expect(JSON.stringify(stats)).not.toMatch(/秘密|first|source|criteria/);
+		const heavy = new TurnUsage();
+		heavy.calls = 5;
+		store.reviews.usage("unknown", active, heavy);
+		store.reviews.usage("pending", active, new TurnUsage());
+		expect(reopened.secretary(now)).toMatchObject({
+			inferenceTurns: 2,
+			inferenceCalls: 7,
+			retryCalls: 2,
+			heavyTurns: 1,
+		});
 		expect(reopened.comparison(now, crypto.randomUUID())?.current).toBeNull();
 		sql.exec("UPDATE turn_reviews SET criteria='old' WHERE source='first'");
 		expect(reopened.comparison(now, active)?.status).toBe("changed");

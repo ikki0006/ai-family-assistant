@@ -50,25 +50,34 @@ async function decide(
 	const { AI, AI_GATEWAY_ID } = env;
 	// Even the first explicit request needs intent routing when there is no thread to match.
 
-	const limited = () => input.passive && !store.threads.reserveScan(Date.now());
+	const limited = () => {
+		if (!input.passive || store.threads.reserveScan(Date.now())) return false;
+		log.at("自動判定の回数制限");
+		return true;
+	};
+	log.at("AI接続設定");
 	if (!AI || !AI_GATEWAY_ID || (!input.pending && limited()))
-		return { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
+		return { mode: "observe", unavailable: true };
+	log.at("Decisions・宛先と意図の判定");
 	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
 	const initial = await routeConversation(input, engine);
 	// A pending question has its own bounded scan budget. Charge ordinary turns only once identified.
 	if (input.pending && independent(initial) && limited())
 		return { mode: "observe", unavailable: true };
 	if (!initial.lookup || initial.mode === "observe") return initial;
+	log.at("履歴の検索語生成");
 	const result = await resolveContext(
 		input,
 		initial,
 		engine,
 		createGeminiTextGenerator(AI, AI_GATEWAY_ID, log, 8000),
 		async (query) => {
+			log.at("履歴の検索");
 			const rows = await store.originals({ query, limit: 10 }, before);
 			const meta = store.meta();
 			if (meta.epoch !== snapshot.epoch || meta.revision !== snapshot.revision)
 				throw Error("Stale context");
+			log.at("Decisions・話題の再判定");
 			return originalCandidates(rows, (id) => store.threads.anchor(id) ?? crypto.randomUUID());
 		},
 	);
@@ -194,6 +203,7 @@ function acknowledgeResend(
 	store: SessionConversationStore,
 	input: RoutingInput,
 	route: DecisionRoute,
+	log: ConversationLog,
 ): DecisionRoute {
 	if (route.mode !== "observe" || input.pending || input.hasQuote || !input.previous) return route;
 	const pair = precedingExchange(input.recent);
@@ -209,8 +219,10 @@ function acknowledgeResend(
 		thread: input.previous,
 		approval: true,
 		unavailable: true,
-		clarification:
+		clarification: log.notice(
 			"再送は届いています。まだ回答できていません。1分ほど待って、私をメンションしてもう一度お試しください。",
+			route.unavailable ? undefined : "再送の確認",
+		),
 	};
 }
 
@@ -259,9 +271,9 @@ export async function routeThread(
 		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
 	} catch {
 		log.failure("conversation_decision_failed");
-		route = { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
+		route = { mode: "observe", unavailable: true };
 	}
-	route = acknowledgeResend(store, input, route);
+	route = acknowledgeResend(store, input, route, log);
 	if (
 		!route.continued &&
 		!job.quotedMessageId &&
@@ -292,10 +304,7 @@ export async function routeThread(
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
 		recordRoute(store, route, effective, snapshot, log, env.CF_VERSION_METADATA?.id);
-		if (route.mode === "observe") {
-			if (route.start || route.thread) threads.link(latest.id, thread);
-			return;
-		}
+		if (route.mode === "observe") return observeOnly(store, route, latest.id, thread);
 
 		const history = await store.threadHistory(thread, latest.occurredAt);
 		const summary = threads.summaryBefore(thread, latest.occurredAt);
@@ -321,6 +330,16 @@ export async function routeThread(
 			},
 		};
 	});
+}
+
+function observeOnly(
+	store: SessionConversationStore,
+	route: DecisionRoute,
+	id: string,
+	thread: string,
+): undefined {
+	if (route.unavailable) throw new Error("Routing unavailable");
+	if (route.start || route.thread) store.threads.link(id, thread);
 }
 
 function recordRoute(

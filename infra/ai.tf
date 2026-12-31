@@ -11,7 +11,7 @@ resource "cloudflare_ai_gateway" "family" {
   workers_ai_billing_mode    = "postpaid"
   byok_only                  = true
   rate_limiting_interval     = 60
-  rate_limiting_limit        = 10
+  rate_limiting_limit        = 30
   rate_limiting_technique    = "sliding"
   retry_max_attempts         = null
   spend_limits = {

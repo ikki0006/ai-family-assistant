@@ -18,12 +18,20 @@ export const diagnostics: Diagnostics = {
 export function conversationLog(receivedAt?: number) {
 	const reference = crypto.randomUUID().slice(0, 8);
 	const started = Date.now();
+	let stage = "会話の読み込み";
+	let detail = "";
+	let sending = false;
 	const log: Diagnostics = {
 		groupSetup: diagnostics.groupSetup,
 		failure(code, upstreamStatus, issues) {
+			if (upstreamStatus) detail = `HTTP ${upstreamStatus}`;
+			if (code === "llm_timeout") detail = "タイムアウト";
+			if (code === "llm_invalid_response") detail = "応答形式エラー";
+			if (code === "conversation_tool_read_failed") detail = "データ取得エラー";
 			console.error(
 				JSON.stringify({
 					event: code,
+					stage,
 					reference,
 					elapsedMs: Date.now() - started,
 					upstreamStatus,
@@ -62,6 +70,34 @@ export function conversationLog(receivedAt?: number) {
 	return {
 		...log,
 		reference,
+		at(
+			label:
+				| "Decisions・宛先と意図の判定"
+				| "Decisions・話題の再判定"
+				| "履歴の検索語生成"
+				| "履歴の検索"
+				| "自動判定の回数制限"
+				| "AI接続設定"
+				| "回答の準備"
+				| "操作の実行"
+				| "画像の確認",
+		) {
+			stage = label;
+			detail = "";
+		},
+		notice(message = "少し待ってから、私をメンションしてもう一度お試しください。", label = stage) {
+			const guidance =
+				stage === "操作の実行"
+					? "操作結果を確認できませんでした。再度依頼する前に一覧を確認してください。"
+					: message;
+			return `【${label}${detail ? `／${detail}` : ""}】${guidance}（確認コード ${reference}）`;
+		},
+		beginDelivery() {
+			sending = true;
+		},
+		get sending() {
+			return sending;
+		},
 		routing,
 		context,
 		usage: new TurnUsage(receivedAt === undefined ? 0 : receivedAt + 45000),

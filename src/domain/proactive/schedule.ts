@@ -109,6 +109,10 @@ export type ReminderReviewStats = {
 	registered: number;
 };
 export type SecretaryReview = {
+	inferenceTurns?: number;
+	inferenceCalls?: number;
+	retryCalls?: number;
+	heavyTurns?: number;
 	retriedTurns?: number;
 	recoveredTurns?: number;
 	statementFailures?: number;

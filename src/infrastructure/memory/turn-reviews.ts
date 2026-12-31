@@ -374,7 +374,7 @@ SELECT count(DISTINCT f.source) AS evaluated,
  WHERE r.at BETWEEN ?1 AND ?2 AND j.status IN ('completed','failed') AND j.workflow IS NOT NULL
  ), classified AS (
  SELECT *, coalesce(notice,'') IN ('incomplete','insufficient','malformed','disallowed','exhausted') AS stopped FROM concluded
- ), ${followups}
+ ), ${followups}, jobs AS (
  SELECT count(*) FILTER (WHERE status='completed') AS completed,
  count(*) FILTER (WHERE status='completed' AND verification='object') AS verified,
  count(*) FILTER (WHERE replans>0) AS replanned,
@@ -384,19 +384,25 @@ SELECT count(DISTINCT f.source) AS evaluated,
  count(*) FILTER (WHERE notice='disallowed') AS disallowed,
  count(*) FILTER (WHERE notice='exhausted') AS exhausted,
  count(*) FILTER (WHERE status='failed' AND NOT stopped) AS failed,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='failed') AS assetFailures,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND retries>0) AS retriedTurns,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND recovered>0) AS recoveredTurns,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result IN ('available','limited')) AS assetAvailable,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id
- WHERE m.at BETWEEN ?1 AND ?2 AND t.asset_result='limited' AND t.delivery='accepted') AS assetLimited,
  (SELECT count(DISTINCT source) FROM followups WHERE asset_gap) AS assetFollowups,
  (SELECT count(DISTINCT prior_source) FROM followups WHERE reply_gap='context' AND NOT asset_gap) AS contextMisses,
  (SELECT count(DISTINCT prior_source) FROM followups WHERE reply_gap='initiative' AND NOT asset_gap) AS initiativeMisses,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='empty') AS assetEmpty,
  (SELECT count(DISTINCT candidate) FROM family_deliveries WHERE status='sent'
  AND at BETWEEN ?1 AND ?2 AND reaction='dismiss' AND candidate NOT LIKE 'improvement:%') AS dismissed
- FROM classified`,
+ FROM classified
+ ), turns AS (
+ SELECT count(*) FILTER (WHERE asset_result='failed') AS assetFailures,
+ count(*) FILTER (WHERE asset_result IN ('available','limited')) AS assetAvailable,
+ count(*) FILTER (WHERE asset_result='limited' AND delivery='accepted') AS assetLimited,
+ count(*) FILTER (WHERE asset_result='empty') AS assetEmpty,
+ count(*) FILTER (WHERE calls>0 AND retries IS NOT NULL) AS inferenceTurns,
+ coalesce(sum(calls) FILTER (WHERE retries IS NOT NULL),0) AS inferenceCalls,
+ coalesce(sum(retries),0) AS retryCalls,
+ count(*) FILTER (WHERE calls-retries>=5) AS heavyTurns,
+ count(*) FILTER (WHERE retries>0) AS retriedTurns,
+ count(*) FILTER (WHERE recovered>0) AS recoveredTurns
+ FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2
+ ) SELECT * FROM jobs CROSS JOIN turns`,
 					now - rawLifetime,
 					now,
 				)

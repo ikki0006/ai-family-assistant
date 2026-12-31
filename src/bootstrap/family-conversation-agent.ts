@@ -328,6 +328,19 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (!snapshot) return;
 		try {
 			await this.respondToText(job, snapshot, log, reference.messageId);
+		} catch (error) {
+			if (log.sending) throw error;
+			log.failure("conversation_answer_failed");
+			await this.locked(async () => {
+				if (!this.answerIsCurrent(snapshot, job.followupId)) return;
+				const sender = createLineAnswerSender(
+					this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
+					job,
+					fetch,
+					log,
+				);
+				await sender.reply(job.replyToken, log.notice());
+			});
 		} finally {
 			if (this.env.CF_VERSION_METADATA)
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
@@ -358,6 +371,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		if (!routed) return;
 		const { job } = routed;
+		log.at("回答の準備");
 		if (!(await this.canReply(routed, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo, log);
 		let sentId: string | undefined;
@@ -380,7 +394,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
 		);
 		const prepared = await planner.prepareAnswer(job, routed);
-		if (!prepared) return;
+		if (!prepared) {
+			if (routed.mode === "suggest") return;
+			throw Error("Missing answer plan");
+		}
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
@@ -393,6 +410,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const slot = this.reserveSuggestion(routed, proposalButtons);
 			if (slot === false) return false;
 			this.store.reviews.sending(messageId);
+			log.beginDelivery();
 			await sender
 				.reply(job.replyToken, text, proposalButtons ?? buttons)
 				.catch((error) => trackFailure(this.deliveries, slot, error));
@@ -408,6 +426,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (job.followupId) this.closeQuestion(job.followupId);
 			let proposalButtons: QuickReply[] | undefined;
 
+			log.at("操作の実行");
 			const outcome = await this.operations
 				.applyOperation(
 					operation,
@@ -437,7 +456,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				proposalButtons = outcome.buttons;
 				generated = !("failed" in outcome);
 			}
-			if (!answer) return;
+			if (!answer) throw Error("Missing answer");
 			const text = Array.from(answer).slice(0, 2000).join("");
 			// Serialize the final check, delivery, and recording against deletion.
 			const speaker = snapshot.messages.at(-1)?.speaker;
@@ -508,6 +527,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		log: ReturnType<typeof conversationLog>,
 	) {
 		const latest = snapshot.messages.at(-1);
+		log.at("画像の確認");
 		if (!latest || !this.photos.has(id, Date.now())) return;
 		const text = await analyzePhoto(
 			id,
@@ -517,6 +537,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		await this.locked(async () => {
 			if (!this.answerIsCurrent(snapshot) || !this.photos.has(id, Date.now())) return;
+			log.beginDelivery();
 			await this.sendPhotoAnswer(job, id, text);
 		});
 	}

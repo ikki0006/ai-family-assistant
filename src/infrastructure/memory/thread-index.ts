@@ -39,7 +39,8 @@ export class ThreadIndex extends ThreadRepository {
 	}
 	reserveScan(now: number) {
 		this.sql.exec("DELETE FROM decision_scans WHERE at<=?", now - 60000);
-		if (this.sql.exec("SELECT at FROM decision_scans LIMIT 4").toArray().length >= 4) return false;
+		if (this.sql.exec("SELECT at FROM decision_scans LIMIT 10").toArray().length >= 10)
+			return false;
 		this.sql.exec("INSERT INTO decision_scans VALUES(?)", now);
 		return true;
 	}

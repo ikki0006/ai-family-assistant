@@ -28,6 +28,10 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 					areas: [{ area: "search", label: "Web検索", handled: 4, silent: 1, unused: 2 }],
 					analysis: settings.version === 0 ? null : { evaluated: 4, missed: 1 },
 					secretary: {
+						inferenceTurns: 20,
+						inferenceCalls: 46,
+						retryCalls: 6,
+						heavyTurns: 2,
 						retriedTurns: 4,
 						recoveredTurns: 3,
 						contextMisses: 2,
@@ -145,6 +149,9 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await expect(panel).toContainText("重複・間隔などの制限 2回");
 	await expect(panel).toContainText("予定と話題を照合した3回のうち、関連付けできたのは1回");
 	await expect(panel).toContainText("支出の追加質問 4件中、再照会漏れの疑い 1件");
+	await expect(panel).toContainText("LINEでAIを使った発言 20件");
+	await expect(panel).toContainText("呼び出し 46回（うち再試行 6回）");
+	await expect(panel).toContainText("再試行を除いて5回以上呼び出した発言 2件");
 	await expect(panel).toContainText("AIの再試行があった会話 4件");
 	await expect(panel).toContainText("再試行で通信が成功した会話 3件");
 	const signals = panel.getByRole("region", { name: "返信からの推定" });

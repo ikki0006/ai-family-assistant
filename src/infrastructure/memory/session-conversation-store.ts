@@ -400,15 +400,20 @@ export class SessionConversationStore implements ConversationStore {
 			};
 		});
 	}
-	async originals(filter: HistoryFilter, before: number): Promise<ConversationMessage[]> {
-		const result: ConversationMessage[] = [];
-		const query = filter.query.normalize("NFKC").toLowerCase();
+	async originals(
+		filter: Omit<HistoryFilter, "query"> & { query: string | string[] },
+		before: number,
+	): Promise<ConversationMessage[]> {
+		const queries = Array.isArray(filter.query)
+			? filter.query
+			: [filter.query.normalize("NFKC").toLowerCase()];
+		const buckets = queries.map((query) => ({ query, hits: [] as ConversationMessage[] }));
 		const start = Math.max(filter.from ?? 0, Date.now() - RETENTION_MS);
 		const end = Math.min(filter.to ?? before, before);
 		const thread = filter.thread ?? null;
 		let cursor = end;
 		let last = "";
-		while (result.length < filter.limit) {
+		while (buckets.some((b) => b.hits.length < filter.limit)) {
 			const rows = this.sql
 				.exec<IndexRow>(
 					"SELECT family_messages.* FROM family_messages LEFT JOIN thread_members ON message_id=id WHERE at>=? AND (at<? OR (at=? AND id<?)) AND (? IS NULL OR thread=?) ORDER BY at DESC,id DESC LIMIT 64",
@@ -425,11 +430,11 @@ export class SessionConversationStore implements ConversationStore {
 				cursor = row.at;
 				last = row.id;
 				const entry = await this.readMessage(row);
-				if (entry && matches(entry, filter, query)) result.push(entry);
-				if (result.length >= filter.limit) break;
+				if (entry) collectMatches(buckets, filter, entry);
+				if (buckets.every((b) => b.hits.length >= filter.limit)) break;
 			}
 		}
-		return result;
+		return interleave(buckets, filter.limit);
 	}
 	async snapshot(reference: MemoryReference, now: number): Promise<ConversationSnapshot | null> {
 		await this.prune(now);
@@ -629,9 +634,25 @@ export class SessionConversationStore implements ConversationStore {
 	}
 }
 
-function matches(entry: ConversationMessage, filter: HistoryFilter, query: string) {
-	return (
-		(!filter.speaker || entry.speaker === filter.speaker) &&
-		entry.text.normalize("NFKC").toLowerCase().includes(query)
-	);
+type Matches = { query: string; hits: ConversationMessage[] };
+function collectMatches(
+	buckets: Matches[],
+	filter: Pick<HistoryFilter, "speaker" | "limit">,
+	entry: ConversationMessage,
+) {
+	if (filter.speaker && entry.speaker !== filter.speaker) return;
+	const text = entry.text.normalize("NFKC").toLowerCase();
+	for (const { query, hits } of buckets)
+		if (hits.length < filter.limit && text.includes(query)) hits.push(entry);
+}
+function interleave(buckets: Matches[], limit: number) {
+	// Interleave terms so a frequent match cannot crowd out more specific evidence.
+	const unique = new Map<string, ConversationMessage>();
+	for (let i = 0; i < limit; i++) {
+		for (const { hits } of buckets) {
+			const hit = hits[i];
+			if (hit) unique.set(hit.id, hit);
+		}
+	}
+	return [...unique.values()];
 }

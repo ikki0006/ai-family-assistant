@@ -24,6 +24,8 @@ export interface RoutingInput {
 	quotedBot?: string;
 	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
 	previous?: string;
+	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
+	previousSource?: string;
 	priorMonthly?: boolean;
 	moreCandidates?: boolean;
 	photos?: { id: string; at: number }[];

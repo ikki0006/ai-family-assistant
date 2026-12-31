@@ -1,3 +1,4 @@
+import { inventory } from "../agent/verified-reply";
 import { clarification, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
@@ -175,8 +176,6 @@ function classify(
 	const response = responseRoute(read, improvement, intent);
 	if (input.investigation && !input.passive)
 		return investigationRoute(input, response, intent, answers.relation);
-	if (input.passive && !certain(direct) && requiresRecipient(response))
-		return verifyRecipient(input, direct);
 	const linked = linkedRoute(input, answers, response);
 	if (linked) return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
@@ -391,6 +390,37 @@ function linkedAsset(
 		}
 	}
 }
+function previousNeed(input: RoutingInput, evidence?: { choice: string; confidence: number }) {
+	if (!evidence || !(evidence.confidence >= 0.9)) return;
+	const { choice } = evidence;
+	if (choice === "previous_result") return choice;
+	if (input.priorMonthly && (choice === "resume_analysis" || choice === "resume_card"))
+		return choice;
+}
+function canReadPrevious(
+	input: RoutingInput,
+	direct: { noul: number; confidence: number },
+	need: string,
+) {
+	if (!input.passive || certain(direct)) return true;
+	// The categorical recipient question is only used on verified same-speaker replies.
+	// A second high-confidence decision must match the single source we actually delivered.
+	if (!input.previousSource || !certain(direct, 0.9)) return false;
+	return (
+		input.previousSource === "spending" ||
+		(need === "previous_result" && !!inventory(input.previousSource))
+	);
+}
+function conflictingTopic(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+) {
+	const { thread, relation } = answers;
+	if (relation?.choice === "independent" && relation.confidence >= 0.9) return true;
+	if (thread.choice === "ambiguous" || certain(answers.schedule_read)) return true;
+	const match = matchThread(input, thread);
+	return "thread" in match && match.thread && match.thread !== input.previous;
+}
 // A verified reply supplies the topic when Decisions confidently requests the previous
 // result but cannot independently name the topic. Explicit and conflicting topics win.
 function resumePrevious(
@@ -398,19 +428,21 @@ function resumePrevious(
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	const { evidence, relation, directed_to_bot: direct } = answers;
 	if (!input.previous || input.hasQuote || !reviewable(input) || response.improvement) return;
-	if (input.passive && !certain(direct)) return;
-	if (!evidence || !(evidence.confidence >= 0.9) || certain(answers.schedule_read)) return;
-	if (relation?.choice === "independent" && relation.confidence >= 0.9) return;
 	if (response.intent && response.intent !== "spending") return;
-	const previous = evidence.choice === "previous_result";
-	if (
-		!previous &&
-		!(input.priorMonthly && ["resume_analysis", "resume_card"].includes(evidence.choice))
-	)
-		return;
-	return { ...response, mode: "read", thread: input.previous, continued: true, approval: true };
+	if (response.intent && input.previousSource && response.intent !== input.previousSource) return;
+	const need = previousNeed(input, answers.evidence);
+	if (!need || conflictingTopic(input, answers)) return;
+	if (!canReadPrevious(input, answers.directed_to_bot, need)) return;
+	return {
+		...response,
+		mode: "read",
+		directed: true,
+		need,
+		thread: input.previous,
+		continued: true,
+		approval: true,
+	};
 }
 function resolveFollowup(
 	input: RoutingInput,
@@ -418,9 +450,7 @@ function resolveFollowup(
 	response: Route,
 ): Route | undefined {
 	const followup =
-		previousAdvice(input, answers, response) ??
-		spendingContinuation(input, answers, response) ??
-		resumePrevious(input, answers, response);
+		previousAdvice(input, answers, response) ?? spendingContinuation(input, answers, response);
 	if (followup) return followup;
 	if (
 		input.pending &&
@@ -500,6 +530,17 @@ function previousAdvice(
 	};
 }
 function linkedRoute(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const resumed = resumePrevious(input, answers, response);
+	if (resumed) return resumed;
+	if (input.passive && !certain(answers.directed_to_bot) && requiresRecipient(response))
+		return verifyRecipient(input, answers.directed_to_bot);
+	return relatedTopic(input, answers, response);
+}
+function relatedTopic(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,

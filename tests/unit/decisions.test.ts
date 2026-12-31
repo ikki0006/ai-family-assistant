@@ -817,3 +817,55 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 	).toBe("noul");
 	await expect(reply({ directed_to_bot: { choice: "invalid", confidence: 1 } })).rejects.toThrow();
 });
+
+it("requires a single matching source, recipient and goal for continuing a read", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "list_tasks",
+		recent: [
+			message,
+			{
+				...message,
+				id: "answer:prior",
+				role: "assistant" as const,
+				text: "持ち物の準備がまだです",
+			},
+			{ ...message, id: "next", text: "次にどう進めればいいかな" },
+		],
+	};
+	const selected = {
+		...result,
+		directed_to_bot: { noul: 0.91, confidence: 0.91 },
+		evidence: { choice: "previous_result", confidence: 0.93 },
+		intent: { choice: "other", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(selected);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		mode: "read",
+		directed: true,
+		need: "previous_result",
+		approval: true,
+		continued: true,
+	});
+	for (const change of [
+		{ directed_to_bot: { noul: 0.89, confidence: 0.89 } },
+		{ evidence: { choice: "previous_result", confidence: 0.89 } },
+		{ evidence: { choice: "resume_analysis", confidence: 1 } },
+		{ intent: { choice: "spending", confidence: 1 } },
+		{ intent: { choice: "remember", confidence: 1 } },
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...selected, ...change });
+		expect((await routeConversation(context, { decide })).directed).toBeUndefined();
+	}
+	for (const change of [
+		{ previousSource: "" },
+		{ hasQuote: true },
+		{ previousSource: "unrecognized" },
+	]) {
+		expect(
+			(await routeConversation({ ...context, ...change }, { decide })).directed,
+		).toBeUndefined();
+	}
+});

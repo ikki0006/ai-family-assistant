@@ -191,6 +191,7 @@ export class FamilyDeliveries implements DeliveryLog {
 					| "areas"
 					| "review"
 					| "comparison"
+					| "analysis"
 					| "secretary"
 				>
 			>(

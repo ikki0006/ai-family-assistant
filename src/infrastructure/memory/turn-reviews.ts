@@ -11,7 +11,7 @@ import {
 	isArea,
 } from "../../domain/proactive/turn-review";
 import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
-import { type TurnUsage, reviewCriteria } from "../ai/turn-usage";
+import { type TurnUsage, analysisCriteria, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
 import type { FinanceInbox } from "./finance-inbox";
 import { installOnce } from "./schema-steps";
@@ -107,6 +107,15 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 					sql.exec("ALTER TABLE turn_reviews ADD COLUMN reply_gap TEXT");
 				return undefined;
 			});
+			installOnce(sql, "review-analysis", () => {
+				if (
+					!sql
+						.exec("SELECT 1 FROM pragma_table_info('turn_reviews') WHERE name='analysis_criteria'")
+						.toArray().length
+				)
+					sql.exec("ALTER TABLE turn_reviews ADD COLUMN analysis_criteria TEXT");
+				return undefined;
+			});
 			installOnce(sql, "review-releases", () => {
 				for (const column of ["release", "criteria", "calls", "priced", "nano_usd"]) {
 					if (
@@ -142,8 +151,8 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		replyGap?: "context" | "initiative",
 	) {
 		this.write(
-			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap)
-SELECT id,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
+			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap,analysis_criteria)
+SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			route,
 			address,
 			route === "observe" ? "none" : "pending",
@@ -152,6 +161,7 @@ SELECT id,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			release && validRelease.test(release) ? release : null,
 			reviewCriteria,
 			replyGap ?? null,
+			analysisCriteria,
 			source,
 		);
 		if (quote)
@@ -224,10 +234,12 @@ SELECT id,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
  WHEN expected='screening' AND ?='uncertain' THEN 'other'
  WHEN source LIKE 'postback:%' AND ?='once' THEN 'other'
  ELSE ? END,
+ analysis_criteria=CASE WHEN analysis_criteria=? THEN analysis_criteria END,
  criteria=CASE WHEN criteria=? THEN criteria END WHERE source=? AND expected IN ('pending','screening')`,
 				expected,
 				expected,
 				expected,
+				analysisCriteria,
 				reviewCriteria,
 				source,
 			);
@@ -309,6 +321,33 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
 				now,
 			)
 			.toArray();
+	}
+	// Count only verified pairs on the active deployment. No observation is not a success.
+	analysis(now: number, active?: string) {
+		if (!active || !validRelease.test(active)) return null;
+		try {
+			const row = this.sql
+				.exec<{ evaluated: number; missed: number }>(
+					`WITH ${followups}
+SELECT count(DISTINCT f.source) AS evaluated,
+ count(DISTINCT f.source) FILTER (WHERE f.asset_gap) AS missed
+ FROM followups f JOIN turn_reviews t ON f.source=t.source
+ JOIN turn_reviews prior ON prior.source=f.prior_source
+ WHERE t.release=?3 AND prior.release=?3
+ AND t.analysis_criteria=?4 AND prior.analysis_criteria=?4
+ AND t.address='continuation' AND prior.asset_result IN ('available','limited')
+ AND (f.asset_gap OR t.asset_result IN ('available','limited','empty'))`,
+					now - rawLifetime,
+					now,
+					active,
+					analysisCriteria,
+				)
+				.one();
+			return row.evaluated ? row : null;
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return null;
+		}
 	}
 	secretary(now: number): import("../../domain/proactive/schedule").SecretaryReview | null {
 		try {

@@ -602,6 +602,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			areas: this.store.reviews.areas(now),
 			review: this.store.reviews.stats(now),
 			secretary: this.store.reviews.secretary(now),
+			analysis: this.store.reviews.analysis(now, this.env.CF_VERSION_METADATA?.id),
 			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),
 		};
 	}

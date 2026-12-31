@@ -26,7 +26,10 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 				settings,
 				stats: {
 					areas: [{ area: "search", label: "Web検索", handled: 4, silent: 1, unused: 2 }],
+					analysis: settings.version === 0 ? null : { evaluated: 4, missed: 1 },
 					secretary: {
+						contextMisses: 2,
+						initiativeMisses: 3,
 						completed: 4,
 						verified: 2,
 						replanned: 1,
@@ -127,6 +130,7 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByLabel("徒歩分数（任意）").fill("12");
 	await panel.getByLabel("天気の提案エリア").selectOption("home");
 	await panel.getByLabel("天気の提案エリア").selectOption("tokyo");
+	await expect(panel).toContainText("評価できる支出の追加質問はまだありません");
 	await panel.getByLabel("朝の配信時刻").fill("08:15");
 	await panel.getByRole("radio", { name: /積極的/ }).check();
 	await panel.getByLabel("追加の提案は1日").selectOption("3");
@@ -138,6 +142,10 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await panel.getByText("提案を見送った理由").click();
 	await expect(panel).toContainText("重複・間隔などの制限 2回");
 	await expect(panel).toContainText("予定と話題を照合した3回のうち、関連付けできたのは1回");
+	await expect(panel).toContainText("支出の追加質問 4件中、再照会漏れの疑い 1件");
+	const signals = panel.getByRole("region", { name: "返信からの推定" });
+	await expect(signals).toContainText("伝えた情報の見落とし 2件");
+	await expect(signals).toContainText("調査や提案の不足 3件");
 	const features = panel.getByRole("region", { name: "機能別の振り返り" });
 	await expect(features.getByRole("row", { name: /Web検索/ }).getByRole("cell")).toHaveText([
 		"4",

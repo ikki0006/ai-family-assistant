@@ -1,4 +1,7 @@
-import { findImprovementPull } from "../infrastructure/github/improvement-pull";
+import {
+	failedImprovementRun,
+	findImprovementPull,
+} from "../infrastructure/github/improvement-pull";
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import {
@@ -18,12 +21,20 @@ export async function notifyImprovementPulls(env: Bindings, fetcher: typeof fetc
 		if (conversations)
 			await conversations.get(conversations.idFromName(group)).recordSent(id, text);
 	});
-	for (const { id, version, summary } of checks) {
+	for (const { id, version, summary, age } of checks) {
 		try {
 			const pull = await findImprovementPull(id, version, fetcher);
-			if (!pull) continue;
+			const failed =
+				!pull && age >= 240 ? await failedImprovementRun(id, version, fetcher) : undefined;
+			if (!pull && !failed) continue;
 			const subject = summary.split(/\r?\n/, 1)[0]?.trim();
-			const text = [`改善PR #${pull.number} ができました。`, subject, pull.url]
+			const text = [
+				pull
+					? `改善PR #${pull.number} ができました。`
+					: "改善の実行が正常に終了しませんでした。自動で再実行はしません。",
+				subject,
+				pull?.url ?? failed,
+			]
 				.filter(Boolean)
 				.join("\n");
 			await sender.push(group, text, `improvement:${id}:v${version}`);

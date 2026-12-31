@@ -1,7 +1,12 @@
-import { clarification } from "../conversation/continuation";
+import { clarification, monthlyHistory, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
-import { intentCriteria, relationQuestion, routingQuestions } from "../prompts/decisions";
+import {
+	intentCriteria,
+	relationQuestion,
+	replyQualityQuestion,
+	routingQuestions,
+} from "../prompts/decisions";
 import { assistantNames } from "../prompts/identity";
 
 export interface ThreadCandidate {
@@ -16,6 +21,7 @@ export interface RoutingInput {
 	recent: ConversationMessage[];
 	candidates: ThreadCandidate[];
 	passive: boolean;
+	hasQuote?: boolean;
 	quotedThread?: string;
 	investigation?: boolean;
 	quotedBot?: string;
@@ -25,6 +31,7 @@ export interface RoutingInput {
 }
 export type Route = {
 	mode: ConversationMode;
+	replyGap?: "context" | "initiative";
 	answered?: boolean;
 	continued?: boolean;
 	collection?: boolean;
@@ -40,15 +47,25 @@ export type Route = {
 	originals?: ConversationMessage[];
 };
 
-export function decisionRequest({
-	recent,
-	candidates,
-	photos = [],
-	quotedBot,
-	investigation,
-	pending,
-	previous,
-}: RoutingInput): DecisionRequest {
+function reviewable(input: RoutingInput) {
+	if (
+		input.hasQuote ||
+		input.quotedThread ||
+		input.quotedBot ||
+		input.investigation ||
+		input.pending
+	)
+		return false;
+	const pair = precedingExchange(input.recent);
+	return (
+		pair?.reply.id.startsWith("answer:") &&
+		!pair.latest.id.startsWith("postback:") &&
+		!pair.user.id.startsWith("postback:")
+	);
+}
+
+export function decisionRequest(input: RoutingInput): DecisionRequest {
+	const { recent, candidates, photos = [], quotedBot, investigation, pending, previous } = input;
 	const speakers = new Map<string, number>();
 	function excerpt(m: ConversationMessage) {
 		if (!speakers.has(m.speaker)) speakers.set(m.speaker, speakers.size + 1);
@@ -92,6 +109,7 @@ export function decisionRequest({
 			latest: excerpt(latest),
 		}),
 		questions: {
+			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
 			...(pending || previous ? { relation: relationQuestion } : {}),
 			directed_to_bot: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
@@ -135,7 +153,22 @@ export async function routeConversation(
 	)
 		return { mode: "respond", thread: input.quotedThread };
 	if (!engine) return fallbackRoute(input.passive || !!input.pending);
-	return classify(input, await engine.decide(decisionRequest(input)));
+	const request = decisionRequest(input);
+	const answers = await engine.decide(request);
+	const route = classify(input, answers);
+	const gap = answers.reply_quality;
+	if (
+		request.questions.reply_quality &&
+		gap &&
+		gap.confidence >= 0.95 &&
+		(gap.choice === "context" || gap.choice === "initiative") &&
+		route.thread &&
+		!route.improvement &&
+		(route.mode === "respond" || route.mode === "read") &&
+		(!input.passive || certain(answers.directed_to_bot))
+	)
+		route.replyGap = gap.choice;
+	return route;
 }
 function classify(
 	input: RoutingInput,
@@ -295,8 +328,44 @@ function continuedRoute(
 	};
 }
 
-function linkedAsset(input: RoutingInput, linked: Route, response: Route): Route | undefined {
-	if (monthlyIntent(response)) {
+function spendingContinuation(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const { relation, intent, directed_to_bot: direct } = answers;
+	if (
+		!input.previous ||
+		input.pending ||
+		input.quotedThread ||
+		relation?.choice !== "spending_detail" ||
+		!(relation.confidence >= 0.9)
+	)
+		return;
+	if (input.passive && !certain(direct)) return { mode: "observe" };
+	if (
+		response.improvement ||
+		certain(answers.schedule_read) ||
+		!intent ||
+		!(intent.confidence >= 0.9) ||
+		!["other", "spending"].includes(intent.choice)
+	)
+		return;
+	if (precedingExchange(input.recent)?.reply.text !== monthlyHistory) return;
+	return {
+		mode: "read",
+		intent: "spending",
+		continued: true,
+		thread: input.previous,
+		approval: true,
+	};
+}
+function linkedAsset(
+	input: RoutingInput,
+	linked: Route | undefined,
+	response: Route,
+): Route | undefined {
+	if (linked && monthlyIntent(response)) {
 		if (input.pending && !input.pending.improvement) {
 			if (linked.mode === "observe")
 				return {
@@ -308,6 +377,16 @@ function linkedAsset(input: RoutingInput, linked: Route, response: Route): Route
 		}
 	}
 }
+function resolveSpending(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const spending = spendingContinuation(input, answers, response);
+	if (spending) return spending;
+	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
+		return { mode: "respond", approval: true, clarification: "どの月の支出を確認しましょうか？" };
+}
 function linkedRoute(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -316,11 +395,11 @@ function linkedRoute(
 	const { relation, directed_to_bot: direct, thread } = answers;
 	if (input.quotedThread && input.previous)
 		return quotedNotice(response, input.quotedThread, relation);
+	const continuation = resolveSpending(input, answers, response);
+	if (continuation) return continuation;
 	const linked = relationRoute(input, relation, response);
-	if (linked) {
-		const asset = linkedAsset(input, linked, response);
-		if (asset) return asset;
-	}
+	const asset = linkedAsset(input, linked, response);
+	if (asset) return asset;
 	if (linked?.continued && input.recent.at(-2)?.id.startsWith("push:")) {
 		if (input.passive && !certain(direct)) return { mode: "observe" };
 		const match = matchThread(input, thread);

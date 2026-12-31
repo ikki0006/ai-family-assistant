@@ -14,6 +14,7 @@
 ## Natural-language features in LINE
 
 - For new or changed conversational features, route intent through the shared Gemini Decisions request in `src/application/decisions/route-conversation.ts`. Reuse an existing question or add a bounded choice in `src/application/prompts/decisions.ts`. Do not gate natural requests on exact phrases, keywords, particles or regexes, or add a separate model call just to classify one feature. Use the existing tool planner for detail selection and complex requests.
+- For assistance and proactive suggestions, infer the goal and use available evidence before asking the family. When the answer falls short, propose a concrete way to close the gap and explain what it would resolve. Ask only for a decision or missing fact that materially changes the outcome. A proposal never grants permission to act or share data.
 - Keep structured inputs (signed postbacks, attachments, explicit commands and sensitive form fields), value parsing, authorization, validation, calculations and confirmation in code. Decisions selects intent only. Never send stored financial data to the model. A low-confidence or failed classification cannot authorize disclosure or a write.
 
 ## Self-review for Codex and improvement generation

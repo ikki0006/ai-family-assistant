@@ -59,16 +59,32 @@ function weather(chance: number) {
 function delivery(days: number, available = true) {
 	return investigation(null, () => available, null, null, days);
 }
-async function approval() {
-	const item = delivery(2);
-	if (!item || item.key !== "improvement:delivery") return false;
+function analysis(assetFollowups: number, available = true) {
+	const stats = {
+		assetLimited: 2,
+		assetFollowups,
+		completed: 0,
+		verified: 0,
+		replanned: 0,
+		incomplete: 0,
+		insufficient: 0,
+		malformed: 0,
+		disallowed: 0,
+		exhausted: 0,
+		failed: 0,
+		dismissed: 0,
+	};
+	return investigation(null, () => available, stats);
+}
+async function approval(item: ReturnType<typeof investigation>, key: string, requirement: string) {
+	if (!item || item.key !== key) return false;
 	const result = await chooseSuggestion([item], defaults, now, {
 		generate: async () => '{"index":0,"hint":"discuss"}',
 	});
 	if (result.choice?.kind !== "improvement" || investigationRequest(false, () => item.key))
 		return false;
 	const spec = investigationRequest(true, () => item.key);
-	if (!spec?.includes("再送")) return false;
+	if (!spec?.includes(requirement)) return false;
 	const request = {
 		id: "a".repeat(36),
 		version: 1,
@@ -134,7 +150,17 @@ export const autonomy = [
 	{
 		id: "action.investigation",
 		expected: "別日の送信拒否を相談し承認後一度だけ起動して模擬Draft PRを照合する",
-		check: approval,
+		check: () => approval(delivery(2), "improvement:delivery", "再送"),
+	},
+	{
+		id: "action.analysis",
+		expected: "支出の再質問から改善を提案し承認後だけ模擬PRへ進む",
+		check: () => approval(analysis(2), "improvement:analysis", "繰り返し"),
+	},
+	{
+		id: "rest.analysis",
+		expected: "分類の不足だけや見送り済みの支出分析では提案しない",
+		check: () => !analysis(0) && !analysis(1) && !analysis(2, false),
 	},
 	{ id: "rest.weather", expected: "条件外の天気について提案しない", check: () => !weather(10) },
 	{

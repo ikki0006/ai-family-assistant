@@ -158,3 +158,19 @@ test("a validation repair cannot reset exhausted review attempts", async () => {
 	assert.equal(last.files, undefined);
 	assert.equal(api.calls.length, 10);
 });
+
+test("a regeneration consumes one of the three repair slots", async () => {
+	const mismatch = mock([{ path, edits: [{ old: "absent", new: "other" }] }]);
+	const rest = mock(
+		...Array(3)
+			.fill([edit("unsafe"), issue])
+			.flat(),
+	);
+	const result = await improve(config, (...args) =>
+		mismatch.calls.length ? rest.fetch(...args) : mismatch.fetch(...args),
+	);
+	assert.equal(result.files, undefined);
+	assert.equal(result.report.retries, 1);
+	assert.equal(result.report.reviewRepairs, 2);
+	assert.equal(rest.calls.length, 6);
+});

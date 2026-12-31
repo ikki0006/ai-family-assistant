@@ -68,10 +68,10 @@ export async function reserveImprovementChecks(db: D1Database, group: string) {
 		    AND approved_at > unixepoch() - 86400 AND status IN ('dispatching','dispatched','uncertain')
 		    ORDER BY pr_check_at, id LIMIT 3
 		 )
-		 RETURNING id, version, substr(specification,1,100) AS summary`,
+		 RETURNING id, version, unixepoch()-approved_at AS age, substr(specification,1,100) AS summary`,
 		)
 		.bind(group)
-		.all<{ id: string; version: number; summary: string }>();
+		.all<{ id: string; version: number; age: number; summary: string }>();
 	return batch.results;
 }
 

@@ -219,7 +219,7 @@ function monthlyAnswer(
 		bankSummary(last) || (last?.consumption != null ? `消費支出 ${yen(last.consumption)}` : "");
 	const card = cardSummary(cards);
 	const hasData = Boolean(card || bank || (view === "household" && last?.result));
-	observe?.(availability(hasData));
+	observe?.(limitedBreakdown(cards) ? "limited" : availability(hasData));
 	if (view === "household") {
 		const status =
 			card && !last?.result && !last?.draft
@@ -239,6 +239,13 @@ function monthlyAnswer(
 	return [label, last?.draft?.needsReview ? householdAnswer(data, month) : "", bank, card, note]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+// Track the coverage of confirmed statements without recording amounts or merchant names.
+function limitedBreakdown({ current, shops, total, purposes }: CardReview) {
+	if (!current.complete || total <= 0 || shops.some((s) => s.refund)) return false;
+	const unknown = purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
+	return unknown >= total / 2 && shops.reduce((n, s) => n + s.count, 0) >= 10;
 }
 
 function availability(found: boolean) {

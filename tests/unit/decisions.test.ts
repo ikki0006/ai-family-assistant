@@ -357,3 +357,91 @@ it("keeps an investigation quote separate from collection follow-ups on a combin
 	expect(followup.collection).toBe(true);
 	expect(followup.improvement).toBeUndefined();
 });
+
+import { monthlyHistory } from "../../src/application/conversation/continuation";
+it("only infers the spending tool for a recent, unambiguous request to dig deeper", async () => {
+	const reply = { ...message, role: "assistant" as const, id: "reply", text: monthlyHistory };
+	const next = { ...message, id: "follow", text: "もう一歩掘り下げられる？" };
+	const current = { ...input, previous: "internal-thread", recent: [message, reply, next] };
+	const answers = {
+		...result,
+		directed_to_bot: yes,
+		intent: { choice: "other", confidence: 1 },
+		relation: { choice: "spending_detail", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(answers);
+	expect(await routeConversation(current, { decide })).toMatchObject({
+		intent: "spending",
+		continued: true,
+	});
+	for (const change of [{ speaker: "sibling" }, { occurredAt: next.occurredAt + 300001 }]) {
+		expect(
+			(
+				await routeConversation(
+					{ ...current, recent: [message, reply, { ...next, ...change }] },
+					{ decide },
+				)
+			).intent,
+		).toBeUndefined();
+	}
+	for (const change of [
+		{ schedule_read: yes },
+		{ improvement_request: yes },
+		{ directed_to_bot: no },
+		{ relation: { choice: "spending_detail", confidence: 0.8 } },
+		{ intent: { choice: "other", confidence: 0.4 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...answers, ...change });
+		expect((await routeConversation(current, { decide })).intent).toBeUndefined();
+	}
+	for (const variant of [
+		{ ...current, recent: [message, reply, { ...next, speaker: "sibling" }] },
+		current,
+	]) {
+		decide.mockResolvedValueOnce({
+			...answers,
+			intent: { choice: "spending", confidence: 1 },
+			relation: { choice: "spending_detail", confidence: variant === current ? 0.7 : 1 },
+		});
+		expect((await routeConversation(variant, { decide })).clarification).toContain("どの月");
+	}
+	expect((await routeConversation(current, undefined)).mode).toBe("observe");
+});
+
+it("scores a correction in the same request without changing intent or granting approval", async () => {
+	const reply = {
+		...message,
+		id: "answer:fixture",
+		role: "assistant" as const,
+		text: "自分で調べてください",
+	};
+	const latest = { ...message, id: "follow", text: "そっちで確認できない？" };
+	const turn = { ...input, passive: false, recent: [message, reply, latest] };
+	const { ai, run } = binding();
+	const engine = createDecisionEngine(ai, "test");
+	const route = async (quality: unknown, data = turn) => {
+		run.mockResolvedValueOnce(Response.json({ answers: { ...result, reply_quality: quality } }));
+		return routeConversation(data, engine);
+	};
+	const quality = { choice: "initiative", confidence: 0.99 };
+	const normal = await route({ choice: "none", confidence: 1 });
+	expect(normal).toEqual({ mode: "respond", thread: "internal-thread" });
+	expect(await route(quality)).toEqual({ ...normal, replyGap: "initiative" });
+	expect(run).toHaveBeenCalledTimes(2);
+	expect(decisionRequest(turn).questions.reply_quality).toBeDefined();
+	expect(decisionRequest({ ...turn, hasQuote: true }).questions.reply_quality).toBeUndefined();
+	expect(await route({ ...quality, confidence: 0.7 })).toEqual(normal);
+	expect(await route({ choice: "consult", confidence: 2 })).toEqual(normal);
+	const other = { ...turn, recent: [message, reply, { ...latest, speaker: "someone else" }] };
+	expect(await route(quality, other)).toEqual(normal);
+	expect(decisionRequest(other).questions.reply_quality).toBeUndefined();
+	expect(
+		decisionRequest({ ...turn, pending: { text: "?", improvement: true, thread: "t" } }).questions
+			.reply_quality,
+	).toBeUndefined();
+	expect(
+		decisionRequest({ ...turn, recent: [message, reply, { ...latest, occurredAt: 400000 }] })
+			.questions.reply_quality,
+	).toBeUndefined();
+	expect((await route(quality, { ...turn, passive: true })).replyGap).toBeUndefined();
+});

@@ -1,5 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { precedingExchange } from "../application/conversation/continuation";
+import { monthlyHistory, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -137,7 +137,9 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const pair = job.passive && precedingExchange(snapshot.messages);
+	const pair =
+		(job.passive || snapshot.messages.at(-2)?.text === monthlyHistory) &&
+		precedingExchange(snapshot.messages);
 	const previous =
 		(pair && store.threads.replyThread(pair.user.id, pair.reply.id)) ||
 		previousNotice(store, snapshot);
@@ -194,6 +196,7 @@ export async function routeThread(
 			passive,
 			photos,
 			recent: snapshot.messages,
+			hasQuote: !!job.quotedMessageId,
 			candidates,
 			...refs,
 		};
@@ -287,6 +290,7 @@ function recordRoute(
 			proof,
 			job.quotedMessageId,
 			release,
+			proof ? route.replyGap : undefined,
 		);
 	} catch {
 		log.failure("conversation_review_failed");
@@ -301,20 +305,30 @@ function reviewAddress(
 	id: string,
 ) {
 	const passive = job.passive || (job.followupId && !job.quotedMessageId);
-	const pair = passive && route.thread ? precedingExchange(snapshot.messages) : undefined;
+	const linked = passive || route.continued;
+	const reply = linked || route.replyGap ? verifiedReply(store, route.thread, snapshot) : undefined;
 	const button =
 		id.startsWith("postback:") && route.thread
 			? store.threads.requestForReply(route.thread, job.quotedMessageId)
 			: undefined;
-	const continuation =
-		pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
 	return {
 		address:
-			continuation || button
+			(reply && linked) || button
 				? "continuation"
 				: passive || id.startsWith("postback:")
 					? "passive"
 					: "direct",
-		proof: continuation ? pair.reply.id : button,
+		proof: reply ?? button,
 	} as const;
+}
+
+function verifiedReply(
+	store: SessionConversationStore,
+	thread: string | undefined,
+	snapshot: ConversationSnapshot,
+) {
+	if (!thread) return;
+	const pair = precedingExchange(snapshot.messages);
+	if (pair && store.threads.replyThread(pair.user.id, pair.reply.id) === thread)
+		return pair.reply.id;
 }

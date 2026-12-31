@@ -11,7 +11,7 @@ import {
 	recentContext,
 } from "../application/conversation/build-context";
 
-import { precedingExchange } from "../application/conversation/continuation";
+import { monthlyHistory, precedingExchange } from "../application/conversation/continuation";
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { readLink } from "../application/conversation/read-link";
@@ -94,6 +94,7 @@ export class ConversationPlanner {
 	private memoryRead = false;
 	private preview = false;
 	private priorRequest: ConversationSnapshot["messages"][number] | undefined;
+	private monthlyRead = false;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -113,6 +114,7 @@ export class ConversationPlanner {
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
 		if (this.memoryRead) return "長期記憶を照会しました。";
+		if (this.monthlyRead) return monthlyHistory;
 		if (this.preview || this.assetCommit) return assetHistory;
 		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
 		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
@@ -144,7 +146,7 @@ export class ConversationPlanner {
 			const prior = precedingExchange(messages.slice(0, messages.indexOf(request) + 1));
 			if (
 				!prior ||
-				prior.reply.text !== assetHistory ||
+				(prior.reply.text !== assetHistory && prior.reply.text !== monthlyHistory) ||
 				this.store.threads.requestForReply(thread, prior.reply.id) !== prior.user.id
 			)
 				break;
@@ -459,6 +461,7 @@ export class ConversationPlanner {
 			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		)
 			return;
+		const context = { at: latest.occurredAt, previous: this.priorRequest };
 		return familyAssetQuery(
 			this.env.DB,
 			job.groupId,
@@ -469,8 +472,11 @@ export class ConversationPlanner {
 					return commit();
 				};
 			},
-			(result) => this.store.reviews.assetResult(latest.id, result),
-			{ at: latest.occurredAt, previous: this.priorRequest },
+			(result) => {
+				this.monthlyRead = result === "available" || result === "limited";
+				this.store.reviews.assetResult(latest.id, result);
+			},
+			context,
 		);
 	}
 	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {

@@ -8,6 +8,14 @@ const symptoms = [
 
 const secretaryIssues = [
 	{
+		field: "assetFollowups",
+		key: "improvement:analysis",
+		minimum: 2,
+		text: "支出の追加質問で記録を再確認しなかった",
+		subject: "カード支出の追加分析",
+		test: "カード支出の用途不明が多い場合も、確認済みの1か月分だけで、繰り返し利用した店と単発の大きな支出を分けて示すこと。返金を区別し、根拠のない用途や無駄遣いを断定しないこと。追加質問時は対象月の登録データを再照会し、明細をモデルやログへ渡さないこと",
+	},
+	{
 		field: "publicFailures",
 		key: "improvement:public",
 		minimum: 2,
@@ -63,6 +71,7 @@ function secretaryInvestigation(
 	if (!stats) return;
 	const counts = {
 		...stats,
+		assetFollowups: stats.assetFollowups ?? 0,
 		publicFailures: stats.publicFailures ?? 0,
 		assetFailures: stats.assetFailures ?? 0,
 		statementFailures: stats.statementFailures ?? 0,

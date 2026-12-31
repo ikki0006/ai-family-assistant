@@ -1461,3 +1461,77 @@ it("counts only confirmed LINE rejections on distinct JST dates and offers inves
 		expect(messages[0]).not.toContain("天気");
 	}, true);
 });
+
+it("offers a traceable monthly investigation once after an unfulfilled asset follow-up", async () => {
+	await withMondays(async ({ store, sql, deliver, messages, run }) => {
+		const { reviews } = store;
+		function addPair(suffix: string, observed: { assets?: 0 }) {
+			for (const [id, role] of [
+				[`first${suffix}`, "user"],
+				[`answer:first${suffix}`, "assistant"],
+				[`next${suffix}`, "user"],
+			] as const) {
+				sql.exec(
+					"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+					id,
+					id,
+					"2030-03-04",
+					monday - 60000,
+					role,
+				);
+				sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+			}
+			reviews.start(`first${suffix}`, "read", "direct", true);
+			reviews.assetResult(`first${suffix}`, "available");
+			reviews.sending(`first${suffix}`);
+			reviews.accepted(`first${suffix}`, false, false);
+			reviews.start(`next${suffix}`, "respond", "continuation", true, `answer:first${suffix}`);
+			reviews.classify([{ source: `next${suffix}`, expected: "assets" }]);
+			reviews.sending(`next${suffix}`);
+			reviews.accepted(`next${suffix}`, false, true, observed);
+		}
+		addPair("missing", {});
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(0);
+		addPair("one", { assets: 0 });
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(1);
+		addPair("two", { assets: 0 });
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(2);
+		expect(reviews.areas(monday)?.find((row) => row.area === "assets")?.unused).toBe(2);
+		expect(reviews.areas(monday, true)?.some((row) => row.unused)).toBe(false);
+		await deliver(monday);
+		expect(messages[0]).toContain("支出の追加質問");
+		const row = sql
+			.exec<{ line_id: string }>(
+				"SELECT line_id FROM thread_members JOIN proposal_questions USING(message_id) WHERE review_slot IS NOT NULL",
+			)
+			.one();
+		expect(reviews.investigationKey(row.line_id, monday)).toBe("improvement:analysis");
+		expect(JSON.stringify(run.mock.calls)).not.toContain("answer:first");
+		await deliver(monday + 86400000);
+		expect(messages.filter((t) => t.includes("支出の追加質問"))).toHaveLength(1);
+	}, true);
+});
+
+it("installs the optional review column on existing stores once without backfilling corrections", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const sql = state.storage.sql;
+		const open = () => new SessionConversationStore(sql, instance.sessions);
+		const first = open();
+		sql.exec(
+			"INSERT INTO family_messages(id,event_id,day,at,role) VALUES('old','event','2030-03-04',?,'user')",
+			monday,
+		);
+		first.reviews.start("old", "respond", "direct", false);
+		sql.exec("ALTER TABLE turn_reviews DROP COLUMN reply_gap");
+		sql.exec("DELETE FROM schema_steps WHERE name='review-reply-gap'");
+		for (let i = 0; i < 2; i++) {
+			open();
+			expect(sql.exec("SELECT reply_gap FROM turn_reviews WHERE source='old'").one()).toEqual({
+				reply_gap: null,
+			});
+			expect(
+				sql.exec("SELECT name FROM schema_steps WHERE name='review-reply-gap'").toArray(),
+			).toHaveLength(1);
+		}
+	});
+});

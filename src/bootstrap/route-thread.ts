@@ -320,6 +320,7 @@ export async function routeThread(
 			improvement: route.improvement,
 			intent: route.intent,
 			spendingDetail: route.spendingDetail === true,
+			advice: route.advice === true,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,

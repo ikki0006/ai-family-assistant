@@ -13,6 +13,7 @@ export interface RouterDependencies {
 	web?: WebDependencies | undefined;
 	mcp?: McpDependencies | undefined;
 	getHealth: typeof getHealth;
+	version?: string | undefined;
 	diagnostics?: Diagnostics;
 	configurationIssues?: ConfigurationIssue[];
 	line?: {
@@ -36,7 +37,11 @@ export function createRouter(dependencies: RouterDependencies) {
 			? handleMcp(context.req.raw, dependencies.mcp)
 			: context.json({ error: "mcp_not_configured" }, 503),
 	);
-	router.get("/health", (context) => context.json(dependencies.getHealth()));
+	router.get("/health", (context) => {
+		context.header("Cache-Control", "no-store");
+		if (dependencies.version) context.header("X-Worker-Version", dependencies.version);
+		return context.json(dependencies.getHealth());
+	});
 	router.use("/webhooks/line", bodyLimit({ maxSize: 256 * 1024 }));
 	router.post("/webhooks/line", async (context) => {
 		const line = dependencies.line;

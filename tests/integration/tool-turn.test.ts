@@ -3700,3 +3700,76 @@ it("keeps a history search answer verbatim for Web, quotes and the next turn", a
 		["new", "t0"],
 	);
 });
+
+it.each(["advice", "continuation"])(
+	"keeps the delivered analysis on Web and answers a request for next steps (%s)",
+	async (relation) => {
+		const month = relation === "advice" ? "2023-10" : "2023-11";
+		await assetPanel(db, group).saveSpending({
+			month,
+			version: 0,
+			source: "架空明細",
+			complete: true,
+			entries: Array.from({ length: 10 }, (_, i) => ({
+				day: `${month}-03`,
+				key: String(i),
+				shop: i < 5 ? "架空文具店" : "架空複合施設",
+				yen: 123,
+			})),
+		});
+		const reply =
+			"架空文具店は事務用品の候補です。架空複合施設は店名だけでは絞れないので保留します。";
+		let decisionInput = "";
+		await withAgent(
+			async (instance, run, send, answers) => {
+				await send(`${month}のカード利用を確認したい`, false);
+				await send("分類の内訳を確認して", false);
+				expect(answers[1]).toContain("架空文具店");
+				expect(answers[1]).toContain("公開情報");
+				if (relation === "continuation")
+					run.mockResolvedValueOnce(response("read_saved_document", { query: "分類" }));
+				run.mockResolvedValueOnce(modelText(reply));
+				await send(
+					relation === "advice"
+						? "このまま未分類が多いのは困るな。どう進める？"
+						: "この分類を見直すならどこから？",
+					false,
+				);
+				expect(JSON.parse(decisionInput).recent.at(-1)).toMatchObject({
+					speaker: "bot",
+					text: answers[1],
+				});
+				expect(answers[2]).toBe(reply);
+				const request = run.mock.calls.at(-1)?.[0].query;
+				expect(JSON.stringify(request.contents)).toContain("架空文具店");
+				if (relation === "advice") {
+					expect(request.tools).toBeUndefined();
+					expect(JSON.stringify(request)).toContain("候補と根拠");
+					expect(run).toHaveBeenCalledTimes(1);
+				} else {
+					expect(JSON.stringify(request.contents)).toContain("資料は該当なし");
+					expect(run).toHaveBeenCalledTimes(2);
+				}
+				const topic = (await instance.webTopics({ page: 1 }))?.items[0]?.ref;
+				if (!topic) throw Error("missing topic");
+				const web = await instance.webTopics({ page: 1, topic });
+				expect(web?.messages?.filter((m) => m.role === "assistant").map((m) => m.text)).toEqual(
+					answers,
+				);
+			},
+			1,
+			[
+				"new",
+				"t0",
+				(input) => {
+					decisionInput = input;
+					return "t0";
+				},
+			],
+			false,
+			0,
+			["spending_detail", relation],
+			["spending", "other", "other"],
+		);
+	},
+);

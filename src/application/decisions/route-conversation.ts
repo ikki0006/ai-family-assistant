@@ -14,6 +14,7 @@ export type Route = {
 	mode: ConversationMode;
 	directed?: true;
 	spendingDetail?: boolean;
+	advice?: true;
 	replyGap?: "context" | "initiative" | "topic";
 	answered?: boolean;
 	continued?: boolean;
@@ -375,13 +376,14 @@ function linkedAsset(
 		}
 	}
 }
-function resolveSpending(
+function resolveFollowup(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	const spending = spendingContinuation(input, answers, response);
-	if (spending) return spending;
+	const followup =
+		previousAdvice(input, answers, response) ?? spendingContinuation(input, answers, response);
+	if (followup) return followup;
 	if (
 		input.pending &&
 		monthlyContext(input) &&
@@ -424,6 +426,33 @@ function topicConflict(
 		}
 	}
 }
+function previousAdvice(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	response: Route,
+): Route | undefined {
+	const { relation, intent } = answers;
+	if (relation?.choice !== "advice" || !(relation.confidence >= 0.9)) return;
+	if (intent?.choice !== "other" || !(intent.confidence >= 0.9)) return;
+	if (
+		response.improvement ||
+		response.mode !== "respond" ||
+		(answers.needs_history && certain(answers.needs_history, 0.7, 0.7))
+	)
+		return;
+	if (!input.previous || input.hasQuote || blocksReview(input)) return;
+	const pair = precedingExchange(input.recent);
+	if (!pair?.reply.id.startsWith("answer:")) return;
+	if (input.passive && !certain(answers.directed_to_bot)) return;
+	return {
+		mode: "read",
+		thread: input.previous,
+		advice: true,
+		continued: true,
+		approval: true,
+		...(input.pending ? { answered: true } : {}),
+	};
+}
 function linkedRoute(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -434,7 +463,7 @@ function linkedRoute(
 		return quotedNotice(response, input.quotedThread, relation);
 	const conflict = topicConflict(input, answers, response);
 	if (conflict) return conflict;
-	const continuation = resolveSpending(input, answers, response);
+	const continuation = resolveFollowup(input, answers, response);
 	if (continuation) return continuation;
 	const linked = relationRoute(input, relation, response);
 	const asset = linkedAsset(input, linked, response);

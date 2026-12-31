@@ -37,7 +37,11 @@ import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
-import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
+import {
+	advicePrompt,
+	monthlyReadPrompt,
+	readToolsPrompt,
+} from "../application/prompts/read-tools";
 import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
@@ -150,7 +154,7 @@ export class ConversationPlanner {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.directed = route.directed;
 		this.monthly = this.resolveMonthly(route, job);
-		this.spendingDetail = route.spendingDetail || !!this.monthly;
+		this.spendingDetail = !route.advice && (route.spendingDetail || !!this.monthly);
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
@@ -263,7 +267,7 @@ export class ConversationPlanner {
 				);
 			}
 			stage = "conversation_answer_failed";
-			const reply = await this.readAnswer(job, context, snapshot, mode, deadline);
+			const reply = await this.readAnswer(job, context, route, deadline);
 			return preparedTurn(
 				{ answer: reply.text, choices: reply.choices, question: reply.question },
 				owner,
@@ -308,15 +312,17 @@ export class ConversationPlanner {
 	private async readAnswer(
 		job: GenerationJob,
 		context: BuildInput,
-		snapshot: ConversationSnapshot,
-		mode: string,
+		route: Routed,
 		deadline: number,
 	) {
+		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw new Error("Missing latest message");
-		const tools = this.readTools(job, latest.text);
-		if (mode === "read") tools.push(...this.referenceTools(snapshot, job));
-		const input = context(tools.length ? [readToolsPrompt] : []);
+		const advice =
+			route.advice && documentAddress(latest.text, this.env.MCP_RESOURCE) === undefined;
+		const tools = advice ? [] : this.readTools(job, latest.text);
+		if (!advice && mode === "read") tools.push(...this.referenceTools(snapshot, job));
+		const input = context(advice ? [advicePrompt] : tools.length ? [readToolsPrompt] : []);
 		return parseReplyChoices(
 			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
 		);
@@ -527,6 +533,7 @@ export class ConversationPlanner {
 						text: latest.text,
 						thread,
 						link: documentAddress(latest.text, this.env.MCP_RESOURCE),
+						monthly: !!this.monthly,
 						quote: job.quotedMessageId,
 					},
 					(ask) => {

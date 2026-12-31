@@ -57,17 +57,19 @@ export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
 	const secret = env.LINE_CHANNEL_SECRET?.trim();
 	const token = env.LINE_CHANNEL_ACCESS_TOKEN?.trim();
 	const groupId = env.LINE_ALLOWED_GROUP_ID?.trim() || undefined;
+	const version = env.CF_VERSION_METADATA?.id.slice(0, 8);
 	const configurationIssues: ConfigurationIssue[] = [];
 	if (!secret) configurationIssues.push("missing_channel_secret");
 	if (!token) configurationIssues.push("missing_access_token");
 	if (groupId && !/^C[0-9a-f]{32}$/.test(groupId)) configurationIssues.push("invalid_group_id");
 	if (!secret || !token || configurationIssues.length > 0) {
-		return createRouter({ getHealth, diagnostics, configurationIssues, mcp, web });
+		return createRouter({ getHealth, version, diagnostics, configurationIssues, mcp, web });
 	}
 	return createRouter({
 		web,
 		mcp,
 		getHealth,
+		version,
 		diagnostics,
 		line: {
 			verifySignature: createSignatureVerifier(secret),

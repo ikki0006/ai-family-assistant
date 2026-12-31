@@ -693,3 +693,61 @@ it.each([0, 19, 20, 21])("separates the current request from %i preceding uttera
 	expect(parsed.latest.text).toBe(`発言${count}件目`);
 	expect(JSON.stringify(parsed.recent)).not.toContain(parsed.latest.text);
 });
+
+it("anchors advice in the last delivered answer only with compatible Decisions", async () => {
+	const reply = {
+		...message,
+		id: "answer:1",
+		role: "assistant" as const,
+		text: `${"架空".repeat(220)}週末は雨の予報です。${"参考".repeat(180)}`,
+	};
+	const next = { ...message, id: "next", text: "それならどっちがおすすめ？" };
+	const current = {
+		...input,
+		previous: "internal-thread",
+		recent: [
+			...Array.from({ length: 18 }, (_, i) => ({
+				...message,
+				id: String(i),
+				text: "話題".repeat(260),
+			})),
+			message,
+			reply,
+			next,
+		],
+	};
+	const context = JSON.parse(decisionRequest(current).input);
+	expect(context.recent).toHaveLength(20);
+	expect(context.recent.at(-1).text).toContain("雨の予報");
+	const answers = {
+		...result,
+		directed_to_bot: yes,
+		intent: { choice: "other", confidence: 1 },
+		relation: { choice: "advice", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(answers);
+	expect(await routeConversation(current, { decide })).toMatchObject({
+		mode: "read",
+		thread: current.previous,
+		advice: true,
+		continued: true,
+	});
+	for (const change of [
+		{ directed_to_bot: no },
+		{ intent: { choice: "spending", confidence: 1 } },
+		{ relation: { choice: "advice", confidence: 0.7 } },
+		{ needs_history: yes },
+		{ improvement_request: yes },
+		{ schedule_read: yes },
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...answers, ...change });
+		expect((await routeConversation(current, { decide })).advice).toBeUndefined();
+	}
+	for (const variant of [
+		{ ...current, hasQuote: true },
+		{ ...current, recent: [message, reply, { ...next, speaker: "family2" }] },
+		{ ...current, previous: "different-thread" },
+	])
+		expect((await routeConversation(variant, { decide })).advice).toBeUndefined();
+});

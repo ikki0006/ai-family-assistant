@@ -19,6 +19,7 @@ import { type DateConfirmation, reminderDates } from "./reminder-dates";
 
 export type ConversationOperation =
 	| DateConfirmation
+	| { action: "confirm_erase"; target: import("../ports/quick-reply").MemoryRemoval }
 	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
@@ -33,6 +34,7 @@ export type Selection =
 	| {
 			kind: "remember";
 			text: string;
+			family?: boolean | undefined;
 			rule?: import("../ports/memory-rule").RuleRequest | undefined;
 	  }
 	| { kind: "search_web" | "inspect_code" | "propose_improvement" };
@@ -151,7 +153,12 @@ async function rememberPlan(
 ): Promise<TurnPlan> {
 	const { latest } = turn;
 	const { text } = selected;
-	if (!turn.allowRemember || turn.requireApproval || !latest.text.includes(text))
+	if (
+		!turn.allowRemember ||
+		turn.readOnly ||
+		!latest.text.includes(text) ||
+		latest.speaker === "unknown"
+	)
 		return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
 	if (selected.rule)
 		return (
@@ -159,6 +166,16 @@ async function rememberPlan(
 				answer: "設定内容を確認できませんでした。変更していません。",
 			}
 		);
+	if (selected.family)
+		return confirmChange(
+			`「${text}」を家族全員が参照できる記憶として保存しますか？ 集計や通知の設定は変えません。`,
+			{ type: "memory", source: latest.id, text },
+		);
+	if (turn.requireApproval)
+		return {
+			question: true,
+			answer: "保存していません。ご自身の記憶として残す場合は「覚えて: 内容」と送ってください。",
+		};
 	return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 }
 async function searchPlan(

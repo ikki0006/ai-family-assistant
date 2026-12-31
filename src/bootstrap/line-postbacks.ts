@@ -4,6 +4,7 @@ import type { IncomingText } from "../application/conversation/respond-to-mentio
 import { type ResearchChoice, resolveResearchChoice } from "../application/jobs/approve-research";
 import { resolveSpaceChoice } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
+import { saveFact } from "../application/memory/remember-text";
 import type { ReplyChoice } from "../application/ports/quick-reply";
 import type { ReplySender } from "../application/ports/reply-sender";
 import { changeSettings } from "../application/proactive/preferences";
@@ -17,6 +18,7 @@ import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
 import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
+import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { calendarChanges } from "./calendar-changes";
 import type { ConversationMemory } from "./conversation-memory";
 import type { Bindings } from "./create-app";
@@ -221,9 +223,10 @@ export class LinePostbacks {
 	private async confirmErase(
 		message: IncomingText,
 		group: string,
-		text: string,
+		choice: Extract<ReplyChoice, { kind: "erase" }>,
 		sender: ReplySender,
 	) {
+		const { text, memory } = choice;
 		const incoming = {
 			...message,
 			mentioned: true,
@@ -232,7 +235,7 @@ export class LinePostbacks {
 		if (!eraseRequest(incoming.text)) return;
 		const now = Date.now();
 		if (!(await this.memory.handleProfileCommand(incoming, group, now, sender)))
-			await this.memory.handleMemoryCommand(incoming, group, now, sender);
+			await this.memory.handleMemoryCommand(incoming, group, now, sender, memory);
 	}
 	private async confirmPostback(
 		message: IncomingText,
@@ -254,7 +257,7 @@ export class LinePostbacks {
 			const now = Date.now();
 			if (choice.kind === "erase" && choice.stamp !== this.store.threads.jobs.spaces.stamp())
 				return sender.reply(message.replyToken, "資料が変更されました。もう一度確認してください。");
-			if (choice.kind === "erase") return this.confirmErase(message, group, choice.text, sender);
+			if (choice.kind === "erase") return this.confirmErase(message, group, choice, sender);
 			await sender.reply(
 				message.replyToken,
 				await this.applyChange(db, group, message.speaker, message.eventId, choice.change, now),
@@ -269,6 +272,18 @@ export class LinePostbacks {
 		change: Extract<ReplyChoice, { kind: "change" }>["change"],
 		now: number,
 	) {
+		if (change.type === "memory")
+			return (
+				(await saveFact(
+					createLongTermMemory(db),
+					group,
+					now,
+					"family",
+					change.source,
+					change.text,
+					() => this.store.hasUserMessage(change.source),
+				)) ?? "元の依頼が取り消されたため保存していません。"
+			);
 		if (change.type === "rule")
 			return approveRule(db, group, change, now, () => this.store.hasUserMessage(change.source));
 		if (change.type === "preferences") {

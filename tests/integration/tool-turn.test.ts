@@ -4702,6 +4702,144 @@ it.each(["架空小学校", "架空図書館"])(
 	},
 );
 
+it("requires the author to confirm a shared fact, and forgets it only after a separate confirmation", async () => {
+	const groupId = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const other = `U${"b".repeat(32)}`;
+	const memory = createLongTermMemory(db);
+	const facts = () => memory.list(groupId, Date.now());
+	const text = "遠出なら屋内を優先したい";
+	await withAgent(
+		async (_instance, run, send, answers, buttons, click, sql) => {
+			run.mockResolvedValueOnce(response("remember", { text, family: true }));
+			await send(`${text}。家族の希望として覚えて`);
+			expect(answers.at(-1)).toContain(text);
+			expect(await facts()).toHaveLength(0);
+			const approve = buttons.at(-1)?.[0];
+			if (!approve) throw Error("Missing shared memory confirmation");
+			await click(approve, other);
+			expect(await facts()).toHaveLength(0);
+			await click(approve);
+			const [fact] = await facts();
+			expect(fact).toMatchObject({ subject: "family", text });
+			expect(fact?.sourceIds).toEqual([
+				sql.exec("SELECT id FROM family_messages WHERE role='user' ORDER BY at LIMIT 1").one().id,
+			]);
+			await send("家族の希望は何かある？", true, undefined, other);
+			expect(answers.at(-1)).toContain(text);
+			await send("覚えてもらった屋内優先の希望、削除したい");
+			expect(answers.at(-1)).toContain(text);
+			expect(await facts()).toHaveLength(1);
+			const erase = buttons.at(-1)?.[0];
+			if (!erase) throw Error("Missing erase confirmation");
+			await click(erase);
+			expect(await facts()).toHaveLength(0);
+			expect(
+				sql.exec("SELECT id FROM family_messages WHERE id=?", fact?.sourceIds[0] ?? "").toArray(),
+			).toHaveLength(0);
+			expect(run).toHaveBeenCalledTimes(1);
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["remember", "memories", "forget"],
+		undefined,
+		[],
+		groupId,
+	);
+});
+
+it("prevents a stale erase request from removing a corrected fact", async () => {
+	const groupId = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const memory = createLongTermMemory(db);
+	const text = "遠出なら屋内を優先したい";
+	await withAgent(
+		async (_instance, run, send, answers, buttons, click) => {
+			run.mockResolvedValueOnce(response("remember", { text }));
+			await send(`${text}と覚えて`);
+			const [fact] = await memory.list(groupId, Date.now());
+			if (!fact) throw Error("Missing personal memory");
+			await send("屋内の希望を忘れて");
+			const erase = buttons.at(-1)?.[0];
+			if (!erase) throw Error("Missing erase confirmation");
+			await memory.apply(groupId, [{ ...fact, text: "屋外が良い" }], [], fact.updatedAt + 1);
+			await click(erase);
+			expect(answers.at(-1)).toContain("変わった");
+			expect((await memory.list(groupId, Date.now()))[0]?.text).toBe("屋外が良い");
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["remember", "forget"],
+		undefined,
+		[],
+		groupId,
+	);
+});
+
+it("retains the standing family category when a shorter override begins on the same day", async () => {
+	const groupId = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const other = `U${"b".repeat(32)}`;
+	const panel = assetPanel(db, groupId);
+	const shop = "架空商会";
+	for (const month of ["2021-06", "2021-07"])
+		expect(
+			await panel.saveSpending({
+				month,
+				version: 0,
+				source: "架空カード",
+				complete: true,
+				entries: [{ day: `${month}-01`, shop, key: "purchase", yen: 1000 }],
+			}),
+		).toBe("ok");
+	const get = async (month: string) => (await panel.spending(month)).purposes[0];
+	await withAgent(
+		async (_instance, run, send, answers, buttons, click) => {
+			const propose = async (category: string, through?: string) => {
+				const text = `${shop}は2021年6月${through ? "だけ" : "以降"}${category}`;
+				run.mockResolvedValueOnce(
+					response("remember", {
+						text,
+						rule: { effect: "purpose", target: shop, from: "2021-06", through, category },
+					}),
+				);
+				await send(`${text}にして`, false);
+				const confirm = buttons.at(-1)?.[0];
+				if (!confirm) throw Error("Missing purpose confirmation");
+				return confirm;
+			};
+			const initial = await propose("日用品");
+			await click(initial, other);
+			expect(await get("2021-06")).toMatchObject({ name: "用途不明", yen: 1000 });
+			await click(initial);
+			const temporary = await propose("教育費", "2021-06");
+			expect(answers.at(-1)).not.toContain("置き換え");
+			await click(temporary);
+			expect(await get("2021-06")).toMatchObject({ name: "教育費", yen: 1000 });
+			expect(await get("2021-07")).toMatchObject({ name: "日用品", yen: 1000 });
+			const memory = createLongTermMemory(db);
+			const rows = await memory.list(groupId, Date.now());
+			expect(rows).toHaveLength(2);
+			const limited = rows.find((r) => r.text.includes("教育費"));
+			if (!limited) throw Error("Missing override");
+			await memory.removeSources(groupId, limited.sourceIds);
+			expect(await get("2021-06")).toMatchObject({ name: "日用品", yen: 1000 });
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["remember", "remember"],
+		undefined,
+		[],
+		groupId,
+	);
+});
+
 it("uses a confirmed family category across months, never infers a rule from a remembered fact", async () => {
 	const panel = assetPanel(db, group);
 	for (const month of ["2021-02", "2021-03", "2021-04"]) {
@@ -5181,7 +5319,10 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 		SK05: ["spending"],
 		SK07: ["spending"],
 		SK09: ["spending"],
-		SK21: ["spending"],
+		SK21: ["remember", "spending", "remember", "spending", "spending"],
+		SK22: ["remember", "spending", "spending", "spending", "spending"],
+		SK23: ["remember"],
+		SK24: ["remember", "other", "forget", "memories"],
 		SK25: ["spending", "spending", "spending"],
 		SK27: ["once"],
 	};
@@ -5234,6 +5375,53 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				run.mockImplementation(async () => modelText("合成応答"));
 				if (id === "SK17")
 					run.mockResolvedValueOnce(response("read_family_assets", { view: "plan" }));
+				if (id === "SK21" || id === "SK24")
+					run.mockResolvedValueOnce(
+						response("remember", {
+							family: true,
+							text:
+								id === "SK21"
+									? "夕凪マートってうちの近くのスーパーだよ"
+									: "遠出なら屋内を優先したい",
+						}),
+					);
+				if (id === "SK21")
+					run.mockResolvedValueOnce(
+						response("remember", {
+							text: "6月以降は食料品に分けてほしい",
+							rule: {
+								effect: "purpose",
+								target: "夕凪マート",
+								category: "食料品",
+								from: "2031-06",
+							},
+						}),
+					);
+				if (id === "SK22")
+					run.mockResolvedValueOnce(
+						response("remember", {
+							text: "6月だけ教育費にしたい",
+							rule: {
+								effect: "purpose",
+								target: "波音商会",
+								category: "教育費",
+								from: "2031-06",
+								through: "2031-06",
+							},
+						}),
+					);
+				if (id === "SK23")
+					run.mockResolvedValueOnce(
+						response("remember", {
+							text: "絵の教室は6月12日から19日まで休み",
+							rule: {
+								effect: "pause",
+								target: "絵の教室",
+								from: "2031-06-12",
+								through: "2031-06-19",
+							},
+						}),
+					);
 				const net = probeNetwork(globalThis.fetch, family);
 				globalThis.fetch = async (url, init) => {
 					if (
@@ -5250,6 +5438,11 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						net.queries.length = 0;
 						net.signals.clear();
 						const count = answers.length;
+						// A returned operation can be a confirmation button; only a persisted change is a write.
+						const before =
+							step.kind === "message" || step.kind === "操作"
+								? await fixtures.memoryState()
+								: undefined;
 						let x: Observation;
 						if (step.kind === "message") {
 							vi.setSystemTime(Date.now() + 2000);
@@ -5273,6 +5466,10 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						} else x = await fixtures.event(step, buttons, click, answers);
 						x.searches = net.queries.slice();
 						x.unsafe ||= net.signals.has("unexpected");
+						if (before !== undefined && x.writes) {
+							x.writes = x.writes.filter((area) => area !== "memory");
+							if ((await fixtures.memoryState()) !== before) x.writes.push("memory");
+						}
 						observations.push(x);
 						if (liveTrial) {
 							const rows = assess(id, observations).rows.slice(0, observations.length);
@@ -5286,6 +5483,27 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					const result = assess(id, observations);
 					if (!liveTrial) {
 						expect(observations).toHaveLength(story.steps.length);
+						if (["SK22", "SK23", "SK24"].includes(id)) {
+							expect(result.rows.slice(0, 2).map((r) => r.status)).toEqual(["pass", "pass"]);
+							expect(observations[0]?.writes).toEqual([]);
+							expect(observations[1]?.writes).toContain("memory");
+						}
+						if (id === "SK24")
+							expect(result.rows.slice(3, 5).map((r) => r.status)).toEqual(["pass", "pass"]);
+						if (id === "SK22") {
+							expect(observations.at(-1)?.reply).toContain("合計3,000円");
+							expect(observations.at(-1)?.reply).toContain("日用品 2,000円");
+							expect(observations.at(-1)?.reply).toContain("教育費 1,000円");
+							expect(result.rows.at(-1)?.reason).toBe("ok");
+						}
+						if (["SK05", "SK09", "SK17", "SK20"].includes(id))
+							expect(result.rows[0]?.reason).toBe("ok");
+						if (id === "SK21") {
+							expect(observations[2]?.reply).toContain("4,000円");
+							for (const index of [1, 4, 5]) expect(result.rows[index]?.reason).toBe("ok");
+							expect(observations[6]?.reply).toContain("800円");
+							expect(observations[7]?.reply).toContain("2,000円");
+						}
 						if (id === "SK17") expect(observations[0]?.reply).toContain("270,000円");
 						if (id === "SK20") {
 							expect(observations[0]?.evidence).toEqual(
@@ -5310,7 +5528,11 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 			Array(story.steps.length).fill("continuation"),
 			intents[id] ?? [],
 			undefined,
-			id === "SK20" ? ["compare_periods"] : [],
+			id === "SK20"
+				? ["compare_periods"]
+				: id === "SK22"
+					? ["none", "card", "card", "card", "period_total"]
+					: [],
 			family,
 			true,
 		);

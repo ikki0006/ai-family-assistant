@@ -31,6 +31,7 @@ const calendarIntent = z.strictObject({
 	newTitle: title.optional(),
 });
 const remember = z.strictObject({
+	family: z.boolean().optional(),
 	text: z.string().trim().min(1).max(300),
 	rule: z
 		.strictObject({

@@ -384,7 +384,8 @@ function recordRoute(
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		traceRoute(log, input, route);
-		if (route.intent === "preferences") store.settingsSource(latest.id);
+		if (route.intent === "preferences" || route.intent === "remember" || route.intent === "forget")
+			store.settingsSource(latest.id);
 		const { address, proof } = reviewAddress(store, route, job, snapshot, latest.id);
 		log.trace.route = log.trace.failure === "routing" ? "unavailable" : route.mode;
 		log.trace.recipient = address;

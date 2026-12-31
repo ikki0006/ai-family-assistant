@@ -31,7 +31,7 @@ import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink, privateLinks } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
-import { directInquiry } from "../application/agent/direct-inquiry";
+import { directInquiry, proposeRemoval } from "../application/agent/direct-inquiry";
 import {
 	memoryInventory,
 	relevantMemories,
@@ -219,6 +219,7 @@ export class ConversationPlanner {
 		return verified;
 	}
 	private compare = false;
+	private periodTotal = false;
 	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
 		if (status === "mismatch") this.log.trace.mismatch = true;
 		this.log.trace.result = status;
@@ -309,6 +310,7 @@ export class ConversationPlanner {
 		latest: ConversationSnapshot["messages"][number],
 	) {
 		this.compare = route.need === "compare_periods";
+		this.periodTotal = route.need === "period_total";
 		if (route.need === "resume_card") this.spendingDetail = true;
 		if (!this.canReadAssets(job, latest.speaker))
 			return preparedTurn(
@@ -629,6 +631,18 @@ export class ConversationPlanner {
 				await tool.read({ view });
 				if (this.assetCommit) return { commit: this.assetCommit };
 			},
+			forget:
+				db && latest.speaker !== "unknown"
+					? async () => {
+							this.log.tool("list_memories");
+							const now = Date.now();
+							return proposeRemoval(
+								await createLongTermMemory(db).list(job.groupId, now),
+								latest,
+								now,
+							);
+						}
+					: undefined,
 			memory: db
 				? async () => {
 						this.log.tool("list_memories");
@@ -646,7 +660,7 @@ export class ConversationPlanner {
 			calendar: Boolean(db && providers(this.env).google),
 		});
 		if (!plan) return;
-		this.memoryRead = intent === "memories";
+		this.memoryRead = intent === "memories" || intent === "forget";
 		this.preview = plan.operation?.action === "finance_preview";
 		return preparedTurn(plan, latest.speaker);
 	}
@@ -659,6 +673,7 @@ export class ConversationPlanner {
 			detail: this.spendingDetail,
 			check: this.checkResult,
 			compare: this.compare,
+			periodTotal: this.periodTotal,
 		};
 		return familyAssetQuery(
 			this.env.DB,
@@ -1050,7 +1065,7 @@ function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undef
 function needsCardRead(route: Routed) {
 	return (
 		canResume(route) &&
-		(route.need === "card" || route.need === "compare_periods" || route.need === "resume_card")
+		["card", "compare_periods", "resume_card", "period_total"].includes(route.need ?? "")
 	);
 }
 function readPolicy(route: Routed, analysis: boolean, inherited?: string[]) {

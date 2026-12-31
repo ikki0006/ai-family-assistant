@@ -89,7 +89,7 @@ export const lineTools = {
 		"共有リストや項目の追加、編集、削除、ページ表示。リスト全体の削除は確認を出す。",
 	list_memories: "家族の長期記憶を確認する。",
 	remember:
-		"明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。繰り返し予定の期間限定の休みを覚える依頼はruleにeffect=pause、target=登録通知名、ごみ収集全体ならeffect=collection、target=ごみ・資源、fromとthroughに初日と最終日をYYYY-MM-DDで指定。日付が曖昧なら尋ねる。費目の継続指定ならeffect=purpose、target=利用先名、category=費目、from=開始月YYYY-MM。期間限定ならthrough=最終月。業種の説明だけならruleは不要。設定は本人確認後に適用。",
+		"明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。繰り返し予定の期間限定の休みを覚える依頼はruleにeffect=pause、target=登録通知名、ごみ収集全体ならeffect=collection、target=ごみ・資源、fromとthroughに初日と最終日をYYYY-MM-DDで指定。日付が曖昧なら尋ねる。費目の継続指定ならeffect=purpose、target=利用先名、category=費目、from=開始月YYYY-MM。期間限定ならthrough=最終月。家族で覚えておく事実（店の説明・家族の好み等）はfamily=true。個人の事実では省略。業種の説明だけならruleは不要。設定は本人確認後に適用。",
 	plan_job:
 		"複数工程の仕事を提案し、最後に資料を作り報告。goalに目的・条件・「予定名」と日付。stepsはask、wait(日本時間)、search(個人情報禁止)、tasks、reminders、lists、related。条件分岐なら2工程目以降にdecideを1回。調査・比較には代わりにverifyで完了条件と不足時だけの未指定候補を指定、工程と候補は計6件以内。新規はspaceに指定・既存優先の短いテーマ名、保存不要ならonce=true。改訂はgoalに変更点、同じ話題の確定資料はupdateにkeyとversion、ほかはreviseに資料名・特徴語・「直前」・「不明」。追加調査不要ならrelated。選択と承認はLINE。",
 	schedule_research: "日時と検索語を確認して、単発または毎日のWeb調査を予約する。",

@@ -1,5 +1,6 @@
 import { monthIndex, project } from "../../../shared/life-plan";
 
+import { formatJst } from "../../core/jst";
 import { allocate } from "../../domain/assets/allocation";
 import { spendingReview } from "../../domain/assets/review";
 import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
@@ -255,6 +256,43 @@ export function bankSummary(last: Data["household"][number] | undefined) {
 		.filter(Boolean)
 		.join("\n");
 }
+async function totalForPeriod(panel: AssetPanel, latest: string, ctx: ReviewContext) {
+	// Decisions selected a recent range. Parse only the explicit duration here.
+	const tokens = [...latest.normalize("NFKC").matchAll(/([0-9]+)\s*(?:か|カ|ケ|ヶ|箇)月/g)];
+	const count = Number(tokens[0]?.[1]);
+	if (tokens.length !== 1 || count < 2 || count > 12)
+		return "合計する期間を2〜12か月で一つ教えてください。";
+	const end = formatJst(ctx.at).slice(0, 7);
+	const months = Array.from({ length: count }, (_, i) => shiftMonth(end, i - count + 1));
+	const cards = await checkedRead(
+		() => panel.spendingPeriod(months),
+		(data) => data.length === months.length && data.every((c, i) => c.current.month === months[i]),
+		ctx.check,
+	);
+	const label = `${months[0]}〜${end}の登録カード`;
+	const incomplete = cards.filter((c) => !c.current.complete || !c.current.source);
+	if (incomplete.length)
+		return `${label}のうち${incomplete.map((c) => c.current.month).join("、")}は未登録または月途中です。全期間の合計は未確定です。`;
+	const totals = new Map<string, bigint>();
+	let total = 0n;
+	for (const card of cards) {
+		total += BigInt(card.total);
+		for (const p of card.purposes) totals.set(p.name, (totals.get(p.name) ?? 0n) + BigInt(p.yen));
+	}
+	return [
+		`${label}合計${yen(total)}`,
+		...[...totals].map(([name, amount]) => `${name} ${yen(amount)}`),
+	].join("\n");
+}
+async function capacity(panel: AssetPanel, latest: string) {
+	const amount = singleAmount(latest.normalize("NFKC"));
+	if (amount === undefined) return "試算に使う毎月の積立余力を一つ教えてください。";
+	const { funds } = await panel.planning();
+	const result = alternatives(funds, String(amount), true);
+	return result
+		? `余力を月${yen(amount)}と仮定した試算です。設定は変更していません。\n${result}`
+		: "積立の残高・期限と配分を確認してから試算します。";
+}
 export async function consult(
 	panel: AssetPanel,
 	view: (typeof questions)[number],
@@ -265,17 +303,10 @@ export async function consult(
 	) => void,
 	context?: ReviewContext,
 ) {
-	if (view === "capacity") {
-		const amount = singleAmount(latest.normalize("NFKC"));
-		if (amount === undefined) return "試算に使う毎月の積立余力を一つ教えてください。";
-		const { funds } = await panel.planning();
-		const result = alternatives(funds, String(amount), true);
-		return result
-			? `余力を月${yen(amount)}と仮定した試算です。設定は変更していません。\n${result}`
-			: "積立の残高・期限と配分を確認してから試算します。";
-	}
+	if (view === "capacity") return capacity(panel, latest);
 	if (view !== "household" && view !== "spending")
 		return simulate(await panel.planning(), view, latest.normalize("NFKC"));
+	if (view === "spending" && context?.periodTotal) return totalForPeriod(panel, latest, context);
 	const pair =
 		view === "spending" && context?.compare ? adjacentMonths(latest, context.at) : undefined;
 	const target = pair ?? targetMonth(latest, context);

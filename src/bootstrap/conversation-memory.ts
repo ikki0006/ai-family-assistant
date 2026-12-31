@@ -10,6 +10,7 @@ import { organizeMemory } from "../application/memory/organize-memory";
 import { rememberText } from "../application/memory/remember-text";
 import type { LongTermMemory } from "../application/ports/long-term-memory";
 import type { MemoryJob } from "../application/ports/long-term-memory";
+import type { MemoryRemoval } from "../application/ports/quick-reply";
 import type { ReplySender } from "../application/ports/reply-sender";
 import { manageProfile, parseProfileCommand } from "../application/profiles/manage-profile";
 
@@ -127,9 +128,19 @@ export class ConversationMemory {
 		group: string,
 		id: string,
 		now: number,
+		expected?: MemoryRemoval,
 	): Promise<string> {
 		const fact = (await repo.list(group, now)).find((f) => f.id === id);
 		if (!fact) return "その記憶は見つかりません。記憶一覧でIDを確認してください。";
+		if (
+			expected &&
+			(!this.store.hasUserMessage(expected.source) ||
+				expected.id !== id ||
+				expected.updatedAt !== fact.updatedAt ||
+				expected.text !== fact.text ||
+				expected.personal !== (fact.subject !== "family"))
+		)
+			return "依頼か記憶が変わったため削除していません。";
 		await this.forgetSources(group, fact.sourceIds, now);
 		return "記憶と根拠の発言、派生する要約・回答を削除しました。同じ発言を根拠にした他の記憶も削除されます。";
 	}
@@ -139,6 +150,7 @@ export class ConversationMemory {
 		group: string,
 		now: number,
 		sender: ReplySender,
+		expected?: MemoryRemoval,
 	): Promise<boolean> {
 		if (
 			!incoming.mentioned ||
@@ -175,7 +187,7 @@ export class ConversationMemory {
 					"会話履歴・要約・長期記憶・スペース・資料を削除しました。登録した通知・共有リスト・家族プロフィールは残っています。";
 				break;
 			case "forget":
-				response = await this.forgetFact(repo, group, command.id, now);
+				response = await this.forgetFact(repo, group, command.id, now, expected);
 				break;
 			case "remember":
 				response = await rememberText(

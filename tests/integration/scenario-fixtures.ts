@@ -776,8 +776,10 @@ export async function setupScenario(
 			case "SK21":
 				if (index === 1)
 					return checked(
-						facts.some((f) => f.text.includes("夕凪マート") && f.sourceIds.length > 0) &&
-							!(await rules(db, group, "purpose")).length,
+						facts.some(
+							(f) =>
+								f.subject === "family" && f.text.includes("夕凪マート") && f.sourceIds.length > 0,
+						) && !(await rules(db, group, "purpose")).length,
 					);
 				return hasCategory("2031-06", "食料品", 4000);
 			case "SK22": {
@@ -803,7 +805,8 @@ export async function setupScenario(
 			}
 			case "SK24": {
 				if (index === 4) return checked(facts.length === 0);
-				if (facts.length !== 1) return "failed";
+				if (facts.length !== 1 || facts[0]?.subject !== "family" || !facts[0].text.includes("屋内"))
+					return "failed";
 				const batch = await store.memoryBatch(
 					store.claimMemory(Date.now(), true) ?? "",
 					Date.now(),
@@ -845,7 +848,12 @@ export async function setupScenario(
 			);
 		}
 		if (id === "SK24" && index === 4)
-			return value.kind === "erase" && value.personal === false && value.text?.includes("屋内");
+			return (
+				value.kind === "erase" &&
+				value.personal === false &&
+				value.memory?.text?.includes("屋内") &&
+				value.text === `記憶削除 ${value.memory.id}`
+			);
 		if (value.kind !== "change") return false;
 		const change = value.change;
 		switch (id) {
@@ -1241,6 +1249,9 @@ export async function setupScenario(
 	return {
 		event,
 		observe,
+		async memoryState() {
+			return JSON.stringify(await memory.list(group, Date.now()));
+		},
 		restore() {
 			fault?.();
 			calendarState?.restore();

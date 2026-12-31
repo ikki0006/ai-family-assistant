@@ -301,7 +301,7 @@ function responseRoute(
 		);
 		if (choice)
 			return {
-				mode: ["preferences", "remember", "once", "read_link"].includes(choice)
+				mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
 					? "respond"
 					: "read",
 				intent: choice,

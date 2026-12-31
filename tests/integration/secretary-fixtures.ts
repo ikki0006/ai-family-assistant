@@ -357,6 +357,11 @@ export function inspectedPeriods() {
 		const panel = make(...args);
 		return {
 			...panel,
+			async spendingPeriod(months) {
+				const data = await panel.spendingPeriod(months);
+				for (const c of data) periods.add(c.current.month);
+				return data;
+			},
 			async monthlyReview(target) {
 				const data = await panel.monthlyReview(target);
 				const cards = data.cards;

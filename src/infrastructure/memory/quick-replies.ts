@@ -98,7 +98,8 @@ function mayConfirmChange(
 	speaker: string | undefined,
 ) {
 	if (!speaker || speaker === "unknown") return false;
-	if (change.type === "preferences") return speaker === owner;
+	if (change.type === "preferences" || change.type === "rule" || change.type === "memory")
+		return speaker === owner;
 	if (change.type === "calendar") return speaker === owner && speaker === change.actor;
 	return change.type !== "schedule" || speaker === owner || !personalTask(change.command);
 }

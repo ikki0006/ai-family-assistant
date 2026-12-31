@@ -5,6 +5,7 @@ export type ReviewContext = {
 	at: number;
 	check?: Checked;
 	compare?: boolean;
+	periodTotal?: boolean;
 	detail?: boolean;
 	resolvedMonth?: string | null | undefined;
 };

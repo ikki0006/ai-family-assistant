@@ -24,7 +24,7 @@ const data = (chance: string, high: string) => [
 ];
 it("only looks ahead to usable slots and honors the morning switch", () => {
 	expect(weatherOpportunity(defaults, at(7.5))).toBeUndefined();
-	expect(weatherOpportunity(p, at(7.5))).toMatchObject({ scope: "tokyo/0", window: String(at(5)) });
+	expect(weatherOpportunity(p, at(7.5))).toMatchObject({ scope: "tokyo", window: String(at(5)) });
 	expect(weatherOpportunity(p, at(7.5), () => false)).toBeUndefined();
 	expect(weatherOpportunity(p, at(7.5 + 24 * 4))).toBeUndefined();
 	expect(weatherOpportunity({ ...p, morningAt: "08:15" }, at(7.5))).toBeUndefined();

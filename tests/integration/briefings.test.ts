@@ -863,6 +863,22 @@ import { slots } from "../../src/domain/proactive/schedule";
 it("reuses a single public forecast and isolates new settings", async () => {
 	await db.exec(checksMigration.replaceAll("\n", " "));
 	const group = "weather-test";
+	await db
+		.prepare("INSERT INTO public_checks VALUES(?,?,?,?)")
+		.bind(
+			group,
+			"weather",
+			1,
+			JSON.stringify({
+				scope: "tokyo/1",
+				revision: 1,
+				window: "legacy",
+				status: "ready",
+				next: 0,
+				attempts: 1,
+			}),
+		)
+		.run();
 	const repo = briefingSettings(db, group);
 	await repo.save({ ...defaults, weather: "tokyo", preparation: false, conversations: false });
 	const tick = Date.parse("2030-01-01T07:30:00+09:00");
@@ -893,7 +909,9 @@ it("reuses a single public forecast and isolates new settings", async () => {
 			"https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json",
 		);
 		expect((await weatherFor(db, group, p, slot, now))?.message).toContain("傘");
-		await repo.save({ ...p, weather: "chiba" });
+		await repo.save({ ...p, level: "active" });
+		expect((await weatherFor(db, group, await repo.load(), slot, now))?.message).toContain("傘");
+		await repo.save({ ...(await repo.load()), weather: "chiba" });
 		expect(await weatherFor(db, group, await repo.load(), slot, now)).toBeUndefined();
 	} finally {
 		vi.restoreAllMocks();

@@ -1,3 +1,4 @@
+import { nextBriefing } from "../../shared/briefings";
 import { eraseRequest } from "../application/conversation/confirmation";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
 import { type ResearchChoice, resolveResearchChoice } from "../application/jobs/approve-research";
@@ -5,12 +6,14 @@ import { resolveSpaceChoice } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
 import type { ReplyChoice } from "../application/ports/quick-reply";
 import type { ReplySender } from "../application/ports/reply-sender";
+import { changeSettings } from "../application/proactive/preferences";
 import { manageSchedule } from "../application/schedules/manage-schedule";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { reactions } from "../domain/proactive/schedule";
 import type { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
 import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
@@ -265,6 +268,18 @@ export class LinePostbacks {
 		change: Extract<ReplyChoice, { kind: "change" }>["change"],
 		now: number,
 	) {
+		if (change.type === "preferences") {
+			if (!this.store.hasUserMessage(change.source))
+				return "元の依頼が取り消されたため設定は変更していません。";
+			const result = await changeSettings(
+				briefingSettings(db, group),
+				change.version,
+				change.patch,
+			);
+			return result
+				? `家族の設定を保存しました。\n${nextBriefing(result, now)}`
+				: "設定が更新されています。もう一度変更内容を教えてください。";
+		}
 		if (change.type === "calendar") {
 			const service = calendarChanges(this.env, group, actor);
 			if (!service) return "編集に必要な設定を確認できませんでした。";

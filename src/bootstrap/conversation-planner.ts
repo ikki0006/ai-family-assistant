@@ -161,6 +161,7 @@ export class ConversationPlanner {
 			route.intent !== "remember" &&
 			route.intent !== "once" &&
 			route.intent !== "read_link" &&
+			route.intent !== "preferences" &&
 			latest
 		)
 			return this.prepareInquiry(job, latest, route.intent);
@@ -247,6 +248,7 @@ export class ConversationPlanner {
 						requireApproval,
 						mode === "suggest",
 						route.intent === "remember",
+						route.intent === "preferences",
 					),
 					owner,
 				);
@@ -394,7 +396,10 @@ export class ConversationPlanner {
 	private async prepareInquiry(
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
-		intent: Exclude<NonNullable<Routed["intent"]>, "remember" | "once" | "read_link">,
+		intent: Exclude<
+			NonNullable<Routed["intent"]>,
+			"remember" | "once" | "read_link" | "preferences"
+		>,
 	) {
 		const db = this.env.DB;
 		const plan = await directInquiry(intent, {
@@ -507,6 +512,7 @@ export class ConversationPlanner {
 		requireApproval: boolean,
 		passiveSuggestion: boolean,
 		allowRemember: boolean,
+		settings: boolean,
 	): Promise<TurnPlan> {
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
@@ -524,6 +530,7 @@ export class ConversationPlanner {
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			settings,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {

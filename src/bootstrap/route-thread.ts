@@ -277,6 +277,7 @@ function recordRoute(
 	try {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
+		if (route.intent === "preferences") store.settingsSource(latest.id);
 		const { address, proof } = reviewAddress(store, route, job, snapshot, latest.id);
 		store.reviews.start(
 			latest.id,

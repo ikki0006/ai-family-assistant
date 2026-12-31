@@ -76,19 +76,10 @@ export class QuickReplies {
 }
 
 function mayConsume(choice: ReplyChoice, owner: string | null, speaker: string | undefined) {
-	if (choice.kind === "finance") return !!speaker && speaker !== "unknown" && owner === speaker;
-	if (choice.kind === "change" && choice.change.type === "calendar")
-		return (
-			!!speaker && speaker === owner && speaker === choice.change.actor && speaker !== "unknown"
-		);
+	const own = !!speaker && speaker !== "unknown" && owner === speaker;
+	if (choice.kind === "finance") return own;
+	if (choice.kind === "change") return mayConfirmChange(choice.change, owner, speaker);
 	if (choice.kind === "erase" && choice.personal && owner !== speaker) return false;
-	if (
-		choice.kind === "change" &&
-		choice.change.type === "schedule" &&
-		owner !== speaker &&
-		personalTask(choice.change.command)
-	)
-		return false;
 	if (choice.kind === "task_complete" && choice.owner !== speaker) return false;
 	if (owner && (!speaker || speaker === "unknown")) return false;
 	return true;
@@ -99,4 +90,15 @@ function personalTask(command: import("../../application/ports/schedule-command"
 		command.type === "complete_task" ||
 		(command.type === "create_task" && command.names.includes("自分"))
 	);
+}
+
+function mayConfirmChange(
+	change: import("../../application/ports/quick-reply").ConfirmedChange,
+	owner: string | null,
+	speaker: string | undefined,
+) {
+	if (!speaker || speaker === "unknown") return false;
+	if (change.type === "preferences") return speaker === owner;
+	if (change.type === "calendar") return speaker === owner && speaker === change.actor;
+	return change.type !== "schedule" || speaker === owner || !personalTask(change.command);
 }

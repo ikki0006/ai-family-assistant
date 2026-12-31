@@ -1,11 +1,14 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
+import { proposeSettings } from "../application/proactive/preferences";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
+import { settingCommand, settingsInput } from "../presentation/tools/line-input";
 import { lineCommands, parseLineCommand } from "../presentation/tools/line-input";
 import { collectionStore } from "./collection-check";
 
@@ -16,7 +19,30 @@ export function scheduleRepositories(db: D1Database) {
 		reminders: createReminderRepository(db),
 	};
 }
+async function settingsPlan(
+	turn: Turn,
+	run: ReturnType<typeof createGeminiToolAgent>,
+): Promise<TurnPlan> {
+	const result = await run(turn.input, [], [settingCommand]);
+	const parsed = "call" in result ? settingsInput(result.call) : undefined;
+	if (!parsed || turn.latest.speaker === "unknown")
+		return {
+			answer: "毎日のまとめの時刻や天気の地域など、変更したい項目と内容を教えてください。",
+			question: true,
+		};
+	const { collectionOnly, ...values } = parsed;
+	const patch: import("../application/ports/briefings").SettingsPatch = Object.fromEntries(
+		Object.entries(values).filter(([, value]) => value !== undefined),
+	);
+	if (collectionOnly)
+		return { answer: "ごみだけの時刻変更はできません。朝と夜のまとめ全体の設定はそのままです。" };
+	if (!Object.keys(patch).length)
+		return { answer: "変更内容を確認できませんでした。時刻は5分単位で指定できます。" };
+	turn.log.tool(settingCommand.name);
+	return proposeSettings(await briefingSettings(turn.db, turn.group).load(), turn.latest.id, patch);
+}
 interface Turn extends AgentTurn {
+	settings?: boolean;
 	onRegistration?: NonNullable<
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
 	>;
@@ -36,6 +62,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		turn.log,
 		Math.max(1, turn.deadline - Date.now()),
 	);
+	if (turn.settings) return settingsPlan(turn, run);
 	return runAgent(
 		turn,
 		{

@@ -210,8 +210,9 @@ function responseRoute(
 		);
 		if (choice)
 			return {
-				mode:
-					choice === "remember" || choice === "once" || choice === "read_link" ? "respond" : "read",
+				mode: ["preferences", "remember", "once", "read_link"].includes(choice)
+					? "respond"
+					: "read",
 				intent: choice,
 			};
 	}
@@ -241,6 +242,8 @@ function fallbackRoute(passive: boolean): Route {
 }
 
 function answerHint(improvement: boolean, choice: string, response: Route) {
+	if (!improvement && choice === "answer" && response.intent === "preferences")
+		return { intent: "preferences" as const };
 	return !improvement && choice === "answer" && response.intent === "once"
 		? { intent: "once" as const }
 		: {};
@@ -351,7 +354,9 @@ function quotedNotice(
 	};
 }
 function requiresRecipient(response: Route) {
-	return response.intent === "read_link" || monthlyIntent(response);
+	return (
+		response.intent === "preferences" || response.intent === "read_link" || monthlyIntent(response)
+	);
 }
 function monthlyIntent(response: Route) {
 	return response.intent === "spending" || response.intent === "household";

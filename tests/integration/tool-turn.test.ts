@@ -21,6 +21,7 @@ import type { FamilyConversationAgent } from "../../src/bootstrap/family-convers
 import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { defaults } from "../../src/domain/proactive/schedule";
+import { QuickReplies } from "../../src/infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
@@ -1976,7 +1977,6 @@ it("proposes LINE calendar changes and checks actor, permission, source and Goog
 	const { calendarAccounts } = await import(
 		"../../src/infrastructure/persistence/d1/calendar-accounts"
 	);
-	const { QuickReplies } = await import("../../src/infrastructure/memory/quick-replies");
 	const { CompactEncrypt, base64url } = await import("jose");
 	const key = crypto.getRandomValues(new Uint8Array(32));
 	const id = crypto.randomUUID();
@@ -3051,3 +3051,65 @@ it("rechecks the requested month on a card correction without giving the amounts
 		["spending", "spending", "spending"],
 	);
 });
+
+it.each(["apply", "stale", "unsend", "collection"])(
+	"confirms only the requested family preference once (%s)",
+	async (scenario) => {
+		await withAgent(
+			async (instance, run, send, answers, buttons, click, sql) => {
+				const repo = briefingSettings(db, group);
+				const current = await repo.load();
+				const morningAt = current.morningAt === "07:35" ? "07:40" : "07:35";
+				run.mockResolvedValueOnce(
+					response(
+						"change_briefings",
+						scenario === "collection" ? { collectionOnly: true, evening: false } : { morningAt },
+					),
+				);
+				await send(
+					scenario === "collection" ? "ごみだけ朝に" : `朝のまとめを毎日${morningAt}に変えて`,
+					false,
+				);
+				expect(await repo.load()).toEqual(current);
+				if (scenario === "collection") {
+					expect(answers[0]).toContain("ごみだけ");
+					expect(buttons[0]).toEqual([]);
+					return;
+				}
+				expect(answers[0]).toContain(morningAt);
+				const ok = buttons[0]?.[0];
+				if (!ok) throw Error("no confirmation");
+				for (const data of buttons[0] ?? [])
+					expect(new QuickReplies(sql).consume(data, "someone-else", Date.now())).toBeNull();
+				if (scenario === "unsend") {
+					const source = sql
+						.exec<{ id: string }>("SELECT id FROM family_messages WHERE role='user'")
+						.one().id;
+					await instance.receive({
+						groupId: group,
+						chatType: "group",
+						messageId: source,
+						eventId: crypto.randomUUID(),
+						unsend: true,
+						mentioned: false,
+						text: "",
+						replyToken: "r",
+					});
+				}
+				if (scenario === "stale") await repo.save({ ...current, level: "quiet" });
+				await click(ok);
+				const saved = await repo.load();
+				expect(saved.morningAt).toBe(scenario === "apply" ? morningAt : current.morningAt);
+				expect(saved.evening).toBe(current.evening);
+				await click(ok);
+				expect(await repo.load()).toEqual(saved);
+			},
+			1,
+			[],
+			false,
+			0,
+			[],
+			["preferences"],
+		);
+	},
+);

@@ -39,3 +39,13 @@ export interface DeliveryLog {
 export type BriefingPanel = BriefingSettings & {
 	stats(): Promise<import("../../domain/proactive/schedule").BriefingStats | null>;
 };
+
+export type SettingsPatch = Partial<
+	Pick<Preferences, "morning" | "morningAt" | "evening" | "eveningAt" | "level" | "weather">
+>;
+export type PreferenceChange = {
+	type: "preferences";
+	source: string;
+	patch: SettingsPatch;
+	version: number;
+};

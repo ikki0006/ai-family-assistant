@@ -118,7 +118,7 @@ it("estimates usage categories locally including refunds and only compares compl
 });
 
 import { spendingInsight } from "../../src/application/balances/consult";
-import { reviewMonth } from "../../src/application/balances/review-month";
+import { reviewMonth, targetMonth } from "../../src/application/balances/review-month";
 it("keeps refunded shops separate and never targets necessary expenses", () => {
 	const month = "2025-01";
 	const cards = spendingView(
@@ -150,6 +150,10 @@ it("anchors an implicit month at the original request even across midnight JST",
 		previous: { text: "支出は？", occurredAt: Date.parse("2029-12-31T23:59:00+09:00") },
 		detail: true,
 	};
+	expect(targetMonth(ctx.previous.text, { at: ctx.previous.occurredAt, previous: undefined })).toBe(
+		"2029-11",
+	);
+	expect(targetMonth("10月と11月", ctx)).toBeNull();
 	expect(reviewMonth("もっと分析して", ctx)).toBe("2029-11");
 	expect(reviewMonth("先月は？", ctx)).toBe("2029-12");
 	expect(reviewMonth("もっと分析して", { ...ctx, previous: undefined })).toBeNull();

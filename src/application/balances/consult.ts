@@ -4,7 +4,7 @@ import { spendingReview } from "../../domain/assets/review";
 import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
-import { type ReviewContext, reviewMonth } from "./review-month";
+import { type ReviewContext, targetMonth } from "./review-month";
 
 export const questions = ["household", "spending", "plan", "expense", "extra"] as const;
 type Data = Awaited<ReturnType<AssetPanel["review"]>>;
@@ -196,7 +196,7 @@ export async function consult(
 ) {
 	if (view !== "household" && view !== "spending")
 		return simulate(await panel.planning(), view, latest.normalize("NFKC"));
-	const target = reviewMonth(latest, context);
+	const target = targetMonth(latest, context);
 	if (target === null) return "確認したい年月を一つ教えてください。";
 	const data = await panel.monthlyReview(target).catch(() => undefined);
 	if (!data) {

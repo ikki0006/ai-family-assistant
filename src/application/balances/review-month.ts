@@ -33,3 +33,8 @@ export function reviewMonth(text: string, ctx?: ReviewContext) {
 	// The original undated request defaulted to the preceding month in JST.
 	return shiftMonth(formatJst(ctx.previous.occurredAt).slice(0, 7), -1);
 }
+
+export function targetMonth(text: string, ctx?: ReviewContext) {
+	const month = reviewMonth(text, ctx);
+	return month === undefined && ctx ? shiftMonth(formatJst(ctx.at).slice(0, 7), -1) : month;
+}

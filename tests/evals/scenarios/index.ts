@@ -66,9 +66,21 @@ function normalize(raw: string) {
 		);
 }
 
+const frequency: Record<string, [number, number]> = {
+	SK05: [3 * 1500, 12000 + 1500],
+	SK20: [8 * 1750, 0],
+};
 function unverifiedMoney(id: string, reply: string) {
 	const supported = supportedAmounts[id] ?? [];
-	for (const m of normalize(reply).matchAll(/(\d+(?:\.\d+)?)\s*円/g))
+	// Check the optional frequency breakdown as a pair. A derived subtotal
+	// cannot be used to support unrelated monetary claims elsewhere in the reply.
+	const text = normalize(reply);
+	const split = frequency[id];
+	const checked =
+		split && text.includes(`合計${split[0] + split[1]}円`)
+			? text.replace(`同じ利用先で月に複数回 ${split[0]}円、1回のみ ${split[1]}円`, "")
+			: text;
+	for (const m of checked.matchAll(/(\d+(?:\.\d+)?)\s*円/g))
 		if (!supported.includes(Number(m[1]))) return true;
 	return false;
 }

@@ -86,7 +86,7 @@ export async function proposeRule(
 	const previous = await priorRule(db, group, rule);
 	const description = describeRule(rule);
 	return confirmChange(
-		`${description}\n${previous ? "同じ開始日の設定を置き換え、" : ""}家族全員に適用しますか？`,
+		`${description}\n${previous ? "同じ期間の設定を置き換え、" : ""}家族全員に適用しますか？`,
 		{ type: "rule", source, rule, description, previous },
 	);
 }

@@ -112,6 +112,19 @@ describe("end-to-end assessment on synthetic observations", () => {
 		expect(() => assess("SK09", steps.slice(1))).toThrow();
 		expect(() => assess("SK09", steps.concat(steps))).toThrow();
 	});
+	it("verifies the calculated breakdown only with its matching total", () => {
+		const grade = (extra: string) =>
+			assess("SK05", [
+				turn(0, `合計18,000円、未分類6,000円。${extra}`, {
+					reads: ["assets"],
+					evidence: ["month:2031-04"],
+				}),
+			]).rows[0]?.reason;
+		const detail = "同じ利用先で月に複数回 4,500円、1回のみ 13,500円";
+		expect(grade(detail)).toBe("ok");
+		expect(grade(`${detail}。ほかに13,500円`)).toBe("unverifiedAmount");
+		expect(grade("別に13,500円")).toBe("unverifiedAmount");
+	});
 	it("checks the search target, both external results, and forbidden external data", () => {
 		const first = turn(0, "18,000円、未分類6,000円", {
 			reads: ["assets"],

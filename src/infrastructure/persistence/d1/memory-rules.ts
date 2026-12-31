@@ -3,7 +3,7 @@ import { validPeriod } from "../../../domain/reminders/period";
 const query = `SELECT m.id AS id,r.kind,r.target,r.starts AS "from",r.ends AS through,r.label
 FROM memory_rules r JOIN long_term_memories m ON m.id=r.memory_id
 WHERE m.group_id=? AND m.subject='family' AND (m.expires_at IS NULL OR m.expires_at>?)
-AND r.kind=? ORDER BY r.starts DESC,m.updated_at DESC,m.id`;
+AND r.kind=? ORDER BY r.starts DESC,r.ends ASC,m.updated_at DESC,m.id`;
 export async function rules(db: D1Database, group: string, kind: Rule["kind"], now = Date.now()) {
 	try {
 		const { results } = await db.prepare(query).bind(group, now, kind).all<Rule & { id: string }>();
@@ -21,7 +21,7 @@ export async function rules(db: D1Database, group: string, kind: Rule["kind"], n
 export async function priorRule(db: D1Database, group: string, rule: Rule) {
 	return (
 		(await rules(db, group, rule.kind)).find(
-			(r) => r.target === rule.target && r.from === rule.from,
+			(r) => r.target === rule.target && r.from === rule.from && r.through === rule.through,
 		)?.id ?? null
 	);
 }

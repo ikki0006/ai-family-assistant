@@ -67,6 +67,21 @@ async function cardReview(
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
+		async spendingPeriod(months) {
+			const first = months[0];
+			const last = months.at(-1);
+			if (
+				!first ||
+				!last ||
+				months.length > 12 ||
+				months.some((m, i) => m !== shiftMonth(first, i))
+			)
+				throw Error("Invalid period");
+			const rows = await store.spendingSummary(first, last, "available");
+			const rules = await store.purposeRules?.();
+			const now = new Date(clock() + 32400000).toISOString().slice(0, 7);
+			return months.map((month) => spendingView(rows, month, now, rules));
+		},
 		async spending(month, cardId) {
 			const rows = await store.spending(shiftMonth(month, -3), month);
 			return spendingView(

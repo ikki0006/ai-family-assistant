@@ -43,6 +43,7 @@ type MonthlyReview = {
 	review: ReturnType<typeof planReview | typeof spendingReview>;
 };
 export interface AssetPanel {
+	spendingPeriod(months: string[]): Promise<CardReview[]>;
 	planning(): Promise<Pick<MonthlyReview, "household" | "funds"> & { accounts: Account[] }>;
 	review(): Promise<MonthlyReview>;
 	monthlyReview(target?: string): Promise<MonthlyReview & { cards: CardReview }>;

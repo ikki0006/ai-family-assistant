@@ -111,6 +111,27 @@ export class LineOperations {
 				buttons: this.quickReplies.issue(items, context.owner, Date.now()),
 			};
 		}
+		if (operation.action === "confirm_erase") {
+			const memory = operation.target;
+			const stamp = this.store.threads.jobs.spaces.stamp();
+			const buttons = this.quickReplies.issue(
+				confirmOptions("削除する", (approve) => ({
+					kind: "erase",
+					stamp,
+					text: `記憶削除 ${memory.id}`,
+					personal: memory.personal,
+					memory,
+					approve,
+				})),
+				context.owner,
+				Date.now(),
+			);
+			return {
+				text: `「${memory.text}」の記憶を削除しますか？根拠の発言と派生した記憶・回答・資料も削除されます。元に戻せません。`,
+				choices: [],
+				buttons,
+			};
+		}
 		if (operation.action === "confirm_change") {
 			const buttons = this.quickReplies.issue(
 				confirmOptions("実行する", (approve) => ({

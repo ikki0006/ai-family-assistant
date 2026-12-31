@@ -54,7 +54,9 @@ export function decisionRequest({
 		return {
 			speaker: m.role === "assistant" ? "bot" : speakers.get(m.speaker),
 			at: new Date(m.occurredAt).toISOString(),
-			text: m.text.slice(0, 500),
+			text: m.text
+				.replace(/https?:\/\/[^\s<>「」『』]+/gi, "[URL]")
+				.slice(0, m === recent.at(-1) ? 2000 : 500),
 		};
 	}
 	const criteria: Record<string, string> = {
@@ -86,7 +88,7 @@ export function decisionRequest({
 			...(pending ? { pending: { text: pending.text, improvement: pending.improvement } } : {}),
 			threads,
 			recent: recent.slice(-5, -1).map(excerpt),
-			latest: { ...excerpt(latest), text: latest.text.slice(0, 2000) },
+			latest: excerpt(latest),
 		}),
 		questions: {
 			...(pending || previous ? { relation: relationQuestion } : {}),
@@ -151,7 +153,7 @@ function classify(
 	} = answers;
 	const response = responseRoute(read, improvement, intent);
 	if (input.investigation && !input.passive) return investigationRoute(input, response, intent);
-	if (input.passive && !certain(direct) && monthlyIntent(response)) return { mode: "observe" };
+	if (input.passive && !certain(direct) && requiresRecipient(response)) return { mode: "observe" };
 	const linked = linkedRoute(input, answers, response);
 	if (linked) return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
@@ -198,7 +200,8 @@ function responseRoute(
 		);
 		if (choice)
 			return {
-				mode: choice === "remember" || choice === "once" ? "respond" : "read",
+				mode:
+					choice === "remember" || choice === "once" || choice === "read_link" ? "respond" : "read",
 				intent: choice,
 			};
 	}
@@ -333,6 +336,9 @@ function quotedNotice(
 		approval: true,
 		clarification: "引用した通知の件ですか？ それとも別の話題ですか？",
 	};
+}
+function requiresRecipient(response: Route) {
+	return response.intent === "read_link" || monthlyIntent(response);
 }
 function monthlyIntent(response: Route) {
 	return response.intent === "spending" || response.intent === "household";

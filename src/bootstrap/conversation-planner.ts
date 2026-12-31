@@ -14,7 +14,6 @@ import {
 import { precedingExchange } from "../application/conversation/continuation";
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
-import { messageUrls } from "../application/conversation/message-url";
 import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
@@ -23,7 +22,7 @@ import { investigationRequest } from "../application/improvements/reminder-inves
 const assetHistory = "家族の資産を照会しました。最新の状況は再確認してください。";
 import { familyAssetQuery, reviewMonth } from "./assets";
 import { calendarChanges } from "./calendar-changes";
-import { documentAddress, documentLink } from "./document-link";
+import { documentAddress, documentLink, privateLinks } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
 import { directInquiry } from "../application/agent/direct-inquiry";
@@ -157,7 +156,13 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
-		if (route.intent && route.intent !== "remember" && route.intent !== "once" && latest)
+		if (
+			route.intent &&
+			route.intent !== "remember" &&
+			route.intent !== "once" &&
+			route.intent !== "read_link" &&
+			latest
+		)
 			return this.prepareInquiry(job, latest, route.intent);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
@@ -209,9 +214,13 @@ export class ConversationPlanner {
 				!!followup?.improvement,
 			);
 			if (improvement) return improvement;
+			if (privateLinks(latest.text, this.env.MCP_RESOURCE).length)
+				return preparedTurn(
+					{ answer: "認証用・非公開のリンクは外部で開きません。公開記事のURLを送ってください。" },
+					owner,
+				);
 			if (
-				mode === "respond" &&
-				messageUrls(latest.text).length &&
+				route.intent === "read_link" &&
 				documentLink(latest.text, this.env.MCP_RESOURCE) === undefined
 			) {
 				stage = "conversation_link_failed";
@@ -385,7 +394,7 @@ export class ConversationPlanner {
 	private async prepareInquiry(
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
-		intent: Exclude<NonNullable<Routed["intent"]>, "remember" | "once">,
+		intent: Exclude<NonNullable<Routed["intent"]>, "remember" | "once" | "read_link">,
 	) {
 		const db = this.env.DB;
 		const plan = await directInquiry(intent, {

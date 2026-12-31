@@ -17,6 +17,7 @@ it("recognizes supplied URLs and rejects local, credentialed and signed links", 
 		"https://user:pass@example.com",
 		"http://a.local",
 		"https://example.com/?token=x",
+		"https://example.com/#session=test",
 	])
 		expect(publicPageUrl(url)).toBe(false);
 });

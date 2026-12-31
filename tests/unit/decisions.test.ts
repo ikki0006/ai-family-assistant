@@ -325,3 +325,8 @@ it("keeps an addressed card correction on the original month", async () => {
 		),
 	).toMatchObject({ mode: "read", intent: "spending", thread: "a" });
 });
+
+it("redacts URL values from the latest request as well as context", () => {
+	const recent = [{ ...message, text: "確認して https://example.com/?code=secret" }];
+	expect(decisionRequest({ ...input, recent }).input).not.toContain("secret");
+});

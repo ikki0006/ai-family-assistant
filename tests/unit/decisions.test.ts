@@ -896,6 +896,7 @@ it("does not let a matching topic or a proposed action override an explicit othe
 		);
 		expect(await routeConversation(turn, createDecisionEngine(ai, "test"))).toEqual({
 			mode: "observe",
+			thread: "internal-thread",
 		});
 	}
 	expect(run).toHaveBeenCalledTimes(2);

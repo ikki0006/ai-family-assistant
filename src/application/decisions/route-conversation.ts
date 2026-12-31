@@ -9,6 +9,7 @@ import {
 	replyQualityQuestion,
 	replyRecipient,
 	routingQuestions,
+	suggestionRelation,
 } from "../prompts/decisions";
 import { type RoutingInput, routingContext } from "./routing-context";
 
@@ -32,6 +33,7 @@ export type Route = {
 	improvement?: "ask" | "consult" | "withdraw" | "investigate";
 	intent?: Exclude<keyof typeof intentCriteria, "other" | "investigate">;
 	lookup?: boolean;
+	declineButton?: string;
 	approval?: boolean;
 	photo?: string;
 	originals?: ConversationMessage[];
@@ -71,7 +73,11 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		questions: {
 			evidence: evidenceQuestion,
 			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
-			...(pending || previous ? { relation: relationQuestion } : {}),
+			...(input.declinable
+				? { relation: suggestionRelation }
+				: pending || previous
+					? { relation: relationQuestion }
+					: {}),
 			directed_to_bot:
 				input.passive && previous && reviewable(input)
 					? replyRecipient
@@ -119,7 +125,40 @@ export async function routeConversation(
 	if (!engine) return fallbackRoute(input.passive || !!input.pending);
 	const request = decisionRequest(input);
 	const answers = await engine.decide(request);
+	if (input.declinable && answers.relation?.choice === "dismiss_suggestion")
+		return declineSuggestion(input, answers);
 	return reviewedRoute(input, answers, !!request.questions.reply_quality);
+}
+
+function declineSuggestion(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+): Route {
+	const target = input.declinable;
+	if (!certain(answers.directed_to_bot)) return { mode: "observe" };
+	if (
+		!target ||
+		!answers.relation ||
+		answers.relation.confidence < 0.95 ||
+		answers.schedule_read.noul >= 0.5 ||
+		(answers.improvement_request?.noul ?? 0) >= 0.5 ||
+		answers.intent?.choice !== "other" ||
+		answers.intent.confidence < 0.9 ||
+		input.pending ||
+		input.investigation
+	)
+		return {
+			mode: "respond",
+			approval: true,
+			clarification: "どの提案を見送りますか？ そのメッセージの「今回は不要」を選べます。",
+		};
+	return {
+		mode: "respond",
+		directed: true,
+		continued: true,
+		thread: target.thread,
+		declineButton: target.button,
+	};
 }
 
 function validGap(input: RoutingInput, choice: string): choice is NonNullable<Route["replyGap"]> {

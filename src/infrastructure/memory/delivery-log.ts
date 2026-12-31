@@ -82,7 +82,11 @@ export class FamilyDeliveries implements DeliveryLog {
 		);
 	}
 	allowed(subject: TopicDelivery | undefined, now: number) {
-		if (subject?.thread && !this.topicAllowed(subject.thread, now, subject.changed)) return false;
+		if (
+			subject?.thread &&
+			!this.topicAllowed(subject.thread, now, subject.changed || subject.newAction)
+		)
+			return false;
 		if (!subject?.occurrence) return true;
 		const row = this.sql
 			.exec<{ reaction: Reaction | null; reacted: number | null; moment: string | null }>(
@@ -94,7 +98,8 @@ export class FamilyDeliveries implements DeliveryLog {
 		if (row.reaction === "later") return row.reacted !== null && now - row.reacted >= 3600000;
 		return (
 			row.reaction !== "dismiss" &&
-			(row.moment && subject.moment ? row.moment !== subject.moment : !!subject.changed)
+			(subject.newAction === true ||
+				(row.moment && subject.moment ? row.moment !== subject.moment : !!subject.changed))
 		);
 	}
 	topicAllowed(thread: string, now: number, changed = false) {

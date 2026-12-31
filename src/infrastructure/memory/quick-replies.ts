@@ -41,6 +41,23 @@ export class QuickReplies {
 				button.data.slice(3),
 			);
 	}
+	// Only the original family button on the quoted or immediately preceding LINE delivery.
+	declinable(origin: string | undefined, now: number) {
+		if (!origin) return;
+		const rows = this.sql
+			.exec<{ thread: string; id: string }>(
+				`SELECT m.thread,q.id FROM quick_replies q JOIN thread_members m ON m.message_id=json_extract(q.payload,'$.origin')
+ JOIN family_deliveries d ON d.slot=json_extract(q.payload,'$.slot')
+ WHERE (m.line_id=? OR m.message_id=?) AND q.expires>? AND q.owner='family'
+ AND json_extract(q.payload,'$.kind')='briefing' AND json_extract(q.payload,'$.reaction')='dismiss'
+ AND d.status='sent' AND d.candidate IS NOT NULL AND d.reaction IS NULL LIMIT 2`,
+				origin,
+				origin,
+				now,
+			)
+			.toArray();
+		if (rows.length === 1 && rows[0]) return { thread: rows[0].thread, button: `qr:${rows[0].id}` };
+	}
 	consume(
 		data: string,
 		speaker: string | undefined,

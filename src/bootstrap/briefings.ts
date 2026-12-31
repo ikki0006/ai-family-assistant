@@ -11,11 +11,13 @@ import { coveredByTask, linkPreparations } from "../application/proactive/prepar
 import {
 	type Selection,
 	type Suggestion,
+	overlap,
+	rainWindow,
 	shortlist,
 	urgent,
 	withRain,
 } from "../application/proactive/priority";
-import { revisionFor, sameRevision } from "../application/proactive/revisions";
+import { changedChecklists, revisionFor, sameRevision } from "../application/proactive/revisions";
 import { pendingCollections } from "../application/reminder/garbage-reminder";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
@@ -61,16 +63,19 @@ export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, ti
 	if (!groupId || !env.DB || !env.JOBS_QUEUE || !env.LINE_CHANNEL_ACCESS_TOKEN) return;
 	log.prune(tick);
 	const p = await briefingSettings(env.DB, groupId).load();
-	if (slots(p, tick).some((s) => log.available(s, p, tick)))
-		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
-	await scheduleWeather(
+	const slot = slots(p, tick).find((s) => log.available(s, p, tick));
+	if (slot && slot.kind !== "extra") await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
+	const after = await scheduleWeather(
 		env.DB,
 		env.JOBS_QUEUE,
 		groupId,
 		tick,
 		p,
 		(slot, at) => log.available(slot, p, at) && !log.recentSuggestion(at),
+		slot?.kind === "extra",
 	);
+	if (slot?.kind === "extra" && !after)
+		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
 }
 type Context = {
 	replies: QuickReplies;
@@ -131,11 +136,21 @@ async function select(
 					.filter((t) => !reviews.some((r) => r.source === t.source)),
 			]
 		: [];
-	const linked = await linkPreparations(topics, events, p, slot, tick, {
-		observe: (t, id, moment) => store.threads.observeAction(t, id, moment),
-		recent: (thread, source) => store.threads.jobs.recentWork(thread, tick - 14 * 86400000, source),
-		fingerprint,
-	});
+	const change = rainWindow(advice?.rainAt, advice?.rainUntil);
+	const linked = await linkPreparations(
+		topics,
+		events,
+		p,
+		slot,
+		tick,
+		{
+			observe: (t, id, moment) => store.threads.observeAction(t, id, moment),
+			recent: (thread, source) =>
+				store.threads.jobs.recentWork(thread, tick - 14 * 86400000, source),
+			fingerprint,
+		},
+		change,
+	);
 	for (const topic of linked.topics) {
 		const revision = revisionFor(topic, store.threads.jobs.documents);
 		if (revision) topic.revision = revision;
@@ -157,7 +172,9 @@ async function select(
 			if (status === "blocked") blocked.add(digest);
 		}),
 	);
-	const options = candidates(p, slot, tick, linked.topics, linked.events, deferred);
+	const options = candidates(p, slot, tick, linked.topics, linked.events, deferred, change);
+	if (p.conversations && p.preparation && slot.kind !== "extra" && !quiet(p, tick))
+		options.push(...changedChecklists(store.threads.jobs.documents.recentEditions(tick)));
 	const hashed = await Promise.all(
 		options.map(async (item) => ({
 			...item,
@@ -167,10 +184,15 @@ async function select(
 					: (keys.get(item.key) ?? (await fingerprint(item.key))),
 		})),
 	);
+	const allowed = (i: Candidate) => {
+		const changed = !!overlap(i, advice?.rainAt, advice?.rainUntil);
+		if (!changed && (i.kind === "topic" ? blocked.has(i.key) : !log.eligible(i.key, tick)))
+			return false;
+		return log.allowed(subjectOf(i, changed), tick);
+	};
 	const remaining = hashed.filter(
 		(i) =>
-			(i.kind === "topic" ? !blocked.has(i.key) : log.eligible(i.key, tick)) &&
-			log.allowed(subjectOf(i), tick) &&
+			allowed(i) &&
 			!(
 				slot.kind !== "extra" &&
 				p.level !== "quiet" &&
@@ -185,14 +207,25 @@ async function select(
 		tick,
 		!!advice,
 		advice?.rainAt,
+		advice?.rainUntil,
 	);
 	if (!eligible.length)
 		return {
 			decision: noSelection(options, topics, calendar),
 			linked: linked.matched,
 		};
+	const choice = singleChange(eligible, advice);
+	if (choice) return { choice, decision: "selected", linked: linked.matched };
 	const selected = await pick(ctx, p, eligible, slot.kind === "extra" && !advice);
 	return { ...selected, linked: linked.matched };
+}
+// A single verified change already determines the action. Keep selection for competing options.
+function singleChange(eligible: Candidate[], advice?: WeatherAdvice) {
+	if (eligible.length !== 1) return;
+	const [only] = eligible;
+	if (only?.kind === "revision") return { ...only, message: only.summary };
+	if (only?.kind === "calendar" && overlap(only, advice?.rainAt, advice?.rainUntil))
+		return { ...only, message: "" };
 }
 async function pick(
 	ctx: Context,
@@ -229,15 +262,20 @@ async function pick(
 function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
 	if (ctx.log.recentSuggestion(now)) return false;
-	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
+	const changed = choice.kind !== "weather" && !!choice.weather;
+	if (
+		(!changed && !ctx.log.eligible(choice.key, now)) ||
+		!ctx.log.allowed(subjectOf(choice, changed), now)
+	)
+		return false;
 	if (choice.kind === "weather") return reviewed && now < choice.until;
 	if (
 		choice.weather &&
 		(!reviewed || now >= choice.weather.until || !ctx.log.eligible(choice.weather.key, now))
 	)
 		return false;
-	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
+	if (choice.kind !== "topic") return reviewed;
 	return (
 		reviewed &&
 		topicCurrent(ctx, choice.topic, now) &&
@@ -318,13 +356,18 @@ async function send(
 			text,
 			Date.now(),
 			id,
-			choice?.kind === "topic" ? choice.topic.thread : undefined,
+			subjectOf(choice)?.thread,
 			undefined,
 			selected,
 		);
 		store.threads.linkNotice(id, notice.day, notice.sources);
-		if (choice?.kind === "topic" && choice.topic.revision)
-			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
+		const revision =
+			choice?.kind === "revision"
+				? choice.ref
+				: choice?.kind === "topic"
+					? choice.topic.revision
+					: undefined;
+		if (revision) store.threads.jobs.documents.linkPrompt(`push:${id}`, revision);
 		if (choice?.kind === "improvement") store.reviews.confirmation(null, `push:${id}`, slot.key);
 		if (choice?.kind === "topic" && choice.topic.reminderAt)
 			store.reviews.confirmation(choice.topic.source, `push:${id}`, slot.key);
@@ -352,6 +395,14 @@ async function preferencesCurrent(ctx: Context, item: Exclude<Suggestion, { kind
 	return JSON.stringify(current) === JSON.stringify(item.preferenceIds);
 }
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
+	if (choice?.kind === "revision")
+		return changedChecklists(ctx.store.threads.jobs.documents.recentEditions(Date.now())).some(
+			(c) =>
+				c.kind === "revision" &&
+				c.thread === choice.thread &&
+				sameRevision(c.ref, choice.ref) &&
+				c.summary === choice.summary,
+		);
 	if (choice?.kind === "calendar") return true;
 	if (choice?.kind === "weather") {
 		const current = await weatherFor(ctx.db, ctx.group, p, slot, Date.now()).catch(() => undefined);
@@ -379,13 +430,15 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 			t.reminderAt === choice.topic.reminderAt,
 	);
 }
-function subjectOf(item?: Candidate | WeatherAdvice) {
+function subjectOf(item?: Candidate | WeatherAdvice, newAction = false) {
+	if (item?.kind === "revision") return { thread: item.thread, changed: true };
 	if (item?.kind === "calendar" && item.occurrence)
-		return { occurrence: item.occurrence, moment: item.key };
+		return { occurrence: item.occurrence, moment: item.key, newAction };
 	if (item?.kind !== "topic") return;
 	const prep = item.topic.preparation;
 	return {
 		thread: item.topic.thread,
+		newAction,
 		...(prep ? { occurrence: prep.occurrence, changed: prep.changed, moment: prep.moment } : {}),
 	};
 }
@@ -460,7 +513,8 @@ async function revalidate(
 	if (!(await currentReview(ctx, slot, p, item.weather))) {
 		if (trace) trace.reason = "stale";
 		const { weather, original, ...plain } = item;
-		return { ...plain, message: original ?? item.message };
+		if (!original) return;
+		return { ...plain, message: original };
 	}
 	if (!(await currentReview(ctx, slot, p, item))) return item.weather;
 	return item;
@@ -523,7 +577,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	return {
 		trace: result.trace,
 		get subject() {
-			return subjectOf(choice);
+			return subjectOf(choice, choice?.kind !== "weather" && !!choice?.weather);
 		},
 		decision: finance.decision,
 		linked: result.linked,

@@ -136,6 +136,8 @@ async function processTimedJob(body: Record<string, unknown>, env: Bindings) {
 	)
 		return;
 	if (body.type === "collection-check") await checkCollection(env, groupId, tick, "run");
-	else if (body.type === "weather-check") await refreshWeather(env, groupId, tick);
-	else await conversation(env, groupId).runBriefings?.(tick);
+	else if (body.type === "weather-check") {
+		await refreshWeather(env, groupId, tick);
+		if (body.resume === true) await conversation(env, groupId).runBriefings?.(tick);
+	} else await conversation(env, groupId).runBriefings?.(tick);
 }

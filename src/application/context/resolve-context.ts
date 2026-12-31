@@ -35,7 +35,7 @@ export async function resolveContext(
 		];
 		const candidates = all.slice(0, 12);
 		offered?.(candidates);
-		const { pending: _pending, previous: _previous, ...topic } = input;
+		const { pending: _pending, previous: _previous, declinable: _declinable, ...topic } = input;
 		const next = await routeConversation(
 			{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
 			engine,

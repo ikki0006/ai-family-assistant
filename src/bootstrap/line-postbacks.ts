@@ -45,6 +45,23 @@ export class LinePostbacks {
 	private get env() {
 		return this.bindings();
 	}
+	// Called by the ordinary answer commit under the same family lock as a button click.
+	decline(button: string, speaker: string) {
+		const choice = this.quickReplies.consume(button, speaker, Date.now());
+		if (choice?.kind === "briefing" && choice.reaction === "dismiss")
+			return this.respondToSuggestion(choice);
+		return "この声かけの受付は終了しました。";
+	}
+	private respondToSuggestion(
+		choice: Extract<ReplyChoice, { kind: "briefing" }> & { origin?: string },
+	) {
+		const ok =
+			choice.origin &&
+			this.store.threads.anchor(choice.origin) &&
+			this.deliveries.react(choice.slot, choice.reaction, Date.now());
+		const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
+		return reply || "この声かけの受付は終了しました。";
+	}
 	async resolve(incoming: IncomingText, group: string): Promise<IncomingText | null> {
 		let message = incoming;
 		const choice = await this.locked(async () =>
@@ -83,14 +100,9 @@ export class LinePostbacks {
 			}
 			case "briefing":
 				await this.locked(async () => {
-					const ok =
-						choice.origin &&
-						this.store.threads.anchor(choice.origin) &&
-						this.deliveries.react(choice.slot, choice.reaction, Date.now());
-					const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
 					await this.immediateSender(message).reply(
 						message.replyToken,
-						reply || "この声かけの受付は終了しました。",
+						this.respondToSuggestion(choice),
 					);
 				});
 				break;

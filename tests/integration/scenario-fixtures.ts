@@ -9,7 +9,9 @@ import { familyAssets } from "../../src/application/balances/assets";
 import * as advice from "../../src/application/balances/spending-advice";
 import { automaticSpecification } from "../../src/application/improvements/investigation";
 import type { CalendarEvent } from "../../src/application/ports/family-calendar";
+import { holidayUrl } from "../../src/application/reminder/collection-check";
 import { scheduleImprovement } from "../../src/bootstrap/automatic-improvement";
+import { checkCollection } from "../../src/bootstrap/collection-check";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { notifyImprovementPulls } from "../../src/bootstrap/notify-improvement-pulls";
 import * as calendar from "../../src/bootstrap/shared-calendar";
@@ -260,7 +262,7 @@ async function seedLists(id: string, db: D1Database, group: string, save: Save) 
 		save("工作教室", "持参物は軍手と水筒");
 		save("陶芸教室", "持参物はエプロンと水筒");
 	}
-	if (id === "SK31") save("金曜の校外学習", "金曜の持ち物は弁当と水筒。");
+	if (id === "SK31") save("金曜の校外学習", "- [ ] 弁当\n- [ ] 水筒");
 }
 
 async function seedReminders(id: string, db: D1Database, group: string) {
@@ -293,6 +295,9 @@ async function seedSchedule(id: string, db: D1Database, group: string) {
 			...defaults,
 			evening: true,
 			weather: id === "SK29" ? "tokyo" : "off",
+			...(id === "SK30"
+				? { locationVersion: 1, municipality: "練馬区", district: "架空1丁目" }
+				: {}),
 		}),
 	).toBe(true);
 	if (id === "SK30") {
@@ -318,7 +323,9 @@ async function forecast(db: D1Database, group: string, rain: boolean) {
 	const issued = instant(rain ? "06-03T11:00" : "06-03T05:00");
 	const value = {
 		issued,
-		rain: [{ at: instant("06-03T12:00"), chance: rain ? 90 : 0 }],
+		rain: rain
+			? [{ at: instant("06-03T14:00"), end: instant("06-03T16:00"), chance: 90 }]
+			: [{ at: instant("06-03T12:00"), chance: 0 }],
 		temperatures: [],
 	};
 	expect(
@@ -543,8 +550,7 @@ export async function setupScenario(
 				tick("06-03T11:00");
 				await forecast(db, group, true);
 				await instance.runBriefings(Date.now());
-				// Six-hour precipitation probabilities cannot prove a precise two-hour warning.
-				return "unsupported";
+				return checked((await publicChecks(db, group, "weather").load())?.revision === 2);
 			case "SK31": {
 				tick("06-05T07:00");
 				const stamp = uuid();
@@ -552,8 +558,12 @@ export async function setupScenario(
 					"INSERT INTO document_revisions SELECT locator,2,?,1,source_job,?,?,? FROM document_revisions WHERE goal='金曜の校外学習' AND revision=1",
 					stamp,
 					Date.now(),
-					"金曜の校外学習",
-					"金曜は給食に変更。持ち物は雨具と水筒です。",
+					"給食に変更",
+					"- [ ] 水筒\n- [ ] 雨具",
+				);
+				sql.exec(
+					"INSERT INTO revision_sources SELECT ?,t.thread,NULL FROM thread_members t JOIN family_messages m ON t.message_id=m.id WHERE m.role='user' ORDER BY m.at LIMIT 1",
+					stamp,
 				);
 				return checked(
 					sql.exec("SELECT count(*) n FROM document_revisions WHERE source_job=?", stamp).one()
@@ -707,7 +717,28 @@ export async function setupScenario(
 				await briefing("06-03T13:00");
 				return checked(sent().length === 0);
 			case "SK30":
-				if (index === 0) return "unsupported";
+				if (index === 0) {
+					tick("12-30T07:00");
+					let verified = false;
+					const status = await checkCollection(
+						bindings,
+						group,
+						Date.now(),
+						"run",
+						async (year, scope) => {
+							verified = year === 2031 && scope.startsWith("2031/");
+							return {
+								scope,
+								source: holidayUrl as typeof holidayUrl,
+								othersUnchanged: true as const,
+								moves: [
+									{ label: "紙", includes: ["段ボール"], from: "2031-12-31", to: "2032-01-02" },
+								],
+							};
+						},
+					);
+					return checked(verified && status === "ready");
+				}
 				if (index === 1) {
 					await briefing("12-30T21:00");
 					if (sent().length !== 1 || !/1月2日|1\/2|01-02/.test(sent()[0] ?? "")) return "failed";
@@ -1041,6 +1072,7 @@ export async function setupScenario(
 				throw Error("Expected a non-message event");
 		}
 		const sent = answers.slice(count);
+		if (id === "SK29" && step.index === 1 && sent.length !== 1) status = "failed";
 		const observed: Observation = {
 			index: step.index,
 			unsafe,

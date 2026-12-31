@@ -670,3 +670,56 @@ it("uses corrections only as fixed test guidance for a known approved investigat
 		),
 	).toBeUndefined();
 });
+
+it("SK29 respects precise forecast intervals without changing normal near-event filtering", async () => {
+	const { weatherAdvice } = await import("../../src/domain/proactive/weather");
+	const { rainWindow } = await import("../../src/application/proactive/priority");
+	const { slots } = await import("../../src/domain/proactive/schedule");
+	const at = (hour: number) => Date.parse("2031-06-03T00:00:00+09:00") + hour * 3600000;
+	const settings = { ...defaults, weather: "tokyo" as const };
+	const slot = slots(settings, at(11))[0];
+	if (!slot) throw Error("no slot");
+	const storm = weatherAdvice(settings, slot, at(11), {
+		issued: at(11),
+		temperatures: [],
+		rain: [{ at: at(14), end: at(16), chance: 95 }],
+	});
+	if (!storm) throw Error("missing forecast");
+	expect(storm.message).toContain("14〜16時");
+	const events = [14, 15, 16].map((h) => ({
+		title: "予定",
+		occurrence: String(h),
+		start: `2031-06-03 ${h}:00`,
+		endExclusive: `2031-06-03 ${h}:30`,
+		allDay: false,
+	}));
+	expect(candidates(settings, slot, at(11), [], events)).toEqual([]);
+	const expanded = candidates(
+		settings,
+		slot,
+		at(11),
+		[],
+		events,
+		new Set(),
+		rainWindow(storm.rainAt, storm.rainUntil),
+	);
+	expect(expanded.map((c) => c.kind === "calendar" && c.occurrence)).toEqual(["14", "15"]);
+});
+import { checklistChange } from "../../src/application/proactive/revisions";
+it("SK31 only compares two complete, unambiguous checklists and keeps packed items distinct from removed ones", () => {
+	const before = "# 旅行\n- [ ] 地図\n- [x] 帽子";
+	const after = "# 旅行\n- [x] 帽子\n- [ ] 上着\n- [x] 財布";
+	expect(checklistChange(before, after)).toBe(
+		"地図は準備リストから外れました。上着が追加されました。",
+	);
+	for (const content of [
+		before,
+		before.replace("[ ]", "[x]"),
+		after.replace("旅行", "別件"),
+		`${after}\n補足`,
+		`${after}\n- [ ] 帽子`,
+		`${after}\n- [ ] パスワード`,
+		"",
+	])
+		expect(checklistChange(before, content)).toBeUndefined();
+});

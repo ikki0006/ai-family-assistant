@@ -1126,7 +1126,7 @@ function generationFailure(error: unknown) {
 			: "AIの利用設定を確認してください。";
 	return "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
 }
-function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
+export function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 	return {
 		reconfirm,
 		answer: plan.answer ?? "",

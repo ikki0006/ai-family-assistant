@@ -298,6 +298,37 @@ it("discards a tentative thread when the originals show a new topic", async () =
 	expect(resolved.rounds).toBe(1);
 });
 
+it("offers only the verified optional reply, never sends its token or restores it from a lookup", async () => {
+	const current = { ...input, declinable: { thread: "private-topic", button: "qr:internal-only" } };
+	const proposal = {
+		...result,
+		directed_to_bot: yes,
+		intent: { choice: "other", confidence: 1 },
+		relation: { choice: "dismiss_suggestion", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(proposal);
+	expect((await routeConversation(current, { decide })).declineButton).toBe("qr:internal-only");
+	expect(JSON.stringify(decide.mock.calls)).not.toMatch(/private-topic|internal-only/);
+	const resolved = await resolveContext(
+		current,
+		{ mode: "read", lookup: true },
+		{ decide },
+		{ generate: async () => "確認" },
+		async () => input.candidates,
+	);
+	expect(resolved.declineButton).toBeUndefined();
+	expect(decide.mock.calls.at(-1)?.[0].questions.relation).toBeUndefined();
+	for (const conflict of [
+		{ schedule_read: yes },
+		{ improvement_request: yes },
+		{ intent: { choice: "once", confidence: 1 } },
+		{ relation: { choice: "dismiss_suggestion", confidence: 0.7 } },
+	]) {
+		decide.mockResolvedValue({ ...proposal, ...conflict });
+		expect((await routeConversation(current, { decide })).declineButton).toBeUndefined();
+	}
+});
+
 it("routes feedback only when the recipient is clear and preserves intent across lookup", async () => {
 	const decide = vi.fn();
 	const feedback = { ...result, directed_to_bot: yes, improvement_request: yes };

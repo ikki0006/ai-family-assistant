@@ -1,5 +1,7 @@
 import type { ReminderRepository } from "../../../application/ports/reminder-repository";
+import { nextVisible } from "../../../domain/reminders/period";
 import type { Reminder } from "../../../domain/reminders/recurrence";
+import { rules } from "./memory-rules";
 export function createReminderRepository(
 	db: D1Database,
 ): ReminderRepository & { active(group: string): Promise<Reminder[]> } {
@@ -15,6 +17,7 @@ export function createReminderRepository(
 			).results;
 		},
 		async list(group, recurringOnly = false) {
+			const periods = await rules(db, group, "pause");
 			return (
 				await db
 					.prepare(
@@ -24,7 +27,7 @@ export function createReminderRepository(
 					)
 					.bind(group)
 					.all<Reminder>()
-			).results;
+			).results.map((r) => nextVisible(r, periods));
 		},
 		async get(group, id) {
 			return db

@@ -70,6 +70,7 @@ import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
 
+import { proposeRule } from "./memory-rules";
 import { suggestJob } from "./suggest-job";
 export class ConversationPlanner {
 	constructor(
@@ -718,6 +719,7 @@ export class ConversationPlanner {
 			allowImprovement:
 				!job.passive && (!requireApproval || !job.followupId || Boolean(this.quoted(job))),
 			consult: (propose) => this.consult(job, snapshot, deadline, propose),
+			proposeRule: (rule) => proposeRule(db, job.groupId, latest.id, rule),
 			remember: (text) =>
 				rememberText(
 					this.store,

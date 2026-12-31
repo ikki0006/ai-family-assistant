@@ -1,6 +1,7 @@
 import type { ReminderJob } from "../application/ports/reminder-repository";
 import { deliverReminder } from "../application/reminders/deliver-reminder";
 import { deliverTasks } from "../application/tasks/deliver-tasks";
+import { rules } from "../infrastructure/persistence/d1/memory-rules";
 
 import { createLinePushSender } from "../infrastructure/line/push-sender";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
@@ -25,7 +26,8 @@ export class FamilyNotifications {
 		if (!group || job.groupId !== group) return;
 		if (!this.env.DB || !this.env.LINE_CHANNEL_ACCESS_TOKEN)
 			throw new Error("Missing reminder configuration");
-		const repo = createReminderRepository(this.env.DB);
+		const db = this.env.DB;
+		const repo = createReminderRepository(db);
 		const sender = createLinePushSender(
 			this.env.LINE_CHANNEL_ACCESS_TOKEN,
 			fetch,
@@ -34,7 +36,9 @@ export class FamilyNotifications {
 				await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
 			},
 		);
-		await this.locked(() => deliverReminder(repo, sender, job, group, Date.now()));
+		await this.locked(async () =>
+			deliverReminder(repo, sender, job, group, Date.now(), await rules(db, group, "pause")),
+		);
 	}
 	async deliverTasks() {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();

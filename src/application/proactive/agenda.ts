@@ -1,5 +1,6 @@
 import { type Slot, dayStart } from "../../domain/proactive/schedule";
 import { eventTime } from "../../domain/reminders/event-time";
+import { type Pause, onBreak } from "../../domain/reminders/period";
 import { type Reminder, formatJst, nextOccurrence } from "../../domain/reminders/recurrence";
 import { type FamilyTask, taskAt } from "../../domain/tasks/task";
 import type { FamilyCalendar } from "../ports/family-calendar";
@@ -9,6 +10,7 @@ export interface Agenda {
 	day: string;
 	calendar: CalendarPage | null;
 	notifications: Reminder[];
+	periods?: Pause[];
 	collections?: { text: string }[];
 	tasks: FamilyTask[];
 	now: number;
@@ -24,13 +26,14 @@ export async function readCalendar(
 	const end = formatJst(dayStart(day) + (tomorrow ? 2 : 1) * 86400000).slice(0, 10);
 	return calendar ? calendar.list(day, end).catch(() => null) : null;
 }
-function reminders(rows: Reminder[], day: string): Item[] {
+function reminders(rows: Reminder[], day: string, periods: Pause[] = []): Item[] {
 	const start = dayStart(day);
 	return rows.flatMap((r) => {
 		if (r.status !== "active") return [];
 		const at =
 			r.next_at >= start ? r.next_at : nextOccurrence({ ...r, at: r.anchor_at }, start - 1);
 		if (at === null || at >= start + 86400000) return [];
+		if (onBreak({ ...r, next_at: at }, periods)) return [];
 		const event = eventTime({ ...r, next_at: at });
 		const note =
 			event === null
@@ -63,7 +66,7 @@ export function renderAgenda(agenda: Agenda, evening: boolean) {
 			time: e.allDay ? "終日" : e.start.slice(0, 10) < day ? "継続中" : e.start.slice(11),
 			label: e.title,
 		}));
-	items.push(...reminders(agenda.notifications, day), ...taskItems(agenda));
+	items.push(...reminders(agenda.notifications, day, agenda.periods), ...taskItems(agenda));
 	const rank = (v: string) => (v === "未完了" ? "99" : v.includes(":") ? v : "");
 	items.sort((a, b) => rank(a.time).localeCompare(rank(b.time)));
 	const greeting = evening ? "お疲れさまです。明日" : "おはようございます。今日";

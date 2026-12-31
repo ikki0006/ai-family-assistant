@@ -20,6 +20,7 @@ import { createImprovementRepository } from "../infrastructure/persistence/d1/im
 import { calendarChanges } from "./calendar-changes";
 import type { ConversationMemory } from "./conversation-memory";
 import type { Bindings } from "./create-app";
+import { approveRule } from "./memory-rules";
 import { scheduleRepositories } from "./plan-tool-turn";
 
 // Consume a button once on the family agent's lock. Only conversation answers
@@ -268,6 +269,8 @@ export class LinePostbacks {
 		change: Extract<ReplyChoice, { kind: "change" }>["change"],
 		now: number,
 	) {
+		if (change.type === "rule")
+			return approveRule(db, group, change, now, () => this.store.hasUserMessage(change.source));
 		if (change.type === "preferences") {
 			if (!this.store.hasUserMessage(change.source))
 				return "元の依頼が取り消されたため設定は変更していません。";

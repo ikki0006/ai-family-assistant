@@ -21,6 +21,7 @@ import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
 import { recentAutomaticIssues } from "../infrastructure/persistence/d1/improvement-repository";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
+import { rules } from "../infrastructure/persistence/d1/memory-rules";
 import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
@@ -490,9 +491,10 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const ledger = createReminderLedger(db);
 	const agenda = async () => {
 		if (slot.kind === "extra") return { text: "", collections: [] };
-		const [notifications, tasks, collections] = await Promise.all([
+		const [notifications, tasks, periods, collections] = await Promise.all([
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
+			rules(db, group, "pause", tick),
 			pendingCollections(
 				collectionStore(db, group, day),
 				ledger,
@@ -502,7 +504,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			).catch(() => []),
 		]);
 		const text = renderAgenda(
-			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
+			{ day, calendar, notifications, periods, tasks: tasks.tasks, now: tick },
 			slot.kind === "evening",
 		);
 		return { text, collections };

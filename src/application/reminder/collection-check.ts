@@ -1,4 +1,5 @@
 import { formatJst } from "../../core/jst";
+import { daysIn, shiftDay, validPeriod } from "../../domain/reminders/period";
 import type { GarbageSchedule } from "../ports/garbage-schedule";
 import type { CheckState } from "../ports/public-checks";
 import { evidence } from "../proactive/refresh";
@@ -12,11 +13,58 @@ const day = 86400000;
 export function season(date: string) {
 	return Number(date.slice(0, 4)) - (date.slice(5, 7) === "01" ? 1 : 0);
 }
-export function holidays(year: number) {
-	return [`${year}-12-31`, ...[1, 2, 3].map((d) => `${year + 1}-01-0${d}`)];
+// Source-specific uncertainty window. This is never proof of suspension.
+export function reviewWindow(year: number) {
+	return { from: `${year}-12-31`, through: `${year + 1}-01-03` };
+}
+export function confirmedPeriod(state: CheckState | null, scope: string, now: number) {
+	const record = evidence(state, scope, now);
+	if (!record || !state || state.status === "stale") return;
+	if (
+		record.revision !== undefined &&
+		(record.revision > state.revision ||
+			(state.status === "ready" && record.revision !== state.revision))
+	)
+		return;
+	const year = Number(scope.slice(0, 4));
+	const value = record.value;
+	// Only the old all-district proof covered this exact interval.
+	const period =
+		value === "closed" ? { from: `${year}-12-31`, through: `${year + 1}-01-03` } : value;
+	if (
+		validPeriod(period) &&
+		period.from.startsWith(`${year}-12-`) &&
+		period.through.startsWith(`${year + 1}-01-`)
+	)
+		return period;
+}
+// Intersection of the actual gaps between the last and first collections across every district.
+export function commonBreak(tables: string[], year: number) {
+	if (!districts.every((d, i) => validTable(tables[i] ?? "", d, year))) return;
+	const dates = [
+		...tables
+			.slice(0, districts.length)
+			.join("\n")
+			.normalize("NFKC")
+			.replace(/[ \t]/gu, "")
+			.matchAll(/(12|1)\/(\d{1,2})\(/gu),
+	];
+	const end = Math.max(...dates.filter((m) => m[1] === "12").map((m) => Number(m[2])));
+	const start = Math.min(...dates.filter((m) => m[1] === "1").map((m) => Number(m[2])));
+	if (end >= 31 || start <= 1) return;
+	return {
+		from: shiftDay(`${year}-12-${String(end).padStart(2, "0")}`, 1),
+		through: shiftDay(`${year + 1}-01-${String(start).padStart(2, "0")}`, -1),
+	};
 }
 // Accept only a complete, known municipal layout. Each row must cover every category on both sides.
 export function districtClosed(text: string, code: District, year: number) {
+	return (
+		validTable(text, code, year) &&
+		!/12\/31\(|1\/0?[1-3]\(/u.test(text.normalize("NFKC").replace(/[ \t]/gu, ""))
+	);
+}
+function validTable(text: string, code: District, year: number) {
 	const normalized = text.normalize("NFKC").replace(/[ \t]/g, "");
 	const title = `令和${year - 2018}年度年末年始の資源回収・ごみ収集日一覧(〒${code.replace("_", "・")}地区)`;
 	if (
@@ -54,7 +102,7 @@ function completeRow(line: string, width: number, year: number) {
 	return dates.every(([, month, num, weekday], i) => {
 		const d = Number(num);
 		const end = i < width;
-		if (end ? month !== "12" || d < 1 || d > 30 : month !== "1" || d < 4 || d > 31) return false;
+		if (end ? month !== "12" || d < 1 || d > 31 : month !== "1" || d < 1 || d > 31) return false;
 		const date = new Date(Date.UTC(end ? year : year + 1, Number(month) - 1, d));
 		return "日月火水木金土"[date.getUTCDay()] === weekday;
 	});
@@ -67,18 +115,20 @@ export function collectionOpportunity(
 ) {
 	const date = formatJst(now).slice(0, 10);
 	const year = season(date);
-	const start = Date.parse(`${year}-11-24`);
-	const until = Date.parse(`${year + 1}-01-04T00:00:00+09:00`);
+	const review = reviewWindow(year);
+	const start = Date.parse(shiftDay(review.from, -37));
+	const until = Date.parse(`${review.through}T00:00:00+09:00`) + day;
+	const recheck = shiftDay(review.from, -3);
 	const offset = (Date.parse(date) - start) / day;
 	if (offset < 0 || now >= until) return;
 	const scope = String(year) + suffix;
-	const cached = evidence(state, scope, now);
-	const critical = date >= `${year}-12-24`;
+	const cached = confirmedPeriod(state, scope, now) && evidence(state, scope, now);
+	const critical = date >= shiftDay(review.from, -7);
 	const window = critical ? date : String(Math.floor(offset / 7));
 	if (
 		!explicit &&
 		cached &&
-		(cached.checked >= Date.parse(`${year}-12-28T00:00:00+09:00`) || date < `${year}-12-28`)
+		(cached.checked >= Date.parse(`${recheck}T00:00:00+09:00`) || date < recheck)
 	)
 		return;
 	if (explicit && cached && now - cached.checked < 3600000) return;
@@ -96,9 +146,10 @@ export function applyClosure(
 	suffix = "",
 ): GarbageSchedule {
 	const year = season(formatJst(now));
-	if (evidence(state, String(year) + suffix, now)?.value !== "closed") return schedule;
-	const days = holidays(year);
+	const closure = confirmedPeriod(state, String(year) + suffix, now);
+	if (!closure) return schedule;
+	const days = daysIn(closure);
 	const overrides = { ...schedule.overrides };
 	for (const date of days) overrides[date] ??= [];
-	return { ...schedule, overrides, closureYear: year };
+	return { ...schedule, overrides, closure };
 }

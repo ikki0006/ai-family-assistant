@@ -14,6 +14,7 @@ import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
+import memoryRules from "../../migrations/0031_memory_rules.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -71,7 +72,16 @@ beforeAll(async () => {
 	await db.exec(briefingMigration.replaceAll("\n", " "));
 	await briefingSettings(db, group).save({ ...defaults, quietTo: defaults.quietFrom });
 	await db.exec(claims.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
-	for (const sql of [reminders, memory, calendar, eventTimeMigration, profiles, lists, tasks])
+	for (const sql of [
+		reminders,
+		memory,
+		memoryRules,
+		calendar,
+		eventTimeMigration,
+		profiles,
+		lists,
+		tasks,
+	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 function response(name: string, args: Record<string, unknown> = {}) {
@@ -4540,3 +4550,43 @@ it("rechecks the last task inventory on an implicit request for advice without a
 		["list_tasks", "none"],
 	);
 });
+
+it.each(["架空小学校", "架空図書館"])(
+	"honors only confirmed date ranges for %s and restores on unsend",
+	async (title) => {
+		const at = Date.parse("2096-02-01T08:00:00+09:00");
+		const repo = createReminderRepository(db);
+		const row = await repo.create(group, crypto.randomUUID(), title, { kind: "daily", at });
+		const visible = async () => (await repo.list(group)).find((r) => r.id === row.id)?.next_at;
+		await withAgent(
+			async (_, run, send, answers, buttons, click) => {
+				const text = `${title}は2096年2月1日から3日まで休み`;
+				run.mockResolvedValueOnce(
+					response("remember", {
+						text,
+						rule: { effect: "pause", target: title, from: "2096-02-01", through: "2096-02-03" },
+					}),
+				);
+				await send(`${text}と覚えて`);
+				expect(answers[0]).toContain("2096-02-03");
+				expect(await visible()).toBe(at);
+				const ok = buttons.at(-1)?.[0];
+				if (!ok) throw Error("missing confirmation");
+				await click(ok);
+				expect(await visible()).toBe(at + 3 * 86400000);
+				expect((await repo.get(group, row.id))?.next_at).toBe(at);
+				const memory = createLongTermMemory(db);
+				const fact = (await memory.list(group, Date.now())).find((f) => f.text.includes(title));
+				if (!fact) throw Error("missing fact");
+				await memory.removeSources(group, fact.sourceIds);
+				expect(await visible()).toBe(at);
+			},
+			1,
+			[],
+			false,
+			0,
+			[],
+			["remember"],
+		);
+	},
+);

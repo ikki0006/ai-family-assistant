@@ -1,4 +1,5 @@
 import { eventLabel, eventTime } from "../../domain/reminders/event-time";
+import { type Pause, onBreak } from "../../domain/reminders/period";
 import { nextOccurrence } from "../../domain/reminders/recurrence";
 import type { PushSender } from "../ports/push-sender";
 import type { ReminderJob, ReminderRepository } from "../ports/reminder-repository";
@@ -13,6 +14,7 @@ export async function deliverReminder(
 	job: ReminderJob,
 	allowedGroup: string,
 	now: number,
+	periods: Pause[] = [],
 ) {
 	if (job.groupId !== allowedGroup) return;
 	const r = await repo.get(allowedGroup, job.id);
@@ -27,7 +29,7 @@ export async function deliverReminder(
 	const key = `reminder:${allowedGroup}:${r.id}:${r.version}:${job.at}`;
 	const next = nextOccurrence({ ...r, at: r.anchor_at }, now);
 	// Bound retries below LINE's retry-key lifetime; skip stale occurrences after outages.
-	if (now - job.at < 23 * 3600000 && !(await repo.wasSent(key)))
+	if (!onBreak(r, periods) && now - job.at < 23 * 3600000 && !(await repo.wasSent(key)))
 		await sender.push(allowedGroup, reminderMessage(r.title, eventTime(r), now), key);
 	await repo.finish(r, key, now, next);
 }

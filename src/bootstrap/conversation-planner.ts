@@ -20,7 +20,8 @@ import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
 import { investigationRequest } from "../application/improvements/reminder-investigation";
-import { familyAssetQuery } from "./assets";
+const assetHistory = "家族の資産を照会しました。最新の状況は再確認してください。";
+import { familyAssetQuery, reviewMonth } from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
@@ -87,6 +88,7 @@ export class ConversationPlanner {
 	}
 	private memoryRead = false;
 	private preview = false;
+	private priorRequest: ConversationSnapshot["messages"][number] | undefined;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -106,8 +108,7 @@ export class ConversationPlanner {
 	// Do not persist copies of potentially unrelated history search results into another topic.
 	storedAnswer(text: string) {
 		if (this.memoryRead) return "長期記憶を照会しました。";
-		if (this.preview || this.assetCommit)
-			return "家族の資産を照会しました。最新の状況は再確認してください。";
+		if (this.preview || this.assetCommit) return assetHistory;
 		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
 		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
 		if (this.documentStamp !== undefined)
@@ -128,8 +129,31 @@ export class ConversationPlanner {
 				latest.speaker,
 			);
 	}
+	private monthSource(snapshot: ConversationSnapshot, source: string | undefined, thread: string) {
+		const messages = snapshot.messages;
+		let request = messages.find((m) => m.id === source && m.role === "user");
+		while (
+			request &&
+			reviewMonth(request.text, { at: request.occurredAt, previous: undefined }) === undefined
+		) {
+			const prior = precedingExchange(messages.slice(0, messages.indexOf(request) + 1));
+			if (
+				!prior ||
+				prior.reply.text !== assetHistory ||
+				this.store.threads.requestForReply(thread, prior.reply.id) !== prior.user.id
+			)
+				break;
+			request = prior.user;
+		}
+		return request;
+	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
+		if (route.continues) {
+			const quote = job.quotedMessageId ?? precedingExchange(snapshot.messages)?.reply.id;
+			const source = this.store.threads.requestForReply(route.thread, quote, job.followupId);
+			this.priorRequest = this.monthSource(snapshot, source, route.thread);
+		}
 		const latest = snapshot.messages.at(-1);
 		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
@@ -403,6 +427,7 @@ export class ConversationPlanner {
 				};
 			},
 			(result) => this.store.reviews.assetResult(latest.id, result),
+			{ at: latest.occurredAt, previous: this.priorRequest },
 		);
 	}
 	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {

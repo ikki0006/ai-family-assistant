@@ -3024,3 +3024,30 @@ it.each([0, 1, 2])(
 		);
 	},
 );
+
+it("rechecks the requested month on a card correction without giving the amounts to the planner", async () => {
+	const month = "2024-08";
+	await assetPanel(db, group).saveSpending({
+		month,
+		version: 0,
+		source: "架空カード",
+		complete: true,
+		entries: [{ day: "2024-08-01", key: "entry", shop: "架空書房", yen: 3123 }],
+	});
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2024年8月の使い道を教えて", false);
+			await send("明細アップしてあるよね？", false);
+			await send("その内訳も見せて", false);
+			expect(answers).toHaveLength(3);
+			for (const answer of answers) expect(answer).toContain("3,123円");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "t0", "t0"],
+		false,
+		0,
+		["continuation", "continuation"],
+		["spending", "spending", "spending"],
+	);
+});

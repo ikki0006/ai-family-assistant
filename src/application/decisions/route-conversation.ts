@@ -151,6 +151,7 @@ function classify(
 	} = answers;
 	const response = responseRoute(read, improvement, intent);
 	if (input.investigation && !input.passive) return investigationRoute(input, response, intent);
+	if (input.passive && !certain(direct) && monthlyIntent(response)) return { mode: "observe" };
 	const linked = linkedRoute(input, answers, response);
 	if (linked) return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
@@ -277,6 +278,19 @@ function continuedRoute(
 	};
 }
 
+function linkedAsset(input: RoutingInput, linked: Route, response: Route): Route | undefined {
+	if (monthlyIntent(response)) {
+		if (input.pending && !input.pending.improvement) {
+			if (linked.mode === "observe")
+				return {
+					mode: "respond",
+					approval: true,
+					clarification: "どの月の家計やカード利用を確認しましょうか？",
+				};
+			return { ...linked, ...response };
+		}
+	}
+}
 function linkedRoute(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -286,6 +300,10 @@ function linkedRoute(
 	if (input.quotedThread && input.previous)
 		return quotedNotice(response, input.quotedThread, relation);
 	const linked = relationRoute(input, relation, response);
+	if (linked) {
+		const asset = linkedAsset(input, linked, response);
+		if (asset) return asset;
+	}
 	if (linked?.continued && input.recent.at(-2)?.id.startsWith("push:")) {
 		if (input.passive && !certain(direct)) return { mode: "observe" };
 		const match = matchThread(input, thread);
@@ -315,4 +333,7 @@ function quotedNotice(
 		approval: true,
 		clarification: "引用した通知の件ですか？ それとも別の話題ですか？",
 	};
+}
+function monthlyIntent(response: Route) {
+	return response.intent === "spending" || response.intent === "household";
 }

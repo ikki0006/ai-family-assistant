@@ -100,8 +100,11 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 	for (const directed_to_bot of [no, { noul: 0.8, confidence: 1 }, yes]) {
 		decide.mockResolvedValue({ ...answers, directed_to_bot });
 		const { intent: finance, ...route } = await routeConversation(input, { decide });
+		if (directed_to_bot !== yes) expect(route).toEqual({ mode: "observe" });
 		decide.mockResolvedValue({ ...result, directed_to_bot, schedule_read: yes });
-		expect(route).toEqual(await routeConversation(input, { decide }));
+		if (directed_to_bot === yes) {
+			expect(route).toEqual(await routeConversation(input, { decide }));
+		}
 		expect(finance).toBe(route.mode === "read" ? "spending" : undefined);
 	}
 	for (const override of [
@@ -298,4 +301,27 @@ it("routes feedback only when the recipient is clear and preserves intent across
 		decide.mockResolvedValue({ ...feedback, ...other });
 		expect((await routeConversation(input, { decide })).improvement).toBeUndefined();
 	}
+});
+
+import { reviewMonth } from "../../src/application/balances/review-month";
+it("keeps an addressed card correction on the original month", async () => {
+	const ctx = {
+		at: Date.parse("2030-01-01"),
+		previous: { text: "１１月の使い道は", occurredAt: Date.parse("2029-12-31") },
+	};
+	expect(reviewMonth("明細入れたよね", ctx)).toBe("2029-11");
+	expect(reviewMonth("今月", ctx)).toBe("2030-01");
+	expect(reviewMonth("11月と12月", ctx)).toBeNull();
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		intent: { choice: "spending", confidence: 1 },
+		relation: { choice: "answer", confidence: 1 },
+		directed_to_bot: yes,
+	});
+	expect(
+		await routeConversation(
+			{ ...input, pending: { thread: "a", text: "どの支出？", improvement: false } },
+			{ decide },
+		),
+	).toMatchObject({ mode: "read", intent: "spending", thread: "a" });
 });

@@ -80,13 +80,16 @@ function Form({
 		set({ ...p, ...next });
 		say("");
 	}
-	function check(key: "morning" | "evening" | "preparation" | "conversations", label: string) {
+	function check(
+		key: "morning" | "evening" | "preparation" | "conversations" | "autoImprove",
+		label: string,
+	) {
 		return (
 			<label className="flex min-h-11 items-center gap-3 font-medium">
 				<input
 					className="size-5 accent-primary"
 					type="checkbox"
-					checked={p[key]}
+					checked={p[key] ?? false}
 					onChange={(e) => change({ [key]: e.target.checked })}
 				/>
 				{label}
@@ -234,6 +237,12 @@ function Form({
 						</p>
 					</>
 				)}
+				<div className="border-t pt-2">
+					{check("autoImprove", "繰り返す対応漏れの修正案を自動で作る")}
+					<p className="text-sm">
+						同じ問題を2回検知すると、症状を表す定型文だけをGitHubと実装AIに送ります。会話や明細は送りません。検証を通った修正案はLINEでお知らせします。反映には人の確認が必要です。
+					</p>
+				</div>
 				<Button type="submit" className="w-full">
 					{pending ? "保存中…" : "声かけ設定を保存"}
 				</Button>

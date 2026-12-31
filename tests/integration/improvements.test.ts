@@ -7,15 +7,19 @@ import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw"
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
+import preferences from "../../migrations/0015_family_briefings.sql?raw";
 import notificationMigration from "../../migrations/0018_improvement_notifications.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
+import { scheduleImprovement } from "../../src/bootstrap/automatic-improvement";
 import { notifyImprovementPulls } from "../../src/bootstrap/notify-improvement-pulls";
+import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
 import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
 import { decision, modelText } from "./gemini-fixtures";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const repository = createImprovementRepository(db);
 beforeAll(async () => {
+	await db.exec(preferences.replace(/\n/g, " "));
 	await db.exec(memorySchema.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(profileMigration.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
@@ -399,4 +403,56 @@ it("reports a confirmed matching workflow failure once without redispatch or exp
 	);
 	expect(fetcher.mock.calls[4]?.[0]).toBe("https://api.line.me/v2/bot/message/push");
 	expect(String(fetcher.mock.calls[4]?.[1]?.body)).toContain("actions/runs/102");
+});
+
+it("honors the family switch and only schedules fixed cases, at most once across concurrent ticks and releases", async () => {
+	const group = `C${"c".repeat(32)}`;
+	const bindings = {
+		DB: db,
+		LINE_ALLOWED_GROUP_ID: group,
+		GH_IMPROVEMENT_TOKEN: "fixture",
+		CF_VERSION_METADATA: { id: crypto.randomUUID() },
+	};
+	const settings = briefingSettings(db, group);
+	const pending = await repository.create(group, "pending", "private fixture");
+	const fetcher = vi.fn(
+		async (_url: RequestInfo | URL, _options?: RequestInit) => new Response(null, { status: 204 }),
+	);
+	const reviews = {
+		repeatedIssues: () => [
+			"private fixture",
+			"improvement:area:private",
+			"improvement:analysis",
+			"improvement:context",
+		],
+	};
+	const tick = () => scheduleImprovement(bindings, reviews, 0, fetcher);
+	expect((await settings.load()).autoImprove).toBe(true);
+	await settings.save({ ...(await settings.load()), autoImprove: false });
+	await tick();
+	expect(fetcher).not.toHaveBeenCalled();
+	await settings.save({ ...(await settings.load()), autoImprove: true });
+	await Promise.all([tick(), tick()]);
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	const { inputs } = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+	expect(inputs.specification).toContain("支出の追加質問");
+	expect(JSON.stringify(inputs)).not.toContain("private");
+	expect(JSON.stringify(inputs)).not.toContain(bindings.CF_VERSION_METADATA.id);
+	expect((await repository.get(group, pending.id))?.status).toBe("pending");
+	expect((await repository.get(group, inputs.request_id))?.status).toBe("dispatched");
+	await db.prepare("UPDATE family_briefings SET settings='{}' WHERE group_id=?").bind(group).run();
+	bindings.CF_VERSION_METADATA.id = crypto.randomUUID();
+	await tick();
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	await db
+		.prepare("UPDATE improvements SET created_at=unixepoch()-90000 WHERE id=?")
+		.bind(inputs.request_id)
+		.run();
+	fetcher.mockRejectedValueOnce(new Error("timeout"));
+	await tick();
+	await tick();
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	const next = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).inputs;
+	expect(next.specification).toContain("見落とした");
+	expect((await repository.get(group, next.request_id))?.status).toBe("uncertain");
 });

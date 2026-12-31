@@ -8,6 +8,7 @@ export interface Preferences {
 	walkMinutes?: number | null | undefined;
 	weatherLinked?: boolean | undefined;
 	locationVersion?: number | undefined;
+	autoImprove?: boolean | undefined;
 	assetReminder: boolean;
 	weather?: "off" | "tokyo" | "saitama" | "chiba" | "yokohama" | undefined;
 	morning: boolean;
@@ -23,6 +24,7 @@ export interface Preferences {
 }
 export const defaults: Preferences = {
 	version: 0,
+	autoImprove: true,
 	assetReminder: false,
 	morning: true,
 	morningAt: "08:00",

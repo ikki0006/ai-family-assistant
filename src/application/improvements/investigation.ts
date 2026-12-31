@@ -147,6 +147,28 @@ export function investigationRequest(
 		return `${request} 追加検証：手元の情報で解決できる例と、新たな許可が必要な例を比較し、必要な確認だけを残すこと。`;
 	return request;
 }
+// Only fixed, reviewed templates may cross the automatic dispatch boundary.
+export function automaticSpecification(key: string) {
+	const issue = automaticIssue(key);
+	if (!issue) return;
+	return `自動改善　${issue}
+架空の例で再現し、原因を調べて最小の修正と再現・反例テストを追加すること。通常のDecisionsと既存のツールを使い、決め打ちの文言や追加の分類呼び出しに頼らない。別の話題、家族同士の会話、取り消し、権限不足、確認待ちを区別すること。実データ・明細をモデルやログに渡さず、承認と重複防止を維持すること。\n検証対象: ${key}`;
+}
+function automaticIssue(key: string) {
+	if (key === "improvement:context")
+		return "追加の質問で手元の情報を見落とした可能性があります。\n同じ話題の続きでは利用可能な記録を再照会し、提示済みの情報を聞き返さないこと。";
+	if (key === "improvement:initiative")
+		return "自分で調べられることを家族に委ねた可能性があります。\n参照できる資料やツールを使って次の一手を提案し、不足する事実や新たな許可だけを尋ねること。";
+	if (key === "improvement:analysis")
+		return `${secretaryIssues[0].text}可能性があります。\n${secretaryIssues[0].test}。`;
+	const symptom = symptoms.find((s) => s.key === key);
+	if (symptom)
+		return `単発の${symptom.text}可能性があります。明確な依頼を処理し、不明点だけ確認すること。`;
+	const area = Object.entries(areas).find(([id]) => key === `improvement:area:${id}`);
+	if (area)
+		return `${area[1]}の依頼で返信やツール利用が漏れた可能性があります。\n明示依頼と短い追加質問の双方で対応し、利用できる記録を確認してから答えること。`;
+}
+
 function scope(key: string) {
 	if (key === "improvement:delivery")
 		return "LINEの送信拒否が別の日にも発生しました。配信全体を調査して改善案を提示してください。架空の天気を含む枠と他の枠を比較し、LINE側の障害も考慮してください。天気が原因と断定せず、設定による抑止・未掲載・送信拒否・結果不明を区別し、自動再送しないこと。権限やインフラの変更が必要なら設計相談に留めてください。";

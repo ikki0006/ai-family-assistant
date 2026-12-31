@@ -48,6 +48,14 @@ const eligible = `eligible AS (
  (effect IN ('none','other') OR (effect='unsearched' AND expected='search'))))
  )`;
 
+const misses = `misses AS (
+ SELECT source,'improvement:analysis' AS issue FROM followups WHERE asset_gap
+ UNION ALL SELECT source,'improvement:area:'||area FROM eligible
+ WHERE matched=0 AND source NOT IN (SELECT source FROM followups WHERE asset_gap)
+ UNION ALL SELECT source,'improvement:plain' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ WHERE ${missed} AND route='respond' AND m.at BETWEEN ?1 AND ?2
+ )`;
+
 const validRelease = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
@@ -204,6 +212,40 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			diagnostics.failure("conversation_review_failed");
 		}
 	}
+	// Count independent requests, never multiple reactions to the same answer.
+	repeatedIssues(now: number, active: string) {
+		if (!validRelease.test(active)) return [];
+		const rows = this.sql
+			.exec<{ issue: string }>(
+				`WITH ${followups}, ${eligible}, ${misses}, signals AS (
+ SELECT source,issue FROM misses
+ UNION ALL SELECT source,'improvement:area:'||area FROM eligible WHERE route='observe'
+ UNION ALL SELECT source,'improvement:silent' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ WHERE ${missed} AND route='observe' AND m.at BETWEEN ?1 AND ?2
+ UNION ALL SELECT prior_source,'improvement:'||f.reply_gap FROM followups f
+ JOIN turn_reviews t ON t.source=f.source
+ WHERE f.reply_gap IN ('context','initiative') AND NOT f.asset_gap
+ AND t.release=?3 AND t.effect IN ('none','other','question')
+ AND NOT EXISTS (SELECT 1 FROM misses WHERE source IN (f.source,f.prior_source))
+ )
+ SELECT issue FROM signals s JOIN turn_reviews r ON r.source=s.source
+ WHERE r.release=?3 AND r.criteria=?4 AND r.route!='unavailable'
+ AND r.effect NOT IN ('unknown','limited','pending') AND r.source NOT LIKE 'postback:%'
+ AND (issue!='improvement:analysis' OR (r.analysis_criteria=?5 AND EXISTS (
+ SELECT 1 FROM followups f JOIN turn_reviews p ON p.source=f.prior_source
+ WHERE f.source=s.source AND p.release=?3 AND p.analysis_criteria=?5)))
+ GROUP BY issue HAVING count(DISTINCT s.source)>=2
+ ORDER BY issue='improvement:analysis' DESC,count(DISTINCT s.source) DESC,issue`,
+				now - rawLifetime,
+				now,
+				active,
+				reviewCriteria,
+				analysisCriteria,
+			)
+			.toArray();
+		return rows.map((row) => row.issue);
+	}
+
 	// Rebuild only the angle of investigation. No text, ids or new evidence after delivery.
 	investigationHint(lineId: string, now: number) {
 		const proposal = this.proposal(lineId, now);
@@ -211,13 +253,7 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 		try {
 			return this.sql
 				.exec<{ reply_gap: string }>(
-					`WITH ${followups}, ${eligible}, misses AS (
- SELECT source,'improvement:analysis' AS issue FROM followups WHERE asset_gap
- UNION ALL SELECT source,'improvement:area:'||area FROM eligible
- WHERE matched=0 AND source NOT IN (SELECT source FROM followups WHERE asset_gap)
- UNION ALL SELECT source,'improvement:plain' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
- WHERE ${missed} AND route='respond' AND m.at BETWEEN ?1 AND ?2
- )
+					`WITH ${followups}, ${eligible}, ${misses}
  SELECT f.reply_gap FROM misses JOIN followups f ON f.prior_source=misses.source
  JOIN family_messages m ON m.id=f.source
  WHERE issue=?3 AND f.reply_gap IN ('context','initiative') ORDER BY m.at DESC,m.id LIMIT 1`,

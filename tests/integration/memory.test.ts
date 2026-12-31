@@ -300,7 +300,7 @@ it("expires memberships with their messages and limits passive bursts without a 
 		expect(store.threads.anchor("old-id")).toBeUndefined();
 		for (let i = 0; i < 120; i++) expect(store.threads.reserveScan(now + i * 60000)).toBe(true);
 		const t = now + 120 * 60000;
-		for (let i = 0; i < 4; i++) expect(store.threads.reserveScan(t)).toBe(true);
+		for (let i = 0; i < 10; i++) expect(store.threads.reserveScan(t)).toBe(true);
 		expect(store.threads.reserveScan(t + 59999)).toBe(false);
 		expect(store.threads.reserveScan(t + 60000)).toBe(true);
 	});

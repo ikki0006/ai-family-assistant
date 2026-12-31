@@ -384,6 +384,15 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 					{checks.failed}回　失効 {checks.stale}回　保存済み情報の参照 {checks.reused}回
 				</p>
 			)}
+			{s.secretary?.inferenceTurns !== undefined && s.secretary.inferenceTurns > 0 && (
+				<p>
+					LINEでAIを使った発言 {s.secretary.inferenceTurns}件　呼び出し {s.secretary.inferenceCalls}
+					回（うち再試行 {s.secretary.retryCalls}回）
+					<br />
+					再試行を除いて5回以上呼び出した発言 {s.secretary.heavyTurns}
+					件。計測済みのテキストのみ集計しています。
+				</p>
+			)}
 			{s.secretary?.retriedTurns !== undefined && (
 				<p>
 					AIの再試行があった会話 {s.secretary.retriedTurns}件　うち再試行で通信が成功した会話{" "}

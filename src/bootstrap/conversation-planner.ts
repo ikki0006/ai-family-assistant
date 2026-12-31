@@ -283,10 +283,16 @@ export class ConversationPlanner {
 			this.log.failure(
 				error instanceof MessageTooLongError ? "conversation_message_too_long" : stage,
 			);
-			if (job.passive && mode !== "respond") return;
+			if (mode === "suggest") return;
 			this.rateLimited = isRateLimit(error);
+			const label = {
+				conversation_context_failed: "会話の準備",
+				conversation_link_failed: "リンクの読み取り",
+				conversation_tool_failed: "回答生成・ツール",
+				conversation_answer_failed: "回答生成",
+			}[stage];
 			return {
-				...preparedTurn({ answer: generationFailure(error, this.log.reference) }, owner),
+				...preparedTurn({ answer: this.log.notice(generationFailure(error), label) }, owner),
 				generated: false,
 			};
 		}
@@ -765,14 +771,14 @@ function unsupportedSearchStatus(text: string) {
 function isRateLimit(error: unknown) {
 	return error instanceof AiUsageLimitError && error.status === 429;
 }
-function generationFailure(error: unknown, reference: string) {
+function generationFailure(error: unknown) {
 	if (error instanceof MessageTooLongError)
 		return "メッセージが長いため、内容を分けて送ってください。";
-	const message =
-		error instanceof AiUsageLimitError
-			? error.guidance
-			: "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
-	return `${message}（確認コード ${reference}）`;
+	if (error instanceof AiUsageLimitError)
+		return error.status === 429
+			? "AIのリクエストが制限されました。少し待ってから、もう一度お試しください。"
+			: "AIの利用設定を確認してください。";
+	return "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
 }
 function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 	return {

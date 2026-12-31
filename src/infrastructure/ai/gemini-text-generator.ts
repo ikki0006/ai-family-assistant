@@ -226,12 +226,13 @@ async function runTurns(
 	if (!declarations.length) return { text: readCompletion(raw) };
 	const command = selectedCommand(raw, initial);
 	if (command) return command;
-	const followup = await readCalls(raw, tools, diagnostics);
-	if (!followup) return { text: readCompletion(raw) };
+	const seen = new Set<string>();
+	const followup = await readCalls(raw, tools, seen, diagnostics);
+	if (!followup || followup === "repeat") return { text: readCompletion(raw) };
 	if (followup.directReply !== undefined) return { text: followup.directReply };
 	const historyTools = tools.filter((t) => t.parametersJsonSchema && !t.answerOnly);
 	if (historyTools.some((t) => followup.names.includes(t.name)))
-		return historyAnswer(request, [...history, ...followup.turns], historyTools, diagnostics);
+		return historyAnswer(request, [...history, ...followup.turns], historyTools, seen, diagnostics);
 	const allowed = followup.answerOnly
 		? []
 		: commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
@@ -251,32 +252,38 @@ async function historyAnswer(
 	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
 	history: unknown[],
 	tools: ReadTool[],
+	seen: Set<string>,
 	diagnostics?: Diagnostics,
 ): Promise<AgentResult> {
 	for (let i = 0; i < 2; i++) {
 		const raw = await readResponse(await request(history, tools), diagnostics);
-		const next = await readCalls(raw, tools, diagnostics);
+		const next = await readCalls(raw, tools, seen, diagnostics);
+		if (next === "repeat") break;
 		if (!next) return { text: readCompletion(raw) };
 		history.push(...next.turns);
 	}
 	return { text: readCompletion(await readResponse(await request(history, []), diagnostics)) };
 }
 
-async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnostics) {
+async function readCalls(
+	raw: unknown,
+	tools: ReadTool[],
+	seen: Set<string>,
+	diagnostics?: Diagnostics,
+) {
 	const turn = calls.parse(raw).candidates[0]?.content;
 	if (!turn) throw new Error("Missing model turn");
 	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	if (!requested.length) return;
-	if (
-		requested.length > 3 ||
-		new Set(
-			requested.map((c) =>
-				tools.some((t) => t.name === c.name && t.parametersJsonSchema)
-					? JSON.stringify([c.name, c.args ?? {}])
-					: c.name,
-			),
-		).size !== requested.length
-	)
+	const keys = requested.map((c) =>
+		tools.some((t) => t.name === c.name && t.parametersJsonSchema)
+			? JSON.stringify([
+					c.name,
+					Object.entries(c.args ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+				])
+			: c.name,
+	);
+	if (requested.length > 3 || new Set(keys).size !== requested.length)
 		throw new ModelFailure("llm_tool_limit");
 	const validated = requested.map((call) => {
 		const tool = tools.find((t) => t.name === call.name);
@@ -288,6 +295,10 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 			throw new ModelFailure("llm_unexpected_tool");
 		return { tool, call };
 	});
+	// The previous responses are already in the model history. Close a repeated
+	// read-only round with a final answer, without replaying the same reads.
+	if (keys.every((key) => seen.has(key))) return "repeat";
+	for (const key of keys) seen.add(key);
 	const parts = await Promise.all(
 		validated.map(async ({ tool, call }) => ({
 			functionResponse: {

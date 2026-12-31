@@ -236,19 +236,44 @@ it("uses only the configured names for routing", () => {
 it("stops pre-routing retrieval after three distinct attempts or a repeated term", async () => {
 	const generate = vi
 		.fn()
-		.mockResolvedValueOnce("星")
-		.mockResolvedValueOnce("雲")
-		.mockResolvedValue("月");
-	const find = vi.fn().mockResolvedValue([]);
+		.mockResolvedValueOnce("星\n雲\n月\n空")
+		.mockResolvedValueOnce("Moon\nＭＯＯＮ")
+		.mockResolvedValue("長".repeat(61));
+	const find = vi.fn(() => []);
+	const batch = vi.fn(async (queries: string[]) => queries.flatMap(find));
 	const decide = vi.fn();
 	const initial = { mode: "respond" as const, lookup: true };
-	const first = await resolveContext(input, initial, { decide }, { generate }, find);
+	const first = await resolveContext(input, initial, { decide }, { generate }, batch);
 	expect(first.rounds).toBe(3);
 	expect(find).toHaveBeenCalledTimes(3);
-	const again = await resolveContext(input, initial, { decide }, { generate }, find);
+	expect(batch).toHaveBeenCalledExactlyOnceWith(["星", "雲", "月"]);
+	const again = await resolveContext(input, initial, { decide }, { generate }, batch);
 	expect(again.rounds).toBe(1);
 	expect(find).toHaveBeenCalledTimes(4);
+	expect(batch).toHaveBeenLastCalledWith(["moon"]);
+	await resolveContext(input, initial, { decide }, { generate }, batch);
+	expect(batch).toHaveBeenCalledTimes(2);
+	expect(generate).toHaveBeenCalledTimes(3);
 	expect(decide).not.toHaveBeenCalled();
+});
+it("reroutes at most once even when Decisions asks for more history", async () => {
+	const generate = vi.fn().mockResolvedValue("星\n月\n雲");
+	const decide = vi.fn().mockResolvedValue({ ...result, needs_history: yes });
+	const found = await resolveContext(
+		input,
+		{ mode: "read", lookup: true, intent: "spending" },
+		{ decide },
+		{ generate },
+		async () => input.candidates,
+	);
+	expect(found).toMatchObject({
+		mode: "read",
+		intent: "spending",
+		thread: "internal-thread",
+		lookup: true,
+	});
+	expect(decide).toHaveBeenCalledOnce();
+	expect(generate).toHaveBeenCalledOnce();
 });
 it("requires approval for a suggestion even if the speaker is clearly addressing the bot", async () => {
 	const decide = vi

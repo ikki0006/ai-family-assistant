@@ -786,7 +786,9 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 			expect(prompts.at(-1)).toContain("架空の公園");
 			await turn("five", "家族の雑談");
 			expect(decisions).toBe(5);
-			expect(sent).toHaveLength(2);
+			expect(sent).toHaveLength(3);
+			expect(sent[2]).toMatch(/Decisions.*HTTP 429.*確認コード [a-f0-9]{8}/);
+			expect(sent[2]).not.toContain("家族の雑談");
 			expect(
 				state.storage.sql.exec("SELECT * FROM thread_members").toArray().length,
 			).toBeGreaterThan(3);

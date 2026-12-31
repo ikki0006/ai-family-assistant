@@ -166,9 +166,9 @@ function automaticIssue(key: string) {
 	if (key === "improvement:context")
 		return "追加の質問で手元の情報を見落とした可能性があります。\n同じ話題の続きでは利用可能な記録を再照会し、提示済みの情報を聞き返さないこと。";
 	if (key === "improvement:initiative")
-		return "自分で調べられることを家族に委ねた可能性があります。\n参照できる資料やツールを使って次の一手を提案し、不足する事実や新たな許可だけを尋ねること。";
+		return "自分で調べられることを家族に委ねた可能性があります。\n参照できる資料やツールを使って次の一手を提案し、不足する事実や新たな許可だけを尋ねること。公開情報の確認が必要な例と検索を断った例で、回答に使った根拠と外部送信の有無を合成試験で比較すること。";
 	if (key === "improvement:analysis")
-		return `${secretaryIssues[0].text}可能性があります。\n${secretaryIssues[0].test}。`;
+		return `${secretaryIssues[0].text}可能性があります。\n${secretaryIssues[0].test}。月を省略した再開と複数月が競合する例を追加し、明細の再提出要求、不要な検索、無断の変更がないことを検証すること。`;
 	const symptom = symptoms.find((s) => s.key === key);
 	if (symptom)
 		return `単発の${symptom.text}可能性があります。明確な依頼を処理し、不明点だけ確認すること。`;

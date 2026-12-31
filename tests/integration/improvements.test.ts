@@ -436,6 +436,7 @@ it("honors the family switch and only schedules fixed cases, at most once across
 	expect(fetcher).toHaveBeenCalledTimes(1);
 	const { inputs } = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
 	expect(inputs.specification).toContain("支出の追加質問");
+	expect(inputs.specification).toContain("複数月が競合");
 	expect(JSON.stringify(inputs)).not.toContain("private");
 	expect(JSON.stringify(inputs)).not.toContain(bindings.CF_VERSION_METADATA.id);
 	expect((await repository.get(group, pending.id))?.status).toBe("pending");

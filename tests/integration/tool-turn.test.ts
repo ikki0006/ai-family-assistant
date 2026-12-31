@@ -4317,25 +4317,31 @@ async function replayState() {
 
 async function seedReplay(shop: string) {
 	const time = Date.parse(at);
-	await createFamilyTasks(db).save(group, "seed", { version: 0, tasks: [] }, [
-		{
-			id: crypto.randomUUID(),
-			title: task,
-			schedule: { at: time, kind: "weekly" },
-			status: "active",
-			nextAt: time,
-			occurrences: [],
-			notifiedDay: null,
-			members: [{ speaker, name: "本人" }],
-		},
-	]);
-	await assetPanel(db, group).saveSpending({
-		month: "2023-04",
-		version: 0,
-		source: "テスト",
-		complete: true,
-		entries: [{ day: "2023-04-02", key: "private-row", shop, yen: 321 }],
-	});
+	const repo = createFamilyTasks(db);
+	expect(
+		await repo.save(group, crypto.randomUUID(), await repo.load(group), [
+			{
+				id: crypto.randomUUID(),
+				title: task,
+				schedule: { at: time, kind: "weekly" },
+				status: "active",
+				nextAt: time,
+				occurrences: [],
+				notifiedDay: null,
+				members: [{ speaker, name: "本人" }],
+			},
+		]),
+	).toBe(true);
+	const panel = assetPanel(db, group);
+	expect(
+		await panel.saveSpending({
+			month: "2023-04",
+			version: (await panel.spending("2023-04")).current.version,
+			source: "テスト",
+			complete: true,
+			entries: [{ day: "2023-04-02", key: "private-row", shop, yen: 321 }],
+		}),
+	).toBe("ok");
 }
 
 function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {

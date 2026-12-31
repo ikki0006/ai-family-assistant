@@ -113,13 +113,14 @@ export function assetQuery(
 	panel: AssetPanel,
 	select: (commit: () => Promise<string>) => void,
 	latest: string,
-	observe?: (result: AssetResult) => void,
+	observe?: (result: AssetResult, target?: import("./review-month").MonthlyTarget) => void,
+	context?: import("./review-month").ReviewContext,
 ): ReadTool {
 	return {
 		name: "read_family_assets",
 		answerOnly: "direct",
 		description:
-			"今回の発言で家族の資産、残高、前月差(summary)、未更新口座(updates)、貯蓄目標の進捗(goal)、すぐ使える額(liquidity)、種類別内訳(breakdown)を聞かれた場合のみ必ず単独で呼ぶ。Moneytree連携分の前週差・週次比較はweekly。資産の話題が続いている場合の「先週からどう変わった？」もweekly。何の比較か曖昧なら呼ばずに聞き返す。金額を推測しない。教育費や修繕費など目的別の積立見通しはplan、家計全体はhousehold、支出の見直しや無駄遣いはspending。今回の発言に金額がある仮定の相談は、単発支出ならexpense、特定の積立を月いくら増やすかならextra。変更や登録には使わない。この照会では更新しない。「家計の入力」でLINEの登録方法を案内。",
+			"家族資産は必ず単独で照会。残高summary、更新updates、貯蓄goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly、積立計画plan、毎月の積立余力そのものを仮定した再試算capacity、家計収支household、カードや月別支出の利用内訳・再確認spending。対象月は自動。金額指定の試算は単発expense、毎月積立extra。履歴で推測しない。読み取り専用。",
 		parametersJsonSchema: {
 			type: "object",
 			properties: { view: { type: "string", enum: [...views, ...questions] } },
@@ -131,7 +132,7 @@ export function assetQuery(
 			const view = views.find((v) => v === args.view);
 			const question = questions.find((v) => v === args.view);
 			if (view) select(async () => assetAnswer(await panel.load(), view));
-			else if (question) select(() => consult(panel, question, latest, observe));
+			else if (question) select(() => consult(panel, question, latest, observe, context));
 			else throw Error("Invalid asset view");
 			return "家族の資産を確認します。";
 		},

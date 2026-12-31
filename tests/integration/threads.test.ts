@@ -77,9 +77,7 @@ it("migrates prior links once, isolates topics, resumes an archived topic after 
 		expect((await store.memoryBatch(token ?? "", now))?.thread).toBe("other0");
 		expect(index.get("abcd1234")?.status).toBe("waiting");
 		expect(index.recent(now)).not.toContain("abcd1234");
-		expect((await store.threadCandidates(now, "灯台の続き")).at(-1)?.summary).toBe(
-			"灯台の予約待ち",
-		);
+		expect((await store.threadCandidates(now, "灯台の続き")).at(0)?.summary).toBe("灯台の予約待ち");
 		const reloaded = new SessionConversationStore(sql, instance.sessions);
 		expect(reloaded.threads.get("abcd1234")?.summary).toBe("灯台の予約待ち");
 		await store.prune(now + 31 * day);
@@ -242,7 +240,7 @@ it("routes an old sixth topic by summary even when all original messages have ex
 		if (!reference) throw Error("missing reference");
 		const snapshot = await store.snapshot(reference, later);
 		if (!snapshot) throw Error("missing snapshot");
-		const run = vi.fn().mockResolvedValue(decision("t5"));
+		const run = vi.fn().mockResolvedValue(decision("t0"));
 		const routed = await routeThread(
 			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
 			store,
@@ -257,6 +255,50 @@ it("routes an old sixth topic by summary even when all original messages have ex
 		expect(routed?.snapshot.messages.map((m) => m.id)).toEqual(["question"]);
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query)).not.toContain("架空の宿");
 	});
+});
+
+it("ends repeated history reads without replaying them or offering writes", async () => {
+	const read = vi.fn(async () => "[]");
+	const lookup = (args: unknown) =>
+		Response.json({
+			candidates: [
+				{
+					finishReason: "STOP",
+					content: {
+						role: "model",
+						parts: [{ functionCall: { name: "search_conversations", args } }],
+					},
+				},
+			],
+		});
+	const run = vi
+		.fn()
+		.mockResolvedValueOnce(lookup({ query: "星", limit: 2 }))
+		.mockResolvedValueOnce(lookup({ limit: 2, query: "星" }))
+		.mockResolvedValueOnce(modelText("見つかりません"));
+	const agent = createGeminiToolAgent(
+		{ gateway: () => ({ run }) } as unknown as Ai,
+		"test",
+		undefined,
+		5000,
+	);
+	expect(
+		await agent(
+			{ system: "test", messages: [] },
+			[
+				{
+					name: "search_conversations",
+					description: "test",
+					parametersJsonSchema: { type: "object" },
+					read,
+				},
+			],
+			[{ name: "write", description: "test" }],
+		),
+	).toEqual({ text: "見つかりません" });
+	expect(read).toHaveBeenCalledOnce();
+	expect(run).toHaveBeenCalledTimes(3);
+	expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
 });
 
 it("allows distinct parallel history queries and keeps subsequent calls read-only", async () => {
@@ -328,12 +370,14 @@ it("reassigns an initial topic after reading a month-retained original outside t
 		if (!ref) throw Error();
 		const snapshot = await store.snapshot(ref, now);
 		if (!snapshot) throw Error();
+		const hits = await store.originals({ query: ["星の話", "天文台", "17時"], limit: 2 }, now);
+		expect(hits.map((m) => m.id)).toEqual(["star24", "old", "star23"]);
 		const initial = (await decision("t0").json()) as { answers: Record<string, unknown> };
 		initial.answers.needs_history = { noul: 1, confidence: 1 };
 		const run = vi
 			.fn()
 			.mockResolvedValueOnce(Response.json(initial))
-			.mockResolvedValueOnce(modelText("天文台"))
+			.mockResolvedValueOnce(modelText("観測\n天文台\n17時"))
 			.mockResolvedValueOnce(decision("t0"));
 		const routed = await routeThread(
 			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
@@ -346,6 +390,7 @@ it("reassigns an initial topic after reading a month-retained original outside t
 		expect(run).toHaveBeenCalledTimes(3);
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query)).not.toContain("17時開館");
 		expect(JSON.stringify(run.mock.calls[2]?.[0].query)).toContain("17時開館");
+		expect(routed?.snapshot.messages.filter((m) => m.id === "old")).toHaveLength(1);
 		expect(routed?.thread).toBe("sky");
 		expect(store.threads.anchor("request")).toBe("sky");
 		expect(routed?.requireApproval).toBe(true);
@@ -751,6 +796,8 @@ it("attributes one outcome per original request to the running release, includin
 		store.reviews.sending("unknown");
 		store.reviews.start("first", "respond", "direct", true, undefined, undefined, active);
 		const meter = new TurnUsage();
+		meter.retries = 2;
+		meter.recovered = 1;
 		meter.calls = 2;
 		meter.record("gemini-helium", { promptTokenCount: 100, candidatesTokenCount: 10 });
 		store.reviews.usage("plain", active, meter);
@@ -767,6 +814,7 @@ it("attributes one outcome per original request to the running release, includin
 		const reopened = new SessionConversationStore(sql, instance.sessions).reviews;
 		expect(reopened.comparison(now)).toBeNull();
 		expect(reopened.comparison(now, "unknown")).toBeNull();
+		expect(reopened.secretary(now)).toMatchObject({ retriedTurns: 1, recoveredTurns: 1 });
 		const stats = reopened.comparison(now, active);
 		expect(stats).toMatchObject({
 			status: "small",
@@ -784,6 +832,16 @@ it("attributes one outcome per original request to the running release, includin
 			},
 		});
 		expect(JSON.stringify(stats)).not.toMatch(/秘密|first|source|criteria/);
+		const heavy = new TurnUsage();
+		heavy.calls = 5;
+		store.reviews.usage("unknown", active, heavy);
+		store.reviews.usage("pending", active, new TurnUsage());
+		expect(reopened.secretary(now)).toMatchObject({
+			inferenceTurns: 2,
+			inferenceCalls: 7,
+			retryCalls: 2,
+			heavyTurns: 1,
+		});
 		expect(reopened.comparison(now, crypto.randomUUID())?.current).toBeNull();
 		sql.exec("UPDATE turn_reviews SET criteria='old' WHERE source='first'");
 		expect(reopened.comparison(now, active)?.status).toBe("changed");
@@ -869,5 +927,65 @@ it("compares requested capabilities with observed calls without reusing uncertai
 		await store.forget("plain", now);
 		expect(reopened.areas(now)?.[0]?.unused).toBe(2);
 		expect(reopened.areas(now + 31 * day)).toEqual([]);
+	});
+});
+it("orders simultaneous shares and follow-ups by insertion, independent of random ids", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await add(store, "z", now, "リンク", "topic");
+		await add(store, "a", now, "読んで", "topic");
+		expect((await store.threadHistory("topic", now)).map((m) => m.id)).toEqual(["z", "a"]);
+		await add(store, "after", now, "別のリンク", "topic");
+		const snap = await store.snapshot({ messageId: "a", epoch: store.meta().epoch }, now);
+		expect(snap?.messages.map((m) => m.id)).toEqual(["z", "a"]);
+	});
+});
+
+it("indexes delivered same-topic references across restart, excludes uncertain sends and forgets removed roots", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const sql = state.storage.sql;
+		const store = new SessionConversationStore(sql, instance.sessions);
+		for (let i = 0; i < 46; i++) {
+			const source = String(i);
+			await add(store, source, now - 200, "架空の月別集計", "first");
+			const id = `answer:${source}`;
+			sql.exec(
+				"INSERT INTO family_messages VALUES(?,?,'2024-04-01',?,'assistant')",
+				id,
+				id,
+				now - 100,
+			);
+			store.threads.link(id, i === 0 ? "different" : "first");
+			sql.exec(
+				"INSERT INTO turn_reviews(source,delivery,address,route,effect,asset_result) VALUES(?,?,'direct','read','other','available')",
+				source,
+				i === 1 ? "unknown" : "accepted",
+			);
+			sql.exec("INSERT INTO monthly_references VALUES(?,?,'2024-01','spending')", source, source);
+		}
+		sql.exec("DELETE FROM schema_steps WHERE name='delivered-targets-v1'");
+		for (let restart = 0; restart < 2; restart++) {
+			const next = new SessionConversationStore(sql, instance.sessions);
+			expect(sql.exec("SELECT count(*) AS n FROM reply_targets").one().n).toBe(44);
+			expect(next.reviews.targets("first", "answer:2")).toMatchObject([
+				{ kind: "spending", month: "2024-01" },
+			]);
+			expect(next.reviews.targets("different", "answer:2")).toEqual([]);
+		}
+		const items = [
+			{ position: 1, id: "a", version: 3 },
+			{ position: 2, id: "b", version: 3 },
+		];
+		for (let restart = 0; restart < 2; restart++) {
+			store.reviews.rememberTargets("answer:2", "2", new Set(["list_collections"]), false, items);
+			const reader = new SessionConversationStore(sql, instance.sessions).reviews;
+			expect(reader.order("first")).toEqual(items);
+			expect(reader.order("first", "answer:2")).toEqual(items);
+			expect(reader.order("first", "answer:3")).toEqual([]);
+			expect(reader.order("different")).toEqual([]);
+		}
+		sql.exec("DELETE FROM family_messages WHERE id='2'");
+		expect(store.reviews.targets("first", "answer:2")).toEqual([]);
+		expect(store.reviews.order("first")).toEqual([]);
 	});
 });

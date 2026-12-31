@@ -77,27 +77,30 @@ export class ThreadRepository {
 			.toArray();
 	}
 	recent(before: number) {
-		return this.candidates(before, "").map((t) => t.id);
+		return this.sql
+			.exec<{ id: string }>(
+				"SELECT id FROM threads WHERE last_message_at<=? ORDER BY last_message_at DESC,id LIMIT 5",
+				before,
+			)
+			.toArray()
+			.map((t) => t.id);
 	}
-	candidates(before: number, text: string) {
-		const recent = this.sql
-			.exec<ConversationThread>(
-				"SELECT * FROM threads WHERE last_message_at<=? ORDER BY last_message_at DESC,id LIMIT 5",
-				before,
-			)
-			.toArray();
+	candidates(before: number, text: string, related: string[], anchor?: string) {
 		const terms = keywords(text);
-		if (!terms.length || recent.length < 5) return recent;
-		const score = terms.map(() => " (instr(lower(title||' '||summary),?)>0) ").join("+");
-		const extra = this.sql
-			.exec<ConversationThread>(
-				`SELECT * FROM (SELECT *,${score} AS score FROM threads WHERE last_message_at<=? AND id NOT IN (?,?,?,?,?)) WHERE score>0 ORDER BY score DESC,last_message_at DESC,id LIMIT 3`,
+		const match = terms.map(() => "(instr(lower(t.title||' '||t.summary),?)>0)").join("+") || "0";
+		return this.sql
+			.exec<ConversationThread & { score: number }>(
+				`SELECT t.*, ( ${match} )*4
+			+ CASE WHEN t.id=? THEN 3 ELSE 0 END
+			+ 2* (t.status='waiting' OR EXISTS (SELECT 1 FROM thread_actions a WHERE a.thread=t.id))
+			+ (t.id IN (SELECT thread FROM thread_members WHERE message_id IN (SELECT value FROM json_each(?)))) AS score
+			FROM threads t WHERE t.last_message_at<=? ORDER BY score DESC,t.id LIMIT 9`,
 				...terms,
+				anchor ?? null,
+				JSON.stringify(related),
 				before,
-				...recent.map((t) => t.id),
 			)
 			.toArray();
-		return [...recent, ...extra];
 	}
 	action(thread: string) {
 		return this.sql

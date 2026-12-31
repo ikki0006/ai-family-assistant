@@ -24,6 +24,21 @@ function selectedPaths(paths: unknown, manifest: string[]): string[] {
 	return paths;
 }
 
+function testedSpecification(value: Record<string, unknown>) {
+	const fields = [
+		value.specification,
+		value.example,
+		value.expected,
+		value.counterexample,
+		value.preserve,
+	];
+	if (!fields.every((v): v is string => typeof v === "string" && !!v.trim())) return;
+	const [spec, example, expected, counter, preserve] = fields.map((v) => v.trim());
+	if (!spec || spec.length < 5 || example === counter) return;
+	const text = `${spec}\n再現：${example} → ${expected}\n反例：${counter} → ${preserve}`;
+	if (text.length <= 1000) return text;
+}
+
 function consultation(
 	raw: unknown,
 	revision: string,
@@ -46,15 +61,15 @@ function consultation(
 			choices: validChoices(value.choices) ? value.choices : [],
 		};
 	}
-	if (
-		propose &&
-		paths.length > 0 &&
-		value?.action === "improve" &&
-		typeof value.specification === "string" &&
-		value.specification.trim().length >= 5 &&
-		value.specification.length <= 1000
-	) {
-		const specification = `${value.specification}\n\n調査コミット: ${revision}\n参照: ${paths.join(", ")}`;
+	if (propose && paths.length > 0 && value?.action === "improve") {
+		const tested = testedSpecification(value);
+		if (!tested)
+			return {
+				action: "clarify",
+				question: "改善案の再現例と反例を確認できなかったため、承認には進めません。",
+				choices: [],
+			};
+		const specification = `${tested}\n\n調査コミット: ${revision}\n参照: ${paths.join(", ")}`;
 		if (specification.length <= 1500) return { action: "improve", specification };
 	}
 	throw new Error("Invalid source consultation");

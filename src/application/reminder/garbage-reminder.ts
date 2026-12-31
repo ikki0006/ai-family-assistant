@@ -1,14 +1,15 @@
-import { JST, formatJst } from "../../core/jst";
+import { formatJst } from "../../core/jst";
 import type {
+	CollectionMove,
 	GarbageSchedule,
 	GarbageScheduleStore,
 	ReminderLedger,
 } from "../ports/garbage-schedule";
-import type { PushSender } from "../ports/push-sender";
 
-import { holidayUrl, holidays, season } from "./collection-check";
+import { covers, daysIn } from "../../domain/reminders/period";
+import { holidayUrl, regularLabels, reviewWindow, season } from "./collection-check";
 const DAY = 86_400_000;
-export const REMINDER_HOURS_JST = { evening: 23, morning: 8 } as const;
+
 export const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
 
 // The target is a JST calendar date represented by its UTC components.
@@ -16,49 +17,47 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 	const date = target.toISOString().slice(0, 10);
 	if (date < schedule.validFrom || date > schedule.validThrough) return null;
 	const override = schedule.overrides[date];
-	const specialPeriod = holidays(season(date)).includes(date);
-	if (specialPeriod && override === undefined) return { labels: [], unconfirmed: true };
-	const labels =
-		override ??
-		schedule.rules
-			.filter(
-				(rule) =>
-					rule.weekday === target.getUTCDay() &&
-					(!rule.weeks || rule.weeks.includes(Math.ceil(target.getUTCDate() / 7))),
-			)
-			.map((rule) => rule.label);
-	return { labels: [...new Set(labels)], unconfirmed: false };
+	if (override === undefined && schedule.pauses?.some((p) => covers(p, date)))
+		return { labels: [], unconfirmed: false };
+	if (override !== undefined) return { labels: [...new Set(override)], unconfirmed: false };
+	const specialPeriod = covers(reviewWindow(season(date)), date);
+	if (specialPeriod && !schedule.moves?.some((m) => season(m.from) === season(date)))
+		return { labels: [], unconfirmed: true };
+	const moves = schedule.moves?.filter((m) => m.from === date || m.to === date) ?? [];
+	const labels = new Set(regularLabels(schedule, target));
+	for (const move of moves) {
+		if (move.from === date) labels.delete(move.label);
+		else labels.add(move.label);
+	}
+	return {
+		labels: [...labels],
+		unconfirmed: false,
+		...(moves.length ? { moves, source: holidayUrl } : {}),
+	};
+}
+export function describeTransfers(moves: CollectionMove[] = []) {
+	return moves
+		.map(
+			(m) =>
+				`${m.label}${m.includes.length ? `（${m.includes.join("・")}を含む）` : ""}は${m.from}から${m.to}に振替。`,
+		)
+		.join("\n");
 }
 
-export function collectionTarget(scheduledTime: number) {
-	const local = new Date(scheduledTime + JST);
-	const hour = local.getUTCHours();
-	if (
-		local.getUTCMinutes() > 10 ||
-		![REMINDER_HOURS_JST.evening, REMINDER_HOURS_JST.morning].some((value) => value === hour)
-	)
-		return null;
-	const evening = hour === REMINDER_HOURS_JST.evening;
-	const target = new Date(local.getTime() + (evening ? DAY : 0));
-	const date = target.toISOString().slice(0, 10);
-	return { date, target, evening };
-}
-export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: number) {
-	const timing = collectionTarget(scheduledTime);
-	if (!timing) return null;
-	const { date, target, evening } = timing;
+export function collectionNotice(schedule: GarbageSchedule, date: string, evening: boolean) {
+	const target = new Date(date);
 	const collection = collectionOn(schedule, target);
 	if (!collection) return null;
 	const title = `${evening ? "明日" : "今日"}（${target.getUTCMonth() + 1}/${target.getUTCDate()}）のごみ・資源`;
 	const key = `garbage:${date}:${evening ? "evening" : "morning"}`;
-	const year = season(date);
-	if (schedule.closureYear === year && holidays(year).includes(date)) {
+	const closure = schedule.closure;
+	if (closure && covers(closure, date)) {
 		if (collection.labels.length)
 			return {
 				key,
 				text: `${title}\n家族の個別設定　${collection.labels.join("・")}（区の公式日程は休止）\n${holidayUrl}`,
 			};
-		const conflict = holidays(year)
+		const conflict = daysIn(closure)
 			.filter((d) => d >= schedule.validFrom && d <= schedule.validThrough)
 			.flatMap((d) =>
 				schedule.overrides[d]?.length
@@ -66,17 +65,23 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 					: [],
 			);
 		return {
-			key: `garbage:${year}-12-31:closed`,
-			text: `練馬区の公式日程を確認しました。12月31日〜1月3日は資源回収・ごみ収集がお休みです。${conflict.length ? `家族の個別設定を優先して残していますが、公式案内と異なります。出す前に確認してください。\n${conflict.join("\n")}` : ""}\n${holidayUrl}`,
+			key: `garbage:${closure.from}:closed`,
+			text: `練馬区の公式日程を確認しました。${closure.from}〜${closure.through}は資源回収・ごみ収集がお休みです。${conflict.length ? `家族の個別設定を優先して残していますが、公式案内と異なります。出す前に確認してください。\n${conflict.join("\n")}` : ""}\n${holidayUrl}`,
 		};
 	}
 	if (collection.unconfirmed) {
 		return {
-			key: `garbage:${year}-12-31:unknown`,
+			key: `garbage:${reviewWindow(season(date)).from}:unknown`,
 			text: `${title}\n年末年始の特別日程は未確認です。通常の曜日から推測せず、公式発表を再確認します。\n${holidayUrl}`,
 		};
 	}
 	const { labels } = collection;
+	const transfers = evening ? describeTransfers(collection.moves) : "";
+	if (transfers)
+		return {
+			key,
+			text: [title, ...labels.map((label) => `・${label}`), transfers, holidayUrl].join("\n"),
+		};
 	if (labels.length === 0) return null;
 	return {
 		key,
@@ -84,44 +89,30 @@ export function planGarbageReminder(schedule: GarbageSchedule, scheduledTime: nu
 	};
 }
 
-export async function sendGarbageReminder(
-	dependencies: {
-		store: GarbageScheduleStore;
-		ledger: ReminderLedger;
-		sender: PushSender;
-		groupId: string;
-	},
-	scheduledTime: number,
-	now: number,
+export async function pendingCollections(
+	store: GarbageScheduleStore,
+	ledger: Pick<ReminderLedger, "wasSent">,
+	group: string,
+	day: string,
+	evening: boolean,
 ) {
-	if (now < scheduledTime || now - scheduledTime > 15 * 60_000) return;
-	if (!collectionTarget(scheduledTime)) return;
-	const schedule = await dependencies.store.load();
-	if (!schedule) throw new Error("Garbage schedule missing");
-	const reminder = planGarbageReminder(schedule, scheduledTime);
-	if (reminder) {
-		const key = `${dependencies.groupId}:${reminder.key}`;
-		if (!(await dependencies.ledger.wasSent(key))) {
-			// LINE deduplicates concurrent/retried sends via the same retry key.
-			await dependencies.sender.push(dependencies.groupId, reminder.text, key);
-			await dependencies.ledger.markSent(key, now);
-		}
+	const schedule = await store.load();
+	if (!schedule) return [];
+	const notice = collectionNotice(schedule, day, evening);
+	const notes = notice ? [notice] : [];
+	const remaining = (Date.parse(schedule.validThrough) - Date.parse(day)) / DAY;
+	if (!schedule.automatic && remaining >= 0 && remaining < 30)
+		notes.push({
+			key: `garbage:${schedule.validThrough}:expiry`,
+			text: `ごみ収集の登録日程は${schedule.validThrough}までです。次の年度の曜日は地区によって異なるので、地区を確認して更新してください。\n${CALENDAR_URL}`,
+		});
+	const pending = [];
+	for (const note of notes) {
+		const key = `${group}:${note.key}`;
+		if (!(await ledger.wasSent(key))) pending.push({ ...note, key });
 	}
-	const local = formatJst(scheduledTime);
-	const daysLeft = (Date.parse(schedule.validThrough) - Date.parse(local.slice(0, 10))) / DAY;
-	if (local.slice(11, 16) === "08:00" && daysLeft >= 0 && daysLeft < 30) {
-		const expiryKey = `${dependencies.groupId}:garbage:${schedule.validThrough}:expiry`;
-		if (!(await dependencies.ledger.wasSent(expiryKey))) {
-			await dependencies.sender.push(
-				dependencies.groupId,
-				`ごみ収集の登録日程は${schedule.validThrough}までです。次の年度の曜日は地区によって異なるので、地区を確認して更新してください。\n${CALENDAR_URL}`,
-				expiryKey,
-			);
-			await dependencies.ledger.markSent(expiryKey, now);
-		}
-	}
+	return pending;
 }
-
 export function collectionDays(schedule: GarbageSchedule, now: number) {
 	const today = formatJst(now).slice(0, 10);
 	const start = Date.parse(today);
@@ -130,7 +121,10 @@ export function collectionDays(schedule: GarbageSchedule, now: number) {
 		const target = new Date(start + i * 86400000);
 		const entry = collectionOn(schedule, target);
 		const date = target.toISOString().slice(0, 10);
-		if (entry && (entry.labels.length || entry.unconfirmed || schedule.overrides[date])) {
+		if (
+			entry &&
+			(entry.labels.length || entry.moves?.length || entry.unconfirmed || schedule.overrides[date])
+		) {
 			days.push({ date, ...entry });
 		}
 	}

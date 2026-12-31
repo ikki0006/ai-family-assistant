@@ -300,8 +300,23 @@ it("expires memberships with their messages and limits passive bursts without a 
 		expect(store.threads.anchor("old-id")).toBeUndefined();
 		for (let i = 0; i < 120; i++) expect(store.threads.reserveScan(now + i * 60000)).toBe(true);
 		const t = now + 120 * 60000;
-		for (let i = 0; i < 4; i++) expect(store.threads.reserveScan(t)).toBe(true);
+		for (let i = 0; i < 10; i++) expect(store.threads.reserveScan(t)).toBe(true);
 		expect(store.threads.reserveScan(t + 59999)).toBe(false);
 		expect(store.threads.reserveScan(t + 60000)).toBe(true);
+	});
+});
+
+it("keeps twenty earlier messages plus the event, excluding later arrivals tied on timestamp", async () => {
+	await runInDurableObject(stub(), async (instance, state) => {
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		for (let i = 0; i < 21; i++) await store.append(message(`m${i}`), `m${i}`, now);
+		const ref = await store.append(message("target"), "target", now);
+		await store.append(message("after"), "after", now);
+		if (!ref) throw Error("missing target");
+		const snapshot = await store.snapshot(ref, now);
+		expect(snapshot?.messages.map((m) => m.id)).toEqual([
+			...Array.from({ length: 20 }, (_, i) => `m${i + 1}`),
+			"target",
+		]);
 	});
 });

@@ -243,7 +243,7 @@ it("limits budget prompts to enabled, eligible topics and calendar events", asyn
 import {
 	investigation,
 	investigationRequest,
-} from "../../src/application/improvements/reminder-investigation";
+} from "../../src/application/improvements/investigation";
 
 it("keeps symptoms independent and only accepts discussion of a known repeated symptom", async () => {
 	const stats = {
@@ -577,6 +577,7 @@ it("uses one slot for a timely preparation or the forecast without a competing g
 	expect(
 		shortlist([reminder(morning), soon, reminder(morning + 183 * 86400000)], morning, true),
 	).toEqual([soon]);
+	expect(shortlist([event, general], morning, false)).toEqual([event]);
 	expect(shortlist([later, general], morning, true)).toEqual([]);
 	expect(shortlist([later, general, event], morning, true)).toEqual([event]);
 	expect(shortlist([later, general], morning, false)).toEqual([later, general]);
@@ -614,4 +615,111 @@ it("uses one slot for a timely preparation or the forecast without a competing g
 	};
 	expect(slots(weatherOnly, morning + 25 * 3600000)).toEqual([]);
 	expect(slots(weatherOnly, morning + 86400000)).toHaveLength(1);
+});
+
+it("provides bounded topic preferences only to the known owner and never adds an action", async () => {
+	const item = { kind: "topic" as const, topic, text: "外出の候補を相談", key: "key" };
+	const fact = {
+		id: "hidden",
+		subject: "owner-id",
+		key: "好み:外出",
+		text: "外出は屋内を優先",
+		sourceIds: ["secret"],
+		updatedAt: morning,
+		expiresAt: null,
+	};
+	const generate = vi.fn().mockResolvedValue('{"index":null}');
+	const run = async (owner: string | null, text: string) => {
+		generate.mockClear();
+		const choice = await chooseSuggestion(
+			[{ ...item, topic: { ...topic, owner }, text }],
+			defaults,
+			morning,
+			{ generate },
+			false,
+			[
+				fact,
+				{ ...fact, text: "外出は屋外を優先", expiresAt: morning },
+				{ ...fact, text: "秘密の金額を送る" },
+			],
+		);
+		expect(choice.decision).toBe("declined");
+		expect(generate).toHaveBeenCalledOnce();
+		return JSON.stringify(generate.mock.calls);
+	};
+	const first = await run(topic.owner, item.text);
+	expect(first).toContain(fact.text);
+	expect(first).not.toMatch(/owner-id|hidden|secret|秘密の金額|外出は屋外を優先/);
+	expect(await run(null, item.text)).not.toContain(fact.text);
+	expect(await run("other", item.text)).not.toContain(fact.text);
+	expect(await run(topic.owner, "食事の相談")).not.toContain(fact.text);
+});
+
+it("uses corrections only as fixed test guidance for a known approved investigation", () => {
+	const key = () => "improvement:analysis";
+	const base = investigationRequest(true, key);
+	expect(investigationRequest(true, key, () => "initiative")).toContain("新たな許可");
+	expect(investigationRequest(true, key, () => "context")).toContain("別の対象");
+	expect(investigationRequest(true, key, () => "foreign")).toBe(base);
+	expect(investigationRequest(false, key, () => "initiative")).toBeUndefined();
+	expect(
+		investigationRequest(
+			true,
+			() => "foreign",
+			() => "initiative",
+		),
+	).toBeUndefined();
+});
+
+it("SK29 respects precise forecast intervals without changing normal near-event filtering", async () => {
+	const { weatherAdvice } = await import("../../src/domain/proactive/weather");
+	const { rainWindow } = await import("../../src/application/proactive/priority");
+	const { slots } = await import("../../src/domain/proactive/schedule");
+	const at = (hour: number) => Date.parse("2031-06-03T00:00:00+09:00") + hour * 3600000;
+	const settings = { ...defaults, weather: "tokyo" as const };
+	const slot = slots(settings, at(11))[0];
+	if (!slot) throw Error("no slot");
+	const storm = weatherAdvice(settings, slot, at(11), {
+		issued: at(11),
+		temperatures: [],
+		rain: [{ at: at(14), end: at(16), chance: 95 }],
+	});
+	if (!storm) throw Error("missing forecast");
+	expect(storm.message).toContain("14〜16時");
+	const events = [14, 15, 16].map((h) => ({
+		title: "予定",
+		occurrence: String(h),
+		start: `2031-06-03 ${h}:00`,
+		endExclusive: `2031-06-03 ${h}:30`,
+		allDay: false,
+	}));
+	expect(candidates(settings, slot, at(11), [], events)).toEqual([]);
+	const expanded = candidates(
+		settings,
+		slot,
+		at(11),
+		[],
+		events,
+		new Set(),
+		rainWindow(storm.rainAt, storm.rainUntil),
+	);
+	expect(expanded.map((c) => c.kind === "calendar" && c.occurrence)).toEqual(["14", "15"]);
+});
+import { checklistChange } from "../../src/application/proactive/revisions";
+it("SK31 only compares two complete, unambiguous checklists and keeps packed items distinct from removed ones", () => {
+	const before = "# 旅行\n- [ ] 地図\n- [x] 帽子";
+	const after = "# 旅行\n- [x] 帽子\n- [ ] 上着\n- [x] 財布";
+	expect(checklistChange(before, after)).toBe(
+		"地図は準備リストから外れました。上着が追加されました。",
+	);
+	for (const content of [
+		before,
+		before.replace("[ ]", "[x]"),
+		after.replace("旅行", "別件"),
+		`${after}\n補足`,
+		`${after}\n- [ ] 帽子`,
+		`${after}\n- [ ] パスワード`,
+		"",
+	])
+		expect(checklistChange(before, content)).toBeUndefined();
 });

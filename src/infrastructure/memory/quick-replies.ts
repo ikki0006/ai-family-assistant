@@ -41,6 +41,23 @@ export class QuickReplies {
 				button.data.slice(3),
 			);
 	}
+	// Only the original family button on the quoted or immediately preceding LINE delivery.
+	declinable(origin: string | undefined, now: number) {
+		if (!origin) return;
+		const rows = this.sql
+			.exec<{ thread: string; id: string }>(
+				`SELECT m.thread,q.id FROM quick_replies q JOIN thread_members m ON m.message_id=json_extract(q.payload,'$.origin')
+ JOIN family_deliveries d ON d.slot=json_extract(q.payload,'$.slot')
+ WHERE (m.line_id=? OR m.message_id=?) AND q.expires>? AND q.owner='family'
+ AND json_extract(q.payload,'$.kind')='briefing' AND json_extract(q.payload,'$.reaction')='dismiss'
+ AND d.status='sent' AND d.candidate IS NOT NULL AND d.reaction IS NULL LIMIT 2`,
+				origin,
+				origin,
+				now,
+			)
+			.toArray();
+		if (rows.length === 1 && rows[0]) return { thread: rows[0].thread, button: `qr:${rows[0].id}` };
+	}
 	consume(
 		data: string,
 		speaker: string | undefined,
@@ -76,19 +93,10 @@ export class QuickReplies {
 }
 
 function mayConsume(choice: ReplyChoice, owner: string | null, speaker: string | undefined) {
-	if (choice.kind === "finance") return !!speaker && speaker !== "unknown" && owner === speaker;
-	if (choice.kind === "change" && choice.change.type === "calendar")
-		return (
-			!!speaker && speaker === owner && speaker === choice.change.actor && speaker !== "unknown"
-		);
+	const own = !!speaker && speaker !== "unknown" && owner === speaker;
+	if (choice.kind === "finance") return own;
+	if (choice.kind === "change") return mayConfirmChange(choice.change, owner, speaker);
 	if (choice.kind === "erase" && choice.personal && owner !== speaker) return false;
-	if (
-		choice.kind === "change" &&
-		choice.change.type === "schedule" &&
-		owner !== speaker &&
-		personalTask(choice.change.command)
-	)
-		return false;
 	if (choice.kind === "task_complete" && choice.owner !== speaker) return false;
 	if (owner && (!speaker || speaker === "unknown")) return false;
 	return true;
@@ -99,4 +107,16 @@ function personalTask(command: import("../../application/ports/schedule-command"
 		command.type === "complete_task" ||
 		(command.type === "create_task" && command.names.includes("自分"))
 	);
+}
+
+function mayConfirmChange(
+	change: import("../../application/ports/quick-reply").ConfirmedChange,
+	owner: string | null,
+	speaker: string | undefined,
+) {
+	if (!speaker || speaker === "unknown") return false;
+	if (change.type === "preferences" || change.type === "rule" || change.type === "memory")
+		return speaker === owner;
+	if (change.type === "calendar") return speaker === owner && speaker === change.actor;
+	return change.type !== "schedule" || speaker === owner || !personalTask(change.command);
 }

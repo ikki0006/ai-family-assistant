@@ -3,6 +3,7 @@ export type FailureCode =
 	| "thread_migration_mismatch"
 	| "llm_rate_or_budget_limited"
 	| "garbage_reminder_failed"
+	| "improvement_dispatch_failed"
 	| "improvement_notification_failed"
 	| "conversation_snapshot_failed"
 	| "conversation_context_failed"
@@ -49,4 +50,4 @@ export type ConfigurationIssue =
 	| "missing_access_token"
 	| "invalid_group_id";
 
-export type AssetResult = "available" | "empty" | "failed";
+export type AssetResult = "limited" | "available" | "empty" | "failed";

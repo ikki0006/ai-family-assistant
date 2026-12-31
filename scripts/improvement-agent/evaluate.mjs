@@ -81,6 +81,8 @@ export async function evaluate(cases, baseline) {
 }
 
 const labels = {
+	action: "行動が必要な事例",
+	rest: "静観が必要な事例",
 	route: "宛先と話題",
 	line: "LINE表示",
 	approval: "操作承認",

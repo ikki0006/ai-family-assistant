@@ -123,3 +123,34 @@ test("applies small exact edits and rejects ambiguous or unseen sources", async 
 		/exactly once/,
 	);
 });
+
+test("replans an unmatched first edit once without blindly applying a guess", async () => {
+	const bodies = [];
+	const result = await generateFiles(input, async (_, options) => {
+		bodies.push(JSON.parse(JSON.parse(options.body).input));
+		return response(
+			JSON.stringify([
+				{
+					path: files[0].path,
+					edits: [{ old: bodies.length === 1 ? "missing" : "example", new: "short" }],
+				},
+			]),
+		);
+	});
+	assert.equal(bodies.length, 2);
+	assert.match(bodies[1].repair.editError, /unique/);
+	assert.deepEqual(bodies[1].sources, input.sources);
+	assert.equal(result[0].content, files[0].content);
+	let calls = 0;
+	await assert.rejects(
+		() =>
+			generateFiles(input, async () => {
+				calls++;
+				return response(
+					JSON.stringify([{ path: files[0].path, edits: [{ old: "absent", new: "short" }] }]),
+				);
+			}),
+		/exactly once/,
+	);
+	assert.equal(calls, 2);
+});

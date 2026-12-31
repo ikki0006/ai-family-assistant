@@ -1,5 +1,5 @@
 import type { Session, Sessions } from "agents/sessions";
-import { conversationBudgetBytes } from "../../application/conversation/conversation";
+import { conversationBudgetBytes, priorTurns } from "../../application/conversation/conversation";
 import type {
 	ConversationMessage,
 	ConversationSnapshot,
@@ -68,6 +68,14 @@ export class SessionConversationStore implements ConversationStore {
 			"CREATE TABLE IF NOT EXISTS family_summaries (day TEXT PRIMARY KEY,text TEXT NOT NULL,through_at INTEGER NOT NULL)",
 		);
 		sql.exec("CREATE TABLE IF NOT EXISTS family_resets (id TEXT PRIMARY KEY,at INTEGER NOT NULL)");
+	}
+	// Retain the original for summaries, excluding preference settings from learned facts.
+	settingsSource(id: string) {
+		this.sql.exec(
+			"INSERT OR IGNORE INTO memory_processed SELECT id,at FROM family_messages WHERE id=? AND role='user'",
+			id,
+		);
+		this.sql.exec("DELETE FROM memory_lease");
 	}
 	hasUserMessage(id: string) {
 		return (
@@ -368,15 +376,19 @@ export class SessionConversationStore implements ConversationStore {
 		}
 		return history.reverse();
 	}
-	async threadCandidates(before: number, text = "") {
+	async threadCandidates(before: number, text = "", related: string[] = [], anchor?: string) {
 		return Promise.all(
-			this.threads.candidates(before, text).map(async ({ id, title, summary, status }) => ({
-				id,
-				title,
-				summary,
-				status,
-				messages: await this.threadHistory(id, before, 3),
-			})),
+			this.threads
+				.candidates(before, text, related, anchor)
+				.map(async ({ id, title, summary, status, score }) => ({
+					score,
+					id,
+					title,
+					summary,
+					status,
+					monthly: this.reviews.hasMonthly(id, before),
+					messages: await this.threadHistory(id, before, 3),
+				})),
 		);
 	}
 	async search(filter: HistoryFilter, before: number): Promise<HistoryEntry[]> {
@@ -392,15 +404,20 @@ export class SessionConversationStore implements ConversationStore {
 			};
 		});
 	}
-	async originals(filter: HistoryFilter, before: number): Promise<ConversationMessage[]> {
-		const result: ConversationMessage[] = [];
-		const query = filter.query.normalize("NFKC").toLowerCase();
+	async originals(
+		filter: Omit<HistoryFilter, "query"> & { query: string | string[] },
+		before: number,
+	): Promise<ConversationMessage[]> {
+		const queries = Array.isArray(filter.query)
+			? filter.query
+			: [filter.query.normalize("NFKC").toLowerCase()];
+		const buckets = queries.map((query) => ({ query, hits: [] as ConversationMessage[] }));
 		const start = Math.max(filter.from ?? 0, Date.now() - RETENTION_MS);
 		const end = Math.min(filter.to ?? before, before);
 		const thread = filter.thread ?? null;
 		let cursor = end;
 		let last = "";
-		while (result.length < filter.limit) {
+		while (buckets.some((b) => b.hits.length < filter.limit)) {
 			const rows = this.sql
 				.exec<IndexRow>(
 					"SELECT family_messages.* FROM family_messages LEFT JOIN thread_members ON message_id=id WHERE at>=? AND (at<? OR (at=? AND id<?)) AND (? IS NULL OR thread=?) ORDER BY at DESC,id DESC LIMIT 64",
@@ -417,11 +434,11 @@ export class SessionConversationStore implements ConversationStore {
 				cursor = row.at;
 				last = row.id;
 				const entry = await this.readMessage(row);
-				if (entry && matches(entry, filter, query)) result.push(entry);
-				if (result.length >= filter.limit) break;
+				if (entry) collectMatches(buckets, filter, entry);
+				if (buckets.every((b) => b.hits.length >= filter.limit)) break;
 			}
 		}
-		return result;
+		return interleave(buckets, filter.limit);
 	}
 	async snapshot(reference: MemoryReference, now: number): Promise<ConversationSnapshot | null> {
 		await this.prune(now);
@@ -432,9 +449,11 @@ export class SessionConversationStore implements ConversationStore {
 		if (meta.epoch !== reference.epoch || !current) return null;
 		const rows = this.sql
 			.exec<IndexRow>(
-				"SELECT * FROM family_messages WHERE at<=? AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,id DESC LIMIT ?",
+				"SELECT * FROM family_messages WHERE (at<? OR (at=? AND rowid<=(SELECT rowid FROM family_messages WHERE id=?))) AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,family_messages.rowid DESC LIMIT ?",
 				current.at,
-				10,
+				current.at,
+				current.id,
+				priorTurns + 1,
 			)
 			.toArray()
 			.reverse();
@@ -619,9 +638,25 @@ export class SessionConversationStore implements ConversationStore {
 	}
 }
 
-function matches(entry: ConversationMessage, filter: HistoryFilter, query: string) {
-	return (
-		(!filter.speaker || entry.speaker === filter.speaker) &&
-		entry.text.normalize("NFKC").toLowerCase().includes(query)
-	);
+type Matches = { query: string; hits: ConversationMessage[] };
+function collectMatches(
+	buckets: Matches[],
+	filter: Pick<HistoryFilter, "speaker" | "limit">,
+	entry: ConversationMessage,
+) {
+	if (filter.speaker && entry.speaker !== filter.speaker) return;
+	const text = entry.text.normalize("NFKC").toLowerCase();
+	for (const { query, hits } of buckets)
+		if (hits.length < filter.limit && text.includes(query)) hits.push(entry);
+}
+function interleave(buckets: Matches[], limit: number) {
+	// Interleave terms so a frequent match cannot crowd out more specific evidence.
+	const unique = new Map<string, ConversationMessage>();
+	for (let i = 0; i < limit; i++) {
+		for (const { hits } of buckets) {
+			const hit = hits[i];
+			if (hit) unique.set(hit.id, hit);
+		}
+	}
+	return [...unique.values()];
 }

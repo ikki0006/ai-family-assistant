@@ -107,7 +107,7 @@ async function respondImmediately(
 		await sender.reply(
 			replyToken,
 			error instanceof AiUsageLimitError
-				? "AIの残高不足、または予算・利用回数の上限により、今は回答できません。"
+				? error.guidance
 				: "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。",
 		);
 		return;

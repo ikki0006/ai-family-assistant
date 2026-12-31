@@ -877,3 +877,131 @@ test("reviews excluded payments before saving an edited Moneytree proposal", asy
 			principal: 10000,
 		});
 });
+
+test("filters unknown merchants without changing the monthly total", async ({ page }) => {
+	await page.route("**/api/assets", (r) =>
+		r.fulfill({
+			json: {
+				viewer: "me",
+				categories: [],
+				plans: [],
+				liquidity: [],
+				settings: { version: 0, goal: null },
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2026-01", version: 0, deposits: [], goals: [] },
+			},
+		}),
+	);
+	await page.route("**/api/spending", (r) =>
+		r.fulfill({
+			json: {
+				current: {
+					month: r.request().headers()["x-family-month"],
+					entries: [],
+					version: 1,
+					source: "架空カード",
+					complete: true,
+				},
+				total: 890,
+				previous: null,
+				average: null,
+				shops: [
+					{ shop: "架空商店", purpose: "用途不明", count: 1, yen: 500, previous: null },
+					{
+						shop: "架空市場",
+						familyPurpose: "食料品",
+						purpose: "食料品",
+						count: 1,
+						yen: 390,
+						previous: null,
+					},
+				],
+			},
+		}),
+	);
+	await page.goto("/app/?view=assets");
+	await tab(page, "家計");
+	await page.getByRole("button", { name: /カード利用分析/ }).click();
+	await page.getByText("利用先ごとの内訳").click();
+	await expect(page.getByText("食料品（家族設定）")).toBeVisible();
+	await page.getByLabel(/用途不明だけ表示/).check();
+	await expect(page.getByText("架空市場", { exact: true })).toHaveCount(0);
+	await expect(page.getByText("架空商店", { exact: true })).toBeVisible();
+	await expect(page.getByText(/890円/).first()).toBeVisible();
+});
+
+test("shows combined card totals without a bulk editor and saves one selected card", async ({
+	page,
+}) => {
+	await page.route("**/api/assets", (r) =>
+		r.fulfill({
+			json: {
+				viewer: "me",
+				categories: [],
+				plans: [],
+				liquidity: [],
+				settings: { version: 0, goal: null },
+				accounts: [],
+				summary: { invalid: [], count: 0, trend: [], delta: null },
+				funds: { month: "2026-01", version: 0, deposits: [], goals: [] },
+			},
+		}),
+	);
+	const white = "b".repeat(32);
+	const cards = [
+		{ cardId: "a".repeat(32), source: "青カード", complete: true },
+		{ cardId: white, source: "白カード", complete: false },
+	];
+	let saved: unknown;
+	await page.route("**/api/spending", (r) => {
+		if (r.request().method() === "POST") {
+			saved = r.request().postDataJSON();
+			return r.fulfill({ json: { ok: true } });
+		}
+		const selected = r.request().headers()["x-family-card"];
+		const single = selected === white;
+		return r.fulfill({
+			json: {
+				current: {
+					month: "2025-12",
+					source: single ? "白カード" : "登録カード2枚",
+					version: single ? 3 : 0,
+					complete: false,
+					cardId: single ? white : undefined,
+					entries: single
+						? [{ day: "2025-12-01", key: "c".repeat(64), shop: "架空店", yen: 1000 }]
+						: [],
+				},
+				previous: null,
+				average: null,
+				shops: [],
+				cards: single ? [cards[1]] : cards,
+				total: single ? 1000 : 4000,
+			},
+		});
+	});
+	await page.goto("/app/?view=assets");
+	await tab(page, "家計");
+	await page.getByRole("button", { name: /カード利用分析/ }).click();
+	await expect(page.getByText(/4,000円/).first()).toBeVisible();
+	await expect(page.getByLabel("利用明細CSV")).toHaveCount(0);
+	const select = page.getByLabel("対象カード");
+	await select.selectOption("new");
+	await expect(page.getByLabel(/カードの呼び名/)).toHaveValue("");
+	await select.selectOption(white);
+	await page.getByText("明細を確認・CSVを追加").click();
+	await expect(page.getByLabel(/カードの呼び名/)).toHaveValue("白カード");
+	await page.getByText(/月末までの利用/).click();
+	page.once("dialog", (d) => d.accept());
+	await page.getByRole("button", { name: "選択した明細を保存" }).click();
+	await expect
+		.poll(() => saved)
+		.toMatchObject({
+			cardId: white,
+			source: "白カード",
+			version: 3,
+			complete: true,
+			entries: [{ yen: 1000 }],
+		});
+});

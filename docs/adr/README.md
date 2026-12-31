@@ -11,7 +11,17 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
-| [0064](0064-mcp-members.md) | mcp auth access members | 検証済みのMCPメールからLINE本人を解決し、操作キーは認証主体単位。AccessとWorkerへ同じ許可リストを同期。 |
+| [0074](0074-mcp-members.md) | mcp auth access members | 検証済みのMCPメールからLINE本人を解決し、操作キーは認証主体単位。AccessとWorkerへ同じ許可リストを同期。 |
+| [0071](0071-recipient-scope.md) | route-conversation route-thread conversation-planner | 宛先の三択と応答範囲を保ち、限定継続では単一の取得元だけを読む。 |
+| [0072](0072-delivered-order.md) | reply-targets delivered-order review-month | 送達した順番を保ち、現在の対象・期間を再照合する。 |
+| [0073](0073-card-references.md) | spending assets line-finance | 家族内のカードIDと月ごとに照合し、複数枚の取り違えを防ぐ。 |
+| [0067](0067-sent-replies.md) | sent-replies family-conversation-agent | 家族LINEへ送った返信・まとめは本文を履歴に残す。最新の金額・予定は再照会し、以前の発言を承認に使わない。 |
+| [0070](0070-verified-followup.md) | route-conversation routing-context gemini-decisions | 本人に配信した単一の参照先と宛先・目的が一致した場合、読み取りだけを続ける。 |
+| [0069](0069-family-rules.md) | memory-rules memory-rule period spending | 休止期間と費目の設定は明示依頼と本人承認後に長期記憶に結ぶ。推定では適用せず、根拠削除で外す。 |
+| [0068](0068-reply-targets.md) | reply-targets route-thread | 送達済みの回答と検証済みの参照先を結ぶ。続きでは最新の値を照会し、操作を再実行しない。 |
+| [0066](0066-automatic-improvements.md) | automatic-improvement investigation turn-reviews | 自動改善は許可した家族の反復した対応漏れに限定し、固定仕様でDraft PRまで。自由記述は個別承認を維持する。 |
+| [0065](0065-routing-errors.md) | route-thread decisions conversation-planner | 宛先判定失敗時は通常の回答や操作に進まず、家族LINEに失敗箇所と確認コードを返す。正常な静観とは区別する。 |
+| [0064](0064-inference-retry.md) | inference-retry gemini decisions | 予算付きGatewayの一時エラーだけを家族LINEのテキスト応答内で再試行。宛先判定と生成で回数を共有し、ツールやイベント全体を再実行しない。 |
 | [0062](0062-line-finance.md) | line-finance line-input statement card | LINEの添付を自動判定。CSVは端末またはWorker内で解析。画像・PDFはGatewayで読み取り、口座データはモデルに渡さない。家計の更新は送信者の確認と版照合を必須にする。 |
 | [0061](0061-web-data.md) | web-data web-contract | WebApiは通信アダプター、WebDataはWebのdomain/api.tsだけで型として参照する。公開JSONと入力スキーマを型検査する。 |
 | [0060](0060-secretary.md) | workflow jobs proactive briefings | 完了条件付きのおしごとは承認した範囲で最大3回補足する。自発提案への反応と実行承認を分離する。 |
@@ -19,15 +29,15 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0058](0058-family-tools.md) | mcp workflow lists documents | リストと資料を家族MCPに公開し、対象の版を共有処理で再検証する。 |
 | [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。候補から対象の文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
 | [0056](0056-assistant-review.md) | turn-reviews review-requests reminder-reviews | 振り返りは元発言と同時に消す。単発通知の未対応は既存の声かけで確認し、実行結果不明時は再実行しない。再確認後の登録にはLINEの承認を求める。 |
-| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。保存済みの口座データをモデルに渡さない。 |
+| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。送信済み返信の扱いは0067参照。 |
 | [0063](0063-public-checks.md) | public-checks refresh weather garbage | 登録した公開情報だけを期限付きで更新。定時配信と分離し、版・有効期限・設定を再検査する。 |
 | [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
 | [0051](0051-personal-calendar.md) | calendar accounts web | 家族LINEには共有範囲だけを渡す。本人の登録は0052、カレンダーの操作権限は0053で更新。 |
-| [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。予定名を含む照会回答を会話履歴に複製しない。 |
+| [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。送信済み返信の扱いは0067参照。 |
 | [0031](0031-private-balance-mcp.md) | balance balances mcp | 個人残高は記憶・LINE用モデルへ渡さない。家族LINEへの共有は0055参照。 |
-| [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。資産の統合は0055、本人連携は0064参照。 |
+| [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。資産の統合は0055、本人連携は0074参照。 |
 | [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
 | [0037](0037-thread-retention.md) | thread threads conversation memory session | 原文30日、話題要約180日。回答中の履歴ツール使用後は参照のみ。話題の削除はLINEの確認と版照合を必須とする。 |
 | [0035](0035-family-turns.md) | conversation decisions decision confirmation participation quick reply-choices pending thread application-agent tool-agent secretary identity | 話題別会話を標準とする。同じ許可グループで共有操作の確認を引き継げる。タスク完了とプロフィール変更は本人のみ。初回確定は0052参照。LINEの削除・上書きは別途確認する。 |
@@ -100,7 +110,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0029](0029-read-only-source-consultation.md) | 改善相談の読み取り専用ソース調査 | 採用 |
 | [0030](0030-complexity-and-dependency-maintenance.md) | 関数単位の複雑度制限と依存更新 | 採用 |
 | [0031](0031-private-balance-mcp.md) | 個人残高の認証付きRemote MCP | 採用 |
-| [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用。本人連携は0064で更新 |
+| [0032](0032-schedule-mcp.md) | LINEとMCPでタスク・リマインダーを共有 | 採用。本人連携は0074で更新 |
 | [0033](0033-conversation-threads.md) | LINEの話題別会話と予定参照ツール | 話題分離は継続。0035で標準化 |
 | [0034](0034-line-tool-calling.md) | LINEのツール選択と変更の検証 | 実行検証は継続。フラグと自発参加は0035で更新 |
 | [0035](0035-family-turns.md) | 話題別会話の標準化と家族間の確認 | 採用 |
@@ -109,7 +119,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0038](0038-context-and-approval.md) | 原文を使った話題の再判定と提案の承認 | 採用 |
 | [0039](0039-terraform-dispatch.md) | Terraformの手動実行 | 採用 |
 | [0040](0040-web-reminders.md) | 家族用Webと認証境界 | 採用。公開型の参照は0061で補足 |
-| [0041](0041-access-sync.md) | AccessとWorkerの認証設定同期 | 採用。MCPメンバーは0064で拡張 |
+| [0041](0041-access-sync.md) | AccessとWorkerの認証設定同期 | 採用。MCPメンバーは0074で拡張 |
 | [0042](0042-research-jobs.md) | 話題に紐づく予約調査の実行と保持 | 採用 |
 | [0043](0043-family-agent.md) | 話題別の計画実行と家族MCP | 採用 |
 | [0044](0044-report-storage.md) | 実行結果と資料の版の保存 | 採用 |
@@ -132,7 +142,13 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0061](0061-web-data.md) | 家族Webの公開データ型 | 採用 |
 | [0062](0062-line-finance.md) | 家族LINEから家計を入力する | 採用 |
 | [0063](0063-public-checks.md) | 公開情報の確認と配信の分離 | 採用 |
-| [0064](0064-mcp-members.md) | MCPの家族メンバーと本人連携 | 採用 |
+| [0074](0074-mcp-members.md) | MCPの家族メンバーと本人連携 | 採用 |
+| [0064](0064-inference-retry.md) | 家族LINEの推論の再試行 | 採用 |
+| [0066](0066-automatic-improvements.md) | 固定仕様による対応漏れの自動改善 | 採用 |
+| [0067](0067-sent-replies.md) | 家族LINEに送信した回答を会話履歴に残す | 採用 |
+| [0070](0070-verified-followup.md) | 本人への回答に続く読み取り | 採用 |
+| [0069](0069-family-rules.md) | 家族が承認した休止期間と費目を記憶に結ぶ | 採用 |
+| [0068](0068-reply-targets.md) | 配信した回答を読み取り対象に結ぶ | 採用 |
 
 ## 新規ADRの基準
 

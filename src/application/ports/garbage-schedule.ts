@@ -3,8 +3,17 @@ export interface CollectionRule {
 	weekday: number;
 	weeks?: number[];
 }
+export interface CollectionMove {
+	label: string;
+	includes: string[];
+	from: string;
+	to: string;
+}
 export interface GarbageSchedule {
-	closureYear?: number;
+	moves?: CollectionMove[];
+	pauses?: import("../../domain/reminders/period").Period[];
+	closure?: import("../../domain/reminders/period").Period;
+	automatic?: boolean;
 	validFrom: string;
 	validThrough: string;
 	rules: CollectionRule[];
@@ -16,5 +25,6 @@ export interface GarbageScheduleStore {
 }
 export interface ReminderLedger {
 	wasSent(key: string): Promise<boolean>;
-	markSent(key: string, sentAt: number): Promise<void>;
+	markSent(key: string, sentAt: number): Promise<boolean>;
+	release(key: string, sentAt: number): Promise<void>;
 }

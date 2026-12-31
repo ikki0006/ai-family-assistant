@@ -1,0 +1,110 @@
+import { contextSize } from "../conversation/build-context";
+import { precedingExchange } from "../conversation/continuation";
+import {
+	type ConversationMessage,
+	conversationBudgetBytes,
+	priorTurns,
+} from "../conversation/conversation";
+import { assistantNames } from "../prompts/identity";
+export interface ThreadCandidate {
+	monthly?: boolean;
+	originals?: ConversationMessage[];
+	title?: string;
+	summary?: string;
+	status?: string;
+	id: string;
+	messages: ConversationMessage[];
+}
+export interface RoutingInput {
+	recent: ConversationMessage[];
+	candidates: ThreadCandidate[];
+	passive: boolean;
+	hasQuote?: boolean;
+	quotedThread?: string;
+	investigation?: boolean;
+	quotedBot?: string;
+	// Opaque button data stays on the server, outside routingContext.
+	declinable?: { thread: string; button: string } | undefined;
+	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
+	previous?: string;
+	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
+	previousSource?: string;
+	priorMonthly?: boolean;
+	moreCandidates?: boolean;
+	photos?: { id: string; at: number }[];
+}
+
+function clip(text: string, limit: number) {
+	const chars = Array.from(text.replace(/https?:\/\/[^\s<>「」『』]+/gi, "[URL]"));
+	if (chars.length <= limit) return chars.join("");
+	const tail = Math.floor(limit / 3);
+	return `${chars.slice(0, limit - tail).join("")}…${chars.slice(-tail).join("")}`;
+}
+
+// One immutable event window. Each body appears once even when also in a topic.
+export function routingContext(input: RoutingInput, monthly = false) {
+	const { recent, candidates, pending, quotedBot } = input;
+	const latest = recent.at(-1);
+	if (!latest) throw Error("Missing latest message");
+	const earlier = recent.slice(-(priorTurns + 1), -1);
+	const speakers = new Map<string, number>();
+	function excerpt(m: ConversationMessage, limit: number) {
+		if (!speakers.has(m.speaker)) speakers.set(m.speaker, speakers.size + 1);
+		return {
+			speaker: m.role === "assistant" ? "bot" : speakers.get(m.speaker),
+			text: clip(m.text, limit),
+		};
+	}
+	const refs = new Map(earlier.map((m, i) => [m.id, i]));
+	const previous = candidates.findIndex((c) => c.id === input.previous);
+	const current = excerpt(latest, 2000);
+	const exchange = input.previous ? precedingExchange(recent) : undefined;
+	const fixed = {
+		assistant: assistantNames,
+		replyToSelf: exchange
+			? {
+					request: refs.get(exchange.user.id),
+					reply: refs.get(exchange.reply.id),
+					awaitingAnswer: pending?.latest === true,
+				}
+			: undefined,
+		monthlyReview: monthly || undefined,
+		previousTopic: previous >= 0 ? `t${previous}` : undefined,
+		previousResult: input.previousSource ? true : undefined,
+		quotedTopic: input.quotedThread ? true : undefined,
+		quotedBot: quotedBot ? clip(quotedBot, 500) : undefined,
+		investigation: input.investigation || undefined,
+		pending: pending
+			? { text: clip(pending.text, 500), improvement: pending.improvement }
+			: undefined,
+		moreCandidates: input.moreCandidates || undefined,
+	};
+	for (const size of [500, 240, 120, 80, 40, 16]) {
+		const threads = candidates.map(({ messages, title, summary, status, monthly }, i) => ({
+			monthly: monthly || undefined,
+			key: `t${i}`,
+			title: title ? clip(title, 60) : undefined,
+			status,
+			summary: summary ? clip(summary, Math.min(240, size * 2)) : undefined,
+			history: messages
+				.slice(-3)
+				.map((m) =>
+					refs.has(m.id) ? { ref: refs.get(m.id) } : excerpt(m, Math.max(12, Math.floor(size / 2))),
+				),
+		}));
+		const body = JSON.stringify({
+			...fixed,
+			recent: earlier.map((m, n) => {
+				// Keep the previous answer's reasoning when older turns need clipping.
+				const priorAnswer = n === earlier.length - 1 && m.role === "assistant";
+				const turn =
+					m === exchange?.user ? "request" : m === exchange?.reply ? "answer" : undefined;
+				return { n, turn, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
+			}),
+			threads,
+			latest: current,
+		});
+		if (contextSize(body) <= conversationBudgetBytes) return body;
+	}
+	throw Error("Routing input too large");
+}

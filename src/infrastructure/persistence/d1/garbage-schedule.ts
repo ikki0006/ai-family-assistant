@@ -57,8 +57,14 @@ export function createReminderLedger(db: D1Database): ReminderLedger {
 					.first()) !== null
 			);
 		},
-		async markSent(key, sentAt) {
+		async release(key, at) {
 			await db
+				.prepare("DELETE FROM reminder_deliveries WHERE id=? AND sent_at=?")
+				.bind(await fingerprint(key), at)
+				.run();
+		},
+		async markSent(key, sentAt) {
+			const claim = await db
 				.prepare(
 					"INSERT INTO reminder_deliveries (id, sent_at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
 				)
@@ -68,6 +74,7 @@ export function createReminderLedger(db: D1Database): ReminderLedger {
 				.prepare("DELETE FROM reminder_deliveries WHERE sent_at < ?")
 				.bind(sentAt - 90 * 86_400_000)
 				.run();
+			return claim.meta.changes === 1;
 		},
 	};
 }

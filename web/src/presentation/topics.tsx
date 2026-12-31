@@ -19,6 +19,11 @@ function Conversation({ messages }: { messages: TopicPage["messages"] }) {
 						{m.role === "assistant" ? "くろひつじ" : "家族"}
 					</p>
 					<p className="whitespace-pre-wrap text-sm leading-7">{m.text}</p>
+					{m.role === "assistant" && !!m.sources?.length && (
+						<p className="mt-3 border-t border-primary/20 pt-2 text-xs font-semibold text-primary">
+							回答時に参照　{m.sources.join("・")}
+						</p>
+					)}
 				</div>
 			)}
 		</Timeline>

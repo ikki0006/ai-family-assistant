@@ -24,7 +24,12 @@ export function scheduleReadTools(
 				});
 			}
 			return JSON.stringify(
-				scheduleContext(await repos.reminders.list(group), null, question, now),
+				scheduleContext(
+					await repos.reminders.list(group),
+					await repos.garbage.load().catch(() => null),
+					question,
+					now,
+				),
 			);
 		},
 	}));

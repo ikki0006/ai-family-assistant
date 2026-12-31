@@ -106,7 +106,7 @@ module.exports = {
 			name: "application-depends-on-domain-and-core",
 			severity: "error",
 			from: { path: "^src/application/" },
-			to: { pathNot: "^(src/(application|core|domain)/|shared/(card|life-plan)[.]ts$)" },
+			to: { pathNot: "^(src/(application|core|domain)/|shared/(card|life-plan|briefings)[.]ts$)" },
 		},
 		{
 			name: "tool-contracts-do-not-run-use-cases",

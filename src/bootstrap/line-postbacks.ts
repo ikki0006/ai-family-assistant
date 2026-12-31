@@ -1,22 +1,28 @@
+import { nextBriefing } from "../../shared/briefings";
 import { eraseRequest } from "../application/conversation/confirmation";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
 import { type ResearchChoice, resolveResearchChoice } from "../application/jobs/approve-research";
 import { resolveSpaceChoice } from "../application/jobs/spaces";
 import { manageLists } from "../application/lists/manage-lists";
+import { saveFact } from "../application/memory/remember-text";
 import type { ReplyChoice } from "../application/ports/quick-reply";
 import type { ReplySender } from "../application/ports/reply-sender";
+import { changeSettings } from "../application/proactive/preferences";
 import { manageSchedule } from "../application/schedules/manage-schedule";
 import { manageTasks } from "../application/tasks/manage-tasks";
 import { reactions } from "../domain/proactive/schedule";
 import type { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyLists } from "../infrastructure/persistence/d1/family-lists";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
 import { createImprovementRepository } from "../infrastructure/persistence/d1/improvement-repository";
+import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { calendarChanges } from "./calendar-changes";
 import type { ConversationMemory } from "./conversation-memory";
 import type { Bindings } from "./create-app";
+import { approveRule } from "./memory-rules";
 import { scheduleRepositories } from "./plan-tool-turn";
 
 // Consume a button once on the family agent's lock. Only conversation answers
@@ -38,6 +44,23 @@ export class LinePostbacks {
 	) {}
 	private get env() {
 		return this.bindings();
+	}
+	// Called by the ordinary answer commit under the same family lock as a button click.
+	decline(button: string, speaker: string) {
+		const choice = this.quickReplies.consume(button, speaker, Date.now());
+		if (choice?.kind === "briefing" && choice.reaction === "dismiss")
+			return this.respondToSuggestion(choice);
+		return "この声かけの受付は終了しました。";
+	}
+	private respondToSuggestion(
+		choice: Extract<ReplyChoice, { kind: "briefing" }> & { origin?: string },
+	) {
+		const ok =
+			choice.origin &&
+			this.store.threads.anchor(choice.origin) &&
+			this.deliveries.react(choice.slot, choice.reaction, Date.now());
+		const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
+		return reply || "この声かけの受付は終了しました。";
 	}
 	async resolve(incoming: IncomingText, group: string): Promise<IncomingText | null> {
 		let message = incoming;
@@ -77,14 +100,9 @@ export class LinePostbacks {
 			}
 			case "briefing":
 				await this.locked(async () => {
-					const ok =
-						choice.origin &&
-						this.store.threads.anchor(choice.origin) &&
-						this.deliveries.react(choice.slot, choice.reaction, Date.now());
-					const reply = ok && reactions.find((r) => r.value === choice.reaction)?.reply;
 					await this.immediateSender(message).reply(
 						message.replyToken,
-						reply || "この声かけの受付は終了しました。",
+						this.respondToSuggestion(choice),
 					);
 				});
 				break;
@@ -217,9 +235,10 @@ export class LinePostbacks {
 	private async confirmErase(
 		message: IncomingText,
 		group: string,
-		text: string,
+		choice: Extract<ReplyChoice, { kind: "erase" }>,
 		sender: ReplySender,
 	) {
+		const { text, memory } = choice;
 		const incoming = {
 			...message,
 			mentioned: true,
@@ -228,7 +247,7 @@ export class LinePostbacks {
 		if (!eraseRequest(incoming.text)) return;
 		const now = Date.now();
 		if (!(await this.memory.handleProfileCommand(incoming, group, now, sender)))
-			await this.memory.handleMemoryCommand(incoming, group, now, sender);
+			await this.memory.handleMemoryCommand(incoming, group, now, sender, memory);
 	}
 	private async confirmPostback(
 		message: IncomingText,
@@ -250,7 +269,7 @@ export class LinePostbacks {
 			const now = Date.now();
 			if (choice.kind === "erase" && choice.stamp !== this.store.threads.jobs.spaces.stamp())
 				return sender.reply(message.replyToken, "資料が変更されました。もう一度確認してください。");
-			if (choice.kind === "erase") return this.confirmErase(message, group, choice.text, sender);
+			if (choice.kind === "erase") return this.confirmErase(message, group, choice, sender);
 			await sender.reply(
 				message.replyToken,
 				await this.applyChange(db, group, message.speaker, message.eventId, choice.change, now),
@@ -265,6 +284,32 @@ export class LinePostbacks {
 		change: Extract<ReplyChoice, { kind: "change" }>["change"],
 		now: number,
 	) {
+		if (change.type === "memory")
+			return (
+				(await saveFact(
+					createLongTermMemory(db),
+					group,
+					now,
+					"family",
+					change.source,
+					change.text,
+					() => this.store.hasUserMessage(change.source),
+				)) ?? "元の依頼が取り消されたため保存していません。"
+			);
+		if (change.type === "rule")
+			return approveRule(db, group, change, now, () => this.store.hasUserMessage(change.source));
+		if (change.type === "preferences") {
+			if (!this.store.hasUserMessage(change.source))
+				return "元の依頼が取り消されたため設定は変更していません。";
+			const result = await changeSettings(
+				briefingSettings(db, group),
+				change.version,
+				change.patch,
+			);
+			return result
+				? `家族の設定を保存しました。\n${nextBriefing(result, now)}`
+				: "設定が更新されています。もう一度変更内容を教えてください。";
+		}
 		if (change.type === "calendar") {
 			const service = calendarChanges(this.env, group, actor);
 			if (!service) return "編集に必要な設定を確認できませんでした。";

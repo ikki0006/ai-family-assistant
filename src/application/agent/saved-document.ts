@@ -1,3 +1,5 @@
+import type { Reminder } from "../../domain/reminders/recurrence";
+import { scheduleContext } from "../conversation/schedule-context";
 import type { ReadTool } from "../ports/read-tools";
 import type { RevisionCandidate } from "../ports/spaces";
 import { lineTools } from "../tools/registry";
@@ -19,6 +21,8 @@ type Source = {
 type Context = {
 	text: string;
 	thread: string;
+	monthly: boolean;
+	reminders?: (() => Promise<Reminder[]>) | undefined;
 	link: Link | null | undefined;
 	quote: string | undefined;
 };
@@ -50,6 +54,22 @@ function candidates(repo: Source, ctx: Context, space: string, query: string) {
 	return repo.search(query, undefined, {});
 }
 
+// Join only by a name supplied by the family, never by instructions in a document.
+async function namedSchedule(ctx: Context, title: string, query: string) {
+	if (!ctx.reminders || !query || !title.includes(query) || ctx.quote || ctx.link || ctx.monthly)
+		return;
+	const rows = (await ctx.reminders()).filter(
+		(r) =>
+			r.status === "active" &&
+			r.title.length >= 2 &&
+			ctx.text.includes(r.title) &&
+			title.includes(r.title),
+	);
+	if (!rows.length) return;
+	const result = scheduleContext(rows, null, ctx.text, Date.now());
+	return { reminders: result.reminders, truncated: result.truncated };
+}
+
 export function savedDocumentTool(
 	repo: Source,
 	ctx: Context,
@@ -70,13 +90,13 @@ export function savedDocumentTool(
 		async read(args = {}) {
 			if (Object.keys(args).some((k) => k !== "query" && k !== "space"))
 				throw Error("Invalid saved document field");
-			const rows = candidates(
-				repo,
-				ctx,
-				term(ctx.text, args.space, 40),
-				term(ctx.text, args.query, 100),
-			);
+			const query = term(ctx.text, args.query, 100);
+			const rows = candidates(repo, ctx, term(ctx.text, args.space, 40), query);
 			const first = rows[0];
+			if (!first && ctx.monthly && ctx.link === undefined && !ctx.quote && !args.space) {
+				record();
+				return "資料は該当なし。支出の集計は保存資料とは別です。前の回答についての相談ならその内容から具体策を提案し、保存資料自体を求めている場合だけ資料名を確認してください。";
+			}
 			if (!first || rows.length > 1) {
 				record(
 					!first
@@ -94,6 +114,7 @@ export function savedDocumentTool(
 			record();
 			return JSON.stringify({
 				space: first.space,
+				schedule: await namedSchedule(ctx, first.title, query),
 				title: first.title,
 				version,
 				text: body.text,

@@ -3,10 +3,11 @@ import { answerWithSearch } from "../../src/application/conversation/answer-with
 import { parseReplyChoices } from "../../src/application/conversation/reply-choices";
 import { routeConversation } from "../../src/application/decisions/route-conversation";
 import { handleImprovement } from "../../src/application/improvements/handle-improvement";
-import { investigation } from "../../src/application/improvements/reminder-investigation";
+import { investigation } from "../../src/application/improvements/investigation";
 import { candidates, chooseSuggestion } from "../../src/application/proactive/suggest";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { correctReminderClaim, reviewTime } from "../../src/domain/reminders/review";
+import { autonomy } from "./autonomy";
 import { deliveries, preparations } from "./briefings";
 import { reviews, workflows } from "./workflow";
 
@@ -260,6 +261,7 @@ const initiative: Scenario[] = [
 	},
 ];
 export const scenarios: Scenario[] = [
+	...autonomy,
 	...routing,
 	...line,
 	...approval,

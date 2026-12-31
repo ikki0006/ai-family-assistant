@@ -10,11 +10,11 @@ export const zones = {
 export type Zone = keyof typeof zones;
 export type Forecast = {
 	issued: number;
-	rain: { at: number; chance: number }[];
+	rain: { at: number; chance: number; end?: number | undefined }[];
 	temperatures: { at: number; c: number }[];
 };
 export function weatherScope(p: Preferences) {
-	return p.weather && p.weather !== "off" ? `${p.weather}/${p.version}` : undefined;
+	return p.weather && p.weather !== "off" ? p.weather : undefined;
 }
 function cycle(at: number) {
 	const start = dayStart(formatJst(at).slice(0, 10));
@@ -31,10 +31,12 @@ export function weatherOpportunity(
 ) {
 	const scope = weatherScope(p);
 	if (!scope) return;
-	for (let minutes = 30; minutes >= 5; minutes -= 5) {
+	for (let minutes = 30; minutes >= 0; minutes -= 5) {
 		const at = tick + minutes * 60000;
 		const target = slots(p, at).find((slot) => slot.kind !== "evening");
 		if (!target || !weatherSlot(p, target, at)) continue;
+		// At publication the previous forecast is already stale. Only optional slots may wait.
+		if (minutes === 0 && (target.kind !== "extra" || tick - cycle(tick) >= 60000)) continue;
 		if (available && !available(target, at)) continue;
 		if (cycle(tick) !== cycle(at)) continue;
 		const issued = cycle(tick);
@@ -55,6 +57,7 @@ export type WeatherAdvice = {
 	issued: number;
 	budget?: never;
 	rainAt?: number;
+	rainUntil?: number;
 };
 export function weatherAdvice(
 	p: Preferences,
@@ -78,17 +81,20 @@ export function weatherAdvice(
 		(r) =>
 			r.at >= start + 6 * hour &&
 			r.at < start + 24 * hour &&
-			r.at + 6 * hour > now + 30 * 60000 &&
+			(r.end ?? r.at + 6 * hour) > Math.max(r.at, now + 30 * 60000) &&
+			(r.end ?? r.at + 6 * hour) <= start + 24 * hour &&
 			r.chance >= 50,
 	);
 	if (rain) {
 		const from = (rain.at - start) / hour;
+		const end = rain.end ?? rain.at + 6 * hour;
 		return {
 			rainAt: rain.at,
+			rainUntil: end,
 			...advice(
 				"umbrella",
-				Math.min(start + 20 * hour, rain.at + 5.5 * hour),
-				`${name}は${from}〜${from + 6}時の降水確率が${rain.chance}%です。外に出るなら折りたたみ傘を持っていくと安心です。`,
+				Math.min(start + 20 * hour, end - 30 * 60000),
+				`${name}は${from}〜${(end - start) / hour}時の降水確率が${rain.chance}%です。外に出るなら折りたたみ傘を持っていくと安心です。`,
 			),
 		};
 	}

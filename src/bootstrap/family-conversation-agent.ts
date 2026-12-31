@@ -29,6 +29,7 @@ import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { trackFailure } from "./briefings";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { ConversationMemory } from "./conversation-memory";
+import { hidePrivateLinks } from "./document-link";
 import { FamilyNotifications } from "./family-notifications";
 import { LineFinance } from "./line-finance";
 import { LineOperations } from "./line-operations";
@@ -43,11 +44,15 @@ import { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import { PhotoReferences } from "../infrastructure/memory/photo-references";
 import { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
-import { conversationLog, diagnostics } from "../infrastructure/observability/diagnostics";
+import {
+	conversationLog,
+	diagnostics,
+	finishTrace,
+} from "../infrastructure/observability/diagnostics";
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
-import { ConversationPlanner } from "./conversation-planner";
+import { ConversationPlanner, preparedTurn } from "./conversation-planner";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { type Routed, routeThread } from "./route-thread";
@@ -177,7 +182,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				return;
 			}
 			if (await this.handleThreadCommand(message, now, sender)) return;
-			if (await this.askBeforeErase(incoming, now, sender)) return;
+			if (await this.askBeforeErase(incoming, group, now, sender)) return;
 			if (await this.memory.handleProfileCommand(incoming, group, now, sender)) return;
 			if (await this.memory.handleMemoryCommand(incoming, group, now, sender)) return;
 			await receiveConversation(this.store, group, respond, sender)(incoming);
@@ -258,7 +263,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		return true;
 	}
-	private async askBeforeErase(incoming: IncomingText, now: number, sender: ReplySender) {
+	private async askBeforeErase(
+		incoming: IncomingText,
+		group: string,
+		now: number,
+		sender: ReplySender,
+	) {
 		if (!incoming.mentioned || incoming.unsend) return false;
 		const request = eraseRequest(incoming.text);
 		if (!request) return false;
@@ -266,12 +276,25 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await sender.reply(incoming.replyToken, "発言者を確認できないため削除できません。");
 			return true;
 		}
+		const command = memoryCommand(incoming.text);
+		const memory =
+			command?.type === "forget"
+				? await this.memory.removal(incoming, group, command.id, now)
+				: undefined;
+		if (command?.type === "forget" && !memory) {
+			await sender.reply(
+				incoming.replyToken,
+				"その記憶は見つかりません。記憶一覧でIDを確認してください。",
+			);
+			return true;
+		}
 		const buttons = this.quickReplies.issue(
 			confirmOptions("削除する", (approve) => ({
 				kind: "erase",
 				stamp: this.store.threads.jobs.spaces.stamp(),
 				text: incoming.text.trim(),
-				personal: request.personal,
+				personal: memory?.personal ?? request.personal,
+				...(memory ? { memory } : {}),
 				approve,
 			})),
 			incoming.speaker,
@@ -310,7 +333,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	private async answerText(job: GenerationJob, queued: boolean) {
 		if (job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim() || !job.memory) return;
 		const reference = job.memory;
-		const log = conversationLog();
+		const log = conversationLog(job.receivedAt);
 		const snapshot = await this.locked(async () => {
 			await this.memory.flushMemoryDeletions(job.groupId);
 			const current = await this.store.snapshot(reference, Date.now()).catch(() => {
@@ -327,10 +350,38 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		if (!snapshot) return;
 		try {
 			await this.respondToText(job, snapshot, log, reference.messageId);
+		} catch (error) {
+			log.trace.stop = "failure";
+			log.trace.failure ??= log.sending ? "delivery" : "answer";
+			if (log.sending) throw error;
+			log.failure("conversation_answer_failed");
+			await this.locked(async () => {
+				if (!this.answerIsCurrent(snapshot, job.followupId)) return;
+				const sender = createLineAnswerSender(
+					this.env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
+					job,
+					fetch,
+					log,
+				);
+				log.beginDelivery();
+				await sender.reply(job.replyToken, log.notice());
+				log.trace.delivery = "accepted";
+			});
 		} finally {
+			this.store.reviews.trace(reference.messageId, log.trace);
 			if (this.env.CF_VERSION_METADATA)
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
+	}
+	private prepareReply(planner: ConversationPlanner, routed: Routed) {
+		const { declineButton } = routed;
+		const speakerId = routed.snapshot.messages.at(-1)?.speaker ?? "unknown";
+		return declineButton
+			? preparedTurn(
+					{ commit: async () => this.postbacks.decline(declineButton, speakerId) },
+					speakerId,
+				)
+			: planner.prepareAnswer(routed.job, routed);
 	}
 	private async respondToText(
 		incoming: GenerationJob,
@@ -354,9 +405,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			log,
 			this.photos.candidates(snapshot.messages.at(-1)?.occurredAt ?? 0, Date.now()),
 			question,
+			this.quickReplies,
 		);
 		if (!routed) return;
 		const { job } = routed;
+		log.at("回答の準備");
 		if (!(await this.canReply(routed, job.groupId))) return;
 		if (routed.photo) return this.answerPhotoQuestion(job, snapshot, routed.photo, log);
 		let sentId: string | undefined;
@@ -378,8 +431,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			(timeout, tools) => this.generator(timeout, tools, log),
 			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
 		);
-		const prepared = await planner.prepareAnswer(job, routed);
-		if (!prepared) return;
+		const prepared = await this.prepareReply(planner, routed);
+		if (!prepared) {
+			if (routed.mode === "suggest") return;
+			throw Error("Missing answer plan");
+		}
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
@@ -392,9 +448,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const slot = this.reserveSuggestion(routed, proposalButtons);
 			if (slot === false) return false;
 			this.store.reviews.sending(messageId);
+			log.beginDelivery();
 			await sender
 				.reply(job.replyToken, text, proposalButtons ?? buttons)
 				.catch((error) => trackFailure(this.deliveries, slot, error));
+			log.trace.delivery = "accepted";
 			if (slot) this.deliveries.sent(slot);
 			return true;
 		};
@@ -407,6 +465,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (job.followupId) this.closeQuestion(job.followupId);
 			let proposalButtons: QuickReply[] | undefined;
 
+			log.at("操作の実行");
+			log.operation(!!operation);
 			const outcome = await this.operations
 				.applyOperation(
 					operation,
@@ -435,8 +495,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices = outcome.choices;
 				proposalButtons = outcome.buttons;
 				generated = !("failed" in outcome);
+				log.operation(!!operation, generated);
 			}
-			if (!answer) return;
+			if (!answer) throw Error("Missing answer");
 			const text = Array.from(answer).slice(0, 2000).join("");
 			// Serialize the final check, delivery, and recording against deletion.
 			const speaker = snapshot.messages.at(-1)?.speaker;
@@ -444,25 +505,27 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices,
 				speaker,
 				improvement,
-				planner.storedAnswer(text),
+				text,
 				`answer:${job.eventId}`,
 			);
 			if (!(await deliverAnswer(text, buttons, proposalButtons))) return;
 			const questionId = this.trackQuestion(
 				owner,
-				planner.storedAnswer(text),
+				text,
 				generated,
 				proposalButtons,
 				improvement,
 				choices,
 				prepared.question,
 			);
+			log.trace.stop = finishTrace(log.trace, generated, !!commit, !!operation, !!questionId);
 			this.store.reviews.accepted(
 				messageId,
 				Boolean(questionId ?? proposalButtons),
 				planner.isPlainAnswer(generated, prepared),
 				log.observations(generated),
 				planner.correctedSearch,
+				planner.rateLimited,
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = markProposal(
@@ -472,19 +535,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			);
 			this.quickReplies.link(proposalButtons ?? buttons, id);
 			await this.store
-				.appendAssistant(
-					id,
-					planner.storedAnswer(text),
-					Date.now(),
-					sentId,
-					routed.thread,
-					questionId,
-					proposal,
-				)
+				.appendAssistant(id, text, Date.now(), sentId, routed.thread, questionId, proposal)
 				.catch(() => {
 					log.failure("conversation_record_failed");
 					throw new Error("Answer recording failed");
 				});
+			planner.rememberTargets(id, messageId, !!operation, text);
 		});
 	}
 
@@ -506,6 +562,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		log: ReturnType<typeof conversationLog>,
 	) {
 		const latest = snapshot.messages.at(-1);
+		log.at("画像の確認");
 		if (!latest || !this.photos.has(id, Date.now())) return;
 		const text = await analyzePhoto(
 			id,
@@ -515,7 +572,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		await this.locked(async () => {
 			if (!this.answerIsCurrent(snapshot) || !this.photos.has(id, Date.now())) return;
+			log.beginDelivery();
 			await this.sendPhotoAnswer(job, id, text);
+			log.trace.delivery = "accepted";
 		});
 	}
 	private async sendPhotoAnswer(job: GenerationJob, id: string, text: string) {
@@ -599,8 +658,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			weatherTrace: this.deliveries.weatherTrace(now),
 			morningTrace: this.deliveries.weatherTrace(now, true),
 			areas: this.store.reviews.areas(now),
+			turns: this.store.reviews.outcomes(now),
 			review: this.store.reviews.stats(now),
 			secretary: this.store.reviews.secretary(now),
+			analysis: this.store.reviews.analysis(now, this.env.CF_VERSION_METADATA?.id),
 			comparison: this.store.reviews.comparison(now, this.env.CF_VERSION_METADATA?.id),
 		};
 	}
@@ -643,7 +704,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				undefined,
 				!!garbageDay,
 			);
-			if (garbageDay) this.store.threads.linkCollection(id, garbageDay);
+			if (garbageDay) this.store.threads.linkNotice(id, garbageDay, ["get_garbage_schedule"]);
 		});
 	}
 	async schedule(
@@ -671,22 +732,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async deliverTasks() {
 		return this.notifications.deliverTasks();
 	}
-	private immediateHistory(request: string, answer: string) {
-		// Avoid copying another topic or a deletable inventory into a new summary.
-		if (
-			/^(?:スペース|資料)(?:作成|保存|一覧|詳細|削除)/.test(request.trim()) ||
-			request === "保存先を選ぶ" ||
-			request === "保存先を変える" ||
-			request === "次の候補" ||
-			request === "最初の候補"
-		)
-			return "資料の管理操作を案内しました。";
-		if (/^(?:話題|スレッド)(?:一覧|詳細|削除)/.test(request.trim()))
-			return "話題の情報を表示しました。";
-		if (memoryCommand(request)?.type === "list") return "記憶一覧を表示しました。";
-		if (parseProfileCommand(request)?.type === "list") return "プロフィール一覧を表示しました。";
-		return answer;
-	}
 	private immediateSender(
 		message: IncomingText,
 		recorded?: { thread: string; revision: number; at: number },
@@ -709,7 +754,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				this.quickReplies.link(buttons, id);
 				await this.store.appendAssistant(
 					id,
-					this.immediateHistory(message.text, text),
+					text,
 					Math.max(Date.now(), request.at + 1),
 					lineId,
 					request.thread,
@@ -834,7 +879,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return isAssistantCall(message.text) ? { ...message, mentioned: true } : message;
 	}
 	private prepareIncoming(raw: IncomingText, now: number): IncomingText {
-		const message = this.namedMessage(raw);
+		const message = this.namedMessage({
+			...raw,
+			text: hidePrivateLinks(raw.text, this.env.MCP_RESOURCE),
+		});
 		const replyToBot =
 			!!message.quotedMessageId &&
 			(this.store.outgoing(message.quotedMessageId, now) !== undefined ||
@@ -842,7 +890,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const followup = this.followupCandidate(message, now);
 		const bareLink = !message.unsend && !message.quotedMessageId && isBareUrl(message.text);
 		const passive =
-			!bareLink &&
 			!message.unsend &&
 			!message.mentioned &&
 			!replyToBot &&
@@ -850,7 +897,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.routingCandidate(message);
 		return {
 			...message,
-			mentioned: message.mentioned || replyToBot || bareLink,
+			mentioned: message.mentioned || replyToBot,
 			...(followup && !bareLink ? { followupId: followup.id } : {}),
 			...(passive ? { passive: true } : {}),
 		};

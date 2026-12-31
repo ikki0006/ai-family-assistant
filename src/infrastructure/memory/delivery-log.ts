@@ -82,7 +82,11 @@ export class FamilyDeliveries implements DeliveryLog {
 		);
 	}
 	allowed(subject: TopicDelivery | undefined, now: number) {
-		if (subject?.thread && !this.topicAllowed(subject.thread, now, subject.changed)) return false;
+		if (
+			subject?.thread &&
+			!this.topicAllowed(subject.thread, now, subject.changed || subject.newAction)
+		)
+			return false;
 		if (!subject?.occurrence) return true;
 		const row = this.sql
 			.exec<{ reaction: Reaction | null; reacted: number | null; moment: string | null }>(
@@ -94,7 +98,8 @@ export class FamilyDeliveries implements DeliveryLog {
 		if (row.reaction === "later") return row.reacted !== null && now - row.reacted >= 3600000;
 		return (
 			row.reaction !== "dismiss" &&
-			(row.moment && subject.moment ? row.moment !== subject.moment : !!subject.changed)
+			(subject.newAction === true ||
+				(row.moment && subject.moment ? row.moment !== subject.moment : !!subject.changed))
 		);
 	}
 	topicAllowed(thread: string, now: number, changed = false) {
@@ -183,6 +188,8 @@ export class FamilyDeliveries implements DeliveryLog {
 			.exec<
 				Omit<
 					BriefingStats,
+					| "turns"
+					| "morningFetch"
 					| "weatherFetch"
 					| "weatherTrace"
 					| "morningTrace"
@@ -190,17 +197,22 @@ export class FamilyDeliveries implements DeliveryLog {
 					| "areas"
 					| "review"
 					| "comparison"
+					| "analysis"
 					| "secretary"
 				>
 			>(
 				`WITH outcomes AS (
- SELECT d.*,matched,(status='skipped' OR (status='sent' AND kind!='extra' AND candidate IS NULL)) AS omitted
- FROM family_deliveries d LEFT JOIN delivery_preparations USING(slot) WHERE at BETWEEN ? AND ?
+ SELECT d.*,matched,w.reason AS weatherReason,(status='skipped' OR (status='sent' AND kind!='extra' AND candidate IS NULL)) AS omitted
+ FROM family_deliveries d LEFT JOIN delivery_preparations USING(slot) LEFT JOIN delivery_weather w USING(slot) WHERE at BETWEEN ? AND ?
  )
  SELECT count(*) total,
  count(*) FILTER(WHERE status='sent' AND kind!='extra' AND candidate IS NULL) AS plain,
  count(*) FILTER(WHERE status='sent' AND kind!='extra' AND candidate IS NOT NULL) AS bundled,
- count(*) FILTER(WHERE status='rejected') AS rejected,
+ count(*) FILTER(WHERE status IN ('refused','rejected')) AS rejected,
+ count(*) FILTER(WHERE status='denied') AS denied,
+ count(DISTINCT date(at/1000,'unixepoch','+9 hours')) FILTER(WHERE status='refused') AS rejectionDays,
+ count(*) FILTER(WHERE status='refused' AND weatherReason='selected') AS weatherRejected,
+ count(*) FILTER(WHERE status='refused' AND (weatherReason!='selected' OR (weatherReason IS NULL AND kind='evening'))) AS otherRejected,
  count(*) FILTER(WHERE omitted AND decision='disabled') AS disabled,
  count(*) FILTER(WHERE omitted AND (decision IS NULL OR decision NOT IN ('disabled','empty','calendarMissing','filtered','suppressed','unavailable','stale','declined','failed'))) AS unknownReason,
  count(*) FILTER(WHERE status='sent' AND kind!='extra') AS scheduled,
@@ -274,9 +286,11 @@ export class FamilyDeliveries implements DeliveryLog {
 		}
 		return reserved;
 	}
-	rejected(slot: Slot) {
+	// Historical 'rejected' did not distinguish access failures. Keep it visible but out of escalation.
+	rejected(slot: Slot, denied = false) {
 		this.sql.exec(
-			"UPDATE family_deliveries SET status='rejected' WHERE slot=? AND status='reserved'",
+			"UPDATE family_deliveries SET status=? WHERE slot=? AND status='reserved'",
+			denied ? "denied" : "refused",
 			slot.key,
 		);
 	}

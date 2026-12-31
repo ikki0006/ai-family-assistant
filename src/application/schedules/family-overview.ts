@@ -3,7 +3,7 @@ import { taskAt } from "../../domain/tasks/task";
 import type { FamilyLists } from "../ports/family-lists";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { GarbageScheduleStore } from "../ports/garbage-schedule";
-import { REMINDER_HOURS_JST, collectionDays } from "../reminder/garbage-reminder";
+import { collectionDays } from "../reminder/garbage-reminder";
 
 export async function familyLists(repo: Pick<FamilyLists, "load">, group: string) {
 	const { lists } = await repo.load(group);
@@ -40,5 +40,5 @@ export async function familyCollections(store: GarbageScheduleStore, now: number
 	if (!schedule) return null;
 	const { today, days } = collectionDays(schedule, now);
 	const { validFrom, validThrough, rules } = schedule;
-	return { today, validFrom, validThrough, rules, days, hours: REMINDER_HOURS_JST };
+	return { today, validFrom, validThrough, rules, days };
 }

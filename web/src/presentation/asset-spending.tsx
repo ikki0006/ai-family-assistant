@@ -9,6 +9,9 @@ function money(n: number) {
 }
 function Breakdown({ view: v }: { view: SpendingView }) {
 	const s = v.suggestion;
+	const [unknownOnly, filter] = useState(false);
+	const unknown = v.shops.filter((r) => r.purpose === "用途不明");
+	const shops = unknownOnly && unknown.length ? unknown : v.shops;
 	return (
 		<div className="space-y-2">
 			<p className="text-xl font-bold">
@@ -32,7 +35,11 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			</p>
 			{!!v.purposes?.length && (
 				<div className="space-y-1 text-sm">
-					<h3 className="font-bold">使い道（店名から推定）</h3>
+					<h3 className="font-bold">
+						{v.shops.some((r) => r.familyPurpose)
+							? "使い道（家族の設定と店名からの推定）"
+							: "使い道（店名から推定）"}
+					</h3>
 					{v.purposes.map((p) => (
 						<p key={p.name} className="flex justify-between gap-2 tabular-nums">
 							<span>{p.name}</span>
@@ -55,9 +62,32 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			)}
 			<details>
 				<summary className="cursor-pointer text-primary">利用先ごとの内訳</summary>
-				{v.shops.map((r) => (
+				{unknown.length > 0 && (
+					<div className="my-2 rounded-xl bg-secondary px-3 py-2">
+						<label className="flex min-h-11 items-center gap-2 font-bold">
+							<input
+								type="checkbox"
+								className="size-5"
+								checked={unknownOnly}
+								onChange={(e) => filter(e.target.checked)}
+							/>
+							用途不明だけ表示（{unknown.length}店）
+						</label>
+						<p>
+							店名から使い道を判断できなかった分も合計に含まれます。家族LINEで利用先と費目を伝えて設定したら「明細を再読み込み」で反映できます。
+						</p>
+					</div>
+				)}
+				{shops.map((r) => (
 					<div key={r.shop} className="border-t py-2 break-all">
-						<strong>{r.shop}</strong> {r.recurring && "・4か月同額"}
+						<strong>{r.shop}</strong>
+						{r.purpose && (
+							<span className="ml-2 inline-block rounded-lg bg-secondary px-2 py-1 text-xs font-bold">
+								{r.purpose}
+								{r.familyPurpose ? "（家族設定）" : r.purpose === "用途不明" ? "" : "（推定）"}
+							</span>
+						)}{" "}
+						{r.recurring && "・4か月同額"}
 						<br />
 						{money(r.yen)} ・ {r.count}回{" "}
 						{r.refund
@@ -141,12 +171,13 @@ function Importer({
 	async function save() {
 		if (
 			!window.confirm(
-				`${c.month} の明細を選択した${checked.length}件で保存します。未選択の明細は除外されます。`,
+				`${c.month} の${source}の明細を選択した${checked.length}件で保存します。未選択の明細は除外されます。`,
 			)
 		)
 			return;
 		await api.saveSpending({
 			...c,
+			...(!c.version ? { cardId: "new" } : {}),
 			source,
 			complete,
 			entries: checked.map(({ key, shop, day, yen }) => ({
@@ -171,7 +202,7 @@ function Importer({
 					<input
 						className={field}
 						maxLength={80}
-						readOnly={c.entries.length > 0}
+						readOnly={c.version > 0}
 						value={source}
 						onChange={(e) => {
 							name(e.target.value);
@@ -214,6 +245,9 @@ function Importer({
 					/>
 					月末までの利用がすべてそろった（終了した月のみ）
 				</label>
+				{!checked.length && (
+					<p>0件で保存すると、確認済みなら利用0円、未確認なら集計対象外になります。</p>
+				)}
 				{error && <p role="alert">{error}</p>}
 				{[...marked].map((shop) => (
 					<label key={shop} className="flex items-center gap-2 break-all">
@@ -239,12 +273,14 @@ function Importer({
 	);
 }
 function Monthly({
+	leave,
 	api,
 	month,
 	today,
 	changed,
 	refresh,
 }: {
+	leave: () => boolean;
 	refresh: () => void;
 	changed: (d: boolean) => void;
 	api: AssetApi;
@@ -252,13 +288,18 @@ function Monthly({
 	today: string;
 }) {
 	const [view, set] = useState<SpendingView | null>();
+	const [selected, select] = useState("all");
+	const [cards, options] = useState<SpendingView["cards"]>([]);
 	const [revision, reload] = useState(0);
 	useEffect(() => {
 		let active = true;
+		if (selected === "new") return;
 		if (revision > 0) set(undefined);
-		void api.spending(month).then(
+		void api.spending(month, selected).then(
 			(v) => {
-				if (active) set(v);
+				if (!active) return;
+				if (selected === "all") options(v.cards ?? []);
+				set(v);
 			},
 			() => {
 				if (active) set(null);
@@ -267,7 +308,7 @@ function Monthly({
 		return () => {
 			active = false;
 		};
-	}, [api, month, revision]);
+	}, [api, month, revision, selected]);
 	if (!view)
 		return view === null ? (
 			<p role="alert">明細を取得できませんでした。</p>
@@ -276,21 +317,60 @@ function Monthly({
 		);
 	return (
 		<>
-			{view.current.version > 0 && <Breakdown view={view} />}
-			<div onChangeCapture={() => changed(true)}>
-				<Importer
-					key={view.current.version}
-					api={api}
-					view={view}
-					today={today}
-					refresh={() => {
-						changed(false);
-						refresh();
-						set(undefined);
-						reload((n) => n + 1);
-					}}
-				/>
-			</div>
+			{cards.length > 0 && (
+				<label className="block">
+					対象カード
+					<select
+						className={field}
+						value={selected}
+						onChange={(e) => {
+							if (!leave()) return;
+							const id = e.target.value;
+							if (id === "new")
+								set({
+									...view,
+									current: { month, entries: [], source: "", complete: false, version: 0 },
+									suggestion: null,
+								});
+							else set(undefined);
+							select(id);
+						}}
+					>
+						<option value="all">{cards.length > 1 ? "家族合計" : cards[0]?.source}</option>
+						{cards.length > 1 &&
+							cards.map((c) => (
+								<option key={c.cardId} value={c.cardId}>
+									{c.source}（
+									{c.complete ? "確認済み" : c.active === false ? "対象外" : "取込分のみ"}）
+								</option>
+							))}
+						<option value="new">別のカードを追加</option>
+					</select>
+				</label>
+			)}
+			{selected !== "new" &&
+				(view.cards?.some((c) => c.active !== false) ?? view.current.version > 0) && (
+					<Breakdown view={view} />
+				)}
+			{selected === "all" && cards.length > 1 ? (
+				<p>明細の確認・変更は対象カードを選んでください。</p>
+			) : (
+				<div onChangeCapture={() => changed(true)}>
+					<Importer
+						key={selected + view.current.version}
+						api={api}
+						view={view}
+						today={today}
+						refresh={() => {
+							changed(false);
+							refresh();
+							set(undefined);
+							select("all");
+							reload((n) => n + 1);
+						}}
+					/>
+				</div>
+			)}
 		</>
 	);
 }
@@ -349,6 +429,7 @@ export function Spending({
 					</Button>
 					{month && month <= today && (
 						<Monthly
+							leave={leave}
 							changed={dirtyState}
 							refresh={refresh}
 							key={month + serial}

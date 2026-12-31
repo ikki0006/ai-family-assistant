@@ -2,6 +2,13 @@ import { formatJst } from "../reminders/recurrence";
 
 export interface Preferences {
 	version: number;
+	municipality?: string | undefined;
+	district?: string | undefined;
+	station?: string | undefined;
+	walkMinutes?: number | null | undefined;
+	weatherLinked?: boolean | undefined;
+	locationVersion?: number | undefined;
+	autoImprove?: boolean | undefined;
 	assetReminder: boolean;
 	weather?: "off" | "tokyo" | "saitama" | "chiba" | "yokohama" | undefined;
 	morning: boolean;
@@ -17,6 +24,7 @@ export interface Preferences {
 }
 export const defaults: Preferences = {
 	version: 0,
+	autoImprove: true,
 	assetReminder: false,
 	morning: true,
 	morningAt: "08:00",
@@ -103,9 +111,19 @@ export type ReminderReviewStats = {
 	registered: number;
 };
 export type SecretaryReview = {
+	inferenceTurns?: number;
+	inferenceCalls?: number;
+	retryCalls?: number;
+	heavyTurns?: number;
+	retriedTurns?: number;
+	recoveredTurns?: number;
 	statementFailures?: number;
 	assetFailures?: number;
 	assetAvailable?: number;
+	assetLimited?: number;
+	assetFollowups?: number;
+	contextMisses?: number;
+	initiativeMisses?: number;
 	assetEmpty?: number;
 	publicFailures?: number;
 	completed: number;
@@ -144,19 +162,29 @@ export type WeatherTrace = {
 		| "limited";
 };
 export type BriefingStats = {
+	turns?: Record<
+		"observed" | "routing" | "read" | "answer" | "operation" | "delivery" | "incomplete",
+		number
+	> | null;
 	morningTrace?: (WeatherTrace & { at: number; status: string }) | null;
 	weatherTrace?: (WeatherTrace & { at: number; status: string }) | null;
+	morningFetch?: { at: number; outcome: string } | null;
 	weatherFetch?: { at: number; outcome: string } | null;
 	checks?: CheckCounts | null;
 	total: number;
 	plain: number;
 	bundled: number;
 	rejected: number;
+	rejectionDays: number;
+	denied: number;
+	weatherRejected: number;
+	otherRejected: number;
 	disabled: number;
 	unknownReason: number;
 
 	areas: import("./turn-review").AreaReview[] | null;
 	secretary: SecretaryReview | null;
+	analysis?: { evaluated: number; missed: number } | null;
 	comparison: import("./release-review").ReleaseComparison | null;
 	review: ReminderReviewStats | null;
 	scheduled: number;

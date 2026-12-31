@@ -3,7 +3,39 @@ import { directSpending, householdDraft } from "../../../domain/assets/household
 import { cardName } from "../../../domain/assets/spending";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
 import { bankScope } from "./balances";
+import { rules } from "./memory-rules";
 
+// Alias lookup is restricted to registration. A supplied ID always has to
+// match a real card in this family, even for the first statement of a new month.
+const uniqueEntries = `NOT EXISTS (
+ SELECT 1 FROM family_asset_spending_cards s, json_each(s.entries) e
+ WHERE s.group_id=?1 AND s.month=?2 AND s.card_id IS NOT ?7
+ AND json_extract(e.value,'$.key','$.day','$.shop','$.yen') IN
+ (SELECT json_extract(value,'$.key','$.day','$.shop','$.yen') FROM json_each(?6))
+)`;
+const noStatement =
+	"NOT EXISTS (SELECT 1 FROM family_asset_spending_cards WHERE group_id=?1 AND month=?2)";
+const singleStatement =
+	"(SELECT count(*) FROM family_asset_spending_cards WHERE group_id=?1 AND month=?2)=1";
+const registerCard = `INSERT INTO family_asset_cards(group_id,card_id,alias)
+ SELECT ?1,lower(hex(randomblob(16))),?8
+ WHERE ((?3=0 AND (?7='new' OR (?7 IS NULL AND ${noStatement})))
+ OR (?7 IS NULL AND ${singleStatement} AND EXISTS (
+ SELECT 1 FROM family_asset_spending_cards WHERE group_id=?1 AND month=?2 AND version=?3 AND json_array_length(entries)=0)))
+ AND NOT EXISTS (SELECT 1 FROM family_asset_cards WHERE group_id=?1 AND alias=?8)
+ AND ${uniqueEntries} ON CONFLICT(group_id,alias) DO NOTHING`;
+const insertCard = `INSERT INTO family_asset_spending_cards(group_id,month,version,source,complete,entries,card_id)
+ SELECT ?1,?2,?3+1,?4,?5,?6,c.card_id FROM family_asset_cards c
+ WHERE c.group_id=?1 AND c.alias=?8
+ AND (c.card_id=?7 OR ?7='new' OR (?7 IS NULL AND ${noStatement}))
+ AND ${uniqueEntries} ON CONFLICT DO NOTHING`;
+const updateCard = `UPDATE family_asset_spending_cards
+ SET version=?3+1,source=?4,complete=?5,entries=?6,card_id=CASE WHEN source=?4 THEN card_id
+ ELSE (SELECT card_id FROM family_asset_cards WHERE group_id=?1 AND alias=?8) END
+ WHERE group_id=?1 AND month=?2 AND version=?3
+ AND ((?7 IS NULL AND (source=?4 OR json_array_length(entries)=0) AND ${singleStatement})
+ OR (card_id=?7 AND source=?4 AND ${uniqueEntries}))`;
+const active = "(complete=1 OR json_array_length(entries)>0)";
 const head =
 	"COALESCE((SELECT max(sequence) FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id),0)";
 type Row = {
@@ -35,6 +67,7 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		purposeRules: () => rules(db, group, "purpose"),
 		// Only last month is still being synced. Older months keep the account set at the time.
 		async household(syncMonth = "") {
 			const rows = await db
@@ -85,18 +118,16 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async spendingSummary(from, to, scope = "comparison") {
 			// Only an explicit review can read partial months. Keep ties in CSV order.
 			const rows = await db
-				.prepare(`SELECT month,source,complete,(
+				.prepare(`SELECT month,card_id AS cardId,source,complete,(
  SELECT json_group_array(json_patch(json_object('shop',shop,'yen',yen,'count',uses,'refund',refund),json_object('necessary',necessary)))
  FROM (SELECT json_extract(value,'$.shop') shop,sum(json_extract(value,'$.yen')) yen,
  sum(json_extract(value,'$.yen')>0) uses,max(json_extract(value,'$.yen')<0) refund,max(json_extract(value,'$.necessary')) necessary
  FROM json_each(s.entries) GROUP BY shop ORDER BY min(key))) totals
- FROM family_asset_spending s WHERE group_id=?1 AND month BETWEEN ?2 AND ?3
- AND (?4 OR (SELECT count(*)=4 AND min(complete)=1
- FROM family_asset_spending WHERE group_id=?1 AND month BETWEEN ?2 AND ?3))`)
+ FROM family_asset_spending_cards s WHERE group_id=?1 AND month BETWEEN ?2 AND ?3 AND ${active}
+ AND (?4 OR (SELECT count(DISTINCT month)=4 AND count(*)=4*count(DISTINCT card_id) AND min(complete)=1
+ FROM family_asset_spending_cards WHERE group_id=?1 AND month BETWEEN ?2 AND ?3 AND ${active})) ORDER BY month,card_id`)
 				.bind(group, from, to, Number(scope === "available"))
-				.all<{ month: string; source: string; complete: number; totals: string }>();
-			if (scope === "comparison" && new Set(rows.results.map((r) => cardName(r.source))).size > 1)
-				return [];
+				.all<{ month: string; cardId: string; source: string; complete: number; totals: string }>();
 			return rows.results.map((r) => ({
 				...r,
 				complete: r.complete === 1,
@@ -106,12 +137,13 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 		async spending(from, to) {
 			const rows = await db
 				.prepare(
-					"SELECT month,source,complete,entries,version FROM family_asset_spending WHERE group_id=? AND month BETWEEN ? AND ?",
+					"SELECT month,card_id AS cardId,source,complete,entries,version FROM family_asset_spending_cards WHERE group_id=? AND month BETWEEN ? AND ? ORDER BY month,card_id",
 				)
 				.bind(group, from, to)
 				.all<{
 					month: string;
 					version: number;
+					cardId: string;
 					source: string;
 					complete: number;
 					entries: string;
@@ -123,13 +155,20 @@ export function assetStore(db: D1Database, group: string): AssetStore {
 			}));
 		},
 		async saveSpending(s) {
-			const result = await db
-				.prepare(`INSERT INTO family_asset_spending(group_id,month,version,source,complete,entries)
- SELECT ?1,?2,?3+1,?4,?5,?6 WHERE COALESCE((SELECT version FROM family_asset_spending WHERE group_id=?1 AND month=?2),0)=?3
- ON CONFLICT(group_id,month) DO UPDATE SET version=excluded.version,source=excluded.source,complete=excluded.complete,entries=excluded.entries WHERE family_asset_spending.source=excluded.source OR json_array_length(family_asset_spending.entries)=0`)
-				.bind(group, s.month, s.version, s.source, Number(s.complete), JSON.stringify(s.entries))
-				.run();
-			return result.meta.changes === 1;
+			const values = [
+				group,
+				s.month,
+				s.version,
+				s.source,
+				Number(s.complete),
+				JSON.stringify(s.entries),
+				s.cardId ?? null,
+				cardName(s.source),
+			];
+			const save = db.prepare(s.version === 0 ? insertCard : updateCard).bind(...values);
+			if (s.cardId && s.cardId !== "new") return (await save.run()).meta.changes === 1;
+			const [, result] = await db.batch([db.prepare(registerCard).bind(...values), save] as const);
+			return result?.meta.changes === 1;
 		},
 		async funds() {
 			const row = await db

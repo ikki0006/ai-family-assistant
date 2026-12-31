@@ -543,6 +543,10 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 							JSON.stringify({
 								action: "improve",
 								specification: "通知の確認を短いボタンで回答できるようにする",
+								example: "通知時刻が不明",
+								expected: "候補ボタンを出す",
+								counterexample: "時刻が明確",
+								preserve: "質問しない",
 							}),
 						),
 					);
@@ -710,13 +714,22 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 		const run = vi.fn(async ({ endpoint, query }) => {
 			if (endpoint === "v1beta/decisions") {
 				decisions++;
-				if (decisions === 5) return new Response(null, { status: 429 });
+				if (decisions === 5)
+					return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
 				return Response.json({
 					answers: {
 						directed_to_bot: decisions === 3 ? yes : no,
 						should_participate: no,
 						schedule_read: no,
-						thread: { choice: decisions < 3 ? "new" : "t1", confidence: 0.97 },
+						thread: {
+							choice:
+								decisions < 3
+									? "new"
+									: (JSON.parse(query.input).threads.find((t: { history: { ref?: number }[] }) =>
+											t.history.some((m) => m.ref === 0),
+										)?.key ?? "new"),
+							confidence: 0.97,
+						},
 					},
 				});
 			}
@@ -781,7 +794,9 @@ it("threads family chat, reads through Gemini, follows a quote, and keeps passiv
 			expect(prompts.at(-1)).toContain("架空の公園");
 			await turn("five", "家族の雑談");
 			expect(decisions).toBe(5);
-			expect(sent).toHaveLength(2);
+			expect(sent).toHaveLength(3);
+			expect(sent[2]).toMatch(/Decisions.*HTTP 429.*確認コード [a-f0-9]{8}/);
+			expect(sent[2]).not.toContain("家族の雑談");
 			expect(
 				state.storage.sql.exec("SELECT * FROM thread_members").toArray().length,
 			).toBeGreaterThan(3);
@@ -879,4 +894,24 @@ it("keeps finished history out of the limit and rejects conflicting retries", as
 	expect(await add("別の予定")).toContain("同じ操作キー");
 	expect((await repo.list(group))[0]?.title).toBe("展示");
 	expect(await repo.active(group)).toHaveLength(1);
+});
+
+it("skips only the paused occurrence and resumes automatically once", async () => {
+	const row = await create("weekly");
+	const day = new Date(row.next_at + 9 * 3600000).toISOString().slice(0, 10);
+	const periods = [{ from: day, through: day, target: `reminder/${row.id}`, label: row.title }];
+	const sender = { push: vi.fn() };
+	const job = {
+		type: "reminder" as const,
+		groupId: group,
+		id: row.id,
+		version: 1,
+		at: row.next_at,
+	};
+	await deliverReminder(repo, sender, job, group, row.next_at, periods);
+	expect(sender.push).not.toHaveBeenCalled();
+	const next = { ...job, version: 2, at: row.next_at + 7 * 86400000 };
+	await deliverReminder(repo, sender, next, group, next.at, periods);
+	await deliverReminder(repo, sender, next, group, next.at, periods);
+	expect(sender.push).toHaveBeenCalledTimes(1);
 });

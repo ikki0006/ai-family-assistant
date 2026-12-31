@@ -7,6 +7,7 @@ import {
 	AiUsageLimitError,
 	IncompleteGenerationError,
 } from "../../application/ports/text-generator";
+import { infer } from "./inference-retry";
 
 class ModelFailure extends Error {
 	constructor(readonly code: "llm_tool_limit" | "llm_unexpected_tool" | "llm_empty_response") {
@@ -60,6 +61,7 @@ export function createGeminiToolAgent(
 		tools: ReadTool[],
 		commands: CommandTool[],
 	): Promise<AgentResult> => {
+		const deadline = Date.now() + timeoutMs;
 		const signal = AbortSignal.timeout(timeoutMs);
 		try {
 			const history = input.messages.map((message) => ({
@@ -79,45 +81,46 @@ export function createGeminiToolAgent(
 				],
 			}));
 			const request = (turns: unknown[], declarations: CommandTool[]) => {
-				if (diagnostics?.usage) diagnostics.usage.calls++;
-				return ai.gateway(gatewayId).run(
-					{
-						provider: "google-ai-studio",
-						endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
-						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
-						query: {
-							systemInstruction: { parts: [{ text: input.system }] },
-							contents: turns,
-							...(declarations.length
-								? {
-										tools: [
-											{
-												functionDeclarations: declarations.map(
-													({ name, description, parametersJsonSchema }) => ({
-														name,
-														description,
-														...(parametersJsonSchema ? { parametersJsonSchema } : {}),
-													}),
-												),
-											},
-										],
-									}
-								: {}),
-							generationConfig: {
-								maxOutputTokens: 2048,
-								thinkingConfig: { thinkingLevel: "low", includeThoughts: false },
+				return infer(diagnostics?.usage, signal, deadline, () =>
+					ai.gateway(gatewayId).run(
+						{
+							provider: "google-ai-studio",
+							endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
+							headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
+							query: {
+								systemInstruction: { parts: [{ text: input.system }] },
+								contents: turns,
+								...(declarations.length
+									? {
+											tools: [
+												{
+													functionDeclarations: declarations.map(
+														({ name, description, parametersJsonSchema }) => ({
+															name,
+															description,
+															...(parametersJsonSchema ? { parametersJsonSchema } : {}),
+														}),
+													),
+												},
+											],
+										}
+									: {}),
+								generationConfig: {
+									maxOutputTokens: 2048,
+									thinkingConfig: { thinkingLevel: "low", includeThoughts: false },
+								},
 							},
 						},
-					},
-					{
-						signal,
-						gateway: {
-							id: gatewayId,
-							skipCache: true,
-							collectLog: false,
-							requestTimeoutMs: timeoutMs,
+						{
+							signal,
+							gateway: {
+								id: gatewayId,
+								skipCache: true,
+								collectLog: false,
+								requestTimeoutMs: timeoutMs,
+							},
 						},
-					},
+					),
 				);
 			};
 			return await runTurns(request, history, tools, commands, diagnostics);
@@ -150,7 +153,8 @@ async function readResponse(
 			[402, 429].includes(response.status) ? "llm_rate_or_budget_limited" : "llm_api_failed",
 			response.status,
 		);
-		if ([402, 429].includes(response.status)) throw new AiUsageLimitError();
+		if (response.status === 402 || response.status === 429)
+			throw new AiUsageLimitError(response.status);
 		throw new Error("AI request rejected");
 	}
 	const result = await response.json<{ usageMetadata?: unknown }>();
@@ -215,64 +219,72 @@ async function runTurns(
 	commands: CommandTool[],
 	diagnostics?: Diagnostics,
 ): Promise<AgentResult> {
-	const initial = commands.filter((t) => !t.afterRead);
-	const declarations = [...tools, ...initial];
-	for (const tool of declarations) diagnostics?.tool?.(tool.name, true);
-	const raw = await readResponse(await request(history, declarations), diagnostics);
-	if (!declarations.length) return { text: readCompletion(raw) };
-	const command = selectedCommand(raw, initial);
-	if (command) return command;
-	const followup = await readCalls(raw, tools, diagnostics);
-	if (!followup) return { text: readCompletion(raw) };
-	if (followup.directReply !== undefined) return { text: followup.directReply };
-	const historyTools = tools.filter((t) => t.parametersJsonSchema && !t.answerOnly);
-	if (historyTools.some((t) => followup.names.includes(t.name)))
-		return historyAnswer(request, [...history, ...followup.turns], historyTools, diagnostics);
-	const allowed = followup.answerOnly
-		? []
-		: commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
-	const final = await readResponse(
-		await request([...history, ...followup.turns], allowed),
-		diagnostics,
-	);
-	const selected = selectedCommand(final, allowed);
-	if (selected) return selected;
+	let turns = history;
+	let available = tools;
+	let allowed = commands.filter((t) => !t.afterRead);
+	const seen = new Set<string>();
+	const inputs: string[] = [];
+	function completed(result: AgentResult) {
+		for (const name of inputs) diagnostics?.evidence?.(name, "included");
+		return result;
+	}
+	for (const tool of [...tools, ...allowed]) diagnostics?.tool?.(tool.name, true);
+	// Reads can refine the next lookup. A write can only follow its own initial inventory.
+	for (let round = 0; round < 3; round++) {
+		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
+		if (!available.length && !allowed.length) return completed({ text: readCompletion(raw) });
+		const command = selectedCommand(raw, allowed);
+		if (command) return command;
+		const next = await readCalls(raw, available, seen, diagnostics);
+		if (!next) return completed({ text: readCompletion(raw) });
+		if (next === "repeat") break;
+		if (next.directReply !== undefined) return { text: next.directReply };
+		inputs.push(...next.names);
+		turns = [...turns, ...next.turns];
+		if (next.answerOnly) break;
+		allowed = followupCommands(commands, next.names, round);
+		available = remainingReads(tools, seen);
+	}
+	return completed(finalAnswer(await readResponse(await request(turns, []), diagnostics)));
+}
+
+function finalAnswer(final: unknown): AgentResult {
 	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
 		throw new ModelFailure("llm_unexpected_tool");
 	return { text: readCompletion(final) };
 }
 
-// A history lookup may need search → topic → exact quote. Never offer writes after reading history.
-async function historyAnswer(
-	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
-	history: unknown[],
-	tools: ReadTool[],
-	diagnostics?: Diagnostics,
-): Promise<AgentResult> {
-	for (let i = 0; i < 2; i++) {
-		const raw = await readResponse(await request(history, tools), diagnostics);
-		const next = await readCalls(raw, tools, diagnostics);
-		if (!next) return { text: readCompletion(raw) };
-		history.push(...next.turns);
-	}
-	return { text: readCompletion(await readResponse(await request(history, []), diagnostics)) };
+function remainingReads(tools: ReadTool[], seen: Set<string>) {
+	return tools.filter((t) => t.parametersJsonSchema || !seen.has(t.name));
 }
 
-async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnostics) {
+function followupCommands(commands: CommandTool[], reads: string[], round: number) {
+	return commands.filter(
+		(t) =>
+			t.name === "search_web" ||
+			(round === 0 && reads.length === 1 && t.afterRead && t.afterRead === reads[0]),
+	);
+}
+
+async function readCalls(
+	raw: unknown,
+	tools: ReadTool[],
+	seen: Set<string>,
+	diagnostics?: Diagnostics,
+) {
 	const turn = calls.parse(raw).candidates[0]?.content;
 	if (!turn) throw new Error("Missing model turn");
 	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	if (!requested.length) return;
-	if (
-		requested.length > 3 ||
-		new Set(
-			requested.map((c) =>
-				tools.some((t) => t.name === c.name && t.parametersJsonSchema)
-					? JSON.stringify([c.name, c.args ?? {}])
-					: c.name,
-			),
-		).size !== requested.length
-	)
+	const keys = requested.map((c) =>
+		tools.some((t) => t.name === c.name && t.parametersJsonSchema)
+			? JSON.stringify([
+					c.name,
+					Object.entries(c.args ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+				])
+			: c.name,
+	);
+	if (requested.length > 3 || new Set(keys).size !== requested.length)
 		throw new ModelFailure("llm_tool_limit");
 	const validated = requested.map((call) => {
 		const tool = tools.find((t) => t.name === call.name);
@@ -284,6 +296,11 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 			throw new ModelFailure("llm_unexpected_tool");
 		return { tool, call };
 	});
+	// The previous responses are already in the model history. Close a repeated
+	// read-only round with a final answer, without replaying the same reads.
+	if (keys.every((key) => seen.has(key))) return "repeat";
+	for (const key of keys) seen.add(key);
+	for (const { tool } of validated) diagnostics?.evidence?.(tool.name, "selected");
 	const parts = await Promise.all(
 		validated.map(async ({ tool, call }) => ({
 			functionResponse: {
@@ -292,6 +309,7 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 				response: {
 					output: await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read()).catch(
 						() => {
+							diagnostics?.evidence?.(tool.name, "failed");
 							diagnostics?.failure("conversation_tool_read_failed");
 							throw new Error("Tool read failed");
 						},
@@ -300,7 +318,10 @@ async function readCalls(raw: unknown, tools: ReadTool[], diagnostics?: Diagnost
 			},
 		})),
 	);
-	for (const { tool } of validated) diagnostics?.tool?.(tool.name);
+	for (const { tool } of validated) {
+		diagnostics?.tool?.(tool.name);
+		if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
+	}
 	return {
 		directReply:
 			validated[0]?.tool.answerOnly === "direct"

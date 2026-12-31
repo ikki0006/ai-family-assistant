@@ -64,23 +64,38 @@ function checkUsage(model, result, limit) {
 		throw Error();
 }
 
+function checkInput(body, decision, meter) {
+	const bytes = Buffer.byteLength(JSON.stringify(body));
+	if (bytes > maxBytes) {
+		meter.reason = `評価の入力上限（${decision ? "判定" : "生成"} ${bytes}バイト）`;
+		throw Error();
+	}
+}
 export function liveBudget(config, model, fetcher = fetch) {
-	if (![DECISION_MODEL, REVIEW_MODEL].includes(model)) throw Error();
-	const decision = model === DECISION_MODEL;
-	const prices = rates(model);
+	if (![DECISION_MODEL, REVIEW_MODEL, "conversation"].includes(model)) throw Error();
+	// For mixed trials reserve the more expensive model for *every* call.
+	const prices = rates(model === "conversation" ? REVIEW_MODEL : model);
 	const perCall = (maxBytes + 1024) * prices.per_token_in + outputLimit * prices.per_token_out;
 	const meter = { calls: 0, reserve: perCall * maxCalls, reason: "" };
 	async function infer(requested, body) {
-		if (meter.reason || requested !== model || meter.calls >= maxCalls) throw Error();
-		meter.reason = "評価の入力上限またはモデル設定";
-		if (decision && body.model !== model) throw Error();
+		if (meter.reason) throw Error();
+		meter.reason = "評価の回数上限または対象外のモデル";
+		if (
+			meter.calls >= maxCalls ||
+			![DECISION_MODEL, REVIEW_MODEL].includes(requested) ||
+			(model !== "conversation" && requested !== model)
+		)
+			throw Error();
+		const decision = requested === DECISION_MODEL;
+		meter.reason = "評価モデルの設定不一致";
+		if (decision && body.model !== requested) throw Error();
 		if (!decision) body.generationConfig.maxOutputTokens = outputLimit;
-		if (Buffer.byteLength(JSON.stringify(body)) > maxBytes) throw Error();
+		checkInput(body, decision, meter);
 		await checkBudget(config, meter, fetcher);
 		meter.reason = "Gatewayの制限・通信失敗または使用量異常";
 		meter.calls++;
-		const result = await requestModel(config, model, body, decision ? 5000 : 30000, fetcher);
-		checkUsage(model, result, perCall);
+		const result = await requestModel(config, requested, body, decision ? 5000 : 30000, fetcher);
+		checkUsage(requested, result, perCall);
 		meter.reason = "";
 		return result;
 	}

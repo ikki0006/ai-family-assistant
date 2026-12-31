@@ -1,14 +1,17 @@
+import { removalTarget } from "../application/agent/direct-inquiry";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
 import {
 	memoryCommand,
 	memoryInventory,
-	relevantMemories,
+	organizationCandidates,
 	scheduleInventory,
+	scopedFacts,
 } from "../application/memory/memory-commands";
 import { organizeMemory } from "../application/memory/organize-memory";
 import { rememberText } from "../application/memory/remember-text";
 import type { LongTermMemory } from "../application/ports/long-term-memory";
 import type { MemoryJob } from "../application/ports/long-term-memory";
+import type { MemoryRemoval } from "../application/ports/quick-reply";
 import type { ReplySender } from "../application/ports/reply-sender";
 import { manageProfile, parseProfileCommand } from "../application/profiles/manage-profile";
 
@@ -19,6 +22,7 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
+import { scheduleImprovement } from "./automatic-improvement";
 import { collectionStore } from "./collection-check";
 import type { Bindings } from "./create-app";
 
@@ -75,6 +79,7 @@ export class ConversationMemory {
 				throw error;
 			}
 		});
+		await scheduleImprovement(this.env, this.store.reviews, now);
 	}
 	async organize(token: string) {
 		if (this.organizing) return;
@@ -100,7 +105,10 @@ export class ConversationMemory {
 		const profiles = await profileRepo.list(group);
 		const result = await organizeMemory(
 			batch,
-			relevantMemories(existing, batch.messages.map((m) => m.text).join("\n")),
+			organizationCandidates(
+				existing.filter((f) => !f.key.startsWith("explicit:")),
+				batch.messages.map((m) => m.text).join("\n"),
+			),
 			this.generator(60_000),
 			Date.now(),
 			profiles,
@@ -116,14 +124,33 @@ export class ConversationMemory {
 		});
 	}
 
+	async removal(incoming: IncomingText, group: string, id: string, now: number) {
+		if (!this.env.DB || !incoming.messageId) return;
+		const repo = createLongTermMemory(this.env.DB);
+		const fact = scopedFacts(await repo.list(group, now), incoming.speaker, now).find(
+			(f) => f.id === id,
+		);
+		return fact && removalTarget(fact, incoming.messageId);
+	}
 	private async forgetFact(
 		repo: LongTermMemory,
 		group: string,
 		id: string,
+		owner: string | undefined,
 		now: number,
+		expected?: MemoryRemoval,
 	): Promise<string> {
-		const fact = (await repo.list(group, now)).find((f) => f.id === id);
+		const fact = scopedFacts(await repo.list(group, now), owner, now).find((f) => f.id === id);
 		if (!fact) return "その記憶は見つかりません。記憶一覧でIDを確認してください。";
+		if (
+			!expected ||
+			!this.store.hasUserMessage(expected.source) ||
+			expected.id !== id ||
+			expected.updatedAt !== fact.updatedAt ||
+			expected.text !== fact.text ||
+			expected.personal !== (fact.subject !== "family")
+		)
+			return "依頼か記憶が変わったため削除していません。";
 		await this.forgetSources(group, fact.sourceIds, now);
 		return "記憶と根拠の発言、派生する要約・回答を削除しました。同じ発言を根拠にした他の記憶も削除されます。";
 	}
@@ -133,6 +160,7 @@ export class ConversationMemory {
 		group: string,
 		now: number,
 		sender: ReplySender,
+		expected?: MemoryRemoval,
 	): Promise<boolean> {
 		if (
 			!incoming.mentioned ||
@@ -149,7 +177,10 @@ export class ConversationMemory {
 		let response: string | null;
 		switch (command.type) {
 			case "list":
-				response = memoryInventory(await repo.list(group, now), command.page);
+				response = memoryInventory(
+					scopedFacts(await repo.list(group, now), incoming.speaker, now),
+					command.page,
+				);
 				break;
 			case "schedules":
 				response = scheduleInventory(
@@ -166,7 +197,14 @@ export class ConversationMemory {
 					"会話履歴・要約・長期記憶・スペース・資料を削除しました。登録した通知・共有リスト・家族プロフィールは残っています。";
 				break;
 			case "forget":
-				response = await this.forgetFact(repo, group, command.id, now);
+				response = await this.forgetFact(
+					repo,
+					group,
+					command.id,
+					incoming.speaker ?? undefined,
+					now,
+					expected,
+				);
 				break;
 			case "remember":
 				response = await rememberText(

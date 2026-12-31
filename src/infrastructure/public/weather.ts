@@ -4,7 +4,7 @@ import { publicBytes } from "./response";
 const number = z.number().int();
 export const forecastSchema = z.object({
 	issued: number,
-	rain: z.array(z.object({ at: number, chance: number.min(0).max(100) })),
+	rain: z.array(z.object({ at: number, chance: number.min(0).max(100), end: number.optional() })),
 	temperatures: z.array(z.object({ at: number, c: number.min(-50).max(60) })),
 });
 const area = z.object({

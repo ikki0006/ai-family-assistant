@@ -18,10 +18,13 @@ export async function scheduleWeather(
 	tick: number,
 	p: Preferences,
 	available: (slot: Slot, at: number) => boolean,
+	resume = false,
 ) {
 	const op = weatherOpportunity(p, tick, available);
-	if (op && due(await publicChecks(db, groupId, "weather").load(), op, tick))
-		await queue.send({ type: "weather-check", groupId, tick });
+	if (!op || !due(await publicChecks(db, groupId, "weather").load(), op, tick)) return false;
+	const after = resume && tick - Number(op.window) < 60000;
+	await queue.send({ type: "weather-check", groupId, tick, ...(after ? { resume: true } : {}) });
+	return after;
 }
 export async function refreshWeather(env: Bindings, group: string, tick: number) {
 	if (!env.DB || !fresh(tick, Date.now()) || group !== env.LINE_ALLOWED_GROUP_ID?.trim()) return;
@@ -70,5 +73,11 @@ export async function assessWeather(
 		return { trace: { revision, reason: state.status === "ready" ? "expired" : state.status } };
 	if (countUse) await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
 	const advice = weatherAdvice(p, slot, now, forecast.data);
-	return { trace: { revision, reason: advice ? "selected" : "clear" }, advice };
+	return {
+		trace: {
+			revision: saved?.revision ?? (state.status === "ready" ? revision : null),
+			reason: advice ? "selected" : "clear",
+		},
+		advice,
+	};
 }

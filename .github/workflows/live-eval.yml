@@ -3,10 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       symptom:
-        description: "評価対象（silent 返信なし、plain 説明のみ、verify 完了判定、supplement 追加確認、briefing 声かけ、search 選択後の検索）"
+        description: "評価対象（silent 返信なし、plain 説明のみ、verify 完了判定、supplement 追加確認、briefing 声かけ、search 選択後の検索、feedback 返信の評価、conversation 会話全体）"
         type: choice
-        options: [silent, plain, verify, supplement, briefing, search]
+        options: [silent, plain, verify, supplement, briefing, search, feedback, conversation]
         required: true
+      trial:
+        description: "conversation のケースID（例 B1）。他の評価では空欄"
+        type: string
+        required: false
       previous:
         description: "配備後の再評価用。前の版のコミットSHA（40桁）。空欄ならmainが基準"
         type: string
@@ -38,9 +42,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: 合成ケースで比較
         env:
+          TRIAL: ${{ inputs.trial }}
           SYMPTOM: ${{ inputs.symptom }}
           PREVIOUS: ${{ inputs.previous }}
           CANDIDATE: ${{ inputs.candidate }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
-        run: node scripts/improvement-agent/live-eval.mjs --symptom "$SYMPTOM" --previous "$PREVIOUS" --candidate "$CANDIDATE"
+        run: |
+          if [ "$SYMPTOM" = conversation ]; then
+            test -z "$PREVIOUS$CANDIDATE"
+            node scripts/improvement-agent/conversation.mjs
+          else
+            test -z "$TRIAL"
+            node scripts/improvement-agent/live-eval.mjs --symptom "$SYMPTOM" --previous "$PREVIOUS" --candidate "$CANDIDATE"
+          fi

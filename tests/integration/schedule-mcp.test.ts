@@ -46,12 +46,14 @@ const taskRepo = createFamilyTasks(db);
 let jwtKey: Awaited<ReturnType<typeof generateKeyPair>>;
 let jwks: ReturnType<typeof createLocalJWKSet>;
 import collections from "../../migrations/0008_family_lists.sql?raw";
+import familySettings from "../../migrations/0015_family_briefings.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	jwtKey = await generateKeyPair("RS256", { extractable: true });
 	jwks = createLocalJWKSet({
 		keys: [{ ...(await exportJWK(jwtKey.publicKey)), kid: "schedule-test", alg: "RS256" }],
 	});
+	await db.exec(familySettings.replaceAll("\n", " "));
 	await db.exec(assetSettings.replaceAll("\n", " "));
 	await db.exec(weeklySettings);
 	for (const sql of [

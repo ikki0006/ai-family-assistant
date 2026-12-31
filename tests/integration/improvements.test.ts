@@ -7,15 +7,23 @@ import calendarMigration from "../../migrations/0006_calendar_reminders.sql?raw"
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
+import preferences from "../../migrations/0015_family_briefings.sql?raw";
 import notificationMigration from "../../migrations/0018_improvement_notifications.sql?raw";
+import { improvementSummary } from "../../src/application/improvements/investigation";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
+import { scheduleImprovement } from "../../src/bootstrap/automatic-improvement";
 import { notifyImprovementPulls } from "../../src/bootstrap/notify-improvement-pulls";
-import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
+import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
+import {
+	automaticRequests,
+	createImprovementRepository,
+} from "../../src/infrastructure/persistence/d1/improvement-repository";
 import { decision, modelText } from "./gemini-fixtures";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const repository = createImprovementRepository(db);
 beforeAll(async () => {
+	await db.exec(preferences.replace(/\n/g, " "));
 	await db.exec(memorySchema.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(profileMigration.replace(/\n/g, " "));
 	await (env as unknown as { DB: D1Database }).DB.exec(listMigration.replace(/\n/g, " "));
@@ -95,7 +103,14 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 									return modelText(JSON.stringify(["src/application/prompts/tool-agent.ts"]));
 								default:
 									return modelText(
-										JSON.stringify({ action: "improve", specification: "回答を短くしてください" }),
+										JSON.stringify({
+											action: "improve",
+											specification: "回答を短くしてください",
+											example: "雑談",
+											expected: "一文で回答",
+											counterexample: "詳細希望",
+											preserve: "詳しく回答",
+										}),
 									);
 							}
 						},
@@ -357,4 +372,104 @@ it("stops looking up failed runs after the notification window", async () => {
 	const fetcher = vi.fn<typeof fetch>();
 	await notifyImprovementPulls(bindings, fetcher);
 	expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("reports a confirmed matching workflow failure once without redispatch or exposing inputs", async () => {
+	const row = await repository.create(group, "failure-event", "架空の改善");
+	await repository.claim(group, row.id, 1);
+	await repository.finish(group, row.id, "dispatched");
+	await db
+		.prepare("UPDATE improvements SET approved_at=unixepoch()-300 WHERE id=?")
+		.bind(row.id)
+		.run();
+	const run = {
+		id: 102,
+		display_title: `改善実装（依頼 ${row.id} / 版 1）`,
+		status: "completed",
+		conclusion: "failure",
+	};
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json({ workflow_runs: [{ ...run, display_title: "別件" }] }))
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json({ workflow_runs: [run] }))
+		.mockResolvedValueOnce(Response.json({ sentMessages: [{ id: "failure" }] }));
+	await notifyImprovementPulls(bindings, fetcher);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	await nextCheck(row.id);
+	await notifyImprovementPulls(bindings, fetcher);
+	await nextCheck(row.id);
+	await notifyImprovementPulls(bindings, fetcher);
+	expect(fetcher).toHaveBeenCalledTimes(5);
+	expect(JSON.stringify(fetcher.mock.calls.slice(0, 4))).not.toMatch(
+		/架空|authorization|dispatches/i,
+	);
+	expect(fetcher.mock.calls[4]?.[0]).toBe("https://api.line.me/v2/bot/message/push");
+	expect(String(fetcher.mock.calls[4]?.[1]?.body)).toContain("actions/runs/102");
+});
+
+it("honors the family switch and only schedules fixed cases, at most once across concurrent ticks and releases", async () => {
+	const group = `C${"c".repeat(32)}`;
+	const bindings = {
+		DB: db,
+		LINE_ALLOWED_GROUP_ID: group,
+		GH_IMPROVEMENT_TOKEN: "fixture",
+		CF_VERSION_METADATA: { id: crypto.randomUUID() },
+	};
+	const settings = briefingSettings(db, group);
+	const pending = await repository.create(group, "pending", "private fixture");
+	const fetcher = vi.fn(
+		async (_url: RequestInfo | URL, _options?: RequestInit) => new Response(null, { status: 204 }),
+	);
+	const reviews = {
+		repeatedIssues: () => [
+			"private fixture",
+			"improvement:area:private",
+			"improvement:analysis",
+			"improvement:context",
+		],
+	};
+	const tick = () => scheduleImprovement(bindings, reviews, 0, fetcher);
+	expect((await settings.load()).autoImprove).toBe(true);
+	await settings.save({ ...(await settings.load()), autoImprove: false });
+	await tick();
+	expect(fetcher).not.toHaveBeenCalled();
+	await settings.save({ ...(await settings.load()), autoImprove: true });
+	await Promise.all([tick(), tick()]);
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	const { inputs } = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+	expect(inputs.specification).toContain("支出の追加質問");
+	expect(inputs.specification).toContain("複数月が競合");
+	expect(JSON.stringify(inputs)).not.toContain("private");
+	expect(JSON.stringify(inputs)).not.toContain(bindings.CF_VERSION_METADATA.id);
+	expect((await repository.get(group, pending.id))?.status).toBe("pending");
+	expect((await repository.get(group, inputs.request_id))?.status).toBe("dispatched");
+	await db.prepare("UPDATE family_briefings SET settings='{}' WHERE group_id=?").bind(group).run();
+	const release = bindings.CF_VERSION_METADATA.id;
+	expect(await automaticRequests(db, group, release)).toEqual(
+		new Map([["improvement:analysis", "dispatched"]]),
+	);
+	expect(await automaticRequests(db, "other", release)).toEqual(new Map());
+	bindings.CF_VERSION_METADATA.id = crypto.randomUUID();
+	expect(await automaticRequests(db, group, bindings.CF_VERSION_METADATA.id)).toEqual(new Map());
+	await tick();
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	await db
+		.prepare("UPDATE improvements SET created_at=unixepoch()-90000 WHERE id=?")
+		.bind(inputs.request_id)
+		.run();
+	fetcher.mockRejectedValueOnce(new Error("timeout"));
+	await tick();
+	await tick();
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	const next = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).inputs;
+	expect(next.specification).toContain("見落とした");
+	expect((await repository.get(group, next.request_id))?.status).toBe("uncertain");
+	const summary = improvementSummary(
+		["private", "improvement:context"],
+		await automaticRequests(db, group, bindings.CF_VERSION_METADATA.id),
+	);
+	expect(summary.progress).toMatchObject([{ repeated: true, request: "受付未確認" }]);
+	expect(JSON.stringify(summary)).not.toContain("private");
 });

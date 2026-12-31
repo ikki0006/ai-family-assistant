@@ -28,3 +28,19 @@ test("rejects unknown, duplicate and unsafe source choices", async () => {
 			/Source selection/,
 		);
 });
+
+import { requireRegressionPair } from "../quality/policy.mjs";
+test("generated fixes need an asserted reproduction and an asserted counterexample beyond baseline", () => {
+	const reproduce = 'it("再現：不足",()=>expect(reply).toBe("確認"));';
+	const counter = 'it("反例：辞退",()=>expect(writes).toBe(0));';
+	const check = (content, base = "") =>
+		requireRegressionPair([{ path: paths[1], content }], () => base);
+	check(reproduce + counter);
+	assert.throws(() => check(`describe("再現：不足",()=>{${counter}});`));
+	assert.throws(() => check(reproduce + counter, counter));
+	assert.throws(() => check(`${reproduce}it("反例：辞退",()=>{});`));
+	assert.throws(() => check(`//${reproduce}${counter}`));
+	assert.throws(() =>
+		requireRegressionPair([{ path: paths[0], content: reproduce + counter }], () => ""),
+	);
+});

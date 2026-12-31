@@ -6,6 +6,7 @@ export type Purchase = {
 	necessary?: boolean | undefined;
 };
 export type Spending = {
+	cardId?: string | undefined;
 	month: string;
 	version: number;
 	source: string;
@@ -22,32 +23,61 @@ export function shiftMonth(month: string, by: number) {
 		.toISOString()
 		.slice(0, 7);
 }
-export type SpendingSummary = Pick<Spending, "month" | "source" | "complete"> & {
+export type SpendingSummary = Pick<Spending, "month" | "source" | "complete" | "cardId"> & {
 	totals: { shop: string; count: number; yen: number; refund: number; necessary?: number }[];
 };
-function grouped(period: Spending | SpendingSummary) {
-	const shops = new Map<
-		string,
-		{ count: number; yen: number; refund: boolean; necessary: boolean }
-	>();
-	let total = 0;
-	if ("totals" in period) {
-		for (const { shop, count, yen, refund, necessary } of period.totals) {
-			shops.set(shop, { count, yen, refund: !!refund, necessary: !!necessary });
-			total += yen;
+export type PurposeRule = { target: string; from: string; through: string; label: string };
+export function merchantKey(shop: string) {
+	return shop.normalize("NFKC").trim().toLowerCase();
+}
+type Statement = Spending | SpendingSummary;
+type Merchant = { count: number; yen: number; refund: boolean; necessary: boolean };
+function add(shops: Map<string, Merchant>, shop: string, next: Merchant) {
+	const value = shops.get(shop);
+	if (!value) return shops.set(shop, next);
+	value.count += next.count;
+	value.yen += next.yen;
+	value.refund ||= next.refund;
+	value.necessary ||= next.necessary;
+}
+function grouped(periods: Statement[], rules: PurposeRule[]) {
+	const decisions = new Map<string, string>();
+	const day = periods[0] ? `${periods[0].month}-01` : "";
+	for (const r of rules) {
+		if (r.from <= day && day <= r.through && !decisions.has(r.target))
+			decisions.set(r.target, r.label);
+	}
+	const shops = new Map<string, Merchant>();
+	for (const period of periods) {
+		if ("totals" in period) {
+			for (const { shop, count, yen, refund, necessary } of period.totals)
+				add(shops, shop, { count, yen, refund: !!refund, necessary: !!necessary });
+		} else {
+			for (const { shop, yen, necessary } of period.entries)
+				add(shops, shop, { count: Number(yen > 0), yen, refund: yen < 0, necessary: !!necessary });
 		}
-		return { shops, total };
 	}
-	for (const r of period.entries) {
-		const s = shops.get(r.shop) ?? { count: 0, yen: 0, refund: false, necessary: false };
-		s.yen += r.yen;
-		s.necessary ||= !!r.necessary;
-		if (r.yen < 0) s.refund = true;
-		else s.count++;
-		shops.set(r.shop, s);
-		total += r.yen;
-	}
-	return { total, shops };
+	return { total: [...shops.values()].reduce((sum, s) => sum + s.yen, 0), shops, decisions };
+}
+// Keep an emptied, unconfirmed version for editing and replay protection.
+// An explicitly confirmed zero remains a real month in comparisons.
+export function isStatement(s: Statement) {
+	return s.complete || ("entries" in s ? s.entries.length > 0 : s.totals.length > 0);
+}
+export function statementId(s: Statement) {
+	return s.cardId ?? cardName(s.source);
+}
+function cardTotals(s: Statement, rules: PurposeRule[]) {
+	const stats = grouped([s], rules);
+	return {
+		cardId: s.cardId,
+		active: isStatement(s),
+		source: s.source,
+		complete: s.complete,
+		version: "version" in s ? s.version : undefined,
+		total: stats.total,
+		purposes: Array.from(categoryTotals(stats), ([name, yen]) => ({ name, yen })),
+	};
 }
 // CSV stays local. Only estimate when the merchant gives a useful signal.
 const categories: [RegExp, string][] = [
@@ -64,11 +94,14 @@ const categories: [RegExp, string][] = [
 	[/携帯電話|ドコモ料金|ソフトバンク利用料|楽天モバイル/, "通信"],
 	[/映画館|シネマ|netflix|spotify/i, "娯楽"],
 ];
-function categoryTotals({ shops }: ReturnType<typeof grouped>) {
+function purpose(shop: string) {
+	const label = shop.normalize("NFKC");
+	return categories.find(([pattern]) => pattern.test(label))?.[1] ?? "用途不明";
+}
+function categoryTotals({ shops, decisions }: ReturnType<typeof grouped>) {
 	const totals = new Map<string, number>();
 	for (const [shop, { yen }] of shops) {
-		const label = shop.normalize("NFKC");
-		const name = categories.find(([pattern]) => pattern.test(label))?.[1] ?? "用途不明";
+		const name = decisions.get(merchantKey(shop)) ?? purpose(shop);
 		totals.set(name, (totals.get(name) ?? 0) + yen);
 	}
 	return totals;
@@ -93,6 +126,10 @@ function reasonFor(increase: number, repeated: boolean, moreOften: boolean) {
 function rising(current: number, last = 0, prior = 0) {
 	return prior > 0 && last > prior && current > last;
 }
+function approvedPurpose(decisions: Map<string, string>, shop: string) {
+	const familyPurpose = decisions.get(merchantKey(shop));
+	return { purpose: familyPurpose ?? purpose(shop), familyPurpose };
+}
 function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof grouped>[]) {
 	return [...current.shops]
 		.map(([shop, item]) => {
@@ -113,6 +150,7 @@ function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof gr
 			return {
 				shop,
 				...item,
+				...approvedPurpose(current.decisions, shop),
 				previous: past.length ? (history[0]?.yen ?? 0) : null,
 				candidate,
 				sustained,
@@ -129,32 +167,61 @@ export function spendingView<T extends Spending | SpendingSummary>(
 	rows: T[],
 	month: string,
 	today: string,
+	rules: PurposeRule[] = [],
 ) {
-	const current = rows.find((r) => r.month === month) ?? {
+	const editable = rows.filter((s) => s.month === month);
+	const selected = editable.filter(isStatement);
+	// A combined statement is a read-only view. Never return merged ledger rows as an editable card.
+	const current = (editable.length === 1 ? editable[0] : undefined) ?? {
 		month,
+		cardId: undefined,
 		version: 0,
-		source: "",
-		complete: false,
+		source: selected.length ? `登録カード${selected.length}枚` : "",
+		complete: selected.length > 0 && selected.every((s) => s.complete),
 		entries: [],
 	};
-	const stats = grouped(current);
-	const past = [];
+	const stats = grouped(selected, rules);
+	const past: ReturnType<typeof grouped>[] = [];
 	if (current.complete && month < today) {
+		const scope = new Set(selected.map(statementId));
 		for (let i = 1; i <= 3; i++) {
-			const old = rows.find((r) => r.month === shiftMonth(month, -i));
-			if (!old?.complete || cardName(old.source) !== cardName(current.source)) break;
-			past.push(grouped(old));
+			const old = rows.filter((r) => r.month === shiftMonth(month, -i) && isStatement(r));
+			if (
+				old.length !== selected.length ||
+				!old.every((s) => s.complete && scope.has(statementId(s)))
+			)
+				break;
+			past.push(grouped(old, rules));
 		}
 	}
 	const shops = compare(stats, past);
+	const differences = shops
+		.flatMap((row) => {
+			const prior = past[0]?.shops.get(row.shop);
+			if (!prior || prior.refund || row.refund || !prior.count || !row.count) return [];
+			return [
+				{
+					shop: row.shop,
+					delta: row.yen - prior.yen,
+					previous: prior.count,
+					current: row.count,
+					unit: Math.round(row.yen / row.count),
+					oldUnit: Math.round(prior.yen / prior.count),
+				},
+			];
+		})
+		.filter((r) => r.delta !== 0)
+		.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 	const suggestion =
 		shops
 			.filter((s) => s.candidate)
 			.sort((a, b) => Number(b.sustained) - Number(a.sustained) || b.delta - a.delta)[0] ?? null;
 	return {
 		current,
+		cards: editable.map((s) => cardTotals(s, rules)),
 		total: stats.total,
 		previous: past[0]?.total ?? null,
+		differences,
 		periods: past.length,
 		average: past.length === 3 ? Math.round(past.reduce((n, r) => n + r.total, 0) / 3) : null,
 		shops,
@@ -162,6 +229,26 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		suggestion,
 	};
 }
+// Reuse the monthly totals. A refund changes the net amount at its merchant,
+// so keep the whole merchant separate from the frequency comparison.
+export function frequencyBreakdown({ shops }: Pick<ReturnType<typeof spendingView>, "shops">) {
+	const repeated = shops.filter((s) => !s.refund && s.count > 1);
+	const single = shops.filter((s) => !s.refund && s.count === 1);
+	const refunded = shops.filter((s) => s.refund);
+	const sum = (group: typeof shops) => group.reduce((n, s) => n + s.yen, 0);
+	const focus = shops.find((s) => !s.refund && !s.necessary && s.yen > 0);
+	return {
+		repeated: sum(repeated),
+		single: sum(single),
+		refunded: sum(refunded),
+		hasRefund: refunded.length > 0,
+		focus,
+		unclassified: shops
+			.filter((s) => !s.refund && s.yen > 0 && s.purpose === "用途不明")
+			.slice(0, 3),
+	};
+}
+
 export function validSpending(s: Spending, today: string) {
 	return (
 		s.month <= today.slice(0, 7) &&

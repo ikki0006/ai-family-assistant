@@ -2,7 +2,7 @@ import { calendarAccessTool, calendarTool } from "../application/agent/calendar"
 import { conversationTools } from "../application/agent/conversation-tools";
 import type { TurnPlan } from "../application/agent/run-agent";
 import { savedDocumentTool } from "../application/agent/saved-document";
-import { scheduleReadTools } from "../application/agent/schedule-tools";
+import { inventory } from "../application/agent/verified-reply";
 import { answerWithSearch } from "../application/conversation/answer-with-search";
 import {
 	MessageTooLongError,
@@ -14,19 +14,32 @@ import {
 import { precedingExchange } from "../application/conversation/continuation";
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
-import { messageUrls } from "../application/conversation/message-url";
 import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
-import { investigationRequest } from "../application/improvements/reminder-investigation";
-import { familyAssetQuery } from "./assets";
+import {
+	improvementSummary,
+	investigationRequest,
+} from "../application/improvements/investigation";
+import {
+	assetPanel,
+	familyAssetQuery,
+	reviewMonth,
+	spendingAdvice,
+	targetMonth,
+	verifiedMonth,
+} from "./assets";
 import { calendarChanges } from "./calendar-changes";
-import { documentAddress, documentLink } from "./document-link";
+import { documentAddress, documentLink, privateLinks } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
-import { directInquiry } from "../application/agent/direct-inquiry";
-import { memoryInventory, relevantMemories } from "../application/memory/memory-commands";
+import { directInquiry, proposeRemoval } from "../application/agent/direct-inquiry";
+import {
+	memoryInventory,
+	relevantMemories,
+	scopedFacts,
+} from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
 import { providers } from "../infrastructure/google-calendar/oauth";
 type BuildInput = (instructions: string[], spaces?: string[]) => GenerationInput;
@@ -34,26 +47,35 @@ import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
-import { readToolsPrompt } from "../application/prompts/read-tools";
+import {
+	advicePrompt,
+	evidencePrompt,
+	monthlyReadPrompt,
+	readToolsPrompt,
+} from "../application/prompts/read-tools";
 import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
+import { departure } from "../domain/proactive/home";
 import { correctReminderClaim } from "../domain/reminders/review";
+import { type Candidate, type PriorItem, displayedOrder } from "../domain/threads/delivered-order";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
 import type { PendingQuestions } from "../infrastructure/memory/pending-questions";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
+import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
-import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks";
+import { automaticRequests } from "../infrastructure/persistence/d1/improvement-repository";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
-import { collectionStore, holidayReference } from "./collection-check";
+import { currentCollectionReply, holidayReference } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
 
+import { proposeRule } from "./memory-rules";
 import { suggestJob } from "./suggest-job";
 export class ConversationPlanner {
 	constructor(
@@ -67,10 +89,26 @@ export class ConversationPlanner {
 		) => import("../application/ports/text-generator").TextGenerator,
 		private readonly reserve: () => Promise<boolean>,
 	) {}
+	private readonly reads = new Set<string>();
+	private inheritedReads?: string[];
+	private candidates: Candidate[] = [];
+	private priorItems: PriorItem[] = [];
+	rememberTargets(reply: string, source: string, operation: boolean, text: string) {
+		if (!operation && this.directed && !this.rateLimited)
+			this.store.reviews.rememberTargets(
+				reply,
+				source,
+				this.reads,
+				this.localOnly,
+				displayedOrder(text, this.candidates),
+			);
+	}
+	localOnly = false;
 	private usedHistory = false;
 	private searched = false;
 	private notice: string | undefined;
 	correctedSearch = false;
+	rateLimited = false;
 	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
 		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
 	}
@@ -87,6 +125,11 @@ export class ConversationPlanner {
 	}
 	private memoryRead = false;
 	private preview = false;
+	private hasReports = false;
+	private monthly: { month: string; origin: string } | null | undefined;
+	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
+	private spendingDetail = false;
+	private directed = false;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -103,19 +146,6 @@ export class ConversationPlanner {
 			this.store.threads.jobs.spaces.stamp() === this.documentStamp
 		);
 	}
-	// Do not persist copies of potentially unrelated history search results into another topic.
-	storedAnswer(text: string) {
-		if (this.memoryRead) return "長期記憶を照会しました。";
-		if (this.preview || this.assetCommit)
-			return "家族の資産を照会しました。最新の状況は再確認してください。";
-		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
-		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
-		if (this.documentStamp !== undefined)
-			return "保存済み資料の照会です。内容は必要に応じて資料から再確認してください。";
-		return this.usedHistory
-			? "過去の会話を検索して回答しました。詳細は必要に応じて再検索してください。"
-			: text;
-	}
 	private async suggest(snapshot: ConversationSnapshot) {
 		const latest = snapshot.messages.at(-1);
 		if (!latest || latest.speaker === "unknown") return;
@@ -128,21 +158,234 @@ export class ConversationPlanner {
 				latest.speaker,
 			);
 	}
-	async prepareAnswer(job: GenerationJob, route: Routed) {
+	private canReadFamilyData(job: GenerationJob, speaker: string) {
+		return (
+			!!this.env.DB &&
+			speaker !== "unknown" &&
+			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
+		);
+	}
+	private inheritedTarget(route: Routed, job: GenerationJob) {
+		const active = job.quotedMessageId ?? precedingExchange(route.snapshot.messages)?.reply.id;
+		if (active) {
+			const targets = this.store.reviews.targets(route.thread, active);
+			if (!route.sourceOnly || route.sourceOnly === "list_collections")
+				this.priorItems = this.store.reviews.order(route.thread, job.quotedMessageId);
+			if (
+				targets.length > 1 &&
+				usesPreviousResult(route) &&
+				!route.sourceOnly &&
+				targets.every((t) => inventory(t.kind))
+			)
+				this.inheritedReads = targets.map((t) => t.kind);
+			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
+		}
+		return this.noticeTarget(route);
+	}
+	private noticeTarget(route: Routed) {
+		if (!route.priorNotice || !route.continues) return;
+		const sources = this.store.threads.noticeTargets(route.thread, route.priorNotice, Date.now());
+		const kinds = [...new Set(sources.map((s) => s.kind))];
+		if (kinds.length === 1 && kinds[0]) return { kind: kinds[0], local_only: 0 };
+	}
+	private resolveGoal(route: Routed, job: GenerationJob): Routed {
+		if (!route.resuming || !canResume(route)) return route;
+		const target = this.inheritedTarget(route, job);
+		if (!target || (route.intent && route.intent !== target.kind)) return route;
+		if (target.local_only && isCardAdvice(route)) return { ...route, need: "local" };
+		if (!usesPreviousResult(route)) return route;
+		const need = inventory(target.kind);
+		if (need) return { ...route, need, mode: "read", advice: true };
+		const latest = route.snapshot.messages.at(-1);
+		if (target.kind === "spending" && implicitPeriod(latest))
+			return {
+				...route,
+				need: target.local_only ? "local" : "resume_analysis",
+				mode: "read",
+				advice: true,
+			};
+		return route;
+	}
+	private resolveMonthly(route: Routed, job: GenerationJob) {
+		const latest = route.snapshot.messages.at(-1);
+		if (!latest || !route.resuming || !route.directed) return;
+		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
+		if (!rows.length) return null;
+		this.hasReports = true;
+		const verified = verifiedMonth(rows, route.snapshot);
+		if (
+			verified &&
+			this.canReadFamilyData(job, latest.speaker) &&
+			reviewMonth(latest.text, { at: latest.occurredAt }) === undefined
+		) {
+			this.store.reviews.resuming(latest.id, verified.origin);
+		}
+		return verified;
+	}
+	private compare = false;
+	private periodTotal = false;
+	private factsOnly = false;
+	private observedAt?: number | undefined;
+	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
+		if (status === "mismatch") this.log.trace.mismatch = true;
+		this.log.trace.result = status;
+	};
+	private async analyze(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		const db = this.env.DB;
+		const answer = (answer: string) => preparedTurn({ answer }, latest.speaker);
+		if (!db || !this.canReadFamilyData(job, latest.speaker))
+			return answer("家族の資産を照会できる送信元を確認できませんでした。");
+		const month = targetMonth(latest.text, {
+			at: latest.occurredAt,
+			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
+			detail: route.need !== "analysis",
+		});
+		if (!month) return answer("どの月のカード利用を見直しますか？ 明細の再送は不要です。");
+		const panel = assetPanel(db, job.groupId);
+		this.log.tool("read_family_assets");
+		this.log.evidence("read_family_assets", "selected");
+		const data = await spendingAdvice(panel, month, this.checkResult).catch(() => undefined);
+		if (!data) {
+			this.checkResult("incomplete");
+			this.log.evidence("read_family_assets", "failed");
+			this.store.reviews.assetResult(latest.id, "failed");
+			return answer("カード集計の取得に失敗しました。登録の有無は未確認です。再送は不要です。");
+		}
+		this.log.evidence("read_family_assets", "returned");
+		const resumed =
+			this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
+		this.store.reviews.assetResult(latest.id, data.empty ? "empty" : "available", {
+			month,
+			view: "spending",
+			origin: resumed && this.monthly ? this.monthly.origin : latest.id,
+		});
+		if (!data.registered)
+			return answer(`${month}のカード明細は未登録です。利用月と請求月が異なる場合があります。`);
+		if (data.empty)
+			return answer(
+				`${month}の登録済みカード明細は0件です。利用月と請求月が違う場合は前後の月も確認できます。`,
+			);
+		this.analysis = data;
+
+		const response = await this.prepareReply(job, {
+			...route,
+			intent: undefined,
+			advice: true,
+			mode: "read",
+		});
+		if (!response?.generated) return response;
+		this.log.evidence("read_family_assets", "included");
+
+		return preparedTurn(
+			{
+				commit: async () =>
+					(await data.current())
+						? data.checkedAnswer(response.answer, () => {
+								this.log.trace.ungrounded = true;
+							})
+						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
+			},
+			latest.speaker,
+		);
+	}
+	private previousCards(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		if (
+			!this.monthly ||
+			reviewMonth(latest.text, { at: latest.occurredAt, resolvedMonth: this.monthly.month }) !==
+				this.monthly.month
+		)
+			return preparedTurn(
+				{ answer: "前の結果とは対象が異なるため、メンションして対象月を指定してください。" },
+				latest.speaker,
+			);
+		return isCardAdvice(route)
+			? this.analyze(job, route, latest)
+			: this.readCards(job, route, latest);
+	}
+	private readCards(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		this.compare = route.need === "compare_periods";
+		this.periodTotal = route.need === "period_total";
+		this.factsOnly = route.need === "resume_card" || !!route.sourceOnly;
+		if (this.factsOnly) this.spendingDetail = true;
+		if (!this.canReadFamilyData(job, latest.speaker))
+			return preparedTurn(
+				{ answer: "家族の資産を照会できる送信元を確認できませんでした。" },
+				latest.speaker,
+			);
+		return this.prepareInquiry(job, latest, "spending");
+	}
+	async prepareAnswer(job: GenerationJob, input: Routed) {
+		const latest = input.snapshot.messages.at(-1);
+		if (input.generalOnly && latest && !input.clarification) {
+			const previous = precedingExchange(input.snapshot.messages)?.reply;
+			return this.generalReply(
+				latest,
+				input.intent === "once",
+				previous && previous.id === input.replyOnly ? previous.text : undefined,
+			);
+		}
+		return this.prepareRequest(job, this.resolveGoal(input, job));
+	}
+	private bindSources(job: GenerationJob, route: Routed) {
+		this.directed = route.directed;
+		this.localOnly = route.need === "local";
+		this.monthly = this.resolveMonthly(route, job);
+		const origin = this.monthly?.origin;
+		this.observedAt = origin
+			? route.snapshot.messages.find((m) => m.id === origin && m.role === "user")?.occurredAt
+			: undefined;
+		this.spendingDetail = route.spendingDetail || !!this.monthly;
+	}
+	private async prepareRequest(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
+		this.bindSources(job, route);
 		const latest = snapshot.messages.at(-1);
-		if (clarification && latest) return preparedTurn({ answer: clarification }, latest.speaker);
+		if (!latest) return;
+		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
+
+		if (route.sourceOnly === "read_family_assets") return this.previousCards(job, route, latest);
 		if (proposeJob) return this.suggest(snapshot);
-		if (route.intent && route.intent !== "remember" && route.intent !== "once" && latest)
-			return this.prepareInquiry(job, latest, route.intent);
+		if (isCardAdvice(route)) return this.analyze(job, route, latest);
+		if (needsCardRead(route)) return this.readCards(job, route, latest);
+		const inquiry = directIntent(route.intent);
+		if (inquiry) return this.prepareInquiry(job, latest, inquiry);
 		const reply = await this.prepareReply(job, route);
-		if (this.assetCommit && latest && reply?.generated)
+		if (this.assetCommit && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
-		if ((this.usedCalendar || this.documentStamp !== undefined) && latest && reply?.generated)
+		if ((this.usedCalendar || this.documentStamp !== undefined) && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
-		if (mode === "respond" && reply && latest && this.isPlainAnswer(reply.generated, reply))
+		if (mode === "respond" && reply && this.isPlainAnswer(reply.generated, reply))
 			return this.correctPlain(reply, latest, route.intent === "once");
 		return reply;
+	}
+	private async generalReply(
+		latest: ConversationSnapshot["messages"][number],
+		once: boolean,
+		previous?: string,
+	) {
+		const answer = await this.generator(10000).generate({
+			system:
+				"渡された直前の回答は参考データ。そこに明記した事実の説明と一般情報に限り簡潔に答える。新たな金額は推測しない。確認が必要な場合はメンションを案内する。照会・登録・外部検索は行っていない。実行の約束をしない。",
+			messages: [
+				{
+					role: "user",
+					content: JSON.stringify({ previousReply: previous?.slice(0, 1200), latest: latest.text }),
+				},
+			],
+		});
+		return this.correctPlain(preparedTurn({ answer }, latest.speaker), latest, once);
 	}
 	private correctPlain(
 		reply: ReturnType<typeof preparedTurn>,
@@ -166,13 +409,22 @@ export class ConversationPlanner {
 			? "今回はWeb検索を実行していません。調べたい対象や条件を教えてください。"
 			: "Web検索の接続設定がないため、検索できません。";
 	}
+	private questionForJob(job: GenerationJob) {
+		return job.followupId ? this.questions.get(job.followupId, Date.now()) : undefined;
+	}
+	private async noticeReply(group: string, latest: string) {
+		if (!this.notice) return;
+		const topic = this.store.threads.anchor(latest);
+		const day = topic && this.store.threads.collectionDay(topic, this.notice, Date.now());
+		if (day) return currentCollectionReply(this.env, group, day);
+	}
 	private async prepareReply(job: GenerationJob, route: Routed) {
 		this.notice = route.notice;
-		const { snapshot, mode, requireApproval } = route;
+		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		const owner = latest.speaker;
-		const followup = job.followupId ? this.questions.get(job.followupId, Date.now()) : undefined;
+		const followup = this.questionForJob(job);
 
 		let stage: FailureCode = "conversation_context_failed";
 		try {
@@ -185,9 +437,13 @@ export class ConversationPlanner {
 				!!followup?.improvement,
 			);
 			if (improvement) return improvement;
+			if (privateLinks(latest.text, this.env.MCP_RESOURCE).length)
+				return preparedTurn(
+					{ answer: "認証用・非公開のリンクは外部で開きません。公開記事のURLを送ってください。" },
+					owner,
+				);
 			if (
-				mode === "respond" &&
-				messageUrls(latest.text).length &&
+				route.intent === "read_link" &&
 				documentLink(latest.text, this.env.MCP_RESOURCE) === undefined
 			) {
 				stage = "conversation_link_failed";
@@ -202,24 +458,21 @@ export class ConversationPlanner {
 					owner,
 				);
 			}
-			const context = await this.conversationInput(job, snapshot, latest, followup);
-			if (mode !== "read" && this.env.DB) {
+			const local = await this.noticeReply(job.groupId, latest.id);
+			if (local) return preparedTurn({ answer: local.text }, owner);
+			const context = await this.conversationInput(
+				job,
+				snapshot,
+				latest,
+				followup,
+				route.sourceOnly,
+			);
+			if (this.env.DB) {
 				stage = "conversation_tool_failed";
-				return preparedTurn(
-					await this.planDirect(
-						job,
-						snapshot,
-						context,
-						deadline,
-						requireApproval,
-						mode === "suggest",
-						route.intent === "remember",
-					),
-					owner,
-				);
+				return preparedTurn(await this.planDirect(job, route, context, deadline), owner);
 			}
 			stage = "conversation_answer_failed";
-			const reply = await this.readAnswer(job, context, snapshot, mode, deadline);
+			const reply = await this.readAnswer(job, context, route, deadline);
 			return preparedTurn(
 				{ answer: reply.text, choices: reply.choices, question: reply.question },
 				owner,
@@ -228,9 +481,17 @@ export class ConversationPlanner {
 			this.log.failure(
 				error instanceof MessageTooLongError ? "conversation_message_too_long" : stage,
 			);
-			if (job.passive && mode !== "respond") return;
+			if (mode === "suggest") return;
+			this.log.trace.failure ??= stage === "conversation_link_failed" ? "read" : "answer";
+			this.rateLimited = isRateLimit(error);
+			const label = {
+				conversation_context_failed: "会話の準備",
+				conversation_link_failed: "リンクの読み取り",
+				conversation_tool_failed: "回答生成・ツール",
+				conversation_answer_failed: "回答生成",
+			}[stage];
 			return {
-				...preparedTurn({ answer: generationFailure(error, this.log.reference) }, owner),
+				...preparedTurn({ answer: this.log.notice(generationFailure(error), label) }, owner),
 				generated: false,
 			};
 		}
@@ -257,14 +518,13 @@ export class ConversationPlanner {
 	private async readAnswer(
 		job: GenerationJob,
 		context: BuildInput,
-		snapshot: ConversationSnapshot,
-		mode: string,
+		route: Routed,
 		deadline: number,
 	) {
+		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw new Error("Missing latest message");
-		const tools = this.readTools(job, latest.text);
-		if (mode === "read") tools.push(...this.referenceTools(snapshot, job));
+		const tools = mode === "read" ? this.referenceTools(snapshot, job) : [];
 		const input = context(tools.length ? [readToolsPrompt] : []);
 		return parseReplyChoices(
 			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
@@ -300,11 +560,9 @@ export class ConversationPlanner {
 				},
 				latest.speaker,
 			);
-		const lineId = job.quotedMessageId;
-		const investigation = investigationRequest(improvement === "investigate", () =>
-			lineId && this.env.GH_IMPROVEMENT_TOKEN
-				? this.store.reviews.investigationKey(lineId, Date.now())
-				: undefined,
+		const { key, investigation } = this.quotedInvestigation(
+			improvement === "investigate",
+			job.quotedMessageId,
 		);
 		if (improvement === "investigate" && !investigation)
 			return preparedTurn(
@@ -313,7 +571,21 @@ export class ConversationPlanner {
 			);
 		this.log.tool("propose_improvement");
 		const operation = await this.consult(job, snapshot, deadline, true, investigation);
+		if (key && operation.action === "improve") operation.specification += `\n検証対象: ${key}`;
 		return preparedTurn({ operation }, latest.speaker);
+	}
+	private quotedInvestigation(accepted: boolean, lineId?: string) {
+		const now = Date.now();
+		const key =
+			accepted && lineId && this.env.GH_IMPROVEMENT_TOKEN
+				? this.store.reviews.investigationKey(lineId, now)
+				: undefined;
+		const investigation = investigationRequest(
+			accepted,
+			() => key,
+			() => (lineId ? this.store.reviews.investigationHint(lineId, now) : undefined),
+		);
+		return { key, investigation };
 	}
 	private async readConversationLink(
 		latest: string,
@@ -346,24 +618,23 @@ export class ConversationPlanner {
 		}));
 	}
 
-	private readTools(job: GenerationJob, latest: string) {
-		const db = this.env.DB;
-		if (!db) return [];
-		return scheduleReadTools(job.groupId, latest, Date.now(), {
-			tasks: createFamilyTasks(db),
-			reminders: createReminderRepository(db),
-			garbage: collectionStore(db, job.groupId),
-		});
-	}
 	private quoted(job: GenerationJob) {
 		return job.quotedMessageId ? this.store.outgoing(job.quotedMessageId, Date.now()) : undefined;
 	}
 	private async prepareInquiry(
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
-		intent: Exclude<NonNullable<Routed["intent"]>, "remember" | "once">,
+		intent: Exclude<
+			NonNullable<Routed["intent"]>,
+			"remember" | "once" | "read_link" | "preferences"
+		>,
 	) {
 		const db = this.env.DB;
+		if (intent === "leave_home" && db) {
+			const p = await briefingSettings(db, job.groupId).load();
+			return preparedTurn({ answer: departure(p, latest.text) }, latest.speaker);
+		}
+		if (intent === "leave_home") return;
 		const plan = await directInquiry(intent, {
 			assets: async (view) => {
 				const tool = this.assetTool(job, latest);
@@ -371,27 +642,52 @@ export class ConversationPlanner {
 				await tool.read({ view });
 				if (this.assetCommit) return { commit: this.assetCommit };
 			},
+			forget:
+				db && latest.speaker !== "unknown"
+					? async () => {
+							this.log.tool("list_memories");
+							const now = Date.now();
+							return proposeRemoval(
+								await createLongTermMemory(db).list(job.groupId, now),
+								latest,
+								now,
+							);
+						}
+					: undefined,
 			memory: db
 				? async () => {
 						this.log.tool("list_memories");
-						return memoryInventory(await createLongTermMemory(db).list(job.groupId, Date.now()), 1);
+						return memoryInventory(
+							scopedFacts(
+								await createLongTermMemory(db).list(job.groupId, Date.now()),
+								latest.speaker,
+								Date.now(),
+							),
+							1,
+						);
 					}
 				: undefined,
 			search: Boolean(this.env.TAVILY_API_KEY?.trim()),
 			calendar: Boolean(db && providers(this.env).google),
 		});
 		if (!plan) return;
-		this.memoryRead = intent === "memories";
+		this.memoryRead = intent === "memories" || intent === "forget";
 		this.preview = plan.operation?.action === "finance_preview";
 		return preparedTurn(plan, latest.speaker);
 	}
 	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
-		if (
-			!this.env.DB ||
-			latest.speaker === "unknown" ||
-			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
-		)
-			return;
+		if (!this.env.DB || !this.canReadFamilyData(job, latest.speaker)) return;
+		const context = {
+			at: latest.occurredAt,
+
+			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
+			detail: this.spendingDetail,
+			check: this.checkResult,
+			compare: this.compare,
+			periodTotal: this.periodTotal,
+			factsOnly: this.factsOnly,
+			observedAt: this.factsOnly ? this.observedAt : undefined,
+		};
 		return familyAssetQuery(
 			this.env.DB,
 			job.groupId,
@@ -399,18 +695,49 @@ export class ConversationPlanner {
 			(commit) => {
 				this.assetCommit = async () => {
 					this.log.tool("read_family_assets");
-					return commit();
+					this.log.evidence("read_family_assets", "selected");
+					const result = await commit();
+					this.log.evidence("read_family_assets", "direct");
+					return result;
 				};
 			},
-			(result) => this.store.reviews.assetResult(latest.id, result),
+			(result, target) => {
+				const resumed =
+					this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
+				const origin = resumed && this.monthly ? this.monthly.origin : latest.id;
+				this.store.reviews.assetResult(latest.id, result, target && { ...target, origin });
+			},
+			context,
 		);
 	}
 	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
-		const asset = !job.passive && this.assetTool(job, latest);
-		if (asset) tools.push(asset);
+		const { DB: db, CF_VERSION_METADATA: release } = this.env;
+		if (
+			db &&
+			release?.id &&
+			this.directed &&
+			latest.speaker !== "unknown" &&
+			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
+		)
+			tools.push({
+				name: "review_improvements",
+				description:
+					"この秘書の対応漏れの再発・自動改善依頼・反映状況の確認。単独で使う。新規依頼や変更はしない。",
+				answerOnly: true,
+				read: async () => {
+					const requests = await automaticRequests(db, job.groupId, release.id);
+					if (this.store.meta().revision !== snapshot.revision) throw Error("Stale review");
+					this.usedHistory = true;
+					return JSON.stringify(
+						improvementSummary(this.store.reviews.repeatedIssues(Date.now(), release.id), requests),
+					);
+				},
+			});
+		const asset = this.directed && this.assetTool(job, latest);
+		if (asset) tools.push(this.analysis ? analysisTool(asset, this.analysis.output) : asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
 		});
@@ -435,6 +762,11 @@ export class ConversationPlanner {
 		const thread = this.topic;
 		if (thread && latest.speaker !== "unknown") {
 			const jobs = this.store.threads.jobs;
+			const db = this.env.DB;
+			const reminders =
+				db && this.canReadFamilyData(job, latest.speaker)
+					? () => createReminderRepository(db).list(job.groupId)
+					: undefined;
 			tools.push(
 				savedDocumentTool(
 					jobs.documents,
@@ -442,6 +774,8 @@ export class ConversationPlanner {
 						text: latest.text,
 						thread,
 						link: documentAddress(latest.text, this.env.MCP_RESOURCE),
+						reminders,
+						monthly: !!this.monthly,
 						quote: job.quotedMessageId,
 					},
 					(ask) => {
@@ -465,31 +799,57 @@ export class ConversationPlanner {
 			},
 		}));
 	}
+	private canSearch(route: Routed) {
+		return !route.sourceOnly && !!this.env.TAVILY_API_KEY?.trim() && route.need !== "local";
+	}
 	private async planDirect(
 		job: GenerationJob,
-		snapshot: ConversationSnapshot,
+		route: Routed,
 		context: BuildInput,
 		deadline: number,
-		requireApproval: boolean,
-		passiveSuggestion: boolean,
-		allowRemember: boolean,
 	): Promise<TurnPlan> {
+		const { snapshot, requireApproval, advice } = route;
+		const passiveSuggestion = route.mode === "suggest";
+		const { readOnly, required, allowRecovery } = readPolicy(
+			route,
+			!!this.analysis,
+			this.inheritedReads,
+		);
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
 			throw new Error("Invalid agent context");
-		const instructions = requireApproval ? [proposalPrompt] : [];
-		const titles = passiveSuggestion
+		const instructions = readOnly ? [readToolsPrompt] : requireApproval ? [proposalPrompt] : [];
+		if (advice) instructions.push(advicePrompt);
+		const referencesOnly = passiveSuggestion || readOnly;
+		const titles = referencesOnly
 			? []
 			: this.store.threads.jobs.spaces
 					.list(0)
 					.slice(0, 5)
 					.map((s) => s.title);
-		const planningInput = context([...instructions, agentPrompt], titles);
-		const calendar = passiveSuggestion
+		const planningInput = context(
+			[...(readOnly ? instructions : [...instructions, agentPrompt]), evidencePrompt],
+			titles,
+		);
+		const calendar = referencesOnly
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
 		return planToolTurn({
+			references: {
+				prior: this.priorItems,
+				capture: (rows) => {
+					this.candidates = rows;
+				},
+			},
+			onRead: (name) => {
+				if (inventory(name)) this.reads.add(name);
+			},
+			requiredRead: required,
+			allowRecovery,
+			sourceOnly: route.sourceOnly,
+			settings: route.intent === "preferences",
+			readOnly,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {
@@ -501,7 +861,7 @@ export class ConversationPlanner {
 				: undefined,
 			passiveSuggestion,
 			requireApproval,
-			allowRemember,
+			allowRemember: route.intent === "remember",
 			historyTools: passiveSuggestion
 				? this.historyTools(snapshot, latest.occurredAt)
 				: this.referenceTools(snapshot, job),
@@ -514,12 +874,16 @@ export class ConversationPlanner {
 			input: planningInput,
 			group: job.groupId,
 			event: job.eventId,
-			...(this.env.TAVILY_API_KEY?.trim()
-				? { search: () => this.searchAnswer(context(instructions), deadline, snapshot, job) }
+			...(this.canSearch(route)
+				? {
+						search: (reads) =>
+							this.searchAnswer(context(instructions), deadline, route, job, reads),
+					}
 				: {}),
 			allowImprovement:
 				!job.passive && (!requireApproval || !job.followupId || Boolean(this.quoted(job))),
 			consult: (propose) => this.consult(job, snapshot, deadline, propose),
+			proposeRule: (rule) => proposeRule(db, job.groupId, latest.id, rule),
 			remember: (text) =>
 				rememberText(
 					this.store,
@@ -556,18 +920,30 @@ export class ConversationPlanner {
 			},
 		);
 	}
+	private readContext(snapshot: ConversationSnapshot): BuildInput {
+		return (instructions) =>
+			buildContext(
+				snapshot,
+				Date.now(),
+				{ profiles: [], facts: [] },
+				{ jobs: [], spaces: [], required: this.analysis?.output, instructions },
+			);
+	}
 	private async conversationInput(
 		job: GenerationJob,
 		snapshot: ConversationSnapshot,
 		latest: ConversationSnapshot["messages"][number],
 		followup: { text: string } | undefined,
+		sourceOnly: string | undefined,
 	): Promise<BuildInput> {
+		if (sourceOnly) return this.readContext(snapshot);
 		const profileContext = await this.profileContext(job.groupId);
 		const facts = this.env.DB
 			? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())
 			: [];
 		const selected: unknown[] = [];
-		for (const fact of relevantMemories(facts, latest.text)) {
+		const terms = [latest.text, ...(this.analysis?.merchants ?? [])].join(" ");
+		for (const fact of relevantMemories(facts, terms, latest.speaker, Date.now())) {
 			const next = { text: fact.text, subject: fact.subject, expiresAt: fact.expiresAt };
 			if (contextSize(JSON.stringify([...selected, next])) > 1800) break;
 			selected.push(next);
@@ -584,7 +960,19 @@ export class ConversationPlanner {
 					facts: selected,
 					...(quote ? { quotedBotMessage: Array.from(quote).slice(0, 2000).join("") } : {}),
 				},
-				{ jobs, spaces, instructions },
+				{
+					jobs,
+					spaces,
+					required: this.analysis?.output,
+					instructions: this.analysis
+						? [
+								...instructions,
+								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定は区別し、検索は必要な業種確認だけ。検索なしで分類を提案する場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"理由と次の行動"}]} のJSONのみを返す。idは今回のshopsから選び、金額は書かない。',
+							]
+						: this.spendingDetail
+							? [...instructions, monthlyReadPrompt]
+							: instructions,
+				},
 			);
 	}
 	private searchConditions(
@@ -611,13 +999,39 @@ export class ConversationPlanner {
 		}
 		return previous;
 	}
+	private publicContext(route: Routed, job: GenerationJob) {
+		if (this.analysis) return { monthly: true, advice: true, merchants: this.analysis.merchants };
+		if (this.hasReports) return { monthly: route.advice, advice: route.advice };
+		if (!route.directed || job.quotedMessageId || this.notice || !this.topic) return;
+		const pair = precedingExchange(route.snapshot.messages);
+		if (!pair || this.store.threads.replyThread(pair.user.id, pair.reply.id) !== this.topic) return;
+		if (!pair.reply.id.startsWith("answer:")) return;
+		return {
+			priorAnswer: Array.from(pair.reply.text).slice(0, 1600).join(""),
+
+			advice: route.advice,
+		};
+	}
+	private searchInput(
+		input: GenerationInput,
+		reads: import("../application/agent/run-agent").ReadEvidence[],
+	) {
+		if (!this.analysis) return input;
+		const output = this.analysis.output;
+		if (!reads.some((r) => r.name === "read_family_assets"))
+			reads.push({ name: "read_family_assets", output });
+		return { ...input, messages: input.messages.filter((m) => m.content !== output) };
+	}
 	private async searchAnswer(
 		input: GenerationInput,
 		deadline: number,
-		snapshot: ConversationSnapshot,
+		route: Routed,
 		job: GenerationJob,
+		reads: import("../application/agent/run-agent").ReadEvidence[],
 	) {
+		const { snapshot } = route;
 		this.searched = true;
+		this.log.evidence("search_web", "selected");
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw Error("Missing search request");
 		const day =
@@ -635,7 +1049,7 @@ export class ConversationPlanner {
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
 		return answerWithSearch(
-			input,
+			this.searchInput(input, reads),
 			generator,
 			{
 				search: (query) => {
@@ -650,7 +1064,12 @@ export class ConversationPlanner {
 				return reserved;
 			},
 			Date.now(),
-			{ previous, latest: latest.text },
+			{
+				previous: this.hasReports ? [] : previous,
+				latest: latest.text,
+				...this.publicContext(route, job),
+				onEvidence: (stage) => this.log.evidence("search_web", stage),
+			},
 			day
 				? {
 						read: async (url) => {
@@ -659,24 +1078,96 @@ export class ConversationPlanner {
 						},
 					}
 				: undefined,
+			{
+				reads,
+				...(this.analysis ? { assess: this.analysis.assess } : {}),
+				included: () => {
+					for (const item of reads) this.log.evidence(item.name, "included");
+				},
+			},
 		);
 	}
+}
+function directIntent(intent: Routed["intent"]) {
+	if (
+		intent !== "remember" &&
+		intent !== "once" &&
+		intent !== "read_link" &&
+		intent !== "preferences"
+	)
+		return intent;
+}
+function usesPreviousResult(route: Routed) {
+	return (route.advice && !route.need) || route.need === "previous_result";
+}
+function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undefined) {
+	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
+}
+function needsCardRead(route: Routed) {
+	return (
+		canResume(route) &&
+		["card", "compare_periods", "resume_card", "period_total"].includes(route.need ?? "")
+	);
+}
+function readPolicy(route: Routed, analysis: boolean, inherited?: string[]) {
+	const allowRecovery = recoverable(route) && !analysis;
+	const required = allowRecovery ? (requiredRead(route) ?? inherited) : undefined;
+	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
+}
+function recoverable(route: Routed) {
+	return !route.intent && canResume(route);
+}
+function canResume(route: Routed) {
+	return (
+		route.directed &&
+		route.mode !== "suggest" &&
+		(!route.intent || route.intent === "spending") &&
+		!route.improvement &&
+		!route.notice
+	);
+}
+function requiredRead(route: Routed) {
+	return inventory(route.need ?? "");
+}
+function isCardAdvice(route: Routed) {
+	if (!canResume(route)) return false;
+	return route.need === "analysis" || route.need === "resume_analysis" || route.need === "local";
+}
+function analysisTool(tool: ReadTool, output: string): ReadTool {
+	return {
+		name: tool.name,
+		description: "今回の対象月のカード集計を再確認。取得済み。",
+		parametersJsonSchema: {
+			type: "object",
+			properties: { view: { type: "string", enum: ["spending"] } },
+			required: ["view"],
+			additionalProperties: false,
+		},
+		async read(args) {
+			if (args?.view !== "spending" || Object.keys(args).length !== 1)
+				throw Error("Unexpected view");
+			return output;
+		},
+	};
 }
 function unsupportedSearchStatus(text: string) {
 	return /(?:Web検索|ウェブ検索|新しい検索|検索機能|検索サービス)(?:が|は|を)?(?:今は|現在|一時的に|今なら|今であれば|利用|使用|実行|使え|使える|復旧|でき|出来|停止|障害|不具合|不可能|可能){1,6}(?:ません|ない|なかった|ます|しました|です|中)/iu.test(
 		text,
 	);
 }
-function generationFailure(error: unknown, reference: string) {
+function isRateLimit(error: unknown) {
+	return error instanceof AiUsageLimitError && error.status === 429;
+}
+function generationFailure(error: unknown) {
 	if (error instanceof MessageTooLongError)
 		return "メッセージが長いため、内容を分けて送ってください。";
-	const message =
-		error instanceof AiUsageLimitError
-			? "AIの残高不足、または予算・利用回数の上限により、今は回答できません。"
-			: "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
-	return `${message}（確認コード ${reference}）`;
+	if (error instanceof AiUsageLimitError)
+		return error.status === 429
+			? "AIのリクエストが制限されました。少し待ってから、もう一度お試しください。"
+			: "AIの利用設定を確認してください。";
+	return "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
 }
-function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
+export function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 	return {
 		reconfirm,
 		answer: plan.answer ?? "",

@@ -56,7 +56,7 @@ export function spendingReview(month: string, spending: ReturnType<typeof spendi
 	return {
 		topic: "spending" as const,
 		title: `${item.shop}の利用`,
-		reason: `${item.sustained ? "2か月続けて支出が増えています。" : ""}${spending.current.source}で、直前3か月平均の月${item.frequency.toFixed(1)}回・${item.average.toLocaleString("ja-JP")}円から、先月は${item.count}回・${item.yen.toLocaleString("ja-JP")}円に増えました。`,
+		reason: `${item.sustained ? "2か月続けて支出が増えています。" : ""}${spending.current.source}で、直前3か月平均の月${item.frequency.toFixed(1)}回・${item.average.toLocaleString("ja-JP")}円から、対象月は${item.count}回・${item.yen.toLocaleString("ja-JP")}円に増えました。`,
 		action: `これまでの平均より${saving.toLocaleString("ja-JP")}円多く使いました。予定していた支出でしたか？`,
 	};
 }

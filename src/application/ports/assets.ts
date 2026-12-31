@@ -13,6 +13,7 @@ export type AssetChange =
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
+	purposeRules?(): Promise<import("../../domain/assets/spending").PurposeRule[]>;
 	household(syncMonth?: string): Promise<HouseholdRecord[]>;
 	saveHousehold(row: HouseholdChange, syncMonth?: string): Promise<boolean>;
 	spendingSummary(
@@ -32,17 +33,24 @@ export interface AssetStore {
 	configure(target: Target, profile: Profile): Promise<boolean>;
 	save(entry: Entry, now: string): Promise<boolean>;
 }
-export type CardReview = ReturnType<typeof spendingView<SpendingSummary>>;
+export type CardReview = ReturnType<typeof spendingView<SpendingSummary>> & {
+	comparison?: ReturnType<typeof import("../../domain/assets/statement-comparison").comparedPeriod>;
+	nearbyMonths?: string[];
+};
 type MonthlyReview = {
 	funds: ReturnType<typeof fundView>;
 	household: ReturnType<typeof householdView>;
 	review: ReturnType<typeof planReview | typeof spendingReview>;
 };
 export interface AssetPanel {
+	spendingPeriod(months: string[]): Promise<CardReview[]>;
 	planning(): Promise<Pick<MonthlyReview, "household" | "funds"> & { accounts: Account[] }>;
 	review(): Promise<MonthlyReview>;
-	monthlyReview(): Promise<MonthlyReview & { cards: CardReview }>;
-	spending(month: string): Promise<ReturnType<typeof spendingView<Spending>>>;
+	monthlyReview(
+		target?: string,
+		observedAt?: number,
+	): Promise<MonthlyReview & { cards: CardReview }>;
+	spending(month: string, cardId?: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;
 	web(): Promise<Awaited<ReturnType<AssetPanel["load"]>> & MonthlyReview>;
 	load(): Promise<{

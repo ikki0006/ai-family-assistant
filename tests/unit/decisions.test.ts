@@ -65,7 +65,7 @@ it("distinguishes direct and ambiguous requests and rejects untrusted thread IDs
 		directed_to_bot: yes,
 		thread: { choice: "internal-thread", confidence: 1 },
 	});
-	expect(await routeConversation(input, { decide })).toEqual({ mode: "respond" });
+	expect(await routeConversation(input, { decide })).toEqual({ mode: "respond", directed: true });
 	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.94, confidence: 1 } });
 	expect(await routeConversation(input, { decide })).toEqual({
 		mode: "respond",
@@ -100,8 +100,11 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 	for (const directed_to_bot of [no, { noul: 0.8, confidence: 1 }, yes]) {
 		decide.mockResolvedValue({ ...answers, directed_to_bot });
 		const { intent: finance, ...route } = await routeConversation(input, { decide });
+		if (directed_to_bot !== yes) expect(route).toEqual({ mode: "observe" });
 		decide.mockResolvedValue({ ...result, directed_to_bot, schedule_read: yes });
-		expect(route).toEqual(await routeConversation(input, { decide }));
+		if (directed_to_bot === yes) {
+			expect(route).toEqual(await routeConversation(input, { decide }));
+		}
 		expect(finance).toBe(route.mode === "read" ? "spending" : undefined);
 	}
 	for (const override of [
@@ -233,19 +236,44 @@ it("uses only the configured names for routing", () => {
 it("stops pre-routing retrieval after three distinct attempts or a repeated term", async () => {
 	const generate = vi
 		.fn()
-		.mockResolvedValueOnce("星")
-		.mockResolvedValueOnce("雲")
-		.mockResolvedValue("月");
-	const find = vi.fn().mockResolvedValue([]);
+		.mockResolvedValueOnce("星\n雲\n月\n空")
+		.mockResolvedValueOnce("Moon\nＭＯＯＮ")
+		.mockResolvedValue("長".repeat(61));
+	const find = vi.fn(() => []);
+	const batch = vi.fn(async (queries: string[]) => queries.flatMap(find));
 	const decide = vi.fn();
 	const initial = { mode: "respond" as const, lookup: true };
-	const first = await resolveContext(input, initial, { decide }, { generate }, find);
+	const first = await resolveContext(input, initial, { decide }, { generate }, batch);
 	expect(first.rounds).toBe(3);
 	expect(find).toHaveBeenCalledTimes(3);
-	const again = await resolveContext(input, initial, { decide }, { generate }, find);
+	expect(batch).toHaveBeenCalledExactlyOnceWith(["星", "雲", "月"]);
+	const again = await resolveContext(input, initial, { decide }, { generate }, batch);
 	expect(again.rounds).toBe(1);
 	expect(find).toHaveBeenCalledTimes(4);
+	expect(batch).toHaveBeenLastCalledWith(["moon"]);
+	await resolveContext(input, initial, { decide }, { generate }, batch);
+	expect(batch).toHaveBeenCalledTimes(2);
+	expect(generate).toHaveBeenCalledTimes(3);
 	expect(decide).not.toHaveBeenCalled();
+});
+it("reroutes at most once even when Decisions asks for more history", async () => {
+	const generate = vi.fn().mockResolvedValue("星\n月\n雲");
+	const decide = vi.fn().mockResolvedValue({ ...result, needs_history: yes });
+	const found = await resolveContext(
+		input,
+		{ mode: "read", lookup: true, intent: "spending" },
+		{ decide },
+		{ generate },
+		async () => input.candidates,
+	);
+	expect(found).toMatchObject({
+		mode: "read",
+		intent: "spending",
+		thread: "internal-thread",
+		lookup: true,
+	});
+	expect(decide).toHaveBeenCalledOnce();
+	expect(generate).toHaveBeenCalledOnce();
 });
 it("requires approval for a suggestion even if the speaker is clearly addressing the bot", async () => {
 	const decide = vi
@@ -268,6 +296,37 @@ it("discards a tentative thread when the originals show a new topic", async () =
 	);
 	expect(resolved.thread).toBeUndefined();
 	expect(resolved.rounds).toBe(1);
+});
+
+it("offers only the verified optional reply, never sends its token or restores it from a lookup", async () => {
+	const current = { ...input, declinable: { thread: "private-topic", button: "qr:internal-only" } };
+	const proposal = {
+		...result,
+		directed_to_bot: yes,
+		intent: { choice: "other", confidence: 1 },
+		relation: { choice: "dismiss_suggestion", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(proposal);
+	expect((await routeConversation(current, { decide })).declineButton).toBe("qr:internal-only");
+	expect(JSON.stringify(decide.mock.calls)).not.toMatch(/private-topic|internal-only/);
+	const resolved = await resolveContext(
+		current,
+		{ mode: "read", lookup: true },
+		{ decide },
+		{ generate: async () => "確認" },
+		async () => input.candidates,
+	);
+	expect(resolved.declineButton).toBeUndefined();
+	expect(decide.mock.calls.at(-1)?.[0].questions.relation).toBeUndefined();
+	for (const conflict of [
+		{ schedule_read: yes },
+		{ improvement_request: yes },
+		{ intent: { choice: "once", confidence: 1 } },
+		{ relation: { choice: "dismiss_suggestion", confidence: 0.7 } },
+	]) {
+		decide.mockResolvedValue({ ...proposal, ...conflict });
+		expect((await routeConversation(current, { decide })).declineButton).toBeUndefined();
+	}
 });
 
 it("routes feedback only when the recipient is clear and preserves intent across lookup", async () => {
@@ -297,5 +356,755 @@ it("routes feedback only when the recipient is clear and preserves intent across
 	]) {
 		decide.mockResolvedValue({ ...feedback, ...other });
 		expect((await routeConversation(input, { decide })).improvement).toBeUndefined();
+	}
+});
+
+import { reviewMonth } from "../../src/application/balances/review-month";
+it("keeps an addressed card correction on the original month", async () => {
+	const ctx = {
+		at: Date.parse("2030-01-01"),
+		resolvedMonth: reviewMonth("１１月の使い道は", { at: Date.parse("2029-12-31") }),
+	};
+	expect(reviewMonth("明細入れたよね", ctx)).toBe("2029-11");
+	expect(reviewMonth("今月", ctx)).toBe("2030-01");
+	expect(reviewMonth("11月と12月", ctx)).toBeNull();
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		intent: { choice: "spending", confidence: 1 },
+		relation: { choice: "answer", confidence: 1 },
+		directed_to_bot: yes,
+	});
+	expect(
+		await routeConversation(
+			{ ...input, pending: { thread: "a", text: "どの支出？", improvement: false } },
+			{ decide },
+		),
+	).toMatchObject({ mode: "read", intent: "spending", thread: "a" });
+});
+
+it("redacts URL values from the latest request as well as context", () => {
+	const recent = [{ ...message, text: "確認して https://example.com/?code=secret" }];
+	expect(decisionRequest({ ...input, recent }).input).not.toContain("secret");
+});
+
+it("keeps an investigation quote separate from collection follow-ups on a combined agenda", async () => {
+	const mixed = {
+		...input,
+		passive: false,
+		previous: "notice",
+		quotedThread: "notice",
+		investigation: true,
+	};
+	const intent = { choice: "investigate", confidence: 1 };
+	const decide = vi
+		.fn()
+		.mockResolvedValue({ ...result, intent, relation: { choice: "continuation", confidence: 1 } });
+	expect(await routeConversation(mixed, { decide })).toMatchObject({
+		improvement: "investigate",
+		continued: true,
+		thread: "notice",
+	});
+	decide.mockResolvedValue({
+		...result,
+		intent,
+		relation: { choice: "collection", confidence: 1 },
+	});
+	const followup = await routeConversation(mixed, { decide });
+	expect(followup.collection).toBe(true);
+	expect(followup.improvement).toBeUndefined();
+});
+
+// Old placeholders in retained conversations are not evidence of a successful lookup.
+const monthlyHistory =
+	"家族の資産を照会しました。月次集計の内訳は対象月の資産データを再照会してください。";
+it("only infers the spending tool for a recent, unambiguous request to dig deeper", async () => {
+	const reply = { ...message, role: "assistant" as const, id: "reply", text: monthlyHistory };
+	const next = { ...message, id: "follow", text: "もう一歩掘り下げられる？" };
+	const current = {
+		...input,
+		previous: "internal-thread",
+		priorMonthly: true,
+		recent: [message, reply, next],
+	};
+	expect(
+		JSON.parse(decisionRequest({ ...current, priorMonthly: false }).input).monthlyReview,
+	).toBeUndefined();
+	const answers = {
+		...result,
+		directed_to_bot: yes,
+		intent: { choice: "other", confidence: 1 },
+		relation: { choice: "spending_detail", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(answers);
+	expect(await routeConversation(current, { decide })).toMatchObject({
+		intent: "spending",
+		continued: true,
+	});
+	expect(JSON.parse(decisionRequest(current).input).monthlyReview).toBe(true);
+	expect(
+		JSON.parse(
+			decisionRequest({
+				...current,
+				recent: [message, reply, { ...next, speaker: "someone-else" }],
+			}).input,
+		).monthlyReview,
+	).toBeUndefined();
+	const pending = {
+		thread: current.previous,
+		text: "明細はありますか？",
+		improvement: false,
+		latest: true,
+	};
+	decide.mockResolvedValueOnce({ ...answers, directed_to_bot: { noul: 0.8, confidence: 1 } });
+	const ambiguous = await routeConversation(current, { decide });
+	expect(ambiguous.clarification).toContain("メンション");
+	expect(ambiguous.intent).toBeUndefined();
+	expect(ambiguous.spendingDetail).toBeUndefined();
+	decide.mockResolvedValueOnce({ ...answers, relation: { choice: "history", confidence: 1 } });
+	expect(await routeConversation(current, { decide })).toMatchObject({
+		mode: "read",
+		spendingDetail: true,
+	});
+	for (const choice of ["history", "answer", "continuation"]) {
+		const relation = { choice, confidence: 1 };
+		decide.mockResolvedValueOnce({
+			...answers,
+			relation,
+			intent: { choice: "spending", confidence: 1 },
+		});
+		expect(await routeConversation({ ...current, pending }, { decide })).toMatchObject({
+			mode: "read",
+			intent: "spending",
+			spendingDetail: true,
+			answered: true,
+		});
+		decide.mockResolvedValueOnce({ ...answers, relation });
+		const planned = await routeConversation({ ...current, pending }, { decide });
+		expect(planned).toMatchObject({
+			mode: choice === "history" ? "read" : "respond",
+			spendingDetail: true,
+			answered: true,
+		});
+		expect(planned.intent).toBeUndefined();
+	}
+	decide.mockResolvedValueOnce({ ...answers, relation: { choice: "unclear", confidence: 1 } });
+	expect((await routeConversation({ ...current, pending }, { decide })).clarification).toContain(
+		"再送は不要",
+	);
+	for (const change of [{ latest: false }, { thread: "another" }, { improvement: true }]) {
+		const held = await routeConversation(
+			{ ...current, priorMonthly: true, pending: { ...pending, ...change } },
+			{ decide },
+		);
+		expect(held.intent).toBeUndefined();
+		expect(held.answered).toBeUndefined();
+	}
+	for (const elapsed of [300001, 51 * 60000, 86400000]) {
+		expect(
+			(
+				await routeConversation(
+					{
+						...current,
+						recent: [message, reply, { ...next, occurredAt: next.occurredAt + elapsed }],
+					},
+					{ decide },
+				)
+			).intent,
+		).toBe("spending");
+	}
+	for (const change of [{ speaker: "sibling" }, { occurredAt: next.occurredAt - 1 }]) {
+		expect(
+			(
+				await routeConversation(
+					{ ...current, recent: [message, reply, { ...next, ...change }] },
+					{ decide },
+				)
+			).intent,
+		).toBeUndefined();
+	}
+	for (const change of [
+		{ schedule_read: yes },
+		{ improvement_request: yes },
+		{ directed_to_bot: no },
+		{ relation: { choice: "spending_detail", confidence: 0.8 } },
+		{ intent: { choice: "other", confidence: 0.4 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...answers, ...change });
+		expect((await routeConversation(current, { decide })).intent).toBeUndefined();
+	}
+	for (const variant of [
+		{ ...current, recent: [message, reply, { ...next, speaker: "sibling" }] },
+		current,
+	]) {
+		decide.mockResolvedValueOnce({
+			...answers,
+			intent: { choice: "spending", confidence: 1 },
+			relation: { choice: "spending_detail", confidence: variant === current ? 0.7 : 1 },
+		});
+		expect((await routeConversation(variant, { decide })).clarification).toContain("どの月");
+	}
+	expect((await routeConversation(current, undefined)).mode).toBe("observe");
+});
+
+it("scores a correction in the same request without changing intent or granting approval", async () => {
+	const reply = {
+		...message,
+		id: "answer:fixture",
+		role: "assistant" as const,
+		text: "自分で調べてください",
+	};
+	const latest = { ...message, id: "follow", text: "そっちで確認できない？" };
+	const turn = { ...input, passive: false, recent: [message, reply, latest] };
+	const { ai, run } = binding();
+	const engine = createDecisionEngine(ai, "test");
+	const route = async (quality: unknown, data = turn) => {
+		run.mockResolvedValueOnce(Response.json({ answers: { ...result, reply_quality: quality } }));
+		return routeConversation(data, engine);
+	};
+	const quality = { choice: "initiative", confidence: 0.99 };
+	const normal = await route({ choice: "none", confidence: 1 });
+	expect(normal).toEqual({ mode: "respond", thread: "internal-thread" });
+	expect(await route(quality)).toEqual({ ...normal, replyGap: "initiative" });
+	expect(run).toHaveBeenCalledTimes(2);
+	expect(decisionRequest(turn).questions.reply_quality).toBeDefined();
+	expect(decisionRequest({ ...turn, hasQuote: true }).questions.reply_quality).toBeUndefined();
+	expect(await route({ ...quality, confidence: 0.7 })).toEqual(normal);
+	expect(await route({ choice: "consult", confidence: 2 })).toEqual(normal);
+	const other = { ...turn, recent: [message, reply, { ...latest, speaker: "someone else" }] };
+	expect(await route(quality, other)).toEqual(normal);
+	expect(decisionRequest(other).questions.reply_quality).toBeUndefined();
+	expect(
+		decisionRequest({ ...turn, pending: { text: "?", improvement: true, thread: "t" } }).questions
+			.reply_quality,
+	).toBeUndefined();
+	expect(
+		decisionRequest({ ...turn, recent: [message, reply, { ...latest, occurredAt: 400000 }] })
+			.questions.reply_quality,
+	).toBeDefined();
+	expect((await route(quality, { ...turn, passive: true })).replyGap).toBeUndefined();
+});
+
+import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
+it("shares two retries across Decisions and generation without rerunning a tool", async () => {
+	vi.useFakeTimers();
+	try {
+		const { ai, run } = binding();
+		const read = vi.fn(async () => "予定なし");
+		const log = conversationLog(Date.now());
+		run
+			.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "2" } }))
+			.mockResolvedValueOnce(Response.json({ answers: result }))
+			.mockResolvedValueOnce(reply([call]))
+			.mockResolvedValueOnce(new Response(null, { status: 503 }))
+			.mockResolvedValueOnce(reply([{ text: "予定なし" }]))
+			.mockResolvedValueOnce(new Response(null, { status: 429 }));
+		const routing = createDecisionEngine(ai, "test", log).decide(decisionRequest(input));
+		await vi.advanceTimersByTimeAsync(1999);
+		expect(run).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await routing).toMatchObject(result);
+		const generator = createGeminiTextGenerator(ai, "test", log, 10000, [
+			{ name: "list_tasks", description: "予定", read },
+		]);
+		const answer = generator.generate(request);
+		await vi.advanceTimersByTimeAsync(2999);
+		expect(run).toHaveBeenCalledTimes(4);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await answer).toBe("予定なし");
+		expect(read).toHaveBeenCalledOnce();
+		expect(run.mock.calls[4]?.[0]).toEqual(run.mock.calls[3]?.[0]);
+		await expect(generator.generate(request)).rejects.toThrow("AI usage limit reached");
+		expect(run).toHaveBeenCalledTimes(6);
+		expect(log.usage).toMatchObject({ calls: 6, retries: 2, recovered: 2 });
+	} finally {
+		vi.useRealTimers();
+	}
+});
+it.each([402, 429, 502, 503, 504])("never extends a reply deadline for HTTP %i", async (status) => {
+	const { ai, run } = binding();
+	const log = conversationLog(Date.now() - 44900);
+	run.mockResolvedValueOnce(new Response(null, { status }));
+	await expect(
+		createDecisionEngine(ai, "test", log).decide(decisionRequest(input)),
+	).rejects.toThrow();
+	expect(run).toHaveBeenCalledOnce();
+	expect(log.usage.retries).toBe(0);
+});
+
+it("respects a long Retry-After date, 402, and ambiguous transport failure without replay", async () => {
+	const { ai, run } = binding();
+	const log = conversationLog(Date.now());
+	run
+		.mockResolvedValueOnce(
+			new Response(null, {
+				status: 429,
+				headers: { "Retry-After": new Date(Date.now() + 90000).toUTCString() },
+			}),
+		)
+		.mockResolvedValueOnce(new Response(null, { status: 402 }))
+		.mockRejectedValueOnce(new Error("timeout"));
+	const decide = () => createDecisionEngine(ai, "test", log).decide(decisionRequest(input));
+	await expect(decide()).rejects.toMatchObject({ status: 429 });
+	await expect(decide()).rejects.toMatchObject({ status: 402 });
+	await expect(decide()).rejects.toThrow("routing unavailable");
+	expect(run).toHaveBeenCalledTimes(3);
+	expect(log.usage.retries).toBe(0);
+});
+
+it("shares the twenty preceding turns with lookup and bounds overlapping long candidates", async () => {
+	const recent = Array.from({ length: 22 }, (_, i) => ({
+		...message,
+		id: `id${i}`,
+		text: `題${i}番${"詳".repeat(600)}`,
+	}));
+	const candidates = Array.from({ length: 12 }, (_, i) => ({
+		id: `topic${i}`,
+		summary: "要".repeat(300),
+		messages: recent.slice(-4, -1),
+	}));
+	const data = { ...input, recent, candidates };
+	const json = decisionRequest(data).input;
+	const parsed = JSON.parse(json);
+	expect(new TextEncoder().encode(json).length).toBeLessThanOrEqual(32000);
+	expect(parsed.recent).toHaveLength(20);
+	expect(parsed.recent[0].text).toContain("題1番");
+	expect(parsed.latest.text).toContain("題21番");
+	expect(parsed.threads[0].history[0]).toEqual({ ref: 17 });
+	expect(json).not.toContain("private-user");
+	const generate = vi.fn().mockResolvedValue("題");
+	await resolveContext(
+		data,
+		{ mode: "read", lookup: true },
+		{ decide: vi.fn() },
+		{ generate },
+		async () => [],
+	);
+	expect(JSON.parse(generate.mock.calls[0]?.[0].messages[0].content).recent).toHaveLength(20);
+});
+
+it.each(["家計", "予定", "通知", "資料", "おしごと"])(
+	"keeps the selected %s topic across elapsed times and candidate permutations",
+	async (title) => {
+		const task = { id: "wanted", title, messages: [message] };
+		const other = { id: "other", title: "別の相談", messages: [] };
+		const decide = vi.fn(async ({ input }: { input: string }) => {
+			const item = JSON.parse(input).threads.find((t: { title: string }) => t.title === title);
+			return { ...result, directed_to_bot: yes, thread: { choice: item.key, confidence: 1 } };
+		});
+		for (const delay of [10000, 51 * 60000, 86400000]) {
+			for (const candidates of [
+				[task, other],
+				[other, task],
+			]) {
+				const recent = [
+					message,
+					{
+						...message,
+						id: "latest",
+						text: `${title}の続き`,
+						occurredAt: message.occurredAt + delay,
+					},
+				];
+				const route = await routeConversation({ ...input, recent, candidates }, { decide });
+				expect(route).toMatchObject({ mode: "respond", directed: true, thread: "wanted" });
+				expect(route.replyGap).toBeUndefined();
+			}
+		}
+		expect(decide).toHaveBeenCalledTimes(6);
+	},
+);
+it.each([0, 19, 20, 21])("separates the current request from %i preceding utterances", (count) => {
+	const recent = Array.from({ length: count + 1 }, (_, i) => ({
+		...message,
+		id: String(i),
+		text: `発言${i}件目`,
+	}));
+	const parsed = JSON.parse(decisionRequest({ ...input, recent }).input);
+	expect(parsed.recent).toHaveLength(Math.min(count, 20));
+	expect(parsed.latest.text).toBe(`発言${count}件目`);
+	expect(JSON.stringify(parsed.recent)).not.toContain(parsed.latest.text);
+});
+
+it("anchors advice in the last delivered answer only with compatible Decisions", async () => {
+	const reply = {
+		...message,
+		id: "answer:1",
+		role: "assistant" as const,
+		text: `${"架空".repeat(220)}週末は雨の予報です。${"参考".repeat(180)}`,
+	};
+	const next = { ...message, id: "next", text: "それならどっちがおすすめ？" };
+	const current = {
+		...input,
+		previous: "internal-thread",
+		recent: [
+			...Array.from({ length: 18 }, (_, i) => ({
+				...message,
+				id: String(i),
+				text: "話題".repeat(260),
+			})),
+			message,
+			reply,
+			next,
+		],
+	};
+	const context = JSON.parse(decisionRequest(current).input);
+	expect(context.recent).toHaveLength(20);
+	expect(context.recent.at(-1).text).toContain("雨の予報");
+	const answers = {
+		...result,
+		directed_to_bot: yes,
+		intent: { choice: "other", confidence: 1 },
+		relation: { choice: "advice", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(answers);
+	expect(await routeConversation(current, { decide })).toMatchObject({
+		mode: "read",
+		thread: current.previous,
+		advice: true,
+		continued: true,
+	});
+	for (const change of [
+		{ directed_to_bot: no },
+		{ intent: { choice: "spending", confidence: 1 } },
+		{ relation: { choice: "advice", confidence: 0.7 } },
+		{ needs_history: yes },
+		{ improvement_request: yes },
+		{ schedule_read: yes },
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...answers, ...change });
+		expect((await routeConversation(current, { decide })).advice).toBeUndefined();
+	}
+	for (const variant of [
+		{ ...current, hasQuote: true },
+		{ ...current, recent: [message, reply, { ...next, speaker: "family2" }] },
+		{ ...current, previous: "different-thread" },
+	])
+		expect((await routeConversation(variant, { decide })).advice).toBeUndefined();
+});
+
+it("distinguishes the recipient of a verified follow-up and connects a goal even with weak topic labels", async () => {
+	const { run, ai } = binding();
+	const engine = createDecisionEngine(ai, "test");
+	const current = {
+		...input,
+		previous: "internal-thread",
+		priorMonthly: true,
+		recent: [
+			message,
+			{
+				...message,
+				id: "answer:fixture",
+				role: "assistant" as const,
+				text: "一部の支出が未分類です",
+			},
+			{ ...message, id: "follow", text: "残った分の整理を進めたいな" },
+		],
+	};
+	const answers = {
+		...result,
+		thread: { choice: "unrelated", confidence: 0.51 },
+		relation: { choice: "advice", confidence: 0.72 },
+		intent: { choice: "other", confidence: 0.7 },
+		evidence: { choice: "resume_analysis", confidence: 0.98 },
+	};
+	const recipient = { choice: "assistant", confidence: 0.97 };
+	const reply = (extra: Record<string, unknown>) => {
+		run.mockResolvedValueOnce(
+			Response.json({ answers: { ...answers, directed_to_bot: recipient, ...extra } }),
+		);
+		return routeConversation(current, engine);
+	};
+	expect(await reply({})).toMatchObject({
+		directed: true,
+		thread: current.previous,
+		continued: true,
+		need: "resume_analysis",
+	});
+	expect(run).toHaveBeenCalledOnce();
+	expect(run.mock.calls[0]?.[0].query.questions.directed_to_bot.type).toBe("choice");
+	const context = JSON.parse(run.mock.calls[0]?.[0].query.input);
+	expect(context.recent.map((m: { turn?: string }) => m.turn)).toEqual(["request", "answer"]);
+	expect(context.recent[context.replyToSelf.reply].speaker).toBe("bot");
+	expect(context.recent[context.replyToSelf.request].speaker).toBe(context.latest.speaker);
+	const other = JSON.parse(
+		decisionRequest({
+			...current,
+			recent: [...current.recent.slice(0, 2), { ...message, id: "other", speaker: "other" }],
+		}).input,
+	);
+	expect(other.replyToSelf).toBeUndefined();
+	expect(other.recent.every((m: { turn?: string }) => !m.turn)).toBe(true);
+	for (const direct of [
+		{ choice: "family", confidence: 1 },
+		{ choice: "unclear", confidence: 1 },
+		{ ...recipient, confidence: 0.94 },
+	]) {
+		const held = await reply({ directed_to_bot: direct });
+		expect(held.directed).toBeUndefined();
+		expect(held.need).toBeUndefined();
+		expect(held.continued).toBeUndefined();
+	}
+	for (const conflict of [
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+		{ relation: { choice: "independent", confidence: 1 } },
+		{ intent: { choice: "remember", confidence: 1 } },
+		{ evidence: { choice: "resume_analysis", confidence: 0.7 } },
+	])
+		expect((await reply(conflict)).continued).toBeUndefined();
+	expect(
+		decisionRequest({
+			...current,
+			recent: [message, current.recent[1] ?? message, { ...message, speaker: "other" }],
+		}).questions.directed_to_bot.type,
+	).toBe("noul");
+	await expect(reply({ directed_to_bot: { choice: "invalid", confidence: 1 } })).rejects.toThrow();
+});
+
+it("requires a single matching source, recipient and goal for continuing a read", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "list_tasks",
+		recent: [
+			message,
+			{
+				...message,
+				id: "answer:prior",
+				role: "assistant" as const,
+				text: "持ち物の準備がまだです",
+			},
+			{ ...message, id: "next", text: "次にどう進めればいいかな" },
+		],
+	};
+	const selected = {
+		...result,
+		directed_to_bot: { noul: 0.91, confidence: 0.91 },
+		evidence: { choice: "previous_result", confidence: 0.93 },
+		intent: { choice: "other", confidence: 1 },
+	};
+	const decide = vi.fn().mockResolvedValue(selected);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		mode: "read",
+		directed: true,
+		need: "previous_result",
+		approval: true,
+		continued: true,
+	});
+	const sameList = {
+		...selected,
+		relation: { choice: "continuation", confidence: 0.91 },
+		evidence: { choice: "list_tasks", confidence: 0.92 },
+	};
+	decide.mockResolvedValueOnce(sameList);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		sourceOnly: "list_tasks",
+		mode: "read",
+	});
+	decide.mockResolvedValueOnce({
+		...sameList,
+		evidence: { choice: "list_reminders", confidence: 0.99 },
+	});
+	expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
+	for (const change of [
+		{ directed_to_bot: { noul: 0.89, confidence: 0.89 } },
+		{ evidence: { choice: "previous_result", confidence: 0.89 } },
+		{ evidence: { choice: "resume_analysis", confidence: 1 } },
+		{ intent: { choice: "spending", confidence: 1 } },
+		{ intent: { choice: "remember", confidence: 1 } },
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...selected, ...change });
+		expect((await routeConversation(context, { decide })).directed).toBeUndefined();
+	}
+	for (const change of [
+		{ previousSource: "" },
+		{ hasQuote: true },
+		{ previousSource: "unrecognized" },
+	]) {
+		expect(
+			(await routeConversation({ ...context, ...change }, { decide })).directed,
+		).toBeUndefined();
+	}
+});
+
+it("does not let a matching topic or a proposed action override an explicit other recipient", async () => {
+	const { run, ai } = binding();
+	const turn = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "list_tasks",
+		recent: [
+			message,
+			{ ...message, role: "assistant" as const, id: "answer:1", text: "候補はこちらです" },
+			{ ...message, id: "next", text: "二つ目でいい？" },
+		],
+	};
+	for (const choice of ["unclear", "family"]) {
+		run.mockResolvedValueOnce(
+			Response.json({
+				answers: {
+					...result,
+					directed_to_bot: { choice, confidence: 1 },
+					relation: { choice: "continuation", confidence: 1 },
+					should_participate: yes,
+					should_propose_job: yes,
+				},
+			}),
+		);
+		expect(await routeConversation(turn, createDecisionEngine(ai, "test"))).toEqual({
+			mode: "observe",
+			thread: "internal-thread",
+		});
+	}
+	expect(run).toHaveBeenCalledTimes(2);
+});
+it("keeps an addressed request answerable while another question is pending", async () => {
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: yes,
+		relation: { choice: "unclear", confidence: 1 },
+	});
+	const route = await routeConversation(
+		{ ...input, pending: { thread: "t", text: "どちらですか？", improvement: false } },
+		{ decide },
+	);
+	expect(route).toMatchObject({ mode: "respond", directed: true, approval: true });
+	expect(route.clarification).toBeTruthy();
+	expect(route.answered).toBeUndefined();
+});
+
+it("keeps an addressed read when proactive participation is also selected", async () => {
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: yes,
+		should_participate: yes,
+		intent: { choice: "spending", confidence: 1 },
+	});
+	expect(await routeConversation(input, { decide })).toMatchObject({
+		mode: "read",
+		intent: "spending",
+		approval: true,
+		directed: true,
+	});
+});
+it("does not clear an unanswered question on a family message", async () => {
+	const decide = vi
+		.fn()
+		.mockResolvedValue({ ...result, relation: { choice: "answer", confidence: 1 } });
+	expect(
+		await routeConversation(
+			{ ...input, pending: { thread: "internal-thread", text: "何時？", improvement: false } },
+			{ decide },
+		),
+	).toEqual({ mode: "observe" });
+});
+
+it("uses only the delivered reply for a possible follow-up below the threshold for reading records", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		recent: [
+			message,
+			{ ...message, id: "answer:prior", role: "assistant" as const, text: "候補が二つあります" },
+			{ ...message, id: "next", text: "後の方をもう少し説明して" },
+		],
+	};
+	for (const choice of ["spending", "other"]) {
+		const decide = vi.fn().mockResolvedValue({
+			...result,
+			directed_to_bot: { choice: "assistant", noul: 0.81, confidence: 0.81 },
+			intent: { choice, confidence: 0.99 },
+		});
+		expect(await routeConversation(context, { decide })).toEqual({
+			mode: "respond",
+			approval: true,
+			thread: context.previous,
+			replyOnly: "answer:prior",
+		});
+		decide.mockResolvedValueOnce({
+			...result,
+			directed_to_bot: { choice: "assistant", noul: 0.81, confidence: 0.81 },
+			thread: { choice: "new", confidence: 1 },
+		});
+		expect((await routeConversation(context, { decide })).replyOnly).toBeUndefined();
+	}
+});
+it("cannot promote a simulation to an action on a conflicting intent", async () => {
+	const decide = vi.fn();
+	for (const choice of ["once", "remember", "preferences", "finish", "other"]) {
+		decide.mockResolvedValueOnce({
+			...result,
+			directed_to_bot: yes,
+			intent: { choice, confidence: 1 },
+			evidence: { choice: "consult", confidence: 1 },
+		});
+		const route = await routeConversation(input, { decide });
+		if (choice === "other") expect(route.mode).toBe("read");
+		else {
+			expect(route.clarification).toBeTruthy();
+			expect(route.intent).toBeUndefined();
+		}
+	}
+});
+
+it("asks for direction when a likely assistant request conflicts with its previous source", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "list_tasks",
+		recent: [
+			message,
+			{ ...message, id: "answer:prior", role: "assistant" as const, text: "先ほどの確認結果です" },
+			{ ...message, id: "next", text: "もう一つの方も知りたい" },
+		],
+	};
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: { choice: "assistant", noul: 0.91, confidence: 0.91 },
+		thread: { choice: "new", confidence: 1 },
+		intent: { choice: "household", confidence: 1 },
+	});
+	const route = await routeConversation(context, { decide });
+	expect(route.clarification).toBeTruthy();
+	expect(route.replyOnly).toBeUndefined();
+	expect(route.directed).toBeUndefined();
+});
+
+it("accepts a verified repeated read when the answer format is uncertain but the intent and relation agree", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "spending",
+		priorMonthly: true,
+		recent: [
+			message,
+			{ ...message, role: "assistant" as const, id: "answer:prior", text: "前月との比較です" },
+			{ ...message, id: "next", text: "回数が減ったのはどうして？" },
+		],
+	};
+	const agree = {
+		...result,
+		directed_to_bot: { choice: "assistant", noul: 0.92, confidence: 0.92 },
+		relation: { choice: "spending_detail", confidence: 0.92 },
+		intent: { choice: "spending", confidence: 0.91 },
+		evidence: { choice: "none", confidence: 0.6 },
+	};
+	const decide = vi.fn().mockResolvedValue(agree);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		sourceOnly: "spending",
+		need: "resume_card",
+		mode: "read",
+		approval: true,
+	});
+	for (const change of [
+		{ relation: { choice: "independent", confidence: 1 } },
+		{ thread: { choice: "new", confidence: 1 } },
+		{ intent: { choice: "spending", confidence: 0.89 } },
+		{ evidence: { choice: "list_tasks", confidence: 1 } },
+		{ directed_to_bot: { choice: "family", noul: 0, confidence: 1 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...agree, ...change });
+		expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
 	}
 });

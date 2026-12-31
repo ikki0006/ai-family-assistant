@@ -274,6 +274,16 @@ it("serves memory inventory and explicit save/delete from persisted data without
 			if (!fact) throw new Error("Missing fact");
 			await instance.receive({
 				...base,
+				speaker: "other",
+				eventId: "different",
+				messageId: "different",
+				occurredAt: time + 2,
+				text: `記憶削除 ${fact.id}`,
+			});
+			expect(approval).toBeUndefined();
+			expect(responses.at(-1)).toContain("見つかりません");
+			await instance.receive({
+				...base,
 				eventId: "delete",
 				messageId: "delete",
 				occurredAt: time + 2,
@@ -364,4 +374,46 @@ it("requires a fresh one-use LINE confirmation and removes only facts sourced fr
 			globalThis.fetch = original;
 		}
 	});
+});
+
+it("corrects an outing preference, collapses duplicate proposals and honors unsend", async () => {
+	const original = {
+		subject: "speaker",
+		key: "好み:外出",
+		text: "外出は屋内を優先",
+		sourceIds: ["a"],
+		expiresAt: null,
+	};
+	await repo.apply("g", [original, { ...original, key: "other" }], [], now);
+	expect(await repo.list("g", now)).toHaveLength(1);
+	const corrected = { ...original, text: "外出は屋外を優先", sourceIds: ["b"] };
+	await repo.apply("g", [corrected], [], now + 1);
+	expect(await repo.list("g", now + 1)).toMatchObject([
+		{ text: corrected.text, sourceIds: ["a", "b"] },
+	]);
+	await repo.removeSources("g", ["b"]);
+	expect(await repo.list("g", now + 2)).toEqual([]);
+});
+
+it("retains an explicit source independently and corrects an existing key even when the value overlaps", async () => {
+	const base = {
+		subject: "a",
+		text: "外出は屋内を優先",
+		sourceIds: ["earlier"],
+		key: "好み:外出",
+		expiresAt: null,
+	};
+	await repo.apply("g", [base], [], now);
+	const explicit = { ...base, key: "explicit:manual", sourceIds: ["manual"] };
+	await repo.apply("g", [explicit], [], now + 1);
+	await repo.apply("g", [{ ...explicit, key: "inference", text: "別の表現の推測" }], [], now + 1);
+	expect(await repo.list("g", now + 1)).toHaveLength(2);
+	const text = "外出は屋外を優先";
+	await repo.apply("g", [{ ...base, text, key: "other", sourceIds: ["other"] }], [], now + 2);
+	await repo.apply("g", [{ ...base, text, sourceIds: ["corrected"] }], [], now + 3);
+	const rows = await repo.list("g", now + 3);
+	expect(rows.find((r) => r.key === base.key)?.text).toBe(text);
+	expect(rows.find((r) => r.key === explicit.key)?.sourceIds).toEqual(["manual"]);
+	await repo.removeSources("g", ["manual"]);
+	expect((await repo.list("g", now + 4)).some((r) => r.key === explicit.key)).toBe(false);
 });

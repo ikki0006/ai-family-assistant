@@ -22,7 +22,7 @@
 | `bootstrap/briefings.ts`、`proactive/deliver.ts`、`delivery-log.ts` | 定時と追加の配信枠、優先順位、重複抑止、送信直前の再確認 | 情報取得と配信の間で、どこで見送ったか追えるようにする |
 | `proactive/refresh.ts`、`bootstrap/weather.ts`、`collection-check.ts` | 有効期限、取得予約、設定の版、失敗時の再試行。天気と年末年始は既に自動確認する | 天気は4地域から手動選択。ごみの通常日程はD1の1設定、年末年始の判定は練馬区専用 |
 | `application/jobs/run-workflow.ts`、`bootstrap/workflow.ts` | 承認済み工程の再開、質問、時刻待ち、条件付き参照、完了判定 | 会話中に既にある計画提案を、後日再開する話題でも使いたい。補足は許可済みの内部参照に限られる |
-| `improvements/reminder-investigation.ts`、`assistant-review.md` | 集計から改善を提案し、承認後にActionsでDraft PRを作る | 必要な提案が出なかった場合と、正常な静観を分けて評価する |
+| `improvements/investigation.ts`、`assistant-review.md` | 集計から改善を提案し、承認後にActionsでDraft PRを作る | 必要な提案が出なかった場合と、正常な静観を分けて評価する |
 
 ## 処理の流れ
 

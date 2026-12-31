@@ -88,6 +88,14 @@ export const calendarApi: CalendarApi = {
 	},
 };
 export const briefingApi: import("../application/briefings").BriefingApi = {
+	async memoryRules() {
+		const response = await client.api.briefings.rules.$get(
+			{},
+			{ init: { cache: "no-store", redirect: "error" } },
+		);
+		if (!response.ok) throw Error("Rules unavailable");
+		return response.json();
+	},
 	async read() {
 		const response = await client.api.briefings.$get(
 			{},
@@ -117,10 +125,13 @@ export const briefingApi: import("../application/briefings").BriefingApi = {
 import { cardCsv } from "../../../shared/card-file";
 export const assetApi: import("../application/assets").AssetApi = {
 	cardCsv,
-	async spending(month) {
+	async spending(month, cardId = "all") {
 		const r = await client.api.spending.$get(
 			{},
-			{ headers: { "X-Family-Month": month }, init: { cache: "no-store", redirect: "error" } },
+			{
+				headers: { "X-Family-Month": month, "X-Family-Card": cardId },
+				init: { cache: "no-store", redirect: "error" },
+			},
 		);
 		if (!r.ok) throw Error("取得できませんでした。");
 		return r.json();

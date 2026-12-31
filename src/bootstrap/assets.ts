@@ -28,9 +28,12 @@ export function familyAssetQuery(
 	latest: string,
 	select: (fn: () => Promise<string>) => void,
 	observe: Parameters<typeof assetQuery>[3],
+	context: Parameters<typeof assetQuery>[4],
 ) {
-	return assetQuery(assetPanel(db, group), select, latest, observe);
+	return assetQuery(assetPanel(db, group), select, latest, observe, context);
 }
 export function assetBriefing(db: D1Database, group: string) {
 	return reportSource(assetStore(db, group));
 }
+export { spendingAdvice } from "../application/balances/spending-advice";
+export { targetMonth, reviewMonth, verifiedMonth } from "../application/balances/review-month";

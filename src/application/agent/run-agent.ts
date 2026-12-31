@@ -1,10 +1,16 @@
 import type { ConversationMessage, GenerationInput } from "../conversation/conversation";
-import { type ConversationReply, parseReplyChoices } from "../conversation/reply-choices";
+import type { ConversationReply } from "../conversation/reply-choices";
 import type { SourceConsultation } from "../improvements/consult-source";
 import { type ListAction, parseListAction } from "../lists/manage-lists";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
 import type { ScheduleCommand } from "../ports/schedule-command";
+import {
+	type ReadEvidence,
+	type ReplyPolicy,
+	completeSearchReads,
+	verifiedReply,
+} from "./verified-reply";
 
 import { manageSchedule } from "../schedules/manage-schedule";
 import { confirmChange, prepareSchedule, scheduleConfirmation } from "./approval-policy";
@@ -13,6 +19,7 @@ import { type DateConfirmation, reminderDates } from "./reminder-dates";
 
 export type ConversationOperation =
 	| DateConfirmation
+	| { action: "confirm_erase"; target: import("../ports/quick-reply").MemoryRemoval }
 	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
@@ -24,7 +31,12 @@ export type Selection =
 	| { kind: "stop_research"; id: string; version: number }
 	| { kind: "schedule"; command: ScheduleCommand }
 	| { kind: "collection"; action: unknown }
-	| { kind: "remember"; text: string }
+	| {
+			kind: "remember";
+			text: string;
+			family?: boolean | undefined;
+			rule?: import("../ports/memory-rule").RuleRequest | undefined;
+	  }
 	| { kind: "search_web" | "inspect_code" | "propose_improvement" };
 export interface TurnPlan {
 	answer?: string;
@@ -34,7 +46,26 @@ export interface TurnPlan {
 	listVersion?: number;
 	commit?: () => Promise<string>;
 }
-export interface AgentTurn {
+export type { ReadEvidence };
+function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolicy): ReadTool {
+	return {
+		...tool,
+		async read(args) {
+			const output = await tool.read(args);
+			if (!tool.answerOnly) turn.onRead?.(tool.name);
+			evidence.push(
+				tool.answerOnly
+					? { name: tool.name, output: "", isolated: true }
+					: { name: tool.name, output },
+			);
+			return output;
+		},
+	};
+}
+export interface AgentTurn extends ReplyPolicy {
+	references?: Parameters<typeof lineInventory>[3];
+	readOnly?: boolean;
+	sourceOnly?: string | undefined;
 	calendar?:
 		| ((intent: import("../ports/calendar-accounts").CalendarIntent) => Promise<TurnPlan>)
 		| undefined;
@@ -46,8 +77,9 @@ export interface AgentTurn {
 	requireApproval?: boolean;
 	allowRemember?: boolean;
 
-	search?: () => Promise<ConversationReply>;
+	search?: (evidence: ReadEvidence[]) => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
+	proposeRule?: (rule: import("../ports/memory-rule").RuleRequest) => Promise<TurnPlan>;
 	remember: (text: string) => Promise<string | null>;
 }
 
@@ -67,9 +99,16 @@ export async function runAgent(
 		channel: "line" as const,
 		now: Date.now(),
 	};
-	const inventory = lineInventory(ctx, latest.text);
-	const result = await select(input, [...inventory.reads, ...(turn.historyTools ?? [])]);
-	if ("text" in result) return answer(result.text);
+	const inventory = lineInventory(ctx, latest.text, turn.readOnly, turn.references);
+	const evidence: ReadEvidence[] = [];
+	const offered = [...inventory.reads, ...(turn.historyTools ?? [])];
+	const tools = turn.sourceOnly ? offered.filter((t) => t.name === turn.sourceOnly) : offered;
+	const result = await select(
+		input,
+		tools.map((tool) => keepEvidence(tool, evidence, turn)),
+	);
+
+	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected } = result;
 	switch (selected.kind) {
 		case "calendar":
@@ -99,28 +138,61 @@ export async function runAgent(
 			return collectionPlan(selected.action, inventory, turn.requireApproval);
 		}
 		case "remember": {
-			const { text } = selected;
-			if (!turn.allowRemember || turn.requireApproval || !latest.text.includes(text))
-				return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
-			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
+			return rememberPlan(turn, selected);
 		}
 		case "search_web": {
-			const reply = await turn.search?.();
-			return {
-				answer: reply?.text ?? "検索は現在利用できません。",
-				choices: reply?.choices ?? [],
-				question: reply?.question,
-			};
+			return searchPlan(turn, evidence, tools);
 		}
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}
 }
-function answer(raw: string) {
-	const { text, ...details } = parseReplyChoices(raw);
-	return { answer: text, ...details };
+async function rememberPlan(
+	turn: AgentTurn,
+	selected: Extract<Selection, { kind: "remember" }>,
+): Promise<TurnPlan> {
+	const { latest } = turn;
+	const { text } = selected;
+	if (
+		!turn.allowRemember ||
+		turn.readOnly ||
+		!latest.text.includes(text) ||
+		latest.speaker === "unknown"
+	)
+		return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
+	if (selected.rule)
+		return (
+			turn.proposeRule?.(selected.rule) ?? {
+				answer: "設定内容を確認できませんでした。変更していません。",
+			}
+		);
+	if (selected.family)
+		return confirmChange(
+			`「${text}」を家族全員が参照できる記憶として保存しますか？ 集計や通知の設定は変えません。`,
+			{ type: "memory", source: latest.id, text },
+		);
+	if (turn.requireApproval)
+		return {
+			question: true,
+			answer: "保存していません。ご自身の記憶として残す場合は「覚えて: 内容」と送ってください。",
+		};
+	return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 }
-
+async function searchPlan(
+	turn: AgentTurn,
+	evidence: ReadEvidence[],
+	tools: ReadTool[],
+): Promise<TurnPlan> {
+	const reads = await completeSearchReads(turn, evidence, tools);
+	if (!reads)
+		return { answer: "必要な登録情報を確認できなかったため、検索結果との照合は未完了です。" };
+	const reply = await turn.search?.(reads);
+	return {
+		answer: reply?.text ?? "検索は現在利用できません。",
+		choices: reply?.choices ?? [],
+		question: reply?.question,
+	};
+}
 function collectionPlan(
 	action: unknown,
 	inventory: ReturnType<typeof lineInventory>,

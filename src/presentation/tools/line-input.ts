@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CommandTool, ToolCall } from "../../application/ports/read-tools";
 import { lineTools, scheduleTools } from "../../application/tools/registry";
+import { homeFields } from "../home";
 import { type WriteName, scheduleCommand, scheduleInputs } from "./schedule-input";
 
 import { documentTarget, researchPlan, workflowInput, workflowPlan } from "./research-input";
@@ -29,7 +30,19 @@ const calendarIntent = z.strictObject({
 	newStart: localTime.optional(),
 	newTitle: title.optional(),
 });
-const remember = z.strictObject({ text: z.string().trim().min(1).max(300) });
+const remember = z.strictObject({
+	family: z.boolean().optional(),
+	text: z.string().trim().min(1).max(300),
+	rule: z
+		.strictObject({
+			effect: z.enum(["pause", "collection", "purpose"]),
+			target: z.string().trim().min(1).max(100),
+			from: z.string().max(10),
+			through: z.string().max(10).optional(),
+			category: z.string().trim().min(1).max(24).optional(),
+		})
+		.optional(),
+});
 const requires: Partial<Record<WriteName, string>> = {
 	update_reminder: "list_reminders",
 	change_reminder: "list_reminders",
@@ -39,6 +52,32 @@ const requires: Partial<Record<WriteName, string>> = {
 function parameters(schema: z.ZodObject) {
 	const { $schema, ...json } = z.toJSONSchema(schema, { io: "input" });
 	return json;
+}
+const settings = z.strictObject({
+	...homeFields,
+	morning: z.boolean().optional(),
+	evening: z.boolean().optional(),
+	morningAt: z
+		.string()
+		.regex(/^([01]\d|2[0-3]):[0-5][05]$/)
+		.optional(),
+	eveningAt: z
+		.string()
+		.regex(/^([01]\d|2[0-3]):[0-5][05]$/)
+		.optional(),
+	weather: z.enum(["tokyo", "saitama", "chiba", "yokohama", "off"]).optional(),
+	level: z.enum(["quiet", "standard", "active"]).optional(),
+	collectionOnly: z.boolean().optional(),
+});
+export const settingCommand: CommandTool = {
+	name: "change_briefings",
+	description:
+		"家族の朝夜まとめと声かけの恒久設定を変更する案。自宅の地域はmunicipality（市区町村）、district（町名と数字の丁目まで）。番地や建物名は入れない。最寄りはstation（駅で終える）、徒歩分数はwalkMinutes。天気を拠点に合わせる明示希望時のみweatherLinked=true。明示した変更項目だけ指定、時刻は日本時間HH:mm（5分単位）。時刻だけの指定で有効・無効を変えない。ごみだけの変更はcollectionOnly=trueのみ。単発や曖昧な要望なら質問する。保存には確認が必要。",
+	parametersJsonSchema: parameters(settings),
+};
+export function settingsInput(call: ToolCall) {
+	if (call.name !== settingCommand.name) return;
+	return settings.safeParse(call.args).data;
 }
 export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 	const tools: CommandTool[] = (Object.keys(scheduleInputs) as WriteName[]).map((name) => {
@@ -54,7 +93,7 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		tools.push({
 			name: "propose_calendar_change",
 			description:
-				"Googleカレンダーの単発予定を追加・変更・削除する前の確認。日時は日本時間 YYYY-MM-DDTHH:mm。ownerは本人なら省略、他の人なら確定した呼び名。calendarは指定された場合だけ。createはtitle,start,end必須。update/deleteは元のtitle,start必須。updateは新しい値だけnewTitle,newStart,endで指定。終了省略は元の長さを維持。日時や対象が不明なら先に聞く。",
+				"Google単発予定の確認。日本時間YYYY-MM-DDTHH:mm。本人はowner省略、他は確定名。指定時のみcalendar。title,startは元の値。createはend必須、updateは変更分をnewTitle,newStart,endに入れる。終了省略は元の長さを維持。",
 			parametersJsonSchema: parameters(calendarIntent),
 		});
 	tools.push(
@@ -82,7 +121,7 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		tools.push({
 			name: "schedule_research",
 			description:
-				"未来のWeb調査・監視を提案。goalは条件、queryは個人情報なしの検索語、比較が必要なら追加検索語extraQueryを1件まで提案、atは開始日時 YYYY-MM-DDTHH:mm:00+09:00、daysは単発1、毎日なら日数（最大30）。既存の保存資料に変化を自動追記する明示依頼だけappendToに依頼文中の資料名や特徴語を入れる。リンク指定なら「直前」。不明点は先に尋ねる。",
+				"未来のWeb調査。日本時間at、単発days=1、毎日は最大30日。queryと比較用extraQueryに個人情報禁止。追記指定時のみappendToに資料名・特徴語・リンクなら「直前」。不明点は確認。",
 			parametersJsonSchema: parameters(scheduled),
 		});
 	tools.push({
@@ -115,7 +154,7 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 		return { kind: "schedule" as const, command: scheduleCommand(name as WriteName, args, event) };
 	if (name === "manage_collection")
 		return { kind: "collection" as const, action: collection.parse(args) };
-	if (name === "remember") return { kind: "remember" as const, text: remember.parse(args).text };
+	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };
 	z.strictObject({}).parse(args);
 	if (name === "search_web" || name === "inspect_code" || name === "propose_improvement")
 		return { kind: name } as const;

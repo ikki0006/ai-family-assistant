@@ -11,7 +11,7 @@ import type {
 	Settings,
 	Sharing,
 } from "../application/calendar";
-import { Briefings } from "./briefings";
+import { Briefings, RememberedSettings } from "./briefings";
 import { calendarNotice } from "./calendar-notice";
 import { FamilyProfiles } from "./family-profiles";
 import { Button } from "./ui/button";
@@ -160,6 +160,7 @@ export function SettingsDialog({ api, briefings }: { api: CalendarApi; briefings
 			</div>
 			<div className="space-y-4 p-3 sm:p-5">
 				<Briefings api={briefings} />
+				<RememberedSettings api={briefings} />
 				<CalendarContent api={api} />
 			</div>
 		</dialog>

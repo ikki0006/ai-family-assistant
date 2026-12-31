@@ -1,7 +1,17 @@
 import type { ListAction } from "./family-lists";
 import type { ScheduleCommand } from "./schedule-command";
 import type { Destination, SpaceChange } from "./spaces";
+export type MemoryRemoval = {
+	id: string;
+	source: string;
+	updatedAt: number;
+	text: string;
+	personal: boolean;
+};
 export type ConfirmedChange =
+	| import("./memory-rule").RuleApproval
+	| { type: "memory"; source: string; text: string }
+	| import("./briefings").PreferenceChange
 	| import("./calendar-accounts").CalendarApproval
 	| {
 			type: "schedule";
@@ -37,7 +47,14 @@ export type ReplyChoice =
 	| { kind: "destinations"; request: Extract<ResearchAction, { plan: unknown }>; offset: number }
 	| { kind: "delete_thread"; stamp?: number; id: string; version: number; approve: boolean }
 	| { kind: "change"; change: ConfirmedChange; approve: boolean }
-	| { kind: "erase"; stamp?: number; text: string; approve: boolean; personal: boolean }
+	| {
+			kind: "erase";
+			stamp?: number;
+			memory?: MemoryRemoval;
+			text: string;
+			approve: boolean;
+			personal: boolean;
+	  }
 	| { kind: "task_complete"; taskId: string; occurrenceId: string; owner: string }
 	| { kind: "conversation"; text: string; question: string; anchor?: string }
 	| { kind: "collection_delete"; listId: string; version: number; approve: boolean }

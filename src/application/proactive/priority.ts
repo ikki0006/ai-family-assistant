@@ -1,7 +1,7 @@
 import { formatJst } from "../../core/jst";
 import type { WeatherAdvice } from "../../domain/proactive/weather";
 import type { Decision } from "../ports/briefings";
-import type { Suggestion as AgentSuggestion, Candidate } from "./suggest";
+import { type Suggestion as AgentSuggestion, type Candidate, inWindow } from "./suggest";
 export type Suggestion =
 	| (AgentSuggestion & {
 			weather?: WeatherAdvice;
@@ -15,21 +15,18 @@ export type Selection = {
 	choice?: Suggestion | undefined;
 	linked?: boolean | undefined;
 };
-function overlap(item: Candidate, rainAt: number | undefined) {
-	if (rainAt === undefined) return;
+export function rainWindow(at?: number, until?: number) {
+	return at === undefined ? undefined : { from: at, until: until ?? at + 6 * 3600000 };
+}
+export function overlap(item: Candidate, rainAt?: number, until?: number) {
 	const event =
 		item.kind === "topic" ? item.topic.preparation : item.kind === "calendar" ? item : undefined;
-	if (
-		event?.occurrence &&
-		event.start >= formatJst(rainAt) &&
-		event.start < formatJst(rainAt + 6 * 3600000)
-	)
-		return event.start;
+	return event && inWindow(event, rainWindow(rainAt, until)) ? event.start : undefined;
 }
 export function withRain(item: Suggestion, weather: WeatherAdvice): Suggestion {
 	if (item.kind === "weather" || item.budget || (item.kind === "topic" && item.topic.revision))
 		return item;
-	const time = overlap(item, weather.rainAt);
+	const time = overlap(item, weather.rainAt, weather.rainUntil);
 	if (!time) return item;
 	const changed = item.kind === "topic" && item.topic.preparation?.changed;
 	const when = time.slice(5).replace("-", "/");
@@ -40,7 +37,7 @@ export function withRain(item: Suggestion, weather: WeatherAdvice): Suggestion {
 		...item,
 		weather,
 		original: item.message,
-		message: `${lead}\n${weather.message}`,
+		message: `${lead}\n移動するなら、行きの時間帯も確認して、雨を避けやすい交通手段を選べます。\n${weather.message}`,
 	};
 }
 export function urgent(choice: Candidate, now: number) {
@@ -57,11 +54,22 @@ export function urgent(choice: Candidate, now: number) {
 
 // A forecast already implies one useful action. Only let a time-sensitive
 // preparation compete with it. Keep the forecast out of the model prompt.
-export function shortlist(items: Candidate[], now: number, hasAdvice: boolean, rainAt?: number) {
-	const choices = hasAdvice ? items.filter((i) => urgent(i, now) || overlap(i, rainAt)) : items;
+export function shortlist(
+	items: Candidate[],
+	now: number,
+	hasAdvice: boolean,
+	rainAt?: number,
+	rainUntil?: number,
+) {
+	const choices = hasAdvice
+		? items.filter((i) => urgent(i, now) || overlap(i, rainAt, rainUntil))
+		: items;
 	return [
+		...choices.filter((i) => i.kind === "revision").slice(0, 2),
 		...choices.filter((i) => i.kind === "topic").slice(0, 8),
 		...choices.filter((i) => i.kind === "calendar").slice(0, 8),
-		...choices.filter((i) => i.kind === "improvement").slice(0, 1),
+		...(choices.some((i) => urgent(i, now))
+			? []
+			: choices.filter((i) => i.kind === "improvement").slice(0, 1)),
 	];
 }

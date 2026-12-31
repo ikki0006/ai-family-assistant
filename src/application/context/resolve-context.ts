@@ -5,6 +5,7 @@ import {
 	type ThreadCandidate,
 	routeConversation,
 } from "../decisions/route-conversation";
+import { routingContext } from "../decisions/routing-context";
 import type { DecisionEngine } from "../ports/decision-engine";
 import type { TextGenerator } from "../ports/text-generator";
 import { lookupPrompt } from "../prompts/context";
@@ -14,40 +15,43 @@ export async function resolveContext(
 	initial: Route,
 	engine: DecisionEngine,
 	generator: TextGenerator,
-	find: (query: string) => Promise<ThreadCandidate[]>,
+	find: (queries: string[]) => Promise<ThreadCandidate[]>,
+	offered?: (topics: ThreadCandidate[]) => void,
 ) {
-	const tried: string[] = [];
-	let candidates = input.candidates;
+	const recent = routingContext({ ...input, candidates: [] });
+	const raw = await generator.generate({
+		system: lookupPrompt,
+		messages: [{ role: "user", content: recent }],
+	});
+	const queries = [...new Set(raw.split("\n").map((q) => q.trim().normalize("NFKC").toLowerCase()))]
+		.filter((q) => q && q.length <= 60)
+		.slice(0, 3);
+	const matches = queries.length ? await find(queries) : [];
 	let best = initial;
-	const recent = input.recent.slice(-5).map((m) => ({ role: m.role, text: m.text.slice(0, 1000) }));
-	for (let i = 0; i < 3; i++) {
-		const query = (
-			await generator.generate({
-				system: lookupPrompt,
-				messages: [{ role: "user", content: JSON.stringify({ recent, tried }) }],
-			})
-		).trim();
-		if (!query || query.length > 60 || tried.includes(query)) break;
-		tried.push(query);
-		const matches = await find(query);
-		if (!matches.length) continue;
-		candidates = [
+	if (matches.length) {
+		const all = [
 			...matches,
-			...candidates.filter((t) => !matches.some((m) => m.id === t.id)),
-		].slice(0, 12);
-		const { pending: _pending, previous: _previous, ...topic } = input;
-		const next = await routeConversation({ ...topic, candidates, passive: false }, engine);
+			...input.candidates.filter((t) => !matches.some((m) => m.id === t.id)),
+		];
+		const candidates = all.slice(0, 12);
+		offered?.(candidates);
+		const { pending: _pending, previous: _previous, declinable: _declinable, ...topic } = input;
+		const next = await routeConversation(
+			{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
+			engine,
+		);
 		if (!next.lookup || next.thread) best = next;
-		if (!next.lookup) break;
 	}
 	// A lookup can refine the topic, never the authority or intent of the turn.
-	const { improvement: _ignored, intent: _intent, ...resolved } = best;
+	const { improvement: _ignored, intent: _intent, need: _need, ...resolved } = best;
 	return {
 		...resolved,
 		mode: initial.mode,
+		...(initial.need ? { need: initial.need } : {}),
+		...(initial.directed ? { directed: true as const } : {}),
 		...(initial.improvement ? { improvement: initial.improvement } : {}),
 		...(initial.intent ? { intent: initial.intent } : {}),
-		rounds: tried.length,
+		rounds: queries.length,
 	};
 }
 
@@ -59,8 +63,11 @@ export function originalCandidates(
 	for (const m of messages) {
 		const id = topic(m.id);
 		const group = byTopic.get(id) ?? [];
-		if (group.length < 3) group.unshift(m);
+		if (group.length < 3) group.push(m);
 		byTopic.set(id, group);
 	}
-	return [...byTopic].map(([id, originals]) => ({ id, messages: originals, originals }));
+	return [...byTopic].map(([id, originals]) => {
+		originals.sort((a, b) => a.occurredAt - b.occurredAt);
+		return { id, messages: originals, originals };
+	});
 }

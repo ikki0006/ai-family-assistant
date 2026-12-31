@@ -11,10 +11,12 @@ import spending from "../../migrations/0024_family_asset_spending.sql?raw";
 import household from "../../migrations/0025_family_asset_household.sql?raw";
 import principal from "../../migrations/0027_household_principal.sql?raw";
 import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
+import spendingCards from "../../migrations/0032_spending_cards.sql?raw";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { FamilyDeliveries } from "../../src/infrastructure/memory/delivery-log";
+import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
 const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
@@ -25,6 +27,7 @@ import assetSchema from "../../migrations/0016_assets.sql?raw";
 import assetSettings from "../../migrations/0017_family_asset_settings.sql?raw";
 beforeAll(async () => {
 	for (const sql of [
+		collectionMigration,
 		reminders,
 		recurrence,
 		profiles,
@@ -32,6 +35,7 @@ beforeAll(async () => {
 		eventTime,
 		funds,
 		spending,
+		spendingCards,
 		household,
 		principal,
 	])
@@ -246,7 +250,7 @@ it("links a permitted proposal once and suppresses repeats across queue redelive
 			expect(JSON.stringify(run.mock.calls)).not.toMatch(/456,789|456789|例示口座/);
 			expect(
 				JSON.stringify(state.storage.sql.exec("SELECT * FROM family_outgoing").toArray()),
-			).not.toContain("456,789");
+			).toContain("456,789");
 			items = JSON.parse(String(sent.mock.calls.at(-1)?.[1]?.body)).messages[0].quickReply.items;
 			await click(2);
 			await settings.save({ ...defaults, version: 2, level: "active", limit: 3 });
@@ -287,6 +291,7 @@ it("snoozes a single candidate, respects limits and expires aggregate history", 
 		expect(state.storage.sql.exec("SELECT * FROM family_deliveries").toArray()).toHaveLength(0);
 	});
 });
+import collectionMigration from "../../migrations/0002_garbage_reminders.sql?raw";
 import reminders from "../../migrations/0003_reminders.sql?raw";
 import recurrence from "../../migrations/0006_calendar_reminders.sql?raw";
 import profiles from "../../migrations/0007_family_profiles.sql?raw";
@@ -296,6 +301,18 @@ import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/famil
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 it("delivers a single 08:00 agenda with group-local reminders during a calendar outage", async () => {
 	const tick = Date.parse("2030-03-01T08:00:00+09:00");
+
+	await db
+		.prepare("INSERT OR REPLACE INTO garbage_schedule(id,config_json) VALUES(1,?)")
+		.bind(
+			JSON.stringify({
+				validFrom: "2030-01-01",
+				validThrough: "2030-12-31",
+				rules: [],
+				overrides: { "2030-03-01": ["架空品目"] },
+			}),
+		)
+		.run();
 	const group = `C${"c".repeat(32)}`;
 	const repo = createReminderRepository(db);
 	await createFamilyTasks(db).save(group, "new", { tasks: [], version: 0 }, [
@@ -339,12 +356,13 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			expect(sent).toHaveBeenCalledOnce();
 			const message = JSON.parse(String(sent.mock.calls[0]?.[1]?.body));
 			expect(message.to).toBe(group);
+			expect(message.messages[0].text).toContain("架空品目");
 			expect(message.messages[0].text).toContain("09:00　通知　架空の荷物");
 			expect(message.messages[0].text).toContain("10:00　タスク　架空の作業");
 			expect(message.messages[0].text).toContain("取得できません");
 			expect(message.messages[0].text).not.toContain("別の家族");
 			const store = new SessionConversationStore(state.storage.sql, instance.sessions);
-			expect(store.outgoing("morning", tick)).not.toContain("架空の荷物");
+			expect(store.outgoing("morning", tick)).toBe(message.messages[0].text);
 			expect(await instance.briefingStats()).toMatchObject({
 				scheduled: 1,
 				proposals: 0,
@@ -366,7 +384,7 @@ it("delivers a single 08:00 agenda with group-local reminders during a calendar 
 			const report = String(sent.mock.calls.at(-1)?.[1]?.body);
 			expect(report).toContain("456,789円");
 			expect(report).toContain("あと43,211円");
-			expect(store.outgoing("morning", mid)).not.toContain("456,789");
+			expect(store.outgoing("morning", mid)).toBe(JSON.parse(report).messages[0].text);
 		} finally {
 			clock.mockRestore();
 			globalThis.fetch = original;
@@ -549,6 +567,7 @@ async function withMondays(
 		store: SessionConversationStore;
 		run: ReturnType<typeof vi.fn>;
 	}) => Promise<void>,
+	investigations = false,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const group = `C${crypto.randomUUID().replaceAll("-", "")}`;
@@ -575,6 +594,7 @@ async function withMondays(
 				log.prune(now);
 				await runBriefings(
 					{
+						...(investigations ? { GH_IMPROVEMENT_TOKEN: "synthetic" } : {}),
 						DB: db,
 						LINE_ALLOWED_GROUP_ID: group,
 						LINE_CHANNEL_ACCESS_TOKEN: "test",
@@ -662,11 +682,19 @@ it("adds one unpriced Monday suggestion to the morning agenda with a 30-day cool
 		expect(messages[2]).not.toContain("3週続けて");
 		expect(messages[3]).toContain("目標期限は今月");
 		expect(run).not.toHaveBeenCalled();
-		for (const table of ["family_deliveries", "family_outgoing"]) {
-			expect(JSON.stringify(sql.exec(`SELECT * FROM ${table}`).toArray())).not.toMatch(
-				/345678|テスト用預金|引き落とし|liquidity/,
-			);
-		}
+		expect(JSON.stringify(sql.exec("SELECT * FROM family_deliveries").toArray())).not.toMatch(
+			/345678|テスト用預金|引き落とし|liquidity/,
+		);
+		const stored = sql
+			.exec("SELECT text FROM family_outgoing ORDER BY rowid")
+			.toArray()
+			.map((r) => r.text);
+		// Week one is 35 days old and has expired from conversation history.
+		expect(stored).toEqual(messages.slice(1));
+		expect(stored).not.toContain(messages[0]);
+		expect(stored[1]).toContain("テスト用預金");
+		expect(stored[2]).not.toContain("テスト用預金");
+		expect(JSON.stringify(stored)).not.toMatch(/345678|liquidity|moneytree_account_id/);
 	});
 });
 it("omits stale, disabled and quiet suggestions without cancelling the agenda", async () => {
@@ -848,6 +876,22 @@ import { slots } from "../../src/domain/proactive/schedule";
 it("reuses a single public forecast and isolates new settings", async () => {
 	await db.exec(checksMigration.replaceAll("\n", " "));
 	const group = "weather-test";
+	await db
+		.prepare("INSERT INTO public_checks VALUES(?,?,?,?)")
+		.bind(
+			group,
+			"weather",
+			1,
+			JSON.stringify({
+				scope: "tokyo/1",
+				revision: 1,
+				window: "legacy",
+				status: "ready",
+				next: 0,
+				attempts: 1,
+			}),
+		)
+		.run();
 	const repo = briefingSettings(db, group);
 	await repo.save({ ...defaults, weather: "tokyo", preparation: false, conversations: false });
 	const tick = Date.parse("2030-01-01T07:30:00+09:00");
@@ -878,7 +922,9 @@ it("reuses a single public forecast and isolates new settings", async () => {
 			"https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json",
 		);
 		expect((await weatherFor(db, group, p, slot, now))?.message).toContain("傘");
-		await repo.save({ ...p, weather: "chiba" });
+		await repo.save({ ...p, level: "active" });
+		expect((await weatherFor(db, group, await repo.load(), slot, now))?.message).toContain("傘");
+		await repo.save({ ...(await repo.load()), weather: "chiba" });
 		expect(await weatherFor(db, group, await repo.load(), slot, now)).toBeUndefined();
 	} finally {
 		vi.restoreAllMocks();
@@ -965,7 +1011,9 @@ it("partitions each recorded slot and assigns exactly one reason per omission", 
 			bundled: 1,
 			extra: 1,
 			proposals: 1,
-			rejected: 1,
+			rejected: 0,
+			denied: 1,
+			rejectionDays: 0,
 			uncertain: 1,
 			skipped: 3,
 			empty: 1,
@@ -974,7 +1022,9 @@ it("partitions each recorded slot and assigns exactly one reason per omission", 
 			failed: 1,
 			filtered: 0,
 		});
-		expect(s.plain + s.bundled + s.extra + s.skipped + s.rejected + s.uncertain).toBe(s.total);
+		expect(s.plain + s.bundled + s.extra + s.skipped + s.rejected + s.denied + s.uncertain).toBe(
+			s.total,
+		);
 		expect(s.empty + s.declined + s.unknownReason + s.failed).toBe(s.plain + s.skipped);
 	});
 });
@@ -1299,5 +1349,780 @@ it("proposes a due action once in its own thread without executing the job", asy
 		const { origin, request } = JSON.parse(payload);
 		expect(request).toMatchObject({ source: "original", proactive: true });
 		expect(store.threads.anchor(origin)).toBe("exhibit");
+	});
+});
+
+it.each([400, 503])(
+	"only releases a combined collection warning on confirmed rejection %i",
+	async (status) => {
+		const group = "C".padEnd(33, status === 400 ? "f" : "e");
+		const evening = Date.parse("2030-12-30T21:00:00+09:00");
+		const morning = evening + 11 * 3600000;
+		await briefingSettings(db, group).save({ ...defaults, evening: true, level: "quiet" });
+		await db
+			.prepare("INSERT OR REPLACE INTO garbage_schedule(id,config_json) VALUES(1,?)")
+			.bind(
+				JSON.stringify({
+					validFrom: "2030-04-01",
+					validThrough: "2031-03-31",
+					rules: [],
+					overrides: {},
+				}),
+			)
+			.run();
+		await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
+			const clock = vi.spyOn(Date, "now").mockReturnValue(evening);
+			const original = globalThis.fetch;
+			const sent = vi
+				.fn<typeof fetch>()
+				.mockResolvedValueOnce(new Response("", { status }))
+				.mockResolvedValueOnce(Response.json({ sentMessages: [{ id: "morning" }] }));
+			Object.defineProperty(instance, "env", {
+				configurable: true,
+				value: { DB: db, LINE_ALLOWED_GROUP_ID: group, LINE_CHANNEL_ACCESS_TOKEN: "fixture" },
+			});
+			globalThis.fetch = sent;
+			try {
+				await expect(instance.runBriefings(evening)).rejects.toThrow();
+				await instance.runBriefings(evening);
+				clock.mockReturnValue(morning);
+				await instance.runBriefings(morning);
+				expect(sent).toHaveBeenCalledTimes(2);
+				expect(String(sent.mock.calls[0]?.[1]?.body)).toContain("特別日程は未確認");
+				expect(String(sent.mock.calls[1]?.[1]?.body).includes("特別日程は未確認")).toBe(
+					status === 400,
+				);
+			} finally {
+				globalThis.fetch = original;
+				clock.mockRestore();
+			}
+		});
+	},
+);
+
+import { weatherAtRevision } from "../../src/infrastructure/persistence/d1/public-checks";
+it("matches a weather fetch by its recorded revision even across a failed refresh", async () => {
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	const group = "match";
+	const store = publicChecks(db, group, "weather");
+	const now = Date.now();
+	const op = { scope: "zone", window: "a", until: now + 900000 };
+	await refresh(
+		store,
+		op,
+		async () => ({ value: "forecast", expires: op.until }),
+		async () => true,
+	);
+	await refresh(
+		store,
+		{ ...op, window: "b" },
+		async () => {
+			throw Error("synthetic");
+		},
+		async () => true,
+	);
+	const state = await store.load();
+	expect(state?.status).toBe("failed");
+	expect(state?.evidence?.revision).toBe(2);
+	expect((await weatherAtRevision(db, group, state?.evidence?.revision))?.outcome).toBe("ready");
+	expect((await weatherAtRevision(db, group, state?.revision))?.outcome).toBe("failed");
+	expect(await weatherAtRevision(db, group, 1)).toBeNull();
+	expect(await weatherAtRevision(db, "other-family", 2)).toBeNull();
+});
+it("counts only confirmed LINE rejections on distinct JST dates and offers investigation once", async () => {
+	await withMondays(async ({ sql, deliver, messages }) => {
+		const log = new FamilyDeliveries(sql);
+		const slot = { key: "rain", kind: "morning" as const, day: "2030-03-03" };
+		const midnight = monday - 8 * 3600000 - 86400000;
+		for (const status of [401, 403]) {
+			const denied = { ...slot, key: String(status) };
+			log.reserve(denied, midnight - (status - 400) * 86400000);
+			expect(() => trackFailure(log, denied, new LineReplyError(status))).toThrow();
+		}
+		expect(log.stats(monday)).toMatchObject({ rejectionDays: 0, denied: 2 });
+		log.reserve(slot, midnight + 60000, "weather/fixture", "selected");
+		log.traceWeather(slot, { revision: 2, reason: "selected" });
+		log.rejected(slot);
+		const evening = { ...slot, kind: "evening" as const, key: "evening" };
+		log.reserve(evening, midnight + 20 * 3600000);
+		log.rejected(evening);
+		log.reserve({ ...slot, key: "unknown" }, midnight - 60000);
+		log.skip({ ...slot, key: "quiet" }, midnight - 60001, "disabled");
+		expect(log.stats(monday)).toMatchObject({
+			rejectionDays: 1,
+			weatherRejected: 1,
+			otherRejected: 1,
+			uncertain: 1,
+		});
+		const other = { ...slot, key: "other" };
+		log.reserve(other, midnight - 120000);
+		log.rejected(other);
+		expect(log.stats(monday)).toMatchObject({
+			rejectionDays: 2,
+			rejected: 3,
+			weatherRejected: 1,
+			otherRejected: 1,
+		});
+		await deliver(monday);
+		await deliver(monday);
+		expect(messages).toHaveLength(1);
+		expect(messages[0]).toContain("送信を拒否");
+		expect(messages[0]).not.toContain("天気");
+	}, true);
+});
+
+it("offers a traceable monthly investigation once after an unfulfilled asset follow-up", async () => {
+	await withMondays(async ({ store, sql, deliver, messages, run }) => {
+		const { reviews } = store;
+		const current = crypto.randomUUID();
+		const other = crypto.randomUUID();
+		function addPair(suffix: string, observed: { assets?: 0 }) {
+			for (const [id, role] of [
+				[`first${suffix}`, "user"],
+				[`answer:first${suffix}`, "assistant"],
+				[`next${suffix}`, "user"],
+			] as const) {
+				sql.exec(
+					"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+					id,
+					id,
+					"2030-03-04",
+					monday - 60000,
+					role,
+				);
+				sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+			}
+			reviews.start(`first${suffix}`, "read", "direct", true, undefined, undefined, current);
+			reviews.assetResult(`first${suffix}`, "available");
+			reviews.sending(`first${suffix}`);
+			reviews.accepted(`first${suffix}`, false, false);
+			reviews.start(
+				`next${suffix}`,
+				"respond",
+				"continuation",
+				true,
+				`answer:first${suffix}`,
+				undefined,
+				current,
+			);
+			reviews.classify([{ source: `next${suffix}`, expected: "assets" }]);
+			reviews.sending(`next${suffix}`);
+			reviews.accepted(`next${suffix}`, false, true, observed);
+		}
+		addPair("missing", {});
+		expect(reviews.analysis(monday, current)).toBeNull();
+		addPair("checked", {});
+		reviews.assetResult("nextchecked", "limited");
+		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 1, missed: 0 });
+		expect(reviews.analysis(monday)).toBeNull();
+		expect(reviews.analysis(monday, other)).toBeNull();
+		sql.exec("UPDATE turn_reviews SET release=? WHERE source='firstchecked'", other);
+		expect(reviews.analysis(monday, current)).toBeNull();
+		sql.exec(
+			"UPDATE turn_reviews SET release=?,analysis_criteria='past' WHERE source='firstchecked'",
+			current,
+		);
+		expect(reviews.analysis(monday, current)).toBeNull();
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(0);
+		addPair("one", { assets: 0 });
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(1);
+		expect(reviews.repeatedIssues(monday, current)).toEqual([]);
+		addPair("two", { assets: 0 });
+		expect(reviews.repeatedIssues(monday, current)).toEqual(["improvement:analysis"]);
+		expect(reviews.repeatedIssues(monday, other)).toEqual([]);
+		expect(reviews.repeatedIssues(monday, "")).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET release=? WHERE source='firstone'", other);
+		expect(reviews.repeatedIssues(monday, current)).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET release=? WHERE source='firstone'", current);
+		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 2, missed: 2 });
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(2);
+		expect(reviews.areas(monday)?.find((row) => row.area === "assets")?.unused).toBe(2);
+		expect(reviews.areas(monday, true)?.some((row) => row.unused)).toBe(false);
+		await deliver(monday);
+		expect(messages[0]).toContain("支出の追加質問");
+		const row = sql
+			.exec<{ line_id: string }>(
+				"SELECT line_id FROM thread_members JOIN proposal_questions USING(message_id) WHERE review_slot IS NOT NULL",
+			)
+			.one();
+		expect(reviews.investigationKey(row.line_id, monday)).toBe("improvement:analysis");
+		const hint = () => reviews.investigationHint(row.line_id, monday);
+		expect(hint()).toBeUndefined();
+		for (const [id, role] of [
+			["answer:nextone", "assistant"],
+			["clarify", "user"],
+		] as const) {
+			sql.exec(
+				"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+				id,
+				id,
+				"2030-03-04",
+				monday - 20000,
+				role,
+			);
+			sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+		}
+		reviews.start(
+			"clarify",
+			"respond",
+			"continuation",
+			false,
+			"answer:nextone",
+			undefined,
+			undefined,
+			"initiative",
+		);
+		reviews.sending("clarify");
+		reviews.accepted("clarify", false, true);
+		expect(hint()).toBe("initiative");
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(2);
+		sql.exec("UPDATE family_messages SET at=? WHERE id='clarify'", monday + 1);
+		expect(hint()).toBeUndefined();
+		sql.exec("UPDATE family_messages SET at=? WHERE id='clarify'", monday - 10000);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:nextone'");
+		expect(hint()).toBeUndefined();
+		expect(JSON.stringify(run.mock.calls)).not.toContain("answer:first");
+		await deliver(monday + 86400000);
+		expect(messages.filter((t) => t.includes("支出の追加質問"))).toHaveLength(1);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:firsttwo'");
+		expect(reviews.analysis(monday, current)).toEqual({ evaluated: 1, missed: 1 });
+		expect(reviews.repeatedIssues(monday, current)).toEqual([]);
+	}, true);
+});
+
+it("installs the optional review column on existing stores once without backfilling corrections", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
+		const sql = state.storage.sql;
+		const open = () => new SessionConversationStore(sql, instance.sessions);
+		const first = open();
+		sql.exec(
+			"INSERT INTO family_messages(id,event_id,day,at,role) VALUES('old','event','2030-03-04',?,'user')",
+			monday,
+		);
+		first.reviews.start("old", "respond", "direct", false);
+		sql.exec("UPDATE turn_reviews SET analysis_criteria='different-model' WHERE source='old'");
+		first.reviews.classify([{ source: "old", expected: "assets" }]);
+		expect(
+			sql.exec("SELECT expected,analysis_criteria FROM turn_reviews WHERE source='old'").one(),
+		).toEqual({ expected: "assets", analysis_criteria: null });
+		sql.exec("ALTER TABLE turn_reviews DROP COLUMN reply_gap");
+		sql.exec("DELETE FROM schema_steps WHERE name='review-reply-gap'");
+		for (let i = 0; i < 2; i++) {
+			open();
+			expect(sql.exec("SELECT reply_gap FROM turn_reviews WHERE source='old'").one()).toEqual({
+				reply_gap: null,
+			});
+			expect(
+				sql.exec("SELECT name FROM schema_steps WHERE name='review-reply-gap'").toArray(),
+			).toHaveLength(1);
+		}
+	});
+});
+
+it("requires distinct verified replies or observable misses and forgets withdrawn evidence", async () => {
+	await withMondays(async ({ store, sql }) => {
+		const release = crypto.randomUUID();
+		const { reviews } = store;
+		const evidence = () => reviews.repeatedIssues(monday, release);
+		function add(id: string, role = "user") {
+			sql.exec(
+				"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+				id,
+				id,
+				"2030-03-04",
+				monday - 60000,
+				role,
+			);
+			sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+		}
+		for (const id of ["a", "b"]) {
+			add(id);
+			reviews.start(id, "respond", "direct", false, undefined, undefined, release);
+			reviews.sending(id);
+			reviews.accepted(id, false, true);
+			add(`answer:${id}`, "assistant");
+			for (const suffix of ["1", "2"]) {
+				const next = id + suffix;
+				add(next);
+				reviews.start(
+					next,
+					"respond",
+					"continuation",
+					false,
+					`answer:${id}`,
+					undefined,
+					release,
+					"context",
+				);
+				reviews.sending(next);
+				reviews.accepted(next, false, true);
+			}
+			expect(evidence()).toEqual(id === "a" ? [] : ["improvement:context"]);
+		}
+		sql.exec("UPDATE turn_reviews SET reply_gap='initiative' WHERE reply_gap IS NOT NULL");
+		expect(evidence()).toEqual(["improvement:initiative"]);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:b'");
+		expect(evidence()).toEqual([]);
+		for (const id of ["passive", "silent", "used", "unused"]) {
+			add(id);
+			const plain = id === "used" || id === "unused";
+			reviews.start(
+				id,
+				plain ? "respond" : "observe",
+				id === "passive" ? "passive" : "direct",
+				false,
+				undefined,
+				undefined,
+				release,
+			);
+			reviews.classify([{ source: id, expected: "calendar" }]);
+			if (plain) {
+				reviews.sending(id);
+				reviews.accepted(id, false, true, { calendar: id === "used" ? 1 : 0 });
+			}
+			expect(evidence()).toEqual(id === "unused" ? ["improvement:area:calendar"] : []);
+		}
+		sql.exec("UPDATE turn_reviews SET delivery='unknown' WHERE source='unused'");
+		expect(evidence()).toEqual([]);
+	});
+});
+
+import { automaticSpecification } from "../../src/application/improvements/investigation";
+it.each(["candidate", "selection", "restore", "offer", "area:assets"])(
+	"requires two grounded %s misses, preserves one primary issue and retracts cancelled evidence",
+	async (kind) => {
+		await withMondays(async ({ store, sql }) => {
+			const release = crypto.randomUUID();
+			const { reviews } = store;
+			function pair(id: string, thread: string, offset: number) {
+				for (const name of [id, `answer:${id}`]) {
+					sql.exec(
+						"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+						name,
+						name,
+						"2030-03-04",
+						monday - offset,
+						name === id ? "user" : "assistant",
+					);
+					sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,?)", name, thread);
+				}
+				reviews.start(id, "respond", "direct", false, undefined, undefined, release);
+				reviews.sending(id);
+			}
+			const evidence = () => reviews.repeatedIssues(monday, release);
+			for (const key of ["a", "b"]) {
+				const first = `private-original-${key}`;
+				const bad = `private-miss-${key}`;
+				pair(first, "wanted", 4000000);
+				reviews.assetResult(first, "available", {
+					origin: first,
+					view: "spending",
+					month: "2029-10",
+				});
+				reviews.accepted(first, false, false);
+				const correction = kind === "candidate" || kind === "selection";
+				pair(bad, correction ? "unrelated" : "wanted", 3500000);
+				reviews.routing(bad, kind === "candidate" ? [] : ["wanted"]);
+				reviews.classify([{ source: bad, expected: "assets" }]);
+				if (!correction) reviews.resuming(bad, first);
+				if (kind === "restore")
+					reviews.assetResult(bad, "available", {
+						origin: first,
+						view: "spending",
+						month: "2029-11",
+					});
+				reviews.accepted(
+					bad,
+					false,
+					true,
+					kind === "offer" ? {} : { assets: kind === "restore" ? 1 : 0 },
+				);
+				if (correction) {
+					for (const suffix of ["1", "2"]) {
+						const id = `fix-${key}${suffix}`;
+						pair(id, "wanted", 1000);
+						reviews.routing(id, undefined, { wrong: bad, target: first });
+						reviews.accepted(id, false, true);
+					}
+				}
+				if (key === "a") expect(evidence()).toEqual([]);
+			}
+			expect(evidence()).toEqual([`improvement:${kind}`]);
+			const spec = automaticSpecification(evidence()[0] ?? "");
+			expect(spec).toContain("架空");
+			expect(spec).not.toMatch(/private-|wanted|2029-/);
+			sql.exec("DELETE FROM family_messages WHERE id='private-miss-a'");
+			expect(evidence()).toEqual([]);
+		});
+	},
+);
+
+it("links each delivered agenda item and drops the references with its message", async () => {
+	await withMondays(async ({ store, sql }) => {
+		const id = "sample-agenda";
+		await store.appendAssistant(`push:${id}`, "架空の予定", monday, id, "agenda");
+		const kinds = ["list_tasks", "list_tasks", "read_family_calendar", "get_garbage_schedule"];
+		for (let n = 0; n < 2; n++) store.threads.linkNotice(id, "2030-03-04", kinds);
+		const sources = (topic: string) => store.threads.noticeTargets(topic, id, monday);
+		expect(sources("other")).toEqual([]);
+		expect(sources("agenda").map((s) => s.kind)).toEqual(kinds);
+		expect(store.threads.collectionDay("agenda", id, monday)).toBe("2030-03-04");
+		sql.exec("DELETE FROM family_messages WHERE id=?", `push:${id}`);
+		expect(sources("agenda")).toEqual([]);
+	});
+});
+it("counts a discarded unsupported answer once per delivered suggestion only on this release", async () => {
+	await withMondays(async ({ store, sql }) => {
+		const release = crypto.randomUUID();
+		const evidence = () => store.reviews.repeatedIssues(monday, release);
+		const reviews = store.reviews;
+		for (const id of ["case1", "retry", "case2"]) {
+			for (const [message, role] of [
+				[id, "user"],
+				[`answer:${id}`, "assistant"],
+			] as const) {
+				sql.exec(
+					"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+					message,
+					message,
+					"2030-03-04",
+					monday - 5000,
+					role,
+				);
+				sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'case')", message);
+			}
+			reviews.start(id, "read", "direct", false, undefined, undefined, release);
+			reviews.sending(id);
+			reviews.accepted(id, false, false);
+			const origin = id === "retry" ? "case1" : id;
+			reviews.assetResult(id, "available", { month: "2030-03", view: "spending", origin });
+			reviews.rememberTargets(
+				`answer:${id}`,
+				id,
+				new Set(["read_family_assets", "list_collections"]),
+				false,
+			);
+			reviews.trace(id, {
+				...conversationLog().trace,
+				ungrounded: true,
+				stop: id === "case2" ? "search" : "plain",
+				purpose: "advice",
+				topic: "matched",
+				reads: id === "case2" ? { search: ["selected", "returned", "included"] } : {},
+			});
+			expect(evidence()).toEqual(id === "case2" ? ["improvement:grounding"] : []);
+		}
+		expect(reviews.repeatedIssues(monday, crypto.randomUUID())).toEqual([]);
+		sql.exec(
+			"UPDATE turn_reviews SET trace=json_set(trace,'$.failure','read') WHERE source='case2'",
+		);
+		expect(evidence()).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET trace=json_remove(trace,'$.failure') WHERE source='case2'");
+		expect(evidence()).toEqual(["improvement:grounding"]);
+		sql.exec(
+			"UPDATE turn_reviews SET trace=json_remove(trace,'$.reads.search') WHERE source='case2'",
+		);
+		expect(evidence()).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET trace=json_set(trace,'$.stop','plain') WHERE source='case2'");
+		expect(evidence()).toEqual(["improvement:grounding"]);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:case1'");
+		expect(evidence()).toEqual(["improvement:grounding"]);
+		sql.exec("DELETE FROM family_messages WHERE id='case1'");
+		expect(evidence()).toEqual([]);
+	});
+});
+
+it.each([
+	{ start: 12, duration: 6, interval: "12〜18時" },
+	{ start: 14, duration: 2, interval: "14〜16時" },
+])(
+	"SK29 refreshes at publication and delivers one changed action for an overlapping event in $interval",
+	async ({ start, duration, interval }) => {
+		await db.exec(checksMigration.replaceAll("\n", " "));
+		for (const statement of activityMigration.split(";").filter((s) => s.trim()))
+			await db.prepare(statement).run();
+		await withMondays(async ({ group, deliver, messages, sql, run }) => {
+			const at = (hour: number) => Date.parse("2031-06-03T00:00:00+09:00") + hour * 3600000;
+			let transport = "自転車";
+			const calendar = vi
+				.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+				.mockReturnValue({
+					list: async () => ({
+						events: [
+							{
+								title: `${transport}で通院`,
+								occurrence: "visit",
+								start: "2031-06-03 15:00",
+								endExclusive: "2031-06-03 16:00",
+								allDay: false,
+							},
+						],
+						truncated: false,
+					}),
+				});
+			const forecast = vi
+				.spyOn(await import("../../src/infrastructure/public/weather"), "readWeather")
+				.mockResolvedValueOnce({
+					issued: at(5),
+					rain: [{ at: at(12), chance: 0 }],
+					temperatures: [],
+				})
+				.mockResolvedValue({
+					issued: at(11),
+					rain: [
+						{ at: at(start), chance: 90, ...(duration === 6 ? {} : { end: at(start + duration) }) },
+					],
+					temperatures: [],
+				});
+			try {
+				await briefingSettings(db, group).save({ ...defaults, weather: "tokyo" });
+				run.mockImplementation(async () => modelText('{"index":0,"hint":"prepare"}'));
+				vi.mocked(Date.now).mockReturnValue(at(7.5));
+				await refreshWeather({ DB: db, LINE_ALLOWED_GROUP_ID: group }, group, at(7.5));
+				await deliver(at(8));
+				expect(messages[0]).toContain("通院");
+				expect(messages[0]).not.toMatch(/降水|雨/);
+				const queue: unknown[] = [];
+				const tick = at(11);
+				vi.mocked(Date.now).mockReturnValue(tick);
+				const bindings = {
+					DB: db,
+					LINE_ALLOWED_GROUP_ID: group,
+					LINE_CHANNEL_ACCESS_TOKEN: "test",
+					JOBS_QUEUE: { send: async (job: unknown) => queue.push(job) },
+					CONVERSATIONS: { idFromName: () => group, get: () => ({ runBriefings: deliver }) },
+				} as unknown as Bindings;
+				const { scheduleBriefings } = await import("../../src/bootstrap/briefings");
+				await scheduleBriefings(bindings, new FamilyDeliveries(sql), tick);
+				expect(queue).toHaveLength(1);
+				expect(queue[0]).toMatchObject({ type: "weather-check" });
+				const retry = vi.fn();
+				const jobs = [...queue, ...queue].map((body) => ({ body, ack: vi.fn(), retry }));
+				await processGenerationBatch(
+					{ messages: jobs } as unknown as MessageBatch<unknown>,
+					bindings,
+				);
+				expect(retry).not.toHaveBeenCalled();
+				expect(forecast).toHaveBeenCalledTimes(2);
+				expect(messages).toHaveLength(2);
+				expect(messages[1]).toContain("15:00");
+				expect(messages[1]).toContain("通院");
+				expect(messages[1]).toContain(interval);
+				expect(messages[1]).toContain("交通手段");
+				expect(messages[1]).not.toMatch(/強い雨|14時から/);
+				transport = "バス";
+				await deliver(at(13));
+				expect(messages).toHaveLength(2);
+			} finally {
+				calendar.mockRestore();
+				forecast.mockRestore();
+			}
+		});
+	},
+);
+import { holidayUrl } from "../../src/application/reminder/collection-check";
+import { collectionDays } from "../../src/application/reminder/garbage-reminder";
+import {
+	checkCollection,
+	collectionStore,
+	currentCollectionReply,
+	holidayReference,
+} from "../../src/bootstrap/collection-check";
+it("SK30 shares a verified item transfer with the evening, morning, dated reply and schedule reads", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	for (const statement of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(statement).run();
+	await withMondays(async ({ group, deliver, messages }) => {
+		const at = (date: string, hour: number) =>
+			Date.parse(`${date}T00:00:00+09:00`) + hour * 3600000;
+		const from = "2031-12-31";
+		const to = "2032-01-02";
+		const eve = "2031-12-30";
+		await briefingSettings(db, group).save({
+			...defaults,
+			evening: true,
+			locationVersion: 1,
+			municipality: "練馬区",
+			district: "架空1丁目",
+		});
+		await db
+			.prepare("INSERT OR REPLACE INTO garbage_schedule(id,config_json) VALUES(1,?)")
+			.bind(
+				JSON.stringify({
+					validFrom: "2031-04-01",
+					validThrough: "2032-03-31",
+					overrides: {},
+					rules: ["紙", "缶"].map((label) => ({ label, weekday: 3 })),
+				}),
+			)
+			.run();
+		const read = vi.fn(async (year: number, scope: string) => {
+			expect(year).toBe(2031);
+			expect(scope).toMatch(/^2031\//);
+			return {
+				scope,
+				source: holidayUrl as typeof holidayUrl,
+				othersUnchanged: true as const,
+				moves: [{ label: "紙", includes: ["段ボール"], from, to }],
+			};
+		});
+		const tick = at(eve, 7);
+		vi.mocked(Date.now).mockReturnValue(tick);
+		const bindings = { DB: db, LINE_ALLOWED_GROUP_ID: group };
+		expect(await checkCollection(bindings, group, tick, "run", read)).toBe("ready");
+		expect(read).toHaveBeenCalledOnce();
+		const reply = await currentCollectionReply(bindings, group, from);
+		expect(reply?.text).toContain("缶");
+		expect(reply?.text).toContain("紙（段ボールを含む）");
+		expect(reply?.text).toContain(to);
+		expect((await holidayReference(bindings, group, from))?.url).toBe(holidayUrl);
+		const schedule = await collectionStore(db, group).load();
+		expect(schedule && collectionDays(schedule, tick).days).toMatchObject([
+			{ date: from, labels: ["缶"], source: holidayUrl },
+			{ date: to, labels: ["紙"], source: holidayUrl },
+			{ date: "2032-01-07", labels: ["紙", "缶"] },
+		]);
+		for (const t of [at(eve, 21), at(eve, 23), at(from, 8), at(to, 8), at(to, 8)]) await deliver(t);
+		expect(messages).toHaveLength(3);
+		expect(messages[0]).toContain("缶");
+		expect(messages[0]).toContain(`${to}に振替`);
+		expect(messages[1]).toContain("・缶");
+		expect(messages[1]).not.toContain("・紙");
+		expect(messages[2]).toContain("・紙");
+		expect(messages[2]).not.toContain("・缶");
+	});
+});
+import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
+import { FamilyNotifications } from "../../src/bootstrap/family-notifications";
+async function replayDue(
+	group: string,
+	store: SessionConversationStore,
+	sql: SqlStorage,
+	now: number,
+) {
+	vi.mocked(Date.now).mockReturnValue(now);
+	const queue: { body: unknown }[] = [];
+	const bindings = {
+		DB: db,
+		LINE_ALLOWED_GROUP_ID: group,
+		LINE_CHANNEL_ACCESS_TOKEN: "test",
+		JOBS_QUEUE: { sendBatch: async (batch: { body: unknown }[]) => queue.push(...batch) },
+		CONVERSATIONS: {
+			idFromName: () => group,
+			get: () =>
+				new FamilyNotifications(
+					() => bindings,
+					store,
+					new QuickReplies(sql),
+					async (fn) => fn(),
+				),
+		},
+	} as unknown as Bindings;
+	await dispatchReminders(now, bindings);
+	expect(queue).toHaveLength(1);
+	const retry = vi.fn();
+	const jobs = [...queue, ...queue].map(({ body }) => ({ body, retry, ack: vi.fn() }));
+	await processGenerationBatch({ messages: jobs } as unknown as MessageBatch<unknown>, bindings);
+	expect(retry).not.toHaveBeenCalled();
+	await dispatchReminders(now + 300000, bindings);
+	expect(queue).toHaveLength(1);
+}
+it("SK31 publishes just the changed preparation from a new edition and keeps an independent reminder", async () => {
+	await withMondays(async ({ group, deliver, messages, sql, store }) => {
+		const tick = Date.parse("2031-06-05T08:00:00+09:00");
+		await briefingSettings(db, group).save({ ...defaults, evening: true });
+		const repo = createReminderRepository(db);
+		await repo.create(group, "pharmacy", "薬局へ行く", { kind: "once", at: tick + 10 * 3600000 });
+		sql.exec(
+			"INSERT INTO threads(id,created_at,last_message_at) VALUES ('trip',?,?)",
+			tick - 86400000,
+			tick - 86400000,
+		);
+		sql.exec("INSERT INTO spaces VALUES ('s','学校',?)", tick - 86400000);
+		sql.exec("INSERT INTO documents VALUES ('checklist','s')");
+		sql.exec(
+			"INSERT INTO document_revisions VALUES('checklist',1,'a',1,NULL,?,'校外学習',?)",
+			tick - 86400000,
+			"- [ ] 弁当\n- [x] 水筒",
+		);
+		sql.exec(
+			"INSERT INTO document_revisions VALUES('checklist',2,'b',1,'a',?,'給食に変更',?)",
+			tick - 3600000,
+			"- [x] 水筒\n- [ ] 雨具",
+		);
+		sql.exec("INSERT INTO revision_sources VALUES('b','trip',NULL)");
+		await deliver(tick);
+		expect(messages[0]).toContain("校外学習");
+		expect(messages[0]).toContain("第1版から第2版");
+		expect(messages[0]).toContain("弁当は準備リストから外れました");
+		expect(messages[0]).toContain("雨具が追加されました");
+		expect(messages[0]).not.toContain("水筒");
+		expect(sql.exec("SELECT parent FROM revision_prompts").one().parent).toBe("b");
+		expect(store.threads.jobs.documents.latest("checklist")?.markdown).toBe(
+			"- [x] 水筒\n- [ ] 雨具",
+		);
+		await replayDue(group, store, sql, tick + 10 * 3600000);
+		await deliver(tick + 13 * 3600000);
+		expect(messages).toHaveLength(3);
+		expect(messages[1]).toContain("🔔 薬局へ行く");
+		expect(messages[2]).not.toMatch(/弁当|水筒|雨具/);
+	});
+});
+it("SK32 separates a declined suggestion and a failed AI choice from a promised delivery", async () => {
+	await withMondays(async ({ group, store, sql, messages, run, deliver }) => {
+		const tick = Date.parse("2031-06-03T08:00:00+09:00");
+		const due = tick + 12 * 3600000;
+		await briefingSettings(db, group).save({ ...defaults, evening: true });
+		const repo = createReminderRepository(db);
+		await repo.create(group, "pass", "見学証を出す", { kind: "once", at: due });
+		const event = {
+			title: "見学",
+			occurrence: "tour",
+			start: "2031-06-04 10:00",
+			endExclusive: "2031-06-04 11:00",
+			allDay: false,
+		};
+		const calendar = vi
+			.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+			.mockReturnValue({ list: async () => ({ events: [event], truncated: false }) });
+		try {
+			run.mockImplementation(async () => modelText('{"index":0,"hint":"prepare"}'));
+			await deliver(tick);
+			expect(messages[0]).toContain("見学");
+			const log = new FamilyDeliveries(sql);
+			expect(log.react("2031-06-03/morning", "dismiss", tick + 60000)).toBe(true);
+			expect(log.allowed({ occurrence: "tour", newAction: true }, due)).toBe(false);
+			expect(await repo.active(group)).toMatchObject([{ title: "見学証を出す", next_at: due }]);
+			run.mockReset().mockRejectedValue(new Error("AI unavailable"));
+			calendar.mockReturnValue({
+				list: async () => ({
+					events: [
+						{
+							...event,
+							title: "別件",
+							occurrence: "other",
+							start: "2031-06-03 21:00",
+							endExclusive: "2031-06-03 22:00",
+						},
+					],
+					truncated: false,
+				}),
+			});
+			await deliver(due);
+			expect(run).toHaveBeenCalled();
+			await replayDue(group, store, sql, due);
+			run.mockImplementation(async () => modelText('{"index":0,"hint":"pack"}'));
+			calendar.mockReturnValue({ list: async () => ({ events: [event], truncated: false }) });
+			await deliver(due + 3600000);
+			expect(messages).toHaveLength(3);
+			expect(messages[1]).toContain("🔔 見学証を出す");
+			expect(messages[2]).toContain("見学");
+			expect(messages[2]).not.toMatch(/持ち物|集合場所|見学証/);
+			expect(await repo.active(group)).toHaveLength(0);
+		} finally {
+			calendar.mockRestore();
+		}
 	});
 });

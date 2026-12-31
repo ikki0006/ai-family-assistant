@@ -1,20 +1,34 @@
-import { investigation } from "../application/improvements/reminder-investigation";
-import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
+import { investigation } from "../application/improvements/investigation";
+import {
+	type DaySource,
+	agendaDay,
+	includeCollections,
+	readCalendar,
+	renderAgenda,
+} from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { coveredByTask, linkPreparations } from "../application/proactive/preparations";
 import {
 	type Selection,
 	type Suggestion,
+	overlap,
+	rainWindow,
 	shortlist,
 	urgent,
 	withRain,
 } from "../application/proactive/priority";
-import { revisionFor, sameRevision } from "../application/proactive/revisions";
+import { changedChecklists, revisionFor, sameRevision } from "../application/proactive/revisions";
+import { pendingCollections } from "../application/reminder/garbage-reminder";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
+import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
+import { recentAutomaticIssues } from "../infrastructure/persistence/d1/improvement-repository";
+import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
+import { rules } from "../infrastructure/persistence/d1/memory-rules";
 import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
+import { collectionStore } from "./collection-check";
 import { canOffer, offerJob } from "./suggest-job";
 
 import {
@@ -23,6 +37,7 @@ import {
 	candidates,
 	chooseSuggestion,
 	topicKey,
+	topicPreferences,
 } from "../application/proactive/suggest";
 import { type Preferences, type Slot, quiet, slots } from "../domain/proactive/schedule";
 import { formatJst } from "../domain/reminders/recurrence";
@@ -48,16 +63,19 @@ export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, ti
 	if (!groupId || !env.DB || !env.JOBS_QUEUE || !env.LINE_CHANNEL_ACCESS_TOKEN) return;
 	log.prune(tick);
 	const p = await briefingSettings(env.DB, groupId).load();
-	if (slots(p, tick).some((s) => log.available(s, p, tick)))
-		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
-	await scheduleWeather(
+	const slot = slots(p, tick).find((s) => log.available(s, p, tick));
+	if (slot && slot.kind !== "extra") await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
+	const after = await scheduleWeather(
 		env.DB,
 		env.JOBS_QUEUE,
 		groupId,
 		tick,
 		p,
 		(slot, at) => log.available(slot, p, at) && !log.recentSuggestion(at),
+		slot?.kind === "extra",
 	);
+	if (slot?.kind === "extra" && !after)
+		await env.JOBS_QUEUE.send({ type: "briefing", groupId, tick });
 }
 type Context = {
 	replies: QuickReplies;
@@ -74,6 +92,10 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 	const reviews = await reminderReviews(ctx.store, ctx.db, ctx.group, now);
 	if (!reviews || reviews.length || slot.kind === "extra" || !ctx.env.GH_IMPROVEMENT_TOKEN?.trim())
 		return { reviews: reviews ?? [] };
+	const recent =
+		p.autoImprove && ctx.env.CF_VERSION_METADATA?.id
+			? await recentAutomaticIssues(ctx.db, ctx.group, ctx.env.CF_VERSION_METADATA?.id)
+			: undefined;
 	const secretary = ctx.store.reviews.secretary(now);
 	if (secretary)
 		secretary.publicFailures = (await checkCounts(ctx.db, ctx.group, now))?.failureDays ?? 0;
@@ -81,9 +103,10 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 		reviews,
 		proposal: investigation(
 			ctx.store.reviews.stats(now),
-			(key) => ctx.log.disposition(key, now) === "new",
+			(key) => !recent?.has(key) && ctx.log.disposition(key, now) === "new",
 			secretary,
-			ctx.store.reviews.areas(now),
+			ctx.store.reviews.areas(now, true),
+			ctx.log.stats(now).rejectionDays,
 		),
 	};
 }
@@ -113,11 +136,21 @@ async function select(
 					.filter((t) => !reviews.some((r) => r.source === t.source)),
 			]
 		: [];
-	const linked = await linkPreparations(topics, events, p, slot, tick, {
-		observe: (t, id, moment) => store.threads.observeAction(t, id, moment),
-		recent: (thread, source) => store.threads.jobs.recentWork(thread, tick - 14 * 86400000, source),
-		fingerprint,
-	});
+	const change = rainWindow(advice?.rainAt, advice?.rainUntil);
+	const linked = await linkPreparations(
+		topics,
+		events,
+		p,
+		slot,
+		tick,
+		{
+			observe: (t, id, moment) => store.threads.observeAction(t, id, moment),
+			recent: (thread, source) =>
+				store.threads.jobs.recentWork(thread, tick - 14 * 86400000, source),
+			fingerprint,
+		},
+		change,
+	);
 	for (const topic of linked.topics) {
 		const revision = revisionFor(topic, store.threads.jobs.documents);
 		if (revision) topic.revision = revision;
@@ -139,7 +172,9 @@ async function select(
 			if (status === "blocked") blocked.add(digest);
 		}),
 	);
-	const options = candidates(p, slot, tick, linked.topics, linked.events, deferred);
+	const options = candidates(p, slot, tick, linked.topics, linked.events, deferred, change);
+	if (p.conversations && p.preparation && slot.kind !== "extra" && !quiet(p, tick))
+		options.push(...changedChecklists(store.threads.jobs.documents.recentEditions(tick)));
 	const hashed = await Promise.all(
 		options.map(async (item) => ({
 			...item,
@@ -149,10 +184,15 @@ async function select(
 					: (keys.get(item.key) ?? (await fingerprint(item.key))),
 		})),
 	);
+	const allowed = (i: Candidate) => {
+		const changed = !!overlap(i, advice?.rainAt, advice?.rainUntil);
+		if (!changed && (i.kind === "topic" ? blocked.has(i.key) : !log.eligible(i.key, tick)))
+			return false;
+		return log.allowed(subjectOf(i, changed), tick);
+	};
 	const remaining = hashed.filter(
 		(i) =>
-			(i.kind === "topic" ? !blocked.has(i.key) : log.eligible(i.key, tick)) &&
-			log.allowed(subjectOf(i), tick) &&
+			allowed(i) &&
 			!(
 				slot.kind !== "extra" &&
 				p.level !== "quiet" &&
@@ -167,14 +207,25 @@ async function select(
 		tick,
 		!!advice,
 		advice?.rainAt,
+		advice?.rainUntil,
 	);
 	if (!eligible.length)
 		return {
 			decision: noSelection(options, topics, calendar),
 			linked: linked.matched,
 		};
+	const choice = singleChange(eligible, advice);
+	if (choice) return { choice, decision: "selected", linked: linked.matched };
 	const selected = await pick(ctx, p, eligible, slot.kind === "extra" && !advice);
 	return { ...selected, linked: linked.matched };
+}
+// A single verified change already determines the action. Keep selection for competing options.
+function singleChange(eligible: Candidate[], advice?: WeatherAdvice) {
+	if (eligible.length !== 1) return;
+	const [only] = eligible;
+	if (only?.kind === "revision") return { ...only, message: only.summary };
+	if (only?.kind === "calendar" && overlap(only, advice?.rainAt, advice?.rainUntil))
+		return { ...only, message: "" };
 }
 async function pick(
 	ctx: Context,
@@ -187,6 +238,7 @@ async function pick(
 	if (allowJobs)
 		for (const item of eligible)
 			if (item.kind === "topic" && canOffer(store, item.topic, tick)) item.canPlan = true;
+	const facts = eligible.some((i) => i.kind === "topic") ? await preferenceFacts(ctx) : [];
 	const selected = await chooseSuggestion(
 		eligible,
 		p,
@@ -196,6 +248,7 @@ async function pick(
 			(await assetBriefing(ctx.db, ctx.group)
 				.enabled()
 				.catch(() => false)),
+		facts,
 	);
 	const item = selected.choice;
 	if (item?.kind === "topic" && item.job) {
@@ -209,15 +262,20 @@ async function pick(
 function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
 	if (ctx.log.recentSuggestion(now)) return false;
-	if (!ctx.log.eligible(choice.key, now) || !ctx.log.allowed(subjectOf(choice), now)) return false;
+	const changed = choice.kind !== "weather" && !!choice.weather;
+	if (
+		(!changed && !ctx.log.eligible(choice.key, now)) ||
+		!ctx.log.allowed(subjectOf(choice, changed), now)
+	)
+		return false;
 	if (choice.kind === "weather") return reviewed && now < choice.until;
 	if (
 		choice.weather &&
 		(!reviewed || now >= choice.weather.until || !ctx.log.eligible(choice.weather.key, now))
 	)
 		return false;
-	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
+	if (choice.kind !== "topic") return reviewed;
 	return (
 		reviewed &&
 		topicCurrent(ctx, choice.topic, now) &&
@@ -251,24 +309,17 @@ function topicCurrent(ctx: Context, topic: Topic, now: number) {
 			)
 	);
 }
-function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: Slot) {
-	if (choice?.kind === "topic" && choice.topic.preparation)
-		return "共有予定に向けて、以前の相談の進み具合を確認しました。";
-	if (choice && choice.kind !== "calendar") return choice.message;
-	return agenda
-		? `${agendaDay(slot)}の家族の予定・通知・タスクを案内しました。`
-		: "共有予定の準備を提案しました。";
-}
 export function trackFailure(log: FamilyDeliveries, slot: Slot | undefined, error: unknown): never {
-	if (
-		slot &&
+	if (slot && rejected(error)) log.rejected(slot, error.status === 401 || error.status === 403);
+	throw error;
+}
+function rejected(error: unknown): error is LineReplyError {
+	return (
 		error instanceof LineReplyError &&
 		error.status >= 400 &&
 		error.status < 500 &&
 		![408, 409].includes(error.status)
-	)
-		log.rejected(slot);
-	throw error;
+	);
 }
 async function send(
 	ctx: Context,
@@ -277,6 +328,7 @@ async function send(
 	choice: Suggestion | undefined,
 	budget: string,
 	selected: boolean,
+	notice: { day: string; sources: DaySource[] },
 ) {
 	const { token, store, group } = ctx;
 	const offer = choice?.kind === "topic" && choice.options;
@@ -297,20 +349,25 @@ async function send(
 						86400000,
 					)
 				: undefined;
-	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
+	const sender = createLinePushSender(token, fetch, diagnostics, async (id, text) => {
 		ctx.replies.link(buttons, `push:${id}`);
-		const history = briefingHistory(choice, agenda, slot);
 		await store.appendAssistant(
 			`push:${id}`,
-			history,
+			text,
 			Date.now(),
 			id,
-			choice?.kind === "topic" ? choice.topic.thread : undefined,
+			subjectOf(choice)?.thread,
 			undefined,
 			selected,
 		);
-		if (choice?.kind === "topic" && choice.topic.revision)
-			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
+		store.threads.linkNotice(id, notice.day, notice.sources);
+		const revision =
+			choice?.kind === "revision"
+				? choice.ref
+				: choice?.kind === "topic"
+					? choice.topic.revision
+					: undefined;
+		if (revision) store.threads.jobs.documents.linkPrompt(`push:${id}`, revision);
 		if (choice?.kind === "improvement") store.reviews.confirmation(null, `push:${id}`, slot.key);
 		if (choice?.kind === "topic" && choice.topic.reminderAt)
 			store.reviews.confirmation(choice.topic.source, `push:${id}`, slot.key);
@@ -324,7 +381,28 @@ async function send(
 		buttons,
 	);
 }
+async function preferenceFacts(ctx: Context) {
+	if (ctx.store.pendingMemoryDeletions().length) return [];
+	return createLongTermMemory(ctx.db)
+		.list(ctx.group, Date.now())
+		.catch(() => []);
+}
+async function preferencesCurrent(ctx: Context, item: Exclude<Suggestion, { kind: "weather" }>) {
+	if (!item.preferenceIds) return true;
+	const current = topicPreferences(item, await preferenceFacts(ctx), Date.now()).map(
+		(f) => `${f.id}/${f.updatedAt}`,
+	);
+	return JSON.stringify(current) === JSON.stringify(item.preferenceIds);
+}
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
+	if (choice?.kind === "revision")
+		return changedChecklists(ctx.store.threads.jobs.documents.recentEditions(Date.now())).some(
+			(c) =>
+				c.kind === "revision" &&
+				c.thread === choice.thread &&
+				sameRevision(c.ref, choice.ref) &&
+				c.summary === choice.summary,
+		);
 	if (choice?.kind === "calendar") return true;
 	if (choice?.kind === "weather") {
 		const current = await weatherFor(ctx.db, ctx.group, p, slot, Date.now()).catch(() => undefined);
@@ -336,7 +414,7 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 	}
 	if (choice?.kind === "improvement")
 		return (await reviewOptions(ctx, p, slot, Date.now())).proposal?.key === choice.key;
-	if (choice?.kind !== "topic") return false;
+	if (choice?.kind !== "topic" || !(await preferencesCurrent(ctx, choice))) return false;
 	if (!choice.topic.reminderAt) {
 		const state = await createFamilyTasks(ctx.db).load(ctx.group);
 		return !coveredByTask(choice.topic, state.tasks, Date.now());
@@ -352,13 +430,15 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 			t.reminderAt === choice.topic.reminderAt,
 	);
 }
-function subjectOf(item?: Candidate | WeatherAdvice) {
+function subjectOf(item?: Candidate | WeatherAdvice, newAction = false) {
+	if (item?.kind === "revision") return { thread: item.thread, changed: true };
 	if (item?.kind === "calendar" && item.occurrence)
-		return { occurrence: item.occurrence, moment: item.key };
+		return { occurrence: item.occurrence, moment: item.key, newAction };
 	if (item?.kind !== "topic") return;
 	const prep = item.topic.preparation;
 	return {
 		thread: item.topic.thread,
+		newAction,
 		...(prep ? { occurrence: prep.occurrence, changed: prep.changed, moment: prep.moment } : {}),
 	};
 }
@@ -433,7 +513,8 @@ async function revalidate(
 	if (!(await currentReview(ctx, slot, p, item.weather))) {
 		if (trace) trace.reason = "stale";
 		const { weather, original, ...plain } = item;
-		return { ...plain, message: original ?? item.message };
+		if (!original) return;
+		return { ...plain, message: original };
 	}
 	if (!(await currentReview(ctx, slot, p, item))) return item.weather;
 	return item;
@@ -462,23 +543,41 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 		}
 	}
 	const finance = await prepareFinance(ctx, p, slot, result);
+	const ledger = createReminderLedger(db);
 	const agenda = async () => {
-		if (slot.kind === "extra") return "";
-		const [notifications, tasks] = await Promise.all([
+		const sources: DaySource[] = [];
+		if (slot.kind === "extra") return { text: "", collections: [], sources };
+		const [notifications, tasks, periods, collections] = await Promise.all([
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
+			rules(db, group, "pause", tick),
+			pendingCollections(
+				collectionStore(db, group, day),
+				ledger,
+				group,
+				day,
+				slot.kind === "evening",
+			).catch(() => []),
 		]);
-		return renderAgenda(
-			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
+		const text = renderAgenda(
+			{ day, calendar, notifications, periods, tasks: tasks.tasks, now: tick },
 			slot.kind === "evening",
+			sources,
 		);
+		return { text, collections, sources };
 	};
-	const text = await agenda();
+	let prepared = await agenda();
+	async function validateAgenda() {
+		const current = await agenda();
+		if (current.text !== prepared.text) return false;
+		prepared = current;
+		return true;
+	}
 	let reviewed = false;
 	return {
 		trace: result.trace,
 		get subject() {
-			return subjectOf(choice);
+			return subjectOf(choice, choice?.kind !== "weather" && !!choice?.weather);
 		},
 		decision: finance.decision,
 		linked: result.linked,
@@ -495,19 +594,32 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			reviewed =
 				(combined && choice?.kind === "weather") || (await currentReview(ctx, slot, p, choice));
 			return (
-				(await agenda()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean)
+				(await validateAgenda()) && (await Promise.all(guards.map((fn) => fn()))).every(Boolean)
 			);
 		},
 		send: async (_key: string, selected: boolean) => {
 			const reported = finance.reported();
+			// The slot is already reserved. Keep the cross-slot notice suppressed even for uncertain sends.
+			const notes: Awaited<ReturnType<typeof pendingCollections>> = [];
+			for (const note of prepared.collections) {
+				if (await ledger.markSent(note.key, tick).catch(() => false)) notes.push(note);
+			}
 			await send(
 				ctx,
 				slot,
-				text + finance.suffix(selected),
+				includeCollections(prepared.text, notes) + finance.suffix(selected),
 				selected ? choice : undefined,
 				finance.budget,
 				selected,
-			).catch((error) => trackFailure(ctx.log, slot, error));
+				{
+					day,
+					sources: notes.length ? [...prepared.sources, "get_garbage_schedule"] : prepared.sources,
+				},
+			).catch(async (error) => {
+				if (rejected(error))
+					for (const note of notes) await ledger.release(note.key, tick).catch(() => undefined);
+				return trackFailure(ctx.log, slot, error);
+			});
 			if (reported) ctx.log.markGoalReport(slot);
 		},
 	};

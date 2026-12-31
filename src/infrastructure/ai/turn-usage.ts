@@ -3,7 +3,10 @@ import { z } from "zod";
 export const DECISION_MODEL = "gemini-decision-2";
 export const GEMINI_MODEL = "gemini-helium";
 // Bump the revision when the evaluation criteria, inference settings or prices change.
-export const reviewCriteria = `once-v4/${DECISION_MODEL}/${GEMINI_MODEL}`;
+export const reviewCriteria = `once-v5/${DECISION_MODEL}/${GEMINI_MODEL}`;
+
+// Version of the monthly lookup and its follow-up evidence, independent of reminders.
+export const analysisCriteria = `asset-followup-v3/${DECISION_MODEL}/${GEMINI_MODEL}`;
 
 const tokens = z.number().int().min(0).max(100_000_000);
 const usage = z.object({
@@ -30,6 +33,9 @@ export function estimatedCost(model: string, metadata: unknown) {
 }
 
 export class TurnUsage {
+	constructor(readonly retryUntil = 0) {}
+	retries = 0;
+	recovered = 0;
 	calls = 0;
 	priced = 0;
 	nanoUsd = 0;

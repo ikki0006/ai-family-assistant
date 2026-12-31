@@ -6,6 +6,8 @@ Accepted (2026-12-27)
 
 接続方式は[ADR-0051](0051-personal-calendar.md)以降のGoogle OAuthに統一。以下のサービスアカウント方式は廃止し、LINEでの参照・履歴の制限を維持する。
 
+家族LINEに送信済みの回答を履歴に残す範囲は[0067](0067-sent-replies.md)で更新。
+
 ## Context
 
 家族の予定は Google で変更される。LINE の通知とは更新の単位や配信先が異なる。

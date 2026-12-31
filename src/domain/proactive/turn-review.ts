@@ -57,6 +57,7 @@ const toolAreas = new Map<string, Area>([
 	["get_thread", "history"],
 	["search_threads", "history"],
 	["search_conversations", "history"],
+	["review_improvements", "improvement"],
 	["inspect_code", "improvement"],
 	["propose_improvement", "improvement"],
 ]);

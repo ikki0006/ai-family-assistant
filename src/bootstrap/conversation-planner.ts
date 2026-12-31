@@ -97,6 +97,7 @@ export class ConversationPlanner {
 	private priorRequest: ConversationSnapshot["messages"][number] | undefined;
 	private monthlyRead = false;
 	private spendingDetail = false;
+	private directed = false;
 	private assetCommit?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -159,6 +160,7 @@ export class ConversationPlanner {
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.spendingDetail = route.spendingDetail;
+		this.directed = route.directed;
 		if (route.continues) {
 			const quote = job.quotedMessageId ?? precedingExchange(snapshot.messages)?.reply.id;
 			const source = this.store.threads.requestForReply(route.thread, quote, job.followupId);
@@ -509,7 +511,7 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
-		const asset = (!job.passive || this.spendingDetail) && this.assetTool(job, latest);
+		const asset = this.directed && this.assetTool(job, latest);
 		if (asset) tools.push(asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;

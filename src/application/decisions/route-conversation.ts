@@ -32,6 +32,7 @@ export interface RoutingInput {
 }
 export type Route = {
 	mode: ConversationMode;
+	directed?: true;
 	spendingDetail?: boolean;
 	replyGap?: "context" | "initiative";
 	answered?: boolean;
@@ -159,10 +160,24 @@ export async function routeConversation(
 	if (!engine) return fallbackRoute(input.passive || !!input.pending);
 	const request = decisionRequest(input);
 	const answers = await engine.decide(request);
+	return reviewedRoute(input, answers, !!request.questions.reply_quality);
+}
+
+function reviewedRoute(
+	input: RoutingInput,
+	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
+	review: boolean,
+) {
 	const route = classify(input, answers);
+	if (
+		input.passive &&
+		certain(answers.directed_to_bot) &&
+		(route.mode === "read" || route.mode === "respond")
+	)
+		route.directed = true;
 	const gap = answers.reply_quality;
 	if (
-		request.questions.reply_quality &&
+		review &&
 		gap &&
 		gap.confidence >= 0.95 &&
 		(gap.choice === "context" || gap.choice === "initiative") &&

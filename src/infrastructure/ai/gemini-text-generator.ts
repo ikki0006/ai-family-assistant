@@ -232,7 +232,13 @@ async function runTurns(
 	if (followup.directReply !== undefined) return { text: followup.directReply };
 	const historyTools = tools.filter((t) => t.parametersJsonSchema && !t.answerOnly);
 	if (historyTools.some((t) => followup.names.includes(t.name)))
-		return historyAnswer(request, [...history, ...followup.turns], historyTools, seen, diagnostics);
+		return historyAnswer(
+			request,
+			[...history, ...followup.turns],
+			[...historyTools, ...tools.flatMap((t) => t.afterHistory ?? [])],
+			seen,
+			diagnostics,
+		);
 	const allowed = followup.answerOnly
 		? []
 		: commands.filter((t) => t.afterRead && followup.names.includes(t.afterRead));
@@ -260,6 +266,7 @@ async function historyAnswer(
 		const next = await readCalls(raw, tools, seen, diagnostics);
 		if (next === "repeat") break;
 		if (!next) return { text: readCompletion(raw) };
+		if (next.directReply !== undefined) return { text: next.directReply };
 		history.push(...next.turns);
 	}
 	return { text: readCompletion(await readResponse(await request(history, []), diagnostics)) };

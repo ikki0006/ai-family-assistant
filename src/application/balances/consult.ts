@@ -269,11 +269,19 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 		(focus.count > 1
 			? `「${focus.shop}」の${focus.count}回は1回平均${yen(Math.round(focus.yen / focus.count))}です。頻度と単価を分けて見ると、見直す余地が分かります。`
 			: `「${focus.shop}」はこの月に1回で${yen(focus.yen)}です。この1件を除くと利用額は${yen(cards.total - focus.yen)}です。`);
+	return [...split, advice, unknownBreakdown(cards, unclassified)].filter(Boolean).join("\n");
+}
+function unknownBreakdown(cards: CardReview, shops: CardReview["shops"]) {
+	if (!cards.current.complete || !shops.length || cards.shops.some((s) => s.refund)) return "";
+	const unknown = cards.purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
+	if (unknown <= 0 || cards.total <= 0) return "";
+	const covered = shops.reduce((sum, s) => sum + s.yen, 0);
 	return [
-		...split,
-		advice,
-		limitedBreakdown(cards) && unclassified.length
-			? `用途不明のうち、${unclassified.map((s) => s.shop).join("・")}で計${yen(unclassified.reduce((n, s) => n + s.yen, 0))}です。まずこの利用先について、公開情報で業種を確認し、用途を絞れる分から分類を見直すのがおすすめです。`
+		`用途不明は利用額の${Math.round((100 * unknown) / cards.total)}%です。明細の利用先名が分類ルールに一致せず、買った品目までは分かりません。`,
+		...shops.map((s) => `・${s.shop}　${yen(s.yen)}（${s.count}回）`),
+		`${shops.length === 1 ? shops[0]?.shop : `上位${shops.length}店`}で計${yen(covered)}。ここを分類できれば用途不明は残り${yen(unknown - covered)}です。`,
+		limitedBreakdown(cards)
+			? "まずこの利用先について、公開情報で業種を確認し、用途を絞れる分から分類を見直すのがおすすめです。"
 			: "",
 	]
 		.filter(Boolean)

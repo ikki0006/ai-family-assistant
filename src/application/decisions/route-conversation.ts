@@ -87,6 +87,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 	photos.forEach((photo, i) => {
 		criteria[`p${i}`] = `画像を再確認 ${new Date(photo.at).toISOString()}`;
 	});
+	const monthly = monthlyContext(input);
 	const threads = candidates.map(({ messages, title, summary, status }, i) => {
 		const key = `t${i}`;
 		criteria[key] = `threadsの${key}の続き`;
@@ -103,6 +104,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 	return {
 		input: JSON.stringify({
 			assistant: assistantNames,
+			...(monthly ? { monthlyReview: true } : {}),
 			...(quotedBot ? { quotedBot: quotedBot.slice(0, 500) } : {}),
 			...(investigation ? { investigation } : {}),
 			...(pending ? { pending: { text: pending.text, improvement: pending.improvement } } : {}),
@@ -190,7 +192,8 @@ function classify(
 	const response = responseRoute(read, improvement, intent);
 	if (input.investigation && !input.passive)
 		return investigationRoute(input, response, intent, answers.relation);
-	if (input.passive && !certain(direct) && requiresRecipient(response)) return { mode: "observe" };
+	if (input.passive && !certain(direct) && requiresRecipient(response))
+		return verifyRecipient(input, direct);
 	const linked = linkedRoute(input, answers, response);
 	if (linked) return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
@@ -339,20 +342,29 @@ function blocksReview(input: RoutingInput) {
 				input.pending.thread !== input.previous))
 	);
 }
+// Only the server-verified, same-speaker exchange can scope a monthly follow-up.
+function monthlyContext(input: RoutingInput) {
+	if (!input.previous || blocksReview(input) || input.hasQuote) return false;
+	const exchange = precedingExchange(input.recent);
+	return !!exchange && (!!input.priorMonthly || exchange.reply.text === monthlyHistory);
+}
+function verifyRecipient(input: RoutingInput, direct: { noul: number; confidence: number }): Route {
+	if (monthlyContext(input) && certain(direct, 0.6, 0.6))
+		return {
+			mode: "respond",
+			approval: true,
+			clarification: "私への依頼なら、メンションしてもう一度送ってください。",
+		};
+	return { mode: "observe" };
+}
 function spendingContinuation(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
 	const { relation, intent, directed_to_bot: direct } = answers;
-	if (
-		!input.previous ||
-		blocksReview(input) ||
-		relation?.choice !== "spending_detail" ||
-		!(relation.confidence >= 0.9)
-	)
+	if (!input.previous || !monthlyContext(input) || !relation || !(relation.confidence >= 0.9))
 		return;
-	if (input.passive && !certain(direct)) return { mode: "observe" };
 	if (
 		response.improvement ||
 		certain(answers.schedule_read) ||
@@ -361,11 +373,17 @@ function spendingContinuation(
 		!["other", "spending"].includes(intent.choice)
 	)
 		return;
-	const exchange = precedingExchange(input.recent);
-	if (!exchange || !(input.priorMonthly || exchange.reply.text === monthlyHistory)) return;
+	const detail = relation.choice === "spending_detail";
+	const linked =
+		["continuation", "history"].includes(relation.choice) ||
+		(input.pending && relation.choice === "answer");
+	if (!detail && !linked) return;
+	if (input.passive && !certain(direct)) return verifyRecipient(input, direct);
+	// A general follow-up keeps the usual planner and can consult the same month.
+	const directRead = detail || intent.choice === "spending";
 	return {
-		mode: "read",
-		intent: "spending",
+		mode: directRead || relation.choice === "history" ? "read" : "respond",
+		...(directRead ? { intent: "spending" as const } : {}),
 		spendingDetail: true,
 		...(input.pending ? { answered: true } : {}),
 		continued: true,
@@ -397,6 +415,23 @@ function resolveSpending(
 ): Route | undefined {
 	const spending = spendingContinuation(input, answers, response);
 	if (spending) return spending;
+	if (
+		input.pending &&
+		monthlyContext(input) &&
+		(!answers.relation ||
+			answers.relation.confidence < 0.9 ||
+			answers.relation.choice === "unclear") &&
+		certain(answers.directed_to_bot) &&
+		!response.improvement &&
+		!response.intent &&
+		response.mode === "respond"
+	)
+		return {
+			mode: "respond",
+			approval: true,
+			thread: input.pending.thread,
+			clarification: "支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。",
+		};
 	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
 		return { mode: "respond", approval: true, clarification: "どの月の支出を確認しましょうか？" };
 }

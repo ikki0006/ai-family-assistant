@@ -181,12 +181,38 @@ export function fitEvidence<T>(
 	input: GenerationInput,
 	results: T[],
 	encode: (rows: T[]) => string,
+	internal?: string,
 ) {
 	const { system, messages } = input;
 	const window = new ContextWindow(
 		conversationBudgetBytes - contextSize(JSON.stringify({ system, messages: [] })),
 	);
 	if (!messages.length || !window.take(messages.at(-1))) return;
+	const required = internal ? reference(internal) : undefined;
+	if (!window.take(required)) return;
+	const sources = selectSources(window, messages, results, encode);
+	if (results.length && !sources.length) return;
+	for (const turn of [...messages].reverse()) if (!window.take(turn)) break;
+	return {
+		input: {
+			system,
+			messages: [
+				...messages.filter((turn) => window.contains(turn)),
+				...(required ? [required] : []),
+				...(sources.length ? [reference(encode(sources))] : []),
+			],
+		},
+		sources,
+	};
+}
+
+function selectSources<T>(
+	window: ContextWindow,
+	messages: Turn[],
+	results: T[],
+	encode: (rows: T[]) => string,
+) {
+	if (!results.length) reserveEvidenceContext(window, messages);
 	const sources: T[] = [];
 	for (const row of results) {
 		const delta =
@@ -197,17 +223,8 @@ export function fitEvidence<T>(
 		sources.push(row);
 		if (sources.length === 1) reserveEvidenceContext(window, messages);
 	}
-	if (!sources.length) return;
-	for (const turn of [...messages].reverse()) if (!window.take(turn)) break;
-	return {
-		input: {
-			system,
-			messages: [...messages.filter((turn) => window.contains(turn)), reference(encode(sources))],
-		},
-		sources,
-	};
+	return sources;
 }
-
 function reserveEvidenceContext(window: ContextWindow, messages: Turn[]) {
 	for (const turn of messages) {
 		if (

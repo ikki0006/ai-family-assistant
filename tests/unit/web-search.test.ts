@@ -165,3 +165,55 @@ it("gives a tentative recommendation without claiming a source when advice searc
 	expect(answer.text).not.toMatch(/参考URL|private/);
 	expect(search).toHaveBeenCalledOnce();
 });
+it("retains local evidence if public retrieval fails and stops explicitly on overflow", async () => {
+	for (const output of ["返却は水曜", "秘".repeat(12000)]) {
+		const included = vi.fn();
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce('{"query":"架空の館"}')
+			.mockResolvedValueOnce("水曜までに返却");
+		const search = vi.fn().mockRejectedValue(new Error("unavailable"));
+		const answer = await answerWithSearch(
+			input,
+			{ generate },
+			{ search },
+			async () => true,
+			0,
+			{ latest: "開館日を調べて", previous: [] },
+			undefined,
+			{ reads: [{ name: "list_tasks", output }], included },
+		);
+		expect(JSON.stringify(generate.mock.calls[0])).not.toContain(output);
+		expect(answer.text).toContain("検索に失敗");
+		if (output.length < 100) {
+			expect(included).toHaveBeenCalledOnce();
+			expect(JSON.stringify(generate.mock.calls[1])).toContain(output);
+		} else {
+			expect(included).not.toHaveBeenCalled();
+			expect(answer.text).toContain("判断できません");
+			expect(generate).toHaveBeenCalledOnce();
+		}
+	}
+});
+
+it("keeps a quote and private evidence ahead of oversized history on empty results", async () => {
+	const quote = { role: "user" as const, content: '{"quotedBotMessage":"返却の件"}' };
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"query":"架空の館"}')
+		.mockResolvedValueOnce("水曜までに返却");
+	await answerWithSearch(
+		{
+			...input,
+			messages: [quote, { role: "user", content: "長".repeat(10000) }, ...input.messages],
+		},
+		{ generate },
+		{ search: async () => [] },
+		async () => true,
+		0,
+		{ latest: "調べて", previous: [] },
+		undefined,
+		{ reads: [{ name: "list_tasks", output: "荷".repeat(2000) }], included: vi.fn() },
+	);
+	expect(generate.mock.calls[1]?.[0].messages).toContainEqual(quote);
+});

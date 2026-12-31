@@ -236,7 +236,7 @@ function indirectRoute(
 		reviewable(input) &&
 		!input.hasQuote &&
 		thread.choice !== "new" &&
-		!conflictingTopic(input, answers)
+		replyMatches(input, answers)
 	) {
 		const pair = precedingExchange(input.recent);
 		if (pair)
@@ -253,6 +253,17 @@ function indirectRoute(
 	return { mode: "observe", ...match };
 }
 
+function replyMatches(input: RoutingInput, answers: Answers) {
+	// An independent question in the very same exchange can still refer to
+	// a plain explanation. Never widen that exception to an earlier data read.
+	if (!conflictingTopic(input, answers)) return true;
+	return (
+		!input.previousSource &&
+		!input.priorMonthly &&
+		!certain(answers.schedule_read) &&
+		observedTopic(input, answers.thread).thread === input.previous
+	);
+}
 function ambiguousResponse(response: Route): Route {
 	return response.mode === "read" || response.intent === "once" ? response : { mode: "respond" };
 }

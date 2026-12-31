@@ -26,7 +26,11 @@ import { documentAddress, documentLink, privateLinks } from "./document-link";
 import { sharedCalendar } from "./shared-calendar";
 
 import { directInquiry } from "../application/agent/direct-inquiry";
-import { memoryInventory, relevantMemories } from "../application/memory/memory-commands";
+import {
+	memoryInventory,
+	relevantMemories,
+	scopedFacts,
+} from "../application/memory/memory-commands";
 import { rememberText } from "../application/memory/remember-text";
 import { providers } from "../infrastructure/google-calendar/oauth";
 type BuildInput = (instructions: string[], spaces?: string[]) => GenerationInput;
@@ -412,7 +416,14 @@ export class ConversationPlanner {
 			memory: db
 				? async () => {
 						this.log.tool("list_memories");
-						return memoryInventory(await createLongTermMemory(db).list(job.groupId, Date.now()), 1);
+						return memoryInventory(
+							scopedFacts(
+								await createLongTermMemory(db).list(job.groupId, Date.now()),
+								latest.speaker,
+								Date.now(),
+							),
+							1,
+						);
 					}
 				: undefined,
 			search: Boolean(this.env.TAVILY_API_KEY?.trim()),
@@ -608,7 +619,7 @@ export class ConversationPlanner {
 			? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())
 			: [];
 		const selected: unknown[] = [];
-		for (const fact of relevantMemories(facts, latest.text)) {
+		for (const fact of relevantMemories(facts, latest.text, latest.speaker, Date.now())) {
 			const next = { text: fact.text, subject: fact.subject, expiresAt: fact.expiresAt };
 			if (contextSize(JSON.stringify([...selected, next])) > 1800) break;
 			selected.push(next);

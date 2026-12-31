@@ -43,7 +43,8 @@ export function scheduleInventory(
 	if (garbage) entries.push(...garbageInventory(garbage, now));
 	return `登録スケジュール（日本時間・${page}/${Math.max(1, Math.ceil(entries.length / 4))}ページ）\n\n${entries.slice((page - 1) * 4, page * 4).join("\n\n") || "このページに予定はありません。"}\n\n「予定一覧 2」で次のページを確認できます。停止中の通知は送信されません。`;
 }
-export function relevantMemories(facts: MemoryFact[], text: string): MemoryFact[] {
+// Organization must also find the previous key when a correction has no shared terms.
+export function organizationCandidates(facts: MemoryFact[], text: string): MemoryFact[] {
 	const chars = Array.from(text);
 	const terms = new Set(chars.slice(0, -1).map((c, i) => c + (chars[i + 1] ?? "")));
 	return [...facts]
@@ -53,6 +54,42 @@ export function relevantMemories(facts: MemoryFact[], text: string): MemoryFact[
 		.map((v) => v.f);
 }
 
+export function scopedFacts(facts: MemoryFact[], owner: string | null | undefined, now: number) {
+	return facts.filter(
+		(f) =>
+			f.sourceIds.length &&
+			(f.expiresAt === null || f.expiresAt > now) &&
+			(f.subject === "family" || (owner && owner !== "unknown" && f.subject === owner)),
+	);
+}
+function tokens(text: string) {
+	const words =
+		text
+			.normalize("NFKC")
+			.toLowerCase()
+			.match(/[\p{Script=Han}]{2,}|[ァ-ヶー]{3,}|[a-z]{3,}/gu) ?? [];
+	const tokens = new Set<string>();
+	for (const word of words) {
+		const size = /^\p{Script=Han}/u.test(word) ? 2 : 3;
+		for (let i = 0; i <= word.length - size; i++) tokens.add(word.slice(i, i + size));
+	}
+	return tokens;
+}
+export function relevantMemories(
+	facts: MemoryFact[],
+	text: string,
+	owner: string | null,
+	now: number,
+) {
+	const terms = tokens(text);
+	if (!terms.size) return [];
+	return scopedFacts(facts, owner, now)
+		.map((f) => ({ f, score: [...tokens(f.text)].filter((t) => terms.has(t)).length }))
+		.filter((v) => v.score > 0)
+		.sort((a, b) => b.score - a.score || b.f.updatedAt - a.f.updatedAt)
+		.slice(0, 8)
+		.map((v) => v.f);
+}
 function garbageInventory(garbage: GarbageSchedule, now: number): string[] {
 	const entries: string[] = [];
 	const today = new Date(now + 9 * 3600000).toISOString().slice(0, 10);

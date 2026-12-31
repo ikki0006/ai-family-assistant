@@ -234,3 +234,54 @@ it("gives time-sensitive family requests priority over button labels in the boun
 	expect(result.reviews).toContainEqual(reviews[0]);
 	expect(result.reviews).toHaveLength(8);
 });
+
+import {
+	organizationCandidates,
+	relevantMemories,
+} from "../../src/application/memory/memory-commands";
+it("limits facts in replies but keeps the prior subject and key available to the organizer", async () => {
+	const original = { ...update, id: "m1", updatedAt: now };
+	const facts = [
+		original,
+		{ ...original, subject: "other" },
+		{ ...original, subject: "family", expiresAt: now },
+	];
+	expect(relevantMemories(facts, "明日の外出は？", "person-a", now)).toEqual([]);
+	expect(relevantMemories(facts, "夕食の相談", "person-a", now)).toEqual([original]);
+	expect(relevantMemories(facts, "夕食", null, now)).toEqual([]);
+	const prior = organizationCandidates([original], "今後は18時にするよ");
+	expect(prior).toEqual([original]);
+	const corrected = { ...update, text: "普段の夕食は18時" };
+	const source = {
+		...batch,
+		messages: batch.messages.map((m) => ({ ...m, text: "今後は18時にするよ" })),
+	};
+	expect((await organizeMemory(source, prior, generator([corrected]), now)).updates).toEqual([
+		corrected,
+	]);
+	expect(
+		(await organizeMemory(source, [], generator([{ ...update, key: "explicit:fake" }]), now))
+			.updates,
+	).toEqual([]);
+});
+
+it("keeps a one-time exception out of durable preferences", async () => {
+	const fact = { ...update, id: "a", updatedAt: now, key: "好み:外出", text: "外出は屋内を優先" };
+	const current = {
+		...batch,
+		messages: batch.messages.map((m) => ({ ...m, text: "今回は屋外にしよう" })),
+	};
+	const result = await organizeMemory(
+		current,
+		[fact],
+		{
+			generate: async (input) => {
+				expect(input.system).toContain("今回だけの希望は以前の好みを変更せず");
+				return JSON.stringify({ summary: "今回は屋外", updates: [], retire: [] });
+			},
+		},
+		now,
+	);
+	expect(result.updates).toHaveLength(0);
+	expect(result.retire).toHaveLength(0);
+});

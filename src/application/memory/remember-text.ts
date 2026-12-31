@@ -15,8 +15,17 @@ export async function rememberText(
 	repo: LongTermMemory,
 ): Promise<string | null> {
 	if (text.length > 300) return "覚える内容は300文字以内で指定してください。";
-	if ((await repo.list(group, now)).length >= 200)
-		return "長期記憶は200件までです。不要な記憶を削除してください。";
+	const existing = await repo.list(group, now);
+	if (
+		existing.some(
+			(f) =>
+				f.subject === incoming.speaker &&
+				f.text.trim() === text.trim() &&
+				f.key.startsWith("explicit:"),
+		)
+	)
+		return "すでに覚えています。";
+	if (existing.length >= 200) return "長期記憶は200件までです。不要な記憶を削除してください。";
 	const ref = await store.append(
 		{
 			id: incoming.messageId,

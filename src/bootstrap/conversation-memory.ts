@@ -2,8 +2,9 @@ import type { IncomingText } from "../application/conversation/respond-to-mentio
 import {
 	memoryCommand,
 	memoryInventory,
-	relevantMemories,
+	organizationCandidates,
 	scheduleInventory,
+	scopedFacts,
 } from "../application/memory/memory-commands";
 import { organizeMemory } from "../application/memory/organize-memory";
 import { rememberText } from "../application/memory/remember-text";
@@ -100,7 +101,10 @@ export class ConversationMemory {
 		const profiles = await profileRepo.list(group);
 		const result = await organizeMemory(
 			batch,
-			relevantMemories(existing, batch.messages.map((m) => m.text).join("\n")),
+			organizationCandidates(
+				existing.filter((f) => !f.key.startsWith("explicit:")),
+				batch.messages.map((m) => m.text).join("\n"),
+			),
 			this.generator(60_000),
 			Date.now(),
 			profiles,
@@ -149,7 +153,10 @@ export class ConversationMemory {
 		let response: string | null;
 		switch (command.type) {
 			case "list":
-				response = memoryInventory(await repo.list(group, now), command.page);
+				response = memoryInventory(
+					scopedFacts(await repo.list(group, now), incoming.speaker, now),
+					command.page,
+				);
 				break;
 			case "schedules":
 				response = scheduleInventory(

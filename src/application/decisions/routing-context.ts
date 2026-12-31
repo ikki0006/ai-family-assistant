@@ -58,17 +58,16 @@ export function routingContext(input: RoutingInput, monthly = false) {
 	const refs = new Map(earlier.map((m, i) => [m.id, i]));
 	const previous = candidates.findIndex((c) => c.id === input.previous);
 	const current = excerpt(latest, 2000);
-	const exchange = precedingExchange(recent);
+	const exchange = input.previous ? precedingExchange(recent) : undefined;
 	const fixed = {
 		assistant: assistantNames,
-		replyToSelf:
-			exchange && input.previous
-				? {
-						request: refs.get(exchange.user.id),
-						reply: refs.get(exchange.reply.id),
-						awaitingAnswer: pending?.latest === true,
-					}
-				: undefined,
+		replyToSelf: exchange
+			? {
+					request: refs.get(exchange.user.id),
+					reply: refs.get(exchange.reply.id),
+					awaitingAnswer: pending?.latest === true,
+				}
+			: undefined,
 		monthlyReview: monthly || undefined,
 		previousTopic: previous >= 0 ? `t${previous}` : undefined,
 		previousResult: input.previousSource ? true : undefined,
@@ -98,7 +97,9 @@ export function routingContext(input: RoutingInput, monthly = false) {
 			recent: earlier.map((m, n) => {
 				// Keep the previous answer's reasoning when older turns need clipping.
 				const priorAnswer = n === earlier.length - 1 && m.role === "assistant";
-				return { n, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
+				const turn =
+					m === exchange?.user ? "request" : m === exchange?.reply ? "answer" : undefined;
+				return { n, turn, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
 			}),
 			threads,
 			latest: current,

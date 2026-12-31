@@ -823,6 +823,18 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 	});
 	expect(run).toHaveBeenCalledOnce();
 	expect(run.mock.calls[0]?.[0].query.questions.directed_to_bot.type).toBe("choice");
+	const context = JSON.parse(run.mock.calls[0]?.[0].query.input);
+	expect(context.recent.map((m: { turn?: string }) => m.turn)).toEqual(["request", "answer"]);
+	expect(context.recent[context.replyToSelf.reply].speaker).toBe("bot");
+	expect(context.recent[context.replyToSelf.request].speaker).toBe(context.latest.speaker);
+	const other = JSON.parse(
+		decisionRequest({
+			...current,
+			recent: [...current.recent.slice(0, 2), { ...message, id: "other", speaker: "other" }],
+		}).input,
+	);
+	expect(other.replyToSelf).toBeUndefined();
+	expect(other.recent.every((m: { turn?: string }) => !m.turn)).toBe(true);
 	for (const direct of [
 		{ choice: "family", confidence: 1 },
 		{ choice: "unclear", confidence: 1 },

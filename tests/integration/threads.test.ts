@@ -877,5 +877,8 @@ it("orders simultaneous shares and follow-ups by insertion, independent of rando
 		await add(store, "z", now, "リンク", "topic");
 		await add(store, "a", now, "読んで", "topic");
 		expect((await store.threadHistory("topic", now)).map((m) => m.id)).toEqual(["z", "a"]);
+		await add(store, "after", now, "別のリンク", "topic");
+		const snap = await store.snapshot({ messageId: "a", epoch: store.meta().epoch }, now);
+		expect(snap?.messages.map((m) => m.id)).toEqual(["z", "a"]);
 	});
 });

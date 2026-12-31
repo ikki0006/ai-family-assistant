@@ -432,8 +432,10 @@ export class SessionConversationStore implements ConversationStore {
 		if (meta.epoch !== reference.epoch || !current) return null;
 		const rows = this.sql
 			.exec<IndexRow>(
-				"SELECT * FROM family_messages WHERE at<=? AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,family_messages.rowid DESC LIMIT ?",
+				"SELECT * FROM family_messages WHERE (at<? OR (at=? AND rowid<=(SELECT rowid FROM family_messages WHERE id=?))) AND at>(SELECT reset_at FROM family_meta WHERE id=1) ORDER BY at DESC,family_messages.rowid DESC LIMIT ?",
 				current.at,
+				current.at,
+				current.id,
 				10,
 			)
 			.toArray()

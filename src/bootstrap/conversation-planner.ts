@@ -163,9 +163,9 @@ export class ConversationPlanner {
 		if (kinds.length === 1 && kinds[0]) return { kind: kinds[0], local_only: 0 };
 	}
 	private resolveGoal(route: Routed, job: GenerationJob): Routed {
-		if (!recoverable(route) || !route.resuming) return route;
+		if (!route.resuming || !canResume(route)) return route;
 		const target = this.inheritedTarget(route, job);
-		if (!target) return route;
+		if (!target || (route.intent && route.intent !== target.kind)) return route;
 		if (target.local_only && isCardAdvice(route)) return { ...route, need: "local" };
 		if (!usesPreviousResult(route)) return route;
 		const need = inventory(target.kind);
@@ -941,14 +941,7 @@ function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undef
 	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 }
 function needsCardRead(route: Routed) {
-	return (
-		route.directed &&
-		route.mode !== "suggest" &&
-		!route.improvement &&
-		!route.notice &&
-		(!route.intent || route.intent === "spending") &&
-		(route.need === "card" || route.need === "resume_card")
-	);
+	return canResume(route) && (route.need === "card" || route.need === "resume_card");
 }
 function readPolicy(route: Routed, analysis: boolean) {
 	const allowRecovery = recoverable(route) && !analysis;
@@ -956,10 +949,13 @@ function readPolicy(route: Routed, analysis: boolean) {
 	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
 }
 function recoverable(route: Routed) {
+	return !route.intent && canResume(route);
+}
+function canResume(route: Routed) {
 	return (
 		route.directed &&
 		route.mode !== "suggest" &&
-		!route.intent &&
+		(!route.intent || route.intent === "spending") &&
 		!route.improvement &&
 		!route.notice
 	);
@@ -968,9 +964,7 @@ function requiredRead(route: Routed) {
 	return inventory(route.need ?? "");
 }
 function isCardAdvice(route: Routed) {
-	if (!route.directed || route.mode === "suggest" || route.improvement || route.notice)
-		return false;
-	if (route.intent && route.intent !== "spending") return false;
+	if (!canResume(route)) return false;
 	return route.need === "analysis" || route.need === "resume_analysis" || route.need === "local";
 }
 function analysisTool(tool: ReadTool, output: string): ReadTool {

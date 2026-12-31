@@ -62,6 +62,8 @@ export function shortlist(items: Candidate[], now: number, hasAdvice: boolean, r
 	return [
 		...choices.filter((i) => i.kind === "topic").slice(0, 8),
 		...choices.filter((i) => i.kind === "calendar").slice(0, 8),
-		...choices.filter((i) => i.kind === "improvement").slice(0, 1),
+		...(choices.some((i) => urgent(i, now))
+			? []
+			: choices.filter((i) => i.kind === "improvement").slice(0, 1)),
 	];
 }

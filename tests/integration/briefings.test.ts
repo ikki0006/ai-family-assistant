@@ -1506,6 +1506,41 @@ it("offers a traceable monthly investigation once after an unfulfilled asset fol
 			)
 			.one();
 		expect(reviews.investigationKey(row.line_id, monday)).toBe("improvement:analysis");
+		const hint = () => reviews.investigationHint(row.line_id, monday);
+		expect(hint()).toBeUndefined();
+		for (const [id, role] of [
+			["answer:nextone", "assistant"],
+			["clarify", "user"],
+		] as const) {
+			sql.exec(
+				"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+				id,
+				id,
+				"2030-03-04",
+				monday - 20000,
+				role,
+			);
+			sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,'t')", id);
+		}
+		reviews.start(
+			"clarify",
+			"respond",
+			"continuation",
+			false,
+			"answer:nextone",
+			undefined,
+			undefined,
+			"initiative",
+		);
+		reviews.sending("clarify");
+		reviews.accepted("clarify", false, true);
+		expect(hint()).toBe("initiative");
+		expect(reviews.secretary(monday)?.assetFollowups).toBe(2);
+		sql.exec("UPDATE family_messages SET at=? WHERE id='clarify'", monday + 1);
+		expect(hint()).toBeUndefined();
+		sql.exec("UPDATE family_messages SET at=? WHERE id='clarify'", monday - 10000);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:nextone'");
+		expect(hint()).toBeUndefined();
 		expect(JSON.stringify(run.mock.calls)).not.toContain("answer:first");
 		await deliver(monday + 86400000);
 		expect(messages.filter((t) => t.includes("支出の追加質問"))).toHaveLength(1);

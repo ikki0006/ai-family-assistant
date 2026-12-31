@@ -1,4 +1,4 @@
-import { investigation } from "../application/improvements/reminder-investigation";
+import { investigation } from "../application/improvements/investigation";
 import {
 	agendaDay,
 	includeCollections,

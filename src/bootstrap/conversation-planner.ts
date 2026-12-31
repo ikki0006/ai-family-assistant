@@ -18,7 +18,7 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
-import { investigationRequest } from "../application/improvements/reminder-investigation";
+import { investigationRequest } from "../application/improvements/investigation";
 const assetHistory = "家族の資産を照会しました。最新の状況は再確認してください。";
 import { familyAssetQuery, reviewMonth } from "./assets";
 import { calendarChanges } from "./calendar-changes";
@@ -355,10 +355,14 @@ export class ConversationPlanner {
 				latest.speaker,
 			);
 		const lineId = job.quotedMessageId;
-		const investigation = investigationRequest(improvement === "investigate", () =>
-			lineId && this.env.GH_IMPROVEMENT_TOKEN
-				? this.store.reviews.investigationKey(lineId, Date.now())
-				: undefined,
+		const now = Date.now();
+		const investigation = investigationRequest(
+			improvement === "investigate",
+			() =>
+				lineId && this.env.GH_IMPROVEMENT_TOKEN
+					? this.store.reviews.investigationKey(lineId, now)
+					: undefined,
+			() => (lineId ? this.store.reviews.investigationHint(lineId, now) : undefined),
 		);
 		if (improvement === "investigate" && !investigation)
 			return preparedTurn(

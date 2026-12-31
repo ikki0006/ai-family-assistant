@@ -243,7 +243,7 @@ it("limits budget prompts to enabled, eligible topics and calendar events", asyn
 import {
 	investigation,
 	investigationRequest,
-} from "../../src/application/improvements/reminder-investigation";
+} from "../../src/application/improvements/investigation";
 
 it("keeps symptoms independent and only accepts discussion of a known repeated symptom", async () => {
 	const stats = {
@@ -577,6 +577,7 @@ it("uses one slot for a timely preparation or the forecast without a competing g
 	expect(
 		shortlist([reminder(morning), soon, reminder(morning + 183 * 86400000)], morning, true),
 	).toEqual([soon]);
+	expect(shortlist([event, general], morning, false)).toEqual([event]);
 	expect(shortlist([later, general], morning, true)).toEqual([]);
 	expect(shortlist([later, general, event], morning, true)).toEqual([event]);
 	expect(shortlist([later, general], morning, false)).toEqual([later, general]);
@@ -652,4 +653,20 @@ it("provides bounded topic preferences only to the known owner and never adds an
 	expect(await run(null, item.text)).not.toContain(fact.text);
 	expect(await run("other", item.text)).not.toContain(fact.text);
 	expect(await run(topic.owner, "食事の相談")).not.toContain(fact.text);
+});
+
+it("uses corrections only as fixed test guidance for a known approved investigation", () => {
+	const key = () => "improvement:analysis";
+	const base = investigationRequest(true, key);
+	expect(investigationRequest(true, key, () => "initiative")).toContain("新たな許可");
+	expect(investigationRequest(true, key, () => "context")).toContain("別の対象");
+	expect(investigationRequest(true, key, () => "foreign")).toBe(base);
+	expect(investigationRequest(false, key, () => "initiative")).toBeUndefined();
+	expect(
+		investigationRequest(
+			true,
+			() => "foreign",
+			() => "initiative",
+		),
+	).toBeUndefined();
 });

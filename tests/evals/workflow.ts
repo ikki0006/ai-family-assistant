@@ -1,5 +1,5 @@
 import { deepStrictEqual } from "node:assert";
-import { investigation } from "../../src/application/improvements/reminder-investigation";
+import { investigation } from "../../src/application/improvements/investigation";
 import { runWorkflow } from "../../src/application/jobs/run-workflow";
 import type { Notice } from "../../src/domain/jobs/document-edit";
 import type { Workflow } from "../../src/domain/jobs/workflow";

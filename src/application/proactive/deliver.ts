@@ -2,6 +2,7 @@ import { type Preferences, type Slot, fresh, slots } from "../../domain/proactiv
 import type { BriefingSettings, Decision, DeliveryLog } from "../ports/briefings";
 
 export interface Delivery {
+	trace?: import("../../domain/proactive/schedule").WeatherTrace | undefined;
 	subject?: import("../ports/briefings").TopicDelivery | undefined;
 	decision?: Decision;
 	linked?: boolean | undefined;
@@ -27,7 +28,11 @@ export async function deliverBriefings(
 			if (!(await valid(settings, p, draft))) return;
 			const now = clock();
 			if (!stillDue(slot, p, tick, now) || !log.available(slot, p, now)) return;
-			await commit(slot, log, draft, now);
+			try {
+				await commit(slot, log, draft, now);
+			} finally {
+				if (draft?.trace) log.traceWeather?.(slot, draft.trace);
+			}
 		});
 	}
 }
@@ -46,6 +51,7 @@ async function valid(settings: BriefingSettings, p: Preferences, draft: Delivery
 async function commit(slot: Slot, log: DeliveryLog, draft: Delivery | undefined, now: number) {
 	const key = draft?.candidate?.();
 	const decision = draft?.decision === "selected" && !key ? "stale" : draft?.decision;
+	if (draft?.trace?.reason === "selected" && !key) draft.trace.reason = "stale";
 	if (!draft || (slot.kind === "extra" && !key))
 		return log.skip(slot, now, decision, draft?.linked);
 	// After reserving, even an ambiguous LINE failure must not replace the payload on retry.

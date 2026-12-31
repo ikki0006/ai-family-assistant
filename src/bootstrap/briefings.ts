@@ -34,7 +34,7 @@ import { reminderReviews } from "./reminder-reviews";
 import { sharedCalendar } from "./shared-calendar";
 
 import { type WeatherAdvice, weatherScope } from "../domain/proactive/weather";
-import { scheduleWeather, weatherFor } from "./weather";
+import { assessWeather, scheduleWeather, weatherFor } from "./weather";
 
 export async function scheduleBriefings(env: Bindings, log: FamilyDeliveries, tick: number) {
 	const groupId = env.LINE_ALLOWED_GROUP_ID?.trim();
@@ -311,16 +311,37 @@ async function selectAction(
 	calendar: CalendarInput,
 ): Promise<Selection> {
 	if (!suggestionsEnabled(p)) return { decision: "disabled" };
-	if (ctx.log.recentSuggestion(ctx.tick)) return { decision: "suppressed" };
-	const weather = await weatherFor(ctx.db, ctx.group, p, slot, ctx.tick, true).catch(
-		() => undefined,
-	);
+	if (ctx.log.recentSuggestion(ctx.tick))
+		return {
+			decision: "suppressed",
+			...(weatherScope(p) ? { trace: { revision: null, reason: "limited" } } : {}),
+		};
+	const { advice: weather, trace } = await assessWeather(
+		ctx.db,
+		ctx.group,
+		p,
+		slot,
+		Date.now(),
+		true,
+	).catch(() => ({ trace: { revision: null, reason: "failed" as const }, advice: undefined }));
 	const useful = weather && ctx.log.eligible(weather.key, ctx.tick);
 	const result: Selection = await select(ctx, p, slot, calendar, !!useful).catch(() => ({
 		decision: "failed" as const,
 	}));
+	return chooseWeather(result, p, trace, weather, !!useful);
+}
+function chooseWeather(
+	result: Selection,
+	p: Preferences,
+	trace: Selection["trace"],
+	weather: WeatherAdvice | undefined,
+	useful: boolean,
+): Selection {
+	if (trace && weather)
+		trace.reason = !useful ? "duplicate" : result.choice ? "priority" : "selected";
+	result.trace = trace;
 	if (!useful && result.decision === "disabled" && weatherScope(p))
-		return { decision: weather ? "suppressed" : "empty" };
+		return { decision: weather ? "suppressed" : "empty", trace };
 	if (useful && !result.choice) return { ...result, choice: weather, decision: "selected" };
 	return result;
 }
@@ -362,6 +383,7 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 	const text = await agenda();
 	let reviewed = false;
 	return {
+		trace: result.trace,
 		subject: subjectOf(choice),
 		decision: finance.decision,
 		linked: result.linked,

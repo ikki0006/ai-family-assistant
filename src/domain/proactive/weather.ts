@@ -38,7 +38,13 @@ export function weatherOpportunity(
 		if (available && !available(target, at)) continue;
 		if (cycle(tick) !== cycle(at)) continue;
 		const issued = cycle(tick);
-		return { scope, retryUnpublished: true, window: String(issued), until: issued + 12 * hour };
+		return {
+			scope,
+			retryUnpublished: true,
+			recoveryAfter: 5 * 60000,
+			window: String(issued),
+			until: issued + 12 * hour,
+		};
 	}
 }
 export type WeatherAdvice = {

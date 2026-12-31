@@ -43,20 +43,32 @@ export async function refreshWeather(env: Bindings, group: string, tick: number)
 		async () => weatherScope(await settings.load()) === op.scope,
 	);
 }
-export async function weatherFor(
+export async function weatherFor(...args: Parameters<typeof assessWeather>) {
+	return (await assessWeather(...args)).advice;
+}
+type WeatherResult = {
+	trace?: import("../domain/proactive/schedule").WeatherTrace;
+	advice?: import("../domain/proactive/weather").WeatherAdvice | undefined;
+};
+export async function assessWeather(
 	db: D1Database,
 	group: string,
 	p: Preferences,
 	slot: Slot,
 	now: number,
 	countUse = false,
-) {
+): Promise<WeatherResult> {
 	const scope = weatherScope(p);
-	if (!scope || !weatherSlot(p, slot, now)) return;
-	const saved = evidence(await publicChecks(db, group, "weather").load(), scope, now);
+	if (!scope || slot.kind === "evening") return {};
+	if (!weatherSlot(p, slot, now)) return { trace: { revision: null, reason: "quiet" } };
+	const state = await publicChecks(db, group, "weather").load();
+	if (!state || state.scope !== scope) return { trace: { revision: null, reason: "missing" } };
+	const revision = state.revision;
+	const saved = evidence(state, scope, now);
 	const forecast = forecastSchema.safeParse(saved?.value);
-	if (!forecast.success) return;
-	if (countUse && saved && currentForecast(forecast.data, now))
-		await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
-	return weatherAdvice(p, slot, now, forecast.data);
+	if (!forecast.success || !currentForecast(forecast.data, now))
+		return { trace: { revision, reason: state.status === "ready" ? "expired" : state.status } };
+	if (countUse) await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
+	const advice = weatherAdvice(p, slot, now, forecast.data);
+	return { trace: { revision, reason: advice ? "selected" : "clear" }, advice };
 }

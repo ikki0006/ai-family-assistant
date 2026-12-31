@@ -596,6 +596,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const now = Date.now();
 		return {
 			...this.deliveries.stats(now),
+			weatherTrace: this.deliveries.weatherTrace(now),
+			morningTrace: this.deliveries.weatherTrace(now, true),
 			areas: this.store.reviews.areas(now),
 			review: this.store.reviews.stats(now),
 			secretary: this.store.reviews.secretary(now),

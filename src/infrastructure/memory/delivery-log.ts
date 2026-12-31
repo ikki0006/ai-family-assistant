@@ -4,6 +4,7 @@ import {
 	type Preferences,
 	type Reaction,
 	type Slot,
+	type WeatherTrace,
 	canSuggest,
 } from "../../domain/proactive/schedule";
 
@@ -25,6 +26,32 @@ export class FamilyDeliveries implements DeliveryLog {
 		);
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS delivery_goal_reports(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE)",
+		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS delivery_weather(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, revision INTEGER,reason TEXT NOT NULL)",
+		);
+	}
+	traceWeather(slot: Slot, trace: WeatherTrace) {
+		try {
+			this.sql.exec(
+				"INSERT OR IGNORE INTO delivery_weather VALUES(?,?,?)",
+				slot.key,
+				trace.revision,
+				trace.reason,
+			);
+		} catch {
+			/* Delivery is authoritative. */
+		}
+	}
+	weatherTrace(now: number, morning = false) {
+		return (
+			this.sql
+				.exec<WeatherTrace & { at: number; status: string }>(
+					"SELECT at,status,revision,reason FROM delivery_weather JOIN family_deliveries USING(slot) WHERE at>=? AND (?=0 OR kind='morning') ORDER BY at DESC LIMIT 1",
+					now - 30 * 86400000,
+					Number(morning),
+				)
+				.toArray()[0] ?? null
 		);
 	}
 	hadMorning(day: string) {
@@ -133,7 +160,19 @@ export class FamilyDeliveries implements DeliveryLog {
 	}
 	stats(now: number) {
 		return this.sql
-			.exec<Omit<BriefingStats, "checks" | "areas" | "review" | "comparison" | "secretary">>(
+			.exec<
+				Omit<
+					BriefingStats,
+					| "weatherFetch"
+					| "weatherTrace"
+					| "morningTrace"
+					| "checks"
+					| "areas"
+					| "review"
+					| "comparison"
+					| "secretary"
+				>
+			>(
 				`WITH outcomes AS (
  SELECT d.*,matched,(status='skipped' OR (status='sent' AND kind!='extra' AND candidate IS NULL)) AS omitted
  FROM family_deliveries d LEFT JOIN delivery_preparations USING(slot) WHERE at BETWEEN ? AND ?

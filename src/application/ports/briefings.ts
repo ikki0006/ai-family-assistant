@@ -21,6 +21,7 @@ export type TopicDelivery = {
 	moment?: string;
 };
 export interface DeliveryLog {
+	traceWeather?(slot: Slot, trace: import("../../domain/proactive/schedule").WeatherTrace): void;
 	available(slot: Slot, p: Preferences, now: number): boolean;
 	reserve(
 		slot: Slot,

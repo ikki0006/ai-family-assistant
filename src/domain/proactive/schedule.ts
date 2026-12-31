@@ -127,7 +127,26 @@ export type CheckCounts = {
 	reused: number;
 	failureDays: number;
 };
+export type WeatherTrace = {
+	revision: number | null;
+	reason:
+		| "missing"
+		| "failed"
+		| "unpublished"
+		| "active"
+		| "expired"
+		| "quiet"
+		| "clear"
+		| "duplicate"
+		| "priority"
+		| "selected"
+		| "stale"
+		| "limited";
+};
 export type BriefingStats = {
+	morningTrace?: (WeatherTrace & { at: number; status: string }) | null;
+	weatherTrace?: (WeatherTrace & { at: number; status: string }) | null;
+	weatherFetch?: { at: number; outcome: string } | null;
 	checks?: CheckCounts | null;
 	total: number;
 	plain: number;

@@ -34,6 +34,7 @@ export interface AssetStore {
 	save(entry: Entry, now: string): Promise<boolean>;
 }
 export type CardReview = ReturnType<typeof spendingView<SpendingSummary>> & {
+	comparison?: ReturnType<typeof import("../../domain/assets/statement-comparison").comparedPeriod>;
 	nearbyMonths?: string[];
 };
 type MonthlyReview = {

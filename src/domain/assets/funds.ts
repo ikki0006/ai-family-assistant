@@ -13,7 +13,7 @@ export type FundEdit = {
 	others?: { id: string; shares: Share[] }[] | undefined;
 };
 
-function months(end: string, start: string) {
+export function months(end: string, start: string) {
 	return (
 		(Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 +
 		Number(end.slice(5)) -

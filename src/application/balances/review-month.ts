@@ -4,15 +4,26 @@ export type MonthlyTarget = { month: string; view: "spending" | "household" };
 export type ReviewContext = {
 	at: number;
 	check?: Checked;
+	compare?: boolean;
 	detail?: boolean;
 	resolvedMonth?: string | null | undefined;
 };
-function period(text: string, at: number) {
-	const now = formatJst(at).slice(0, 7);
+function periods(text: string) {
 	const input = text.normalize("NFKC").replace(/\s/g, "");
 	const dates = input.match(
 		/(?:[12]\d{3}年|今年の?|去年の?|昨年の?)?\d+月|[12]\d{3}[-/]\d{1,2}|先々月|先月|今月|来月|昨年|去年|今年|来年|再来月|[12]\d{3}年/g,
 	);
+	return dates;
+}
+export function adjacentMonths(text: string, at: number) {
+	const tokens = periods(text);
+	if (tokens?.length !== 2) return;
+	const [a, b] = tokens.map((t) => period(t, at)).sort();
+	if (a && b && shiftMonth(a, 1) === b) return b;
+}
+function period(text: string, at: number) {
+	const now = formatJst(at).slice(0, 7);
+	const dates = periods(text);
 	if (!dates) return;
 	const token = dates[0];
 	if (dates.length !== 1 || !token) return null;

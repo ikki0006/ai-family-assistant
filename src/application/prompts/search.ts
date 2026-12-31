@@ -6,3 +6,6 @@ export const merchantQueryPrompt =
 
 export const searchAdvicePrompt =
 	"調査できた事実と未確認の点を分け、提案とその理由を示す。公開情報だけで購入品や取引を断定しない。検索で確認できなかったときも、先ほどの説明を使って暫定案を示す。資料の再提出を求めない。";
+
+export const candidateEvidencePrompt =
+	'照会対象の名称と資料の一致を確認。業種が一つに絞れるときだけ、資料番号（0から）と本文にある業種名の短い原文を JSON {"source":0,"fact":"食品店"} の形で返す。複合施設、別の店、資料間の矛盾、対象不明なら {} を返す。金額、判断、説明は書かない。';

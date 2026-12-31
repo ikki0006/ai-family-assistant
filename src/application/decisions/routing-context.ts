@@ -1,4 +1,5 @@
 import { contextSize } from "../conversation/build-context";
+import { precedingExchange } from "../conversation/continuation";
 import {
 	type ConversationMessage,
 	conversationBudgetBytes,
@@ -54,9 +55,18 @@ export function routingContext(input: RoutingInput, monthly = false) {
 	}
 	const refs = new Map(earlier.map((m, i) => [m.id, i]));
 	const previous = candidates.findIndex((c) => c.id === input.previous);
+	const current = excerpt(latest, 2000);
+	const exchange = precedingExchange(recent);
 	const fixed = {
 		assistant: assistantNames,
-		latest: excerpt(latest, 2000),
+		replyToSelf:
+			exchange && input.previous
+				? {
+						request: refs.get(exchange.user.id),
+						reply: refs.get(exchange.reply.id),
+						awaitingAnswer: pending?.latest === true,
+					}
+				: undefined,
 		monthlyReview: monthly || undefined,
 		previousTopic: previous >= 0 ? `t${previous}` : undefined,
 		previousResult: input.previousSource ? true : undefined,
@@ -89,6 +99,7 @@ export function routingContext(input: RoutingInput, monthly = false) {
 				return { n, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
 			}),
 			threads,
+			latest: current,
 		});
 		if (contextSize(body) <= conversationBudgetBytes) return body;
 	}

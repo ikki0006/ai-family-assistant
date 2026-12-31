@@ -207,6 +207,7 @@ export class ConversationPlanner {
 		}
 		return verified;
 	}
+	private compare = false;
 	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
 		if (status === "mismatch") this.log.trace.mismatch = true;
 		this.log.trace.result = status;
@@ -265,13 +266,9 @@ export class ConversationPlanner {
 			{
 				commit: async () =>
 					(await data.current())
-						? data.checkedAnswer(
-								response.answer,
-								this.log.trace.reads.search?.includes("included"),
-								() => {
-									this.log.trace.ungrounded = true;
-								},
-							)
+						? data.checkedAnswer(response.answer, () => {
+								this.log.trace.ungrounded = true;
+							})
 						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
 			},
 			latest.speaker,
@@ -282,6 +279,7 @@ export class ConversationPlanner {
 		route: Routed,
 		latest: ConversationSnapshot["messages"][number],
 	) {
+		this.compare = route.need === "compare_periods";
 		if (route.need === "resume_card") this.spendingDetail = true;
 		if (!this.canReadAssets(job, latest.speaker))
 			return preparedTurn(
@@ -626,6 +624,7 @@ export class ConversationPlanner {
 			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
 			detail: this.spendingDetail,
 			check: this.checkResult,
+			compare: this.compare,
 		};
 		return familyAssetQuery(
 			this.env.DB,
@@ -987,6 +986,7 @@ export class ConversationPlanner {
 				: undefined,
 			{
 				reads,
+				...(this.analysis ? { assess: this.analysis.assess } : {}),
 				included: () => {
 					for (const item of reads) this.log.evidence(item.name, "included");
 				},
@@ -1010,7 +1010,10 @@ function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undef
 	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 }
 function needsCardRead(route: Routed) {
-	return canResume(route) && (route.need === "card" || route.need === "resume_card");
+	return (
+		canResume(route) &&
+		(route.need === "card" || route.need === "compare_periods" || route.need === "resume_card")
+	);
 }
 function readPolicy(route: Routed, analysis: boolean) {
 	const allowRecovery = recoverable(route) && !analysis;

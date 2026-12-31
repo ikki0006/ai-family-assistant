@@ -374,6 +374,20 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		intent: "spending",
 		continued: true,
 	});
+	const pending = {
+		thread: current.previous,
+		text: "明細はありますか？",
+		improvement: false,
+		latest: true,
+	};
+	for (const change of [{ latest: false }, { thread: "another" }, { improvement: true }]) {
+		const held = await routeConversation(
+			{ ...current, priorMonthly: true, pending: { ...pending, ...change } },
+			{ decide },
+		);
+		expect(held.intent).toBeUndefined();
+		expect(held.answered).toBeUndefined();
+	}
 	for (const change of [{ speaker: "sibling" }, { occurredAt: next.occurredAt + 300001 }]) {
 		expect(
 			(

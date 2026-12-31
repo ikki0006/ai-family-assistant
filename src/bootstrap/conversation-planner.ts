@@ -490,7 +490,7 @@ export class ConversationPlanner {
 				};
 			},
 			(result) => {
-				this.monthlyRead = result === "available" || result === "limited";
+				this.monthlyRead = true;
 				this.store.reviews.assetResult(latest.id, result);
 			},
 			context,

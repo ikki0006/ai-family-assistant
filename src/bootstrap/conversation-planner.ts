@@ -83,7 +83,11 @@ export class ConversationPlanner {
 		) => import("../application/ports/text-generator").TextGenerator,
 		private readonly reserve: () => Promise<boolean>,
 	) {}
-	readonly reads = new Set<string>();
+	private readonly reads = new Set<string>();
+	rememberTargets(reply: string, source: string, operation: boolean) {
+		if (!operation && this.directed && !this.rateLimited)
+			this.store.reviews.rememberTargets(reply, source, this.reads, this.localOnly);
+	}
 	localOnly = false;
 	private usedHistory = false;
 	private searched = false;
@@ -145,6 +149,27 @@ export class ConversationPlanner {
 			speaker !== "unknown" &&
 			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		);
+	}
+	private resolveGoal(route: Routed, job: GenerationJob): Routed {
+		if (!recoverable(route) || !route.resuming) return route;
+		const pair = precedingExchange(route.snapshot.messages);
+		const reply = job.quotedMessageId ?? pair?.reply.id;
+		if (!reply) return route;
+		const targets = this.store.reviews.targets(route.thread, reply);
+		const target = targets.length === 1 ? targets[0] : undefined;
+		if (!target) return route;
+		if (target.local_only && isCardAdvice(route)) return { ...route, need: "local" };
+		if (!((route.advice && !route.need) || route.need === "previous_result")) return route;
+		const need = inventory(target.kind);
+		if (need) return { ...route, need, mode: "read", advice: true };
+		if (target.kind === "spending")
+			return {
+				...route,
+				need: target.local_only ? "local" : "resume_analysis",
+				mode: "read",
+				advice: true,
+			};
+		return route;
 	}
 	private resolveMonthly(route: Routed, job: GenerationJob) {
 		const latest = route.snapshot.messages.at(-1);
@@ -215,7 +240,7 @@ export class ConversationPlanner {
 			{
 				commit: async () =>
 					(await data.current())
-						? data.checkedAnswer(response.answer)
+						? data.checkedAnswer(response.answer, this.log.trace.reads.search?.includes("included"))
 						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
 			},
 			latest.speaker,
@@ -234,9 +259,11 @@ export class ConversationPlanner {
 			);
 		return this.prepareInquiry(job, latest, "spending");
 	}
-	async prepareAnswer(job: GenerationJob, route: Routed) {
+	async prepareAnswer(job: GenerationJob, input: Routed) {
+		const route = this.resolveGoal(input, job);
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.directed = route.directed;
+
 		this.localOnly = route.need === "local";
 		this.monthly = this.resolveMonthly(route, job);
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
@@ -761,7 +788,7 @@ export class ConversationPlanner {
 					instructions: this.analysis
 						? [
 								...instructions,
-								"今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定は区別し、検索は必要な業種確認だけ。",
+								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定は区別し、検索は必要な業種確認だけ。検索なしで分類を提案する場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"理由と次の行動"}]} のJSONのみを返す。idは今回のshopsから選び、金額は書かない。',
 							]
 						: this.spendingDetail
 							? [...instructions, monthlyReadPrompt]
@@ -915,12 +942,7 @@ function recoverable(route: Routed) {
 	);
 }
 function requiredRead(route: Routed) {
-	if (
-		route.need === "list_tasks" ||
-		route.need === "list_reminders" ||
-		route.need === "get_garbage_schedule"
-	)
-		return route.need;
+	return inventory(route.need ?? "");
 }
 function isCardAdvice(route: Routed) {
 	if (!route.directed || route.mode === "suggest" || route.improvement || route.notice)

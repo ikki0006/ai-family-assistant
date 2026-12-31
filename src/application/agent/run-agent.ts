@@ -41,11 +41,12 @@ export interface TurnPlan {
 	commit?: () => Promise<string>;
 }
 export type { ReadEvidence };
-function keepEvidence(tool: ReadTool, evidence: ReadEvidence[]): ReadTool {
+function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolicy): ReadTool {
 	return {
 		...tool,
 		async read(args) {
 			const output = await tool.read(args);
+			if (!tool.answerOnly) turn.onRead?.(tool.name);
 			evidence.push(
 				tool.answerOnly
 					? { name: tool.name, output: "", isolated: true }
@@ -94,9 +95,9 @@ export async function runAgent(
 	const tools = [...inventory.reads, ...(turn.historyTools ?? [])];
 	const result = await select(
 		input,
-		tools.map((tool) => keepEvidence(tool, evidence)),
+		tools.map((tool) => keepEvidence(tool, evidence, turn)),
 	);
-	for (const item of evidence) if (!item.isolated) turn.onRead?.(item.name);
+
 	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected } = result;
 	switch (selected.kind) {

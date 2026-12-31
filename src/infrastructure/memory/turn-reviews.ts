@@ -174,10 +174,19 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		}
 	}
 	targets(thread: string, reply: string) {
-		return replyTargets(this.sql, thread, reply);
+		try {
+			return replyTargets(this.sql, thread, reply);
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return [];
+		}
 	}
 	rememberTargets(reply: string, source: string, reads: ReadonlySet<string>, local: boolean) {
-		recordTargets(this.sql, reply, source, reads, local);
+		try {
+			recordTargets(this.sql, reply, source, reads, local);
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+		}
 	}
 	private write(statement: string, ...params: (string | number | null)[]) {
 		try {

@@ -25,7 +25,18 @@ export function shiftMonth(month: string, by: number) {
 export type SpendingSummary = Pick<Spending, "month" | "source" | "complete"> & {
 	totals: { shop: string; count: number; yen: number; refund: number; necessary?: number }[];
 };
-function grouped(period: Spending | SpendingSummary) {
+export type PurposeRule = { target: string; from: string; through: string; label: string };
+export function merchantKey(shop: string) {
+	return shop.normalize("NFKC").trim().toLowerCase();
+}
+function grouped(period: Spending | SpendingSummary, rules: PurposeRule[]) {
+	const decisions = new Map<string, string>();
+	const day = `${period.month}-01`;
+	for (const r of rules) {
+		if (r.from <= day && day <= r.through && !decisions.has(r.target))
+			decisions.set(r.target, r.label);
+	}
+
 	const shops = new Map<
 		string,
 		{ count: number; yen: number; refund: boolean; necessary: boolean }
@@ -36,7 +47,7 @@ function grouped(period: Spending | SpendingSummary) {
 			shops.set(shop, { count, yen, refund: !!refund, necessary: !!necessary });
 			total += yen;
 		}
-		return { shops, total };
+		return { shops, total, decisions };
 	}
 	for (const r of period.entries) {
 		const s = shops.get(r.shop) ?? { count: 0, yen: 0, refund: false, necessary: false };
@@ -47,7 +58,7 @@ function grouped(period: Spending | SpendingSummary) {
 		shops.set(r.shop, s);
 		total += r.yen;
 	}
-	return { total, shops };
+	return { total, shops, decisions };
 }
 // CSV stays local. Only estimate when the merchant gives a useful signal.
 const categories: [RegExp, string][] = [
@@ -68,10 +79,10 @@ function purpose(shop: string) {
 	const label = shop.normalize("NFKC");
 	return categories.find(([pattern]) => pattern.test(label))?.[1] ?? "用途不明";
 }
-function categoryTotals({ shops }: ReturnType<typeof grouped>) {
+function categoryTotals({ shops, decisions }: ReturnType<typeof grouped>) {
 	const totals = new Map<string, number>();
 	for (const [shop, { yen }] of shops) {
-		const name = purpose(shop);
+		const name = decisions.get(merchantKey(shop)) ?? purpose(shop);
 		totals.set(name, (totals.get(name) ?? 0) + yen);
 	}
 	return totals;
@@ -96,6 +107,10 @@ function reasonFor(increase: number, repeated: boolean, moreOften: boolean) {
 function rising(current: number, last = 0, prior = 0) {
 	return prior > 0 && last > prior && current > last;
 }
+function approvedPurpose(decisions: Map<string, string>, shop: string) {
+	const familyPurpose = decisions.get(merchantKey(shop));
+	return familyPurpose ? { familyPurpose } : {};
+}
 function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof grouped>[]) {
 	return [...current.shops]
 		.map(([shop, item]) => {
@@ -116,6 +131,7 @@ function compare(current: ReturnType<typeof grouped>, past: ReturnType<typeof gr
 			return {
 				shop,
 				...item,
+				...approvedPurpose(current.decisions, shop),
 				previous: past.length ? (history[0]?.yen ?? 0) : null,
 				candidate,
 				sustained,
@@ -132,6 +148,7 @@ export function spendingView<T extends Spending | SpendingSummary>(
 	rows: T[],
 	month: string,
 	today: string,
+	rules: PurposeRule[] = [],
 ) {
 	const current = rows.find((r) => r.month === month) ?? {
 		month,
@@ -140,13 +157,13 @@ export function spendingView<T extends Spending | SpendingSummary>(
 		complete: false,
 		entries: [],
 	};
-	const stats = grouped(current);
+	const stats = grouped(current, rules);
 	const past = [];
 	if (current.complete && month < today) {
 		for (let i = 1; i <= 3; i++) {
 			const old = rows.find((r) => r.month === shiftMonth(month, -i));
 			if (!old?.complete || cardName(old.source) !== cardName(current.source)) break;
-			past.push(grouped(old));
+			past.push(grouped(old, rules));
 		}
 	}
 	const shops = compare(stats, past);
@@ -180,7 +197,7 @@ export function frequencyBreakdown({ shops }: Pick<ReturnType<typeof spendingVie
 		hasRefund: refunded.length > 0,
 		focus,
 		unclassified: shops
-			.filter((s) => !s.refund && s.yen > 0 && purpose(s.shop) === "用途不明")
+			.filter((s) => !s.refund && s.yen > 0 && !s.familyPurpose && purpose(s.shop) === "用途不明")
 			.slice(0, 3),
 	};
 }

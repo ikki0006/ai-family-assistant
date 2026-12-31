@@ -2,6 +2,7 @@ import { confirmChange } from "../application/agent/approval-policy";
 import type { TurnPlan } from "../application/agent/run-agent";
 import type { Rule, RuleApproval, RuleRequest } from "../application/ports/memory-rule";
 import { formatJst } from "../core/jst";
+import { merchantKey, shiftMonth } from "../domain/assets/spending";
 import { validPeriod } from "../domain/reminders/period";
 import { priorRule, saveRule } from "../infrastructure/persistence/d1/memory-rules";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
@@ -39,20 +40,51 @@ async function resolvePause(
 	if (entry)
 		return { kind: "pause", target: `reminder/${entry.id}`, label: entry.title, from, through };
 }
+function resolvePurpose(input: RuleRequest): Rule | undefined {
+	const { from, through, category } = input;
+	const target = merchantKey(input.target);
+	const month = /^(?:19|20|21)\d{2}-(?:0[1-9]|1[0-2])$/u;
+	if (!month.test(from) || (through !== undefined && (!month.test(through) || through < from)))
+		return;
+	if (
+		!category ||
+		!/^[\p{L}\p{N}・ー＆& ]{1,24}$/u.test(category) ||
+		category === "用途不明" ||
+		!target ||
+		/[\r\n]/u.test(target)
+	)
+		return;
+	return {
+		kind: "purpose",
+		target,
+		from: `${from}-01`,
+		through: through
+			? new Date(Date.parse(`${shiftMonth(through, 1)}-01`) - 86400000).toISOString().slice(0, 10)
+			: "9999-12-31",
+		label: category,
+	};
+}
+function describe(rule: Rule) {
+	if (rule.kind === "pause")
+		return `${rule.from}〜${rule.through}の「${rule.label}」をお休みにします。期間後は元の予定に戻ります。`;
+	const period = rule.through === "9999-12-31" ? "以降" : `〜${rule.through.slice(0, 7)}`;
+	return `${rule.from.slice(0, 7)}${period}の全カードで利用先「${rule.target}」と同じ表記の明細を「${rule.label}」に分類します。元の明細は変更しません。`;
+}
 export async function proposeRule(
 	db: D1Database,
 	group: string,
 	source: string,
 	input: RuleRequest,
 ): Promise<TurnPlan> {
-	const rule = await resolvePause(db, group, input);
+	const rule =
+		input.effect === "purpose" ? resolvePurpose(input) : await resolvePause(db, group, input);
 	if (!rule)
 		return {
 			question: true,
 			answer: "設定は変えていません。対象の名称と適用期間を確認できますか？",
 		};
 	const previous = await priorRule(db, group, rule);
-	const description = `${rule.from}〜${rule.through}の「${rule.label}」をお休みにします。期間後は元の予定に戻ります。`;
+	const description = describe(rule);
 	return confirmChange(
 		`${description}\n${previous ? "同じ開始日の設定を置き換え、" : ""}家族全員に適用しますか？`,
 		{ type: "rule", source, rule, description, previous },

@@ -4590,3 +4590,56 @@ it.each(["架空小学校", "架空図書館"])(
 		);
 	},
 );
+
+it("uses a confirmed family category across months, never infers a rule from a remembered fact", async () => {
+	const panel = assetPanel(db, group);
+	for (const month of ["2023-02", "2023-03", "2023-04"]) {
+		await panel.saveSpending({
+			month,
+			version: 0,
+			source: "架空カード",
+			complete: true,
+			entries: [{ day: `${month}-01`, shop: "架空市場", key: "fake", yen: 270 }],
+		});
+	}
+	const get = async (month: string) => (await panel.spending(month)).purposes[0]?.name;
+	await withAgent(
+		async (_, run, send, answers, buttons, click) => {
+			run.mockResolvedValueOnce(response("remember", { text: "架空市場はスーパー" }));
+			await send("架空市場はスーパーと覚えて");
+			expect(await get("2023-04")).toBe("用途不明");
+			const text = "2023年3月から架空市場を食料品に分類";
+			run.mockResolvedValueOnce(
+				response("remember", {
+					text,
+					rule: { effect: "purpose", target: "架空市場", from: "2023-03", category: "食料品" },
+				}),
+			);
+			await send(`${text}して覚えて`);
+			expect(answers.at(-1)).toContain("2023-03");
+			expect(await get("2023-03")).toBe("用途不明");
+			const ok = buttons.at(-1)?.[0];
+			if (!ok) throw Error("missing confirmation");
+			await click(ok);
+			expect(await get("2023-02")).toBe("用途不明");
+			expect(await get("2023-03")).toBe("食料品");
+			expect(await get("2023-04")).toBe("食料品");
+			const report = await panel.monthlyReview("2023-04");
+			expect(report.cards.purposes[0]).toMatchObject({ name: "食料品", yen: 270 });
+			expect((await panel.spending("2023-04")).current.version).toBe(1);
+			const memory = createLongTermMemory(db);
+			const rule = (await memory.list(group, Date.now())).find((f) =>
+				f.key.startsWith("explicit:rule:"),
+			);
+			if (!rule) throw Error("missing confirmed rule");
+			await memory.removeSources(group, rule.sourceIds);
+			expect(await get("2023-04")).toBe("用途不明");
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["remember", "remember"],
+	);
+});

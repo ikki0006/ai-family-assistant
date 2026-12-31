@@ -38,7 +38,7 @@ export async function saveRule(db: D1Database, group: string, change: RuleApprov
 		.first<number>("n");
 	if (!previous && (count ?? 0) >= 200) return "長期記憶が上限です。不要な記憶を削除してください。";
 	const expiry =
-		rule.through === "9999-12-31" ? null : Date.parse(`${rule.through}T00:00:00+09:00`) + 86400000;
+		rule.kind === "purpose" ? null : Date.parse(`${rule.through}T00:00:00+09:00`) + 86400000;
 	if (expiry !== null && expiry <= now) return "適用期間が終了しています。";
 	await db.batch([
 		db.prepare("DELETE FROM long_term_memories WHERE group_id=? AND id=?").bind(group, previous),

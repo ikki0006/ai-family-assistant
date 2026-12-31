@@ -11,6 +11,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 	const shops = [...new Set([...unclassified, ...top])].map((s, id) => ({
 		id,
 		shop: s.shop,
+		familyPurpose: s.familyPurpose,
 		count: s.count,
 		yen: s.yen,
 		refund: s.refund,
@@ -54,7 +55,13 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		output,
 		empty: !shops.length,
 		registered: version > 0,
-		current: async () => (await panel.spending(month)).current.version === version,
+		current: async () => {
+			const latest = await panel.spending(month);
+			return (
+				latest.current.version === version &&
+				JSON.stringify(latest.shops) === JSON.stringify(data.shops)
+			);
+		},
 	};
 }
 

@@ -89,7 +89,7 @@ export const lineTools = {
 		"共有リストや項目の追加、編集、削除、ページ表示。リスト全体の削除は確認を出す。",
 	list_memories: "家族の長期記憶を確認する。",
 	remember:
-		"明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。繰り返し予定の期間限定の休みを覚える依頼はruleにeffect=pause、target=登録通知名、ごみ収集全体ならeffect=collection、target=ごみ・資源、fromとthroughに初日と最終日をYYYY-MM-DDで指定。日付が曖昧なら尋ねる。設定は本人に確認後に適用。",
+		"明示的に覚えてと頼まれたとき、今回の発言の該当部分を原文のまま保存する。繰り返し予定の期間限定の休みを覚える依頼はruleにeffect=pause、target=登録通知名、ごみ収集全体ならeffect=collection、target=ごみ・資源、fromとthroughに初日と最終日をYYYY-MM-DDで指定。日付が曖昧なら尋ねる。費目の継続指定ならeffect=purpose、target=利用先名、category=費目、from=開始月YYYY-MM。期間限定ならthrough=最終月。業種の説明だけならruleは不要。設定は本人確認後に適用。",
 	plan_job:
 		"複数段階の仕事を計画。goalに目的と条件（予定の名称と日付が明示された場合は「」で囲んだ名称とYYYY-MM-DDも残す）、stepsに順番に最大6件。ask(質問questionと短いchoices)、wait(未来の日本時間at)、search(個人情報のない検索語query)、tasks、reminders、lists、relatedから選ぶ。途中の回答や結果で参照先が変わるときだけ2工程目以降にdecideを1回使える。purposeに判断目的、optionsにtasks、reminders、listsから参照候補を指定。必要な1件だけ読み取る。比較・調査など完了条件がある仕事にはverifyを付ける。conditionに具体的な完了条件、optionsに不足時だけ調べるtasks、reminders、listsの未指定の候補を重複なく0〜3件。stepsと候補は計6件以内、decideとの併用不可。最後に自動で資料を作成し報告。新規資料はspaceに保存先の短いテーマ名（40文字以内）を提案。本人の指定を優先し、関連が明確なら既存の名前をそのまま使う。なければ今後もまとめられる名前にする（例：出産準備）。今回だけ・保存不要と明示されたらonce=true。改訂時はどちらも不要。既存資料の明示的な改訂依頼はgoalに変更点を書く。同じ話題で対象が明確ならdocumentのkeyとversionをupdateに入れる。別の話題・リンク・対象が曖昧ならreviseに本人が示した資料名、スペース名または特徴的な短い単語を入れる。リンクや直前の資料の指定は「直前」、手がかりがなければ「不明」。候補選択と承認はLINEで行う。追加調査不要ならrelatedを使う。",
 	schedule_research: "日時と検索語を確認して、単発または毎日のWeb調査を予約する。",

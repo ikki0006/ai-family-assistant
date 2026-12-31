@@ -767,7 +767,8 @@ export class ConversationPlanner {
 			? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())
 			: [];
 		const selected: unknown[] = [];
-		for (const fact of relevantMemories(facts, latest.text, latest.speaker, Date.now())) {
+		const terms = [latest.text, ...(this.analysis?.merchants ?? [])].join(" ");
+		for (const fact of relevantMemories(facts, terms, latest.speaker, Date.now())) {
 			const next = { text: fact.text, subject: fact.subject, expiresAt: fact.expiresAt };
 			if (contextSize(JSON.stringify([...selected, next])) > 1800) break;
 			selected.push(next);

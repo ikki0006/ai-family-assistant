@@ -69,7 +69,7 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: withDecisions(run, ["unclear", "answer"]),
+				AI: withDecisions(run, ["unclear", "answer"], ["read_link"]),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -90,7 +90,11 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 			return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
 		};
 		try {
-			await instance.receive(message("https://example.com/park"));
+			await instance.receive(message("https://example.com/park", "one", { mentioned: true }));
+			await instance.answer(jobs.shift() as GenerationJob);
+			expect(replies).toHaveLength(0);
+			expect(run).not.toHaveBeenCalled();
+			await instance.receive(message("このリンクの場所を調べて", "one", { mentioned: true }));
 			expect(jobs).toHaveLength(1);
 			expect(run).not.toHaveBeenCalled();
 			await instance.answer(jobs[0] as GenerationJob);
@@ -168,7 +172,7 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
-				AI: withDecisions(run, ["answer"]),
+				AI: withDecisions(run, ["answer"], ["read_link"]),
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -237,4 +241,49 @@ it("constructs actual adapter requests in Workers and refuses redirects", async 
 	).rejects.toThrow("upstream");
 	await expect(createLineImageReader("fixture", redirect).read("123")).rejects.toThrow();
 	expect(redirect).toHaveBeenCalledTimes(2);
+});
+
+it("does not fetch private links or another person's URL", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
+		const jobs: GenerationJob[] = [];
+		const run = vi.fn();
+		Object.defineProperty(instance, "env", {
+			configurable: true,
+			value: {
+				LINE_ALLOWED_GROUP_ID: group,
+				LINE_CHANNEL_ACCESS_TOKEN: "test",
+				TAVILY_API_KEY: "test",
+				AI: withDecisions(run, [], Array(5).fill("read_link")),
+				AI_GATEWAY_ID: "test",
+				MCP_RESOURCE: "https://assistant.example/mcp",
+				JOBS_QUEUE: {
+					send: async (j: GenerationJob) => {
+						jobs.push(j);
+					},
+				},
+			},
+		});
+		const original = globalThis.fetch;
+		const external: string[] = [];
+		globalThis.fetch = async (url) => {
+			if (!String(url).includes("api.line.me")) external.push(String(url));
+			return Response.json({ sentMessages: [{ id: crypto.randomUUID() }] });
+		};
+		try {
+			for (const [text, speaker] of [
+				["https://example.com/book", "one"],
+				["それ要約して", "two"],
+				["ここを見て https://assistant.example/mcp", "one"],
+				["読んで https://example.com/?code=sample", "one"],
+				["読んで https://example.com/login", "one"],
+			]) {
+				await instance.receive(message(text ?? "", speaker, { mentioned: true }));
+				await instance.answer(jobs.shift() as GenerationJob);
+			}
+			expect(external).toEqual([]);
+			expect(run).not.toHaveBeenCalled();
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
 });

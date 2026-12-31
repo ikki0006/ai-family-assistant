@@ -29,6 +29,7 @@ import { FamilyDeliveries } from "../infrastructure/memory/delivery-log";
 import { trackFailure } from "./briefings";
 import { allowParticipation, inlineSlot, runBriefings, scheduleBriefings } from "./briefings";
 import { ConversationMemory } from "./conversation-memory";
+import { hidePrivateLinks } from "./document-link";
 import { FamilyNotifications } from "./family-notifications";
 import { LineFinance } from "./line-finance";
 import { LineOperations } from "./line-operations";
@@ -833,7 +834,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		return isAssistantCall(message.text) ? { ...message, mentioned: true } : message;
 	}
 	private prepareIncoming(raw: IncomingText, now: number): IncomingText {
-		const message = this.namedMessage(raw);
+		const message = this.namedMessage({
+			...raw,
+			text: hidePrivateLinks(raw.text, this.env.MCP_RESOURCE),
+		});
 		const replyToBot =
 			!!message.quotedMessageId &&
 			(this.store.outgoing(message.quotedMessageId, now) !== undefined ||
@@ -841,7 +845,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		const followup = this.followupCandidate(message, now);
 		const bareLink = !message.unsend && !message.quotedMessageId && isBareUrl(message.text);
 		const passive =
-			!bareLink &&
 			!message.unsend &&
 			!message.mentioned &&
 			!replyToBot &&
@@ -849,7 +852,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.routingCandidate(message);
 		return {
 			...message,
-			mentioned: message.mentioned || replyToBot || bareLink,
+			mentioned: message.mentioned || replyToBot,
 			...(followup && !bareLink ? { followupId: followup.id } : {}),
 			...(passive ? { passive: true } : {}),
 		};

@@ -18,6 +18,8 @@ export const routingQuestions = {
 };
 
 export const intentCriteria = {
+	read_link:
+		"本人がこの発言または直前に送ったURLの本文を読んで答える必要がある依頼。記事要約、場所の特定など。URLのみ、共有だけ、別人のリンクは対象外",
 	once: "今回だけの新しい通知を依頼。受け付けの判定のみで、日時不足も含む。繰り返し・変更・削除・例文は除く",
 	investigate: "引用元の調査提案を進める依頼（investigation=trueのみ）。PR作成の承認ではない",
 	memories: "保存済みの長期記憶全体を見たい。個別の事実の質問や履歴検索は除く",

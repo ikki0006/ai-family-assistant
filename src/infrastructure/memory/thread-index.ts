@@ -133,7 +133,7 @@ export class ThreadIndex extends ThreadRepository {
 	rows(thread: string, before: number, limit: number) {
 		return this.sql
 			.exec<{ id: string; day: string; at: number; role: "user" | "assistant" }>(
-				"SELECT id,day,at,role FROM family_messages JOIN thread_members ON message_id=id WHERE thread=? AND at<=? ORDER BY at DESC,id DESC LIMIT ?",
+				"SELECT id,day,at,role FROM family_messages JOIN thread_members ON message_id=id WHERE thread=? AND at<=? ORDER BY at DESC,family_messages.rowid DESC LIMIT ?",
 				thread,
 				before,
 				limit,

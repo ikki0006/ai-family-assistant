@@ -11,6 +11,28 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import type { Bindings } from "./create-app";
 
+import { isBareUrl, messageUrls } from "../application/conversation/message-url";
+function previousLink(input: RoutingInput, route: Route) {
+	if (route.intent !== "read_link") return;
+	const [prior, latest] = input.recent.slice(-2);
+	if (
+		!latest ||
+		!prior ||
+		prior.role !== "user" ||
+		prior.speaker === "unknown" ||
+		prior.speaker !== latest.speaker ||
+		input.quotedThread ||
+		input.pending
+	)
+		return;
+	const age = latest.occurredAt - prior.occurredAt;
+	if (age >= 0 && age <= 300_000 && isBareUrl(prior.text) && !messageUrls(latest.text).length)
+		return prior.text;
+}
+function linkRequest(input: RoutingInput, route: Route, latest: RoutingInput["recent"][number]) {
+	const link = previousLink(input, route);
+	return link ? { ...latest, text: [latest.text, link].join("\n") } : latest;
+}
 export type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
 
 type DecisionRoute = Route & { unavailable?: boolean };
@@ -176,7 +198,7 @@ export async function routeThread(
 			...refs,
 		};
 	});
-	if (!input) return;
+	if (!input || isBareUrl(latest.text)) return;
 	let route: DecisionRoute;
 	try {
 		route = await decide(env, store, input, log, latest.occurredAt, snapshot);
@@ -209,6 +231,7 @@ export async function routeThread(
 	const proposal = needsApproval(route);
 	const continues = !!(route.continued || route.answered || effective.quotedMessageId);
 
+	const current = linkRequest(input, route, latest);
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
@@ -237,7 +260,7 @@ export async function routeThread(
 			snapshot: {
 				...snapshot,
 				...(summary ? { threadSummary: summary } : {}),
-				messages: combine(history, route, latest),
+				messages: combine(history, route, current),
 			},
 		};
 	});

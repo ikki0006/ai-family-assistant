@@ -16,6 +16,7 @@ export async function resolveContext(
 	engine: DecisionEngine,
 	generator: TextGenerator,
 	find: (queries: string[]) => Promise<ThreadCandidate[]>,
+	offered?: (topics: ThreadCandidate[]) => void,
 ) {
 	const recent = routingContext({ ...input, candidates: [] });
 	const raw = await generator.generate({
@@ -33,6 +34,7 @@ export async function resolveContext(
 			...input.candidates.filter((t) => !matches.some((m) => m.id === t.id)),
 		];
 		const candidates = all.slice(0, 12);
+		offered?.(candidates);
 		const { pending: _pending, previous: _previous, ...topic } = input;
 		const next = await routeConversation(
 			{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },

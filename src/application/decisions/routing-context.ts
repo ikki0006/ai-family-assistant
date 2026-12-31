@@ -55,6 +55,7 @@ export function routingContext(input: RoutingInput, monthly = false) {
 		assistant: assistantNames,
 		latest: excerpt(latest, 2000),
 		monthlyReview: monthly || undefined,
+		quotedTopic: input.quotedThread ? true : undefined,
 		quotedBot: quotedBot ? clip(quotedBot, 500) : undefined,
 		investigation: input.investigation || undefined,
 		pending: pending

@@ -17,7 +17,10 @@ const result = z.object({
 		improvement_request: binary.optional(),
 		needs_history: binary.optional(),
 		reply_quality: z
-			.object({ choice: z.enum(["context", "initiative", "none"]), confidence: probability })
+			.object({
+				choice: z.enum(["context", "initiative", "topic", "none"]),
+				confidence: probability,
+			})
 			.optional()
 			.catch(undefined),
 		relation: z.object({ choice: z.string(), confidence: probability }).optional(),

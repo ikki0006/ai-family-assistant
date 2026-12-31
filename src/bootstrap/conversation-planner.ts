@@ -139,12 +139,27 @@ export class ConversationPlanner {
 				latest.speaker,
 			);
 	}
+	private canReadAssets(job: GenerationJob, speaker: string) {
+		return (
+			!!this.env.DB &&
+			speaker !== "unknown" &&
+			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
+		);
+	}
 	private resolveMonthly(route: Routed, job: GenerationJob) {
 		const latest = route.snapshot.messages.at(-1);
 		if (!latest || !route.resuming || !route.directed) return;
 		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
 		if (!rows.length) return null;
-		return verifiedMonth(rows, route.snapshot);
+		const verified = verifiedMonth(rows, route.snapshot);
+		if (
+			verified &&
+			this.canReadAssets(job, latest.speaker) &&
+			reviewMonth(latest.text, { at: latest.occurredAt, previous: undefined }) === undefined
+		) {
+			this.store.reviews.resuming(latest.id, verified.origin);
+		}
+		return verified;
 	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;
@@ -464,12 +479,7 @@ export class ConversationPlanner {
 		return preparedTurn(plan, latest.speaker);
 	}
 	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
-		if (
-			!this.env.DB ||
-			latest.speaker === "unknown" ||
-			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
-		)
-			return;
+		if (!this.env.DB || !this.canReadAssets(job, latest.speaker)) return;
 		const context = {
 			at: latest.occurredAt,
 			previous: undefined,

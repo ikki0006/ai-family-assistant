@@ -1155,8 +1155,11 @@ it("selects private plan answers after routing and never writes a hypothetical a
 	);
 	expect(await ask("extra", "教育費の積立を月1万円増やしたら？")).toContain("30,000円不足");
 	expect(await ask("extra", "教育費の積立を月1万円か3万円増やしたら？")).toContain("1つ");
-	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
+	expect(await ask("spending", "2025年11月の支出は？")).toContain("未登録");
 	expect(observations).toEqual(["available", "empty"]);
+	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
+	expect(await ask("spending", "消費支出は？")).toContain("320,000円");
+	expect(observations.slice(2)).toEqual(["available", "available"]);
 	expect(await p.web()).toEqual(before);
 	await store.saveSpending({
 		month: "2025-12",

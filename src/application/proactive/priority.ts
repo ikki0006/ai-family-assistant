@@ -2,14 +2,44 @@ import { formatJst } from "../../core/jst";
 import type { WeatherAdvice } from "../../domain/proactive/weather";
 import type { Decision } from "../ports/briefings";
 import type { Suggestion as AgentSuggestion, Candidate } from "./suggest";
-export type Suggestion = AgentSuggestion | WeatherAdvice;
+export type Suggestion =
+	| (AgentSuggestion & { weather?: WeatherAdvice; original?: string })
+	| WeatherAdvice;
 export type Selection = {
 	trace?: import("../../domain/proactive/schedule").WeatherTrace | undefined;
 	decision: Decision;
 	choice?: Suggestion | undefined;
 	linked?: boolean | undefined;
 };
-function urgent(choice: Candidate, now: number) {
+function overlap(item: Candidate, rainAt: number | undefined) {
+	if (rainAt === undefined) return;
+	const event =
+		item.kind === "topic" ? item.topic.preparation : item.kind === "calendar" ? item : undefined;
+	if (
+		event?.occurrence &&
+		event.start >= formatJst(rainAt) &&
+		event.start < formatJst(rainAt + 6 * 3600000)
+	)
+		return event.start;
+}
+export function withRain(item: Suggestion, weather: WeatherAdvice): Suggestion {
+	if (item.kind === "weather" || item.budget || (item.kind === "topic" && item.topic.revision))
+		return item;
+	const time = overlap(item, weather.rainAt);
+	if (!time) return item;
+	const changed = item.kind === "topic" && item.topic.preparation?.changed;
+	const when = time.slice(5).replace("-", "/");
+	const lead = changed
+		? `「${item.text}」に関する予定の開始時刻が${when}に変わっています。`
+		: `${when}の「${item.text}」は雨の予報と重なります。`;
+	return {
+		...item,
+		weather,
+		original: item.message,
+		message: `${lead}\n${weather.message}`,
+	};
+}
+export function urgent(choice: Candidate, now: number) {
 	const time =
 		choice.kind === "calendar"
 			? choice.start
@@ -23,8 +53,8 @@ function urgent(choice: Candidate, now: number) {
 
 // A forecast already implies one useful action. Only let a time-sensitive
 // preparation compete with it. Keep the forecast out of the model prompt.
-export function shortlist(items: Candidate[], now: number, hasAdvice: boolean) {
-	const choices = hasAdvice ? items.filter((i) => urgent(i, now)) : items;
+export function shortlist(items: Candidate[], now: number, hasAdvice: boolean, rainAt?: number) {
+	const choices = hasAdvice ? items.filter((i) => urgent(i, now) || overlap(i, rainAt)) : items;
 	return [
 		...choices.filter((i) => i.kind === "topic").slice(0, 8),
 		...choices.filter((i) => i.kind === "calendar").slice(0, 8),

@@ -54,6 +54,7 @@ export type WeatherAdvice = {
 	until: number;
 	issued: number;
 	budget?: never;
+	rainAt?: number;
 };
 export function weatherAdvice(
 	p: Preferences,
@@ -82,11 +83,14 @@ export function weatherAdvice(
 	);
 	if (rain) {
 		const from = (rain.at - start) / hour;
-		return advice(
-			"umbrella",
-			Math.min(start + 20 * hour, rain.at + 5.5 * hour),
-			`${name}は${from}〜${from + 6}時の降水確率が${rain.chance}%です。外に出るなら折りたたみ傘を持っていくと安心です。`,
-		);
+		return {
+			rainAt: rain.at,
+			...advice(
+				"umbrella",
+				Math.min(start + 20 * hour, rain.at + 5.5 * hour),
+				`${name}は${from}〜${from + 6}時の降水確率が${rain.chance}%です。外に出るなら折りたたみ傘を持っていくと安心です。`,
+			),
+		};
 	}
 	const high = forecast.temperatures.find((t) => t.at === start + 9 * hour)?.c;
 	if (h >= 11 || high === undefined) return;

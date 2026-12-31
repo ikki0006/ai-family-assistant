@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
+import { formatJst } from "../../src/core/jst";
 import { defaults, quiet, slots } from "../../src/domain/proactive/schedule";
 const morning = Date.parse("2030-03-01T08:00:00+09:00");
 it("uses JST and a bounded catch-up window with stable day keys", () => {
@@ -542,7 +543,7 @@ it("leaves matching preparations with the assigned task, without changing other 
 	).toBe(true);
 });
 
-import { shortlist } from "../../src/application/proactive/priority";
+import { shortlist, withRain } from "../../src/application/proactive/priority";
 it("uses one slot for a timely preparation or the forecast without a competing generic prompt", () => {
 	const event = {
 		kind: "calendar" as const,
@@ -579,6 +580,32 @@ it("uses one slot for a timely preparation or the forecast without a competing g
 	expect(shortlist([later, general], morning, true)).toEqual([]);
 	expect(shortlist([later, general, event], morning, true)).toEqual([event]);
 	expect(shortlist([later, general], morning, false)).toEqual([later, general]);
+	const rainAt = morning + 4 * 3600000;
+	const rain = {
+		kind: "weather" as const,
+		rainAt,
+		key: "rain",
+		issued: morning,
+		until: rainAt + 3600000,
+		message: "12〜18時の降水確率は80%。外出なら傘を。",
+	};
+	const visit = {
+		kind: "calendar" as const,
+		key: "event",
+		start: formatJst(rainAt),
+		occurrence: "visit",
+		text: "展示会",
+		message: "確認しますか？",
+	};
+	expect(shortlist([visit], morning, true, rainAt)).toEqual([visit]);
+	const combined = withRain(visit, rain);
+	expect(combined).toMatchObject({ weather: rain, occurrence: "visit", key: "event" });
+	expect(combined.message).toContain("80%");
+	expect(combined.message).not.toContain("確認しますか");
+	for (const offset of [-60000, 6 * 3600000]) {
+		const outside = { ...visit, start: formatJst(rainAt + offset) };
+		expect(withRain(outside, rain)).toBe(outside);
+	}
 	const weatherOnly = {
 		...defaults,
 		weather: "tokyo" as const,

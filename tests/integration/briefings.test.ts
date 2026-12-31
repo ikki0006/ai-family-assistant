@@ -431,6 +431,20 @@ it("shares a topic cooldown across chat and briefings and honors feedback", asyn
 		expect(log.topicAllowed("travel", now + 32 * 24 * hour)).toBe(true);
 	});
 });
+it("deduplicates a combined umbrella and event independently after a time change", async () => {
+	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
+		const log = new FamilyDeliveries(state.storage.sql);
+		const now = Date.now();
+		const slot = { key: "early", day: "2031-04-01", kind: "morning" } as const;
+		const subject = { occurrence: "opaque", moment: "startA" };
+		expect(log.reserve(slot, now, "rain", "selected", subject)).toBe(true);
+		log.sent(slot);
+		expect(log.eligible("rain", now + 3600000)).toBe(false);
+		expect(log.allowed(subject, now + 3600000)).toBe(false);
+		expect(log.allowed({ ...subject, moment: "startB" }, now + 3600000)).toBe(true);
+		expect(log.eligible("other-forecast", now + 3600000)).toBe(true);
+	});
+});
 it("remembers dismissals for the same occurrence even if a topic is linked later", async () => {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (_, state) => {
 		const log = new FamilyDeliveries(state.storage.sql);

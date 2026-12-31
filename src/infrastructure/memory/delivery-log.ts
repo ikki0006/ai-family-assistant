@@ -24,6 +24,13 @@ export class FamilyDeliveries implements DeliveryLog {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS delivery_occurrences(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE, occurrence TEXT NOT NULL)",
 		);
+		if (
+			!sql
+				.exec<{ name: string }>("PRAGMA table_info(delivery_occurrences)")
+				.toArray()
+				.some((r) => r.name === "moment")
+		)
+			sql.exec("ALTER TABLE delivery_occurrences ADD COLUMN moment TEXT");
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS delivery_goal_reports(slot TEXT PRIMARY KEY REFERENCES family_deliveries(slot) ON DELETE CASCADE)",
 		);
@@ -78,14 +85,17 @@ export class FamilyDeliveries implements DeliveryLog {
 		if (subject?.thread && !this.topicAllowed(subject.thread, now, subject.changed)) return false;
 		if (!subject?.occurrence) return true;
 		const row = this.sql
-			.exec<{ reaction: Reaction | null; reacted: number | null }>(
-				"SELECT reaction,reacted FROM delivery_occurrences JOIN family_deliveries USING(slot) WHERE occurrence=? ORDER BY at DESC LIMIT 1",
+			.exec<{ reaction: Reaction | null; reacted: number | null; moment: string | null }>(
+				"SELECT reaction,reacted,moment FROM delivery_occurrences JOIN family_deliveries USING(slot) WHERE occurrence=? ORDER BY at DESC LIMIT 1",
 				subject.occurrence,
 			)
 			.toArray()[0];
 		if (!row) return true;
 		if (row.reaction === "later") return row.reacted !== null && now - row.reacted >= 3600000;
-		return row.reaction !== "dismiss" && !!subject.changed;
+		return (
+			row.reaction !== "dismiss" &&
+			(row.moment && subject.moment ? row.moment !== subject.moment : !!subject.changed)
+		);
 	}
 	topicAllowed(thread: string, now: number, changed = false) {
 		return !this.sql
@@ -237,7 +247,12 @@ export class FamilyDeliveries implements DeliveryLog {
 				subject.thread,
 			);
 		if (reserved && subject?.occurrence) {
-			this.sql.exec("INSERT INTO delivery_occurrences VALUES(?,?)", slot.key, subject.occurrence);
+			this.sql.exec(
+				"INSERT INTO delivery_occurrences VALUES(?,?,?)",
+				slot.key,
+				subject.occurrence,
+				subject.moment ?? null,
+			);
 			if (subject.thread && subject.moment)
 				this.sql.exec(
 					"UPDATE action_occurrences SET moment=?,changes=changes+(moment<>?) WHERE thread=? AND occurrence=?",

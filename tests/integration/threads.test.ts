@@ -751,6 +751,8 @@ it("attributes one outcome per original request to the running release, includin
 		store.reviews.sending("unknown");
 		store.reviews.start("first", "respond", "direct", true, undefined, undefined, active);
 		const meter = new TurnUsage();
+		meter.retries = 2;
+		meter.recovered = 1;
 		meter.calls = 2;
 		meter.record("gemini-helium", { promptTokenCount: 100, candidatesTokenCount: 10 });
 		store.reviews.usage("plain", active, meter);
@@ -767,6 +769,7 @@ it("attributes one outcome per original request to the running release, includin
 		const reopened = new SessionConversationStore(sql, instance.sessions).reviews;
 		expect(reopened.comparison(now)).toBeNull();
 		expect(reopened.comparison(now, "unknown")).toBeNull();
+		expect(reopened.secretary(now)).toMatchObject({ retriedTurns: 1, recoveredTurns: 1 });
 		const stats = reopened.comparison(now, active);
 		expect(stats).toMatchObject({
 			status: "small",

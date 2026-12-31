@@ -7,6 +7,7 @@ import {
 	AiUsageLimitError,
 	IncompleteGenerationError,
 } from "../../application/ports/text-generator";
+import { infer } from "./inference-retry";
 
 class ModelFailure extends Error {
 	constructor(readonly code: "llm_tool_limit" | "llm_unexpected_tool" | "llm_empty_response") {
@@ -60,6 +61,7 @@ export function createGeminiToolAgent(
 		tools: ReadTool[],
 		commands: CommandTool[],
 	): Promise<AgentResult> => {
+		const deadline = Date.now() + timeoutMs;
 		const signal = AbortSignal.timeout(timeoutMs);
 		try {
 			const history = input.messages.map((message) => ({
@@ -79,45 +81,46 @@ export function createGeminiToolAgent(
 				],
 			}));
 			const request = (turns: unknown[], declarations: CommandTool[]) => {
-				if (diagnostics?.usage) diagnostics.usage.calls++;
-				return ai.gateway(gatewayId).run(
-					{
-						provider: "google-ai-studio",
-						endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
-						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
-						query: {
-							systemInstruction: { parts: [{ text: input.system }] },
-							contents: turns,
-							...(declarations.length
-								? {
-										tools: [
-											{
-												functionDeclarations: declarations.map(
-													({ name, description, parametersJsonSchema }) => ({
-														name,
-														description,
-														...(parametersJsonSchema ? { parametersJsonSchema } : {}),
-													}),
-												),
-											},
-										],
-									}
-								: {}),
-							generationConfig: {
-								maxOutputTokens: 2048,
-								thinkingConfig: { thinkingLevel: "low", includeThoughts: false },
+				return infer(diagnostics?.usage, signal, deadline, () =>
+					ai.gateway(gatewayId).run(
+						{
+							provider: "google-ai-studio",
+							endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
+							headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
+							query: {
+								systemInstruction: { parts: [{ text: input.system }] },
+								contents: turns,
+								...(declarations.length
+									? {
+											tools: [
+												{
+													functionDeclarations: declarations.map(
+														({ name, description, parametersJsonSchema }) => ({
+															name,
+															description,
+															...(parametersJsonSchema ? { parametersJsonSchema } : {}),
+														}),
+													),
+												},
+											],
+										}
+									: {}),
+								generationConfig: {
+									maxOutputTokens: 2048,
+									thinkingConfig: { thinkingLevel: "low", includeThoughts: false },
+								},
 							},
 						},
-					},
-					{
-						signal,
-						gateway: {
-							id: gatewayId,
-							skipCache: true,
-							collectLog: false,
-							requestTimeoutMs: timeoutMs,
+						{
+							signal,
+							gateway: {
+								id: gatewayId,
+								skipCache: true,
+								collectLog: false,
+								requestTimeoutMs: timeoutMs,
+							},
 						},
-					},
+					),
 				);
 			};
 			return await runTurns(request, history, tools, commands, diagnostics);

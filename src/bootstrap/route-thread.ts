@@ -189,6 +189,31 @@ function routedJob(job: GenerationJob, input: RoutingInput, route: DecisionRoute
 	const { followupId: _unused, ...rest } = job;
 	return rest;
 }
+// A resend after a delivered 429 can only earn a receipt, never authorize a tool.
+function acknowledgeResend(
+	store: SessionConversationStore,
+	input: RoutingInput,
+	route: DecisionRoute,
+): DecisionRoute {
+	if (route.mode !== "observe" || input.pending || input.hasQuote || !input.previous) return route;
+	const pair = precedingExchange(input.recent);
+	if (
+		!pair ||
+		pair.user.text !== pair.latest.text ||
+		pair.user.id === pair.latest.id ||
+		!store.reviews.answeredWithLimit(pair.user.id)
+	)
+		return route;
+	return {
+		mode: "respond",
+		thread: input.previous,
+		approval: true,
+		unavailable: true,
+		clarification:
+			"再送は届いています。まだ回答できていません。1分ほど待って、私をメンションしてもう一度お試しください。",
+	};
+}
+
 export async function routeThread(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -236,6 +261,7 @@ export async function routeThread(
 		log.failure("conversation_decision_failed");
 		route = { ...(await routeConversation(input, undefined)), approval: true, unavailable: true };
 	}
+	route = acknowledgeResend(store, input, route);
 	if (
 		!route.continued &&
 		!job.quotedMessageId &&

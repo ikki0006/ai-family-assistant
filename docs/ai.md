@@ -12,6 +12,14 @@ Workerは `AI.gateway(id).run()` からGoogle AI Studioの `generateContent` へ
 Google AI StudioキーはAI GatewayのStored Keysにprovider `google-ai-studio`・alias `default`で登録する。WorkerにはAI bindingと`AI_GATEWAY_ID`を渡し、GoogleキーをWorkerやTerraformへ複製しない。
 GatewayはBYOK専用・認証必須・本文ログとキャッシュ無効。Fuguや他プロバイダーへの自動fallbackはない。過去の試行経路は[ADR-0016](adr/0016-gemini-flash.md)に残す。
 
+## 429と再送
+
+家族LINEの通常テキスト応答では、HTTP 429・502・503・504に限り宛先判定と生成を合わせて最大2回再試行する。1秒後、次は3秒後を基本に、Retry-Afterの秒数または日時まで待つ。指定が5秒を超える場合や、推論の期限・LINE受信から45秒のいずれかまでに待機後500ms以上残らない場合は打ち切る。長時間の制限には効果がない。402、応答不明、タイムアウト、形式エラーは対象外。
+
+設定の「くろひつじの声かけ」に過去30日間の計測済みの発言のうち、再試行した件数と少なくとも一度再試行でHTTP成功となった件数を表示する。回答の正しさやLINE配信の成功は別途確認する。
+
+原文が残っている5分以内の同じ本人の連続した再送で、直前の429案内をLINEが受理し、回答待ちの質問・引用がなく再判定で静観となった場合に受領だけを案内する。通常の家族間の会話では判定不能なら静観を維持する。
+
 ## 予算と課金の分離
 
 | 設定 | 現在の値 | 管理元 |

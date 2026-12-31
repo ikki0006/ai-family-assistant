@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { DecisionEngine } from "../../application/ports/decision-engine";
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
+import { infer } from "./inference-retry";
 
 import { DECISION_MODEL } from "./turn-usage";
 
@@ -35,21 +36,27 @@ export function createDecisionEngine(
 		async decide(request) {
 			const signal = AbortSignal.timeout(5000);
 			try {
-				if (log?.usage) log.usage.calls++;
-				const response = await ai.gateway(gatewayId).run(
-					{
-						provider: "google-ai-studio",
-						endpoint: "v1beta/decisions",
-						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
-						query: { model: DECISION_MODEL, ...request },
-					},
-					{
-						signal,
-						extraHeaders: {
-							"cf-aig-custom-cost": JSON.stringify({ per_token_in: 0.0000001, per_token_out: 0 }),
+				const response = await infer(log?.usage, signal, Date.now() + 5000, () =>
+					ai.gateway(gatewayId).run(
+						{
+							provider: "google-ai-studio",
+							endpoint: "v1beta/decisions",
+							headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
+							query: { model: DECISION_MODEL, ...request },
 						},
-						gateway: { id: gatewayId, skipCache: true, collectLog: false, requestTimeoutMs: 5000 },
-					},
+						{
+							signal,
+							extraHeaders: {
+								"cf-aig-custom-cost": JSON.stringify({ per_token_in: 0.0000001, per_token_out: 0 }),
+							},
+							gateway: {
+								id: gatewayId,
+								skipCache: true,
+								collectLog: false,
+								requestTimeoutMs: 5000,
+							},
+						},
+					),
 				);
 				checkResponse(response, log);
 				const raw = await response.json<{ usageMetadata?: unknown }>();

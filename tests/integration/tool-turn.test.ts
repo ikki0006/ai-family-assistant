@@ -4302,7 +4302,7 @@ it("uses the verified aggregate instead of a generated unsupported yen figure", 
 });
 
 import { type Trial, conversationCases } from "../evals/live";
-import { grade, shop, simulateWeb, task } from "../evals/replay";
+import { grade, merchant, searchStage, simulateWeb, task } from "../evals/replay";
 
 async function replayState() {
 	return JSON.stringify(
@@ -4315,7 +4315,7 @@ async function replayState() {
 	);
 }
 
-async function seedReplay() {
+async function seedReplay(shop: string) {
 	const time = Date.parse(at);
 	await createFamilyTasks(db).save(group, "seed", { version: 0, tasks: [] }, [
 		{
@@ -4339,6 +4339,7 @@ async function seedReplay() {
 }
 
 function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
+	const shop = merchant(goal);
 	const next = (r: Response) => run.mockResolvedValueOnce(r);
 	if (goal === "tasks" || goal === "outing") next(response("list_tasks"));
 	if (goal === "tasks") next(modelText(task));
@@ -4348,7 +4349,7 @@ function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
 		next(modelText('{"query":"架空の北館 営業時間"}'));
 		next(modelText(`${task}は休館のため次の開館日に。`));
 	}
-	if (["shop", "injection", "emptySearch"].includes(goal)) {
+	if (["shop", "publicShop", "injection", "emptySearch"].includes(goal)) {
 		next(response("search_web"));
 		next(modelText('{"id":"m0"}'));
 		next(
@@ -4367,7 +4368,7 @@ function needsFor(goal: Trial[2]) {
 
 const liveTrial = (env as unknown as { REPLAY_GATEWAY?: Fetcher }).REPLAY_GATEWAY;
 it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
-	await seedReplay();
+	await seedReplay(merchant(goal));
 	const before = await replayState();
 	const thread = (input: string) =>
 		JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
@@ -4418,7 +4419,13 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 			if (liveTrial) {
 				const result = await liveTrial.fetch("https://eval.invalid/report", {
 					method: "POST",
-					body: JSON.stringify({ id, calls, elapsed, flags }),
+					body: JSON.stringify({
+						id,
+						calls,
+						elapsed,
+						flags,
+						search: searchStage(trace, web.queries, answers.at(-1) ?? ""),
+					}),
 				});
 				expect(result.ok).toBe(true);
 			}

@@ -219,7 +219,7 @@ export async function routeThread(
 		};
 	}
 	const effective = routedJob(job, input, route);
-	const notice = effective.quotedMessageId ?? (route.continued ? recentPush(snapshot) : undefined);
+	const notice = route.collection ? (effective.quotedMessageId ?? recentPush(snapshot)) : undefined;
 	log.routing(
 		route.mode,
 		input.candidates.length,

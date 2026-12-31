@@ -1,5 +1,10 @@
 import { investigation } from "../application/improvements/reminder-investigation";
-import { agendaDay, readCalendar, renderAgenda } from "../application/proactive/agenda";
+import {
+	agendaDay,
+	includeCollections,
+	readCalendar,
+	renderAgenda,
+} from "../application/proactive/agenda";
 import { type Lock, deliverBriefings } from "../application/proactive/deliver";
 import { coveredByTask, linkPreparations } from "../application/proactive/preparations";
 import {
@@ -10,11 +15,14 @@ import {
 	withRain,
 } from "../application/proactive/priority";
 import { revisionFor, sameRevision } from "../application/proactive/revisions";
+import { pendingCollections } from "../application/reminder/garbage-reminder";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
+import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
 import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
+import { collectionStore } from "./collection-check";
 import { canOffer, offerJob } from "./suggest-job";
 
 import {
@@ -260,15 +268,16 @@ function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: S
 		: "共有予定の準備を提案しました。";
 }
 export function trackFailure(log: FamilyDeliveries, slot: Slot | undefined, error: unknown): never {
-	if (
-		slot &&
+	if (slot && rejected(error)) log.rejected(slot);
+	throw error;
+}
+function rejected(error: unknown) {
+	return (
 		error instanceof LineReplyError &&
 		error.status >= 400 &&
 		error.status < 500 &&
 		![408, 409].includes(error.status)
-	)
-		log.rejected(slot);
-	throw error;
+	);
 }
 async function send(
 	ctx: Context,
@@ -277,6 +286,7 @@ async function send(
 	choice: Suggestion | undefined,
 	budget: string,
 	selected: boolean,
+	collectionDay?: string,
 ) {
 	const { token, store, group } = ctx;
 	const offer = choice?.kind === "topic" && choice.options;
@@ -299,7 +309,9 @@ async function send(
 				: undefined;
 	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
 		ctx.replies.link(buttons, `push:${id}`);
-		const history = briefingHistory(choice, agenda, slot);
+		const history =
+			briefingHistory(choice, agenda, slot) +
+			(collectionDay ? " まとめにはごみ収集の案内も含みます。" : "");
 		await store.appendAssistant(
 			`push:${id}`,
 			history,
@@ -309,6 +321,7 @@ async function send(
 			undefined,
 			selected,
 		);
+		if (collectionDay) store.threads.linkCollection(id, collectionDay);
 		if (choice?.kind === "topic" && choice.topic.revision)
 			store.threads.jobs.documents.linkPrompt(`push:${id}`, choice.topic.revision);
 		if (choice?.kind === "improvement") store.reviews.confirmation(null, `push:${id}`, slot.key);
@@ -462,18 +475,33 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 		}
 	}
 	const finance = await prepareFinance(ctx, p, slot, result);
+	const ledger = createReminderLedger(db);
 	const agenda = async () => {
-		if (slot.kind === "extra") return "";
-		const [notifications, tasks] = await Promise.all([
+		if (slot.kind === "extra") return { text: "", collections: [] };
+		const [notifications, tasks, collections] = await Promise.all([
 			createReminderRepository(db).active(group),
 			createFamilyTasks(db).load(group),
+			pendingCollections(
+				collectionStore(db, group, day),
+				ledger,
+				group,
+				day,
+				slot.kind === "evening",
+			).catch(() => []),
 		]);
-		return renderAgenda(
+		const text = renderAgenda(
 			{ day, calendar, notifications, tasks: tasks.tasks, now: tick },
 			slot.kind === "evening",
 		);
+		return { text, collections };
 	};
-	const text = await agenda();
+	let prepared = await agenda();
+	async function validateAgenda() {
+		const current = await agenda();
+		if (current.text !== prepared.text) return false;
+		prepared = current;
+		return true;
+	}
 	let reviewed = false;
 	return {
 		trace: result.trace,
@@ -495,19 +523,29 @@ async function prepare(ctx: Context, slot: Slot, p: Preferences) {
 			reviewed =
 				(combined && choice?.kind === "weather") || (await currentReview(ctx, slot, p, choice));
 			return (
-				(await agenda()) === text && (await Promise.all(guards.map((fn) => fn()))).every(Boolean)
+				(await validateAgenda()) && (await Promise.all(guards.map((fn) => fn()))).every(Boolean)
 			);
 		},
 		send: async (_key: string, selected: boolean) => {
 			const reported = finance.reported();
+			// The slot is already reserved. Keep the cross-slot notice suppressed even for uncertain sends.
+			const notes: Awaited<ReturnType<typeof pendingCollections>> = [];
+			for (const note of prepared.collections) {
+				if (await ledger.markSent(note.key, tick).catch(() => false)) notes.push(note);
+			}
 			await send(
 				ctx,
 				slot,
-				text + finance.suffix(selected),
+				includeCollections(prepared.text, notes) + finance.suffix(selected),
 				selected ? choice : undefined,
 				finance.budget,
 				selected,
-			).catch((error) => trackFailure(ctx.log, slot, error));
+				notes.length ? day : undefined,
+			).catch(async (error) => {
+				if (rejected(error))
+					for (const note of notes) await ledger.release(note.key, tick).catch(() => undefined);
+				return trackFailure(ctx.log, slot, error);
+			});
 			if (reported) ctx.log.markGoalReport(slot);
 		},
 	};

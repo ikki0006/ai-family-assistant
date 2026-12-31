@@ -132,12 +132,9 @@ export function Lists({ lists }: { lists: SharedList[] }) {
 		</div>
 	);
 }
-function hour(value: number) {
-	return `${String(value).padStart(2, "0")}:00`;
-}
 export function Collections({ schedule }: { schedule: CollectionCalendar | null }) {
 	if (!schedule) return <Empty text="収集カレンダーは未登録です。" />;
-	const { today, days, rules, hours, validFrom, validThrough } = schedule;
+	const { today, days, rules, validFrom, validThrough } = schedule;
 	if (today > validThrough)
 		return <Empty text={`収集カレンダーは${validThrough}で期限切れです。`} />;
 	return (
@@ -147,7 +144,7 @@ export function Collections({ schedule }: { schedule: CollectionCalendar | null 
 				<div>
 					<p className="text-sm font-semibold">LINEの通知時刻</p>
 					<p className="mt-1 font-bold sm:text-xl">
-						前日 {hour(hours.evening)} ・ 当日 {hour(hours.morning)}
+						夜のまとめで翌日分、朝のまとめで当日分（有効な時間帯のみ）
 					</p>
 				</div>
 			</div>

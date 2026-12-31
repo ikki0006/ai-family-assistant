@@ -27,6 +27,7 @@ export type Route = {
 	mode: ConversationMode;
 	answered?: boolean;
 	continued?: boolean;
+	collection?: boolean;
 	clarification?: string | undefined;
 	thread?: string;
 	start?: boolean;
@@ -152,7 +153,8 @@ function classify(
 		thread,
 	} = answers;
 	const response = responseRoute(read, improvement, intent);
-	if (input.investigation && !input.passive) return investigationRoute(input, response, intent);
+	if (input.investigation && !input.passive)
+		return investigationRoute(input, response, intent, answers.relation);
 	if (input.passive && !certain(direct) && requiresRecipient(response)) return { mode: "observe" };
 	const linked = linkedRoute(input, answers, response);
 	if (linked) return linked;
@@ -178,11 +180,19 @@ function investigationRoute(
 	input: RoutingInput,
 	response: Route,
 	intent?: { choice: string; confidence: number },
+	relation?: { choice: string; confidence: number },
 ): Route {
+	if (input.previous && input.quotedThread && relation?.choice === "collection")
+		return quotedNotice(response, input.quotedThread, relation);
 	const anchor = input.quotedThread ? { thread: input.quotedThread } : {};
 	if (response.intent) return { ...response, ...anchor };
 	return intent?.choice === "investigate" && intent.confidence >= 0.9
-		? { mode: "respond", improvement: "investigate", ...anchor }
+		? {
+				mode: "respond",
+				improvement: "investigate",
+				...(input.previous ? { continued: true } : {}),
+				...anchor,
+			}
 		: { mode: "read", ...anchor };
 }
 function responseRoute(
@@ -241,7 +251,7 @@ export function relationRoute(
 	response: Route = { mode: "respond" },
 ): Route | undefined {
 	const choice = relation && relation.confidence >= 0.9 ? relation.choice : "";
-	const previous = ["departure", "relative", "continuation"].includes(choice)
+	const previous = ["departure", "relative", "continuation", "collection"].includes(choice)
 		? input.previous
 		: undefined;
 	if (choice === "independent") return;
@@ -277,6 +287,7 @@ function continuedRoute(
 		thread,
 		approval: true,
 		continued: true,
+		...(choice === "collection" ? { collection: true } : {}),
 		clarification: clarification(latest.text, prior.text, choice),
 	};
 }
@@ -328,6 +339,8 @@ function quotedNotice(
 ): Route {
 	if (relation && relation.confidence >= 0.9) {
 		if (relation.choice === "independent") return { ...response, approval: true };
+		if (relation.choice === "collection")
+			return { ...response, thread, continued: true, approval: true, collection: true };
 		if (relation.choice === "continuation")
 			return { ...response, thread, continued: true, approval: true };
 	}

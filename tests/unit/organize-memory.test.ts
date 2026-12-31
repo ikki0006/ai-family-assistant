@@ -89,7 +89,7 @@ it("handles inventory and explicit memory commands without model interpretation"
 		now,
 	);
 	expect(text).toContain("停止中");
-	expect(text).toContain("前日23時／当日8時");
+	expect(text).toContain("有効な夜のまとめで翌日分、朝のまとめで当日分");
 	expect(text).toContain("月曜日");
 	expect(text).toContain("収集なし");
 });

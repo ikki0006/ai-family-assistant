@@ -34,6 +34,18 @@ export interface TurnPlan {
 	listVersion?: number;
 	commit?: () => Promise<string>;
 }
+export type ReadEvidence = { name: string; output: string };
+function keepEvidence(tool: ReadTool, evidence: ReadEvidence[]): ReadTool {
+	if (tool.answerOnly) return tool;
+	return {
+		...tool,
+		async read(args) {
+			const output = await tool.read(args);
+			evidence.push({ name: tool.name, output });
+			return output;
+		},
+	};
+}
 export interface AgentTurn {
 	readOnly?: boolean;
 	calendar?:
@@ -47,7 +59,7 @@ export interface AgentTurn {
 	requireApproval?: boolean;
 	allowRemember?: boolean;
 
-	search?: () => Promise<ConversationReply>;
+	search?: (evidence: ReadEvidence[]) => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
 	remember: (text: string) => Promise<string | null>;
 }
@@ -69,7 +81,12 @@ export async function runAgent(
 		now: Date.now(),
 	};
 	const inventory = lineInventory(ctx, latest.text, turn.readOnly);
-	const result = await select(input, [...inventory.reads, ...(turn.historyTools ?? [])]);
+	const evidence: ReadEvidence[] = [];
+	const tools = [...inventory.reads, ...(turn.historyTools ?? [])];
+	const result = await select(
+		input,
+		tools.map((tool) => keepEvidence(tool, evidence)),
+	);
 	if ("text" in result) return answer(result.text);
 	const { selected } = result;
 	switch (selected.kind) {
@@ -106,7 +123,7 @@ export async function runAgent(
 			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 		}
 		case "search_web": {
-			const reply = await turn.search?.();
+			const reply = await turn.search?.(evidence);
 			return {
 				answer: reply?.text ?? "検索は現在利用できません。",
 				choices: reply?.choices ?? [],

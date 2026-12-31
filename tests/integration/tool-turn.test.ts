@@ -3929,6 +3929,7 @@ function reviewTrace(sql: SqlStorage) {
 	expect(trace).not.toMatch(/架空|2023|321円|手提げ/);
 	return JSON.parse(trace);
 }
+// Regression for the original symptom. Only the public query should omit the task.
 it("probe A: task output is lost when search builds a fresh input", async () => {
 	const marker = "架空の紫の手提げ袋を返却";
 	await withAgent(async (_, run, send, _answers, _buttons, _click, sql) => {
@@ -3962,7 +3963,7 @@ it("probe A: task output is lost when search builds a fresh input", async () => 
 			.mockResolvedValueOnce(response("list_tasks"))
 			.mockResolvedValueOnce(response("search_web"))
 			.mockResolvedValueOnce(modelText('{"query":"架空の北館 営業時間"}'))
-			.mockResolvedValueOnce(modelText("確認結果です。"));
+			.mockResolvedValueOnce(modelText(`${marker}は北館が休館のため次の開館日に。`));
 		await send("架空の北館の開館状況と家族タスクを踏まえて行く順番を提案して");
 		const has = (n: number, t: string) =>
 			JSON.stringify(run.mock.calls[n]?.[0].query.contents).includes(t);
@@ -3970,11 +3971,15 @@ it("probe A: task output is lost when search builds a fresh input", async () => 
 		expect(has(2, marker)).toBe(false);
 		expect(sent).toEqual(["架空の北館 営業時間"]);
 		expect(has(3, "架空の北館は臨時休館です")).toBe(true);
-		expect(has(3, marker)).toBe(false);
+		expect(has(3, marker)).toBe(true);
+		expect(answers[0]).toContain(marker);
 		expect(answers[0]).toContain("https://example.test/north");
 		expect(reviewTrace(sql)).toMatchObject({
 			stop: "search",
-			reads: { tasks: ["selected", "returned"], search: ["selected", "returned", "included"] },
+			reads: {
+				tasks: ["selected", "returned", "included"],
+				search: ["selected", "returned", "included"],
+			},
 		});
 	});
 });

@@ -597,7 +597,10 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			...(this.env.TAVILY_API_KEY?.trim()
-				? { search: () => this.searchAnswer(context(instructions), deadline, route, job) }
+				? {
+						search: (reads) =>
+							this.searchAnswer(context(instructions), deadline, route, job, reads),
+					}
 				: {}),
 			allowImprovement:
 				!job.passive && (!requireApproval || !job.followupId || Boolean(this.quoted(job))),
@@ -718,6 +721,7 @@ export class ConversationPlanner {
 		deadline: number,
 		route: Routed,
 		job: GenerationJob,
+		reads: import("../application/agent/run-agent").ReadEvidence[],
 	) {
 		const { snapshot } = route;
 		this.searched = true;
@@ -768,6 +772,12 @@ export class ConversationPlanner {
 						},
 					}
 				: undefined,
+			{
+				reads,
+				included: () => {
+					for (const item of reads) this.log.evidence(item.name, "included");
+				},
+			},
 		);
 	}
 }

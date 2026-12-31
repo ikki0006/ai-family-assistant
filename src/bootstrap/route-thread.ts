@@ -283,6 +283,7 @@ export async function routeThread(
 		log.failure("conversation_decision_failed");
 		route = { mode: "observe", unavailable: true };
 	}
+	if (route.unavailable) log.trace.failure = "routing";
 	route = acknowledgeResend(store, input, route, log);
 	if (
 		!route.continued &&
@@ -377,6 +378,9 @@ function recordRoute(
 		traceRoute(log, input, route);
 		if (route.intent === "preferences") store.settingsSource(latest.id);
 		const { address, proof } = reviewAddress(store, route, job, snapshot, latest.id);
+		log.trace.route = log.trace.failure === "routing" ? "unavailable" : route.mode;
+		log.trace.recipient = address;
+		log.trace.reference = !!(proof || input.quotedThread || input.previousSource);
 		store.reviews.start(
 			latest.id,
 			route.unavailable ? "unavailable" : route.mode,

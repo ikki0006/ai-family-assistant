@@ -388,6 +388,7 @@ export class ConversationPlanner {
 				error instanceof MessageTooLongError ? "conversation_message_too_long" : stage,
 			);
 			if (mode === "suggest") return;
+			this.log.trace.failure ??= stage === "conversation_link_failed" ? "read" : "answer";
 			this.rateLimited = isRateLimit(error);
 			const label = {
 				conversation_context_failed: "会話の準備",

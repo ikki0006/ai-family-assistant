@@ -350,6 +350,7 @@ export function Briefings({ api }: { api: BriefingApi }) {
 								}}
 							/>
 							{query.data.stats && <Results stats={query.data.stats} />}
+							<TurnResults turns={query.data.stats?.turns} />
 							<AreaReviews rows={query.data.stats?.areas} />
 							<JobReview review={query.data.stats?.secretary} />
 							{query.data.stats?.secretary?.statementFailures ? (
@@ -547,6 +548,26 @@ function Results({ stats: s }: { stats: BriefingStats }) {
 	);
 }
 
+function TurnResults({ turns: t }: { turns: BriefingStats["turns"] }) {
+	if (!t) return null;
+	return (
+		<details className="mt-4 space-y-2 border-t pt-4 text-sm">
+			<summary className="font-bold">会話の診断（過去30日）</summary>
+			<p>
+				応答の見送り {t.observed}件　根拠不足 {t.incomplete}件
+			</p>
+			<p>最初に失敗した段階</p>
+			<p>
+				宛先・意図の判定 {t.routing}件　情報の取得 {t.read}件　回答 {t.answer}件　操作 {t.operation}
+				件
+			</p>
+			<p>送信結果が不明 {t.delivery}件</p>
+			<p className="text-muted-foreground">
+				記録開始後の集計です。見送りには家族同士の会話が含まれます。再取得で回復した場合も最初の失敗に数えます。
+			</p>
+		</details>
+	);
+}
 function AreaReviews({ rows }: { rows: BriefingStats["areas"] | undefined }) {
 	return (
 		<section className="mt-4 space-y-3 border-t pt-4 text-sm" aria-label="機能別の振り返り">

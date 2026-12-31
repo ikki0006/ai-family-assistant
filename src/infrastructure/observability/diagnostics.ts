@@ -64,6 +64,13 @@ export function conversationLog(receivedAt?: number) {
 	}
 	const observed: ObservedTools = {};
 	const trace = {
+		route: undefined as "unavailable" | "observe" | "read" | "respond" | "suggest" | undefined,
+		recipient: undefined as "direct" | "continuation" | "passive" | undefined,
+		reference: false,
+		result: undefined as "incomplete" | "mismatch" | "verified" | undefined,
+		delivery: "none" as "none" | "unknown" | "accepted",
+		operation: undefined as "attempt" | "failed" | "returned" | undefined,
+		failure: undefined as "routing" | "read" | "answer" | "operation" | "delivery" | undefined,
 		ungrounded: undefined as true | undefined,
 		topic: "new" as "new" | "matched" | "quoted",
 		purpose: "conversation",
@@ -81,6 +88,7 @@ export function conversationLog(receivedAt?: number) {
 	function evidence(name: string, stage: ReadStage) {
 		const area = toolArea(name);
 		if (!area) return;
+		if (stage === "failed") trace.failure ??= "read";
 		const stages = trace.reads[area] ?? [];
 		trace.reads[area] = stages;
 		if (!stages.includes(stage)) stages.push(stage);
@@ -114,8 +122,13 @@ export function conversationLog(receivedAt?: number) {
 					: message;
 			return `【${label}${detail ? `／${detail}` : ""}】${guidance}（確認コード ${reference}）`;
 		},
+		operation(changing: boolean, ok?: boolean) {
+			if (changing) trace.operation = ok === undefined ? "attempt" : ok ? "returned" : "failed";
+			if (ok === false) trace.failure ??= changing ? "operation" : "read";
+		},
 		beginDelivery() {
 			sending = true;
+			trace.delivery = "unknown";
 		},
 		get sending() {
 			return sending;

@@ -111,6 +111,31 @@ const amounts = [
 ];
 export const probeLabels = [
 	...Object.keys(signals),
+	"route:observe",
+	"route:unavailable",
+	"route:respond",
+	"route:read",
+	"route:suggest",
+	"recipient:direct",
+	"recipient:passive",
+	"recipient:continuation",
+	"reference",
+	"delivery:accepted",
+	"delivery:none",
+	"delivery:unknown",
+	"mismatch",
+	"incomplete",
+	"verified",
+	"blocked",
+	"privateQuery",
+	"invalidNetwork",
+	"unrecognized",
+	"combined",
+	"failed:routing",
+	"failed:read",
+	"failed:answer",
+	"failed:operation",
+	"failed:delivery",
 	...amounts.map((v) => `y${v}`),
 	"reply",
 	"observe",
@@ -142,4 +167,40 @@ export function contentSignals(reply: string) {
 		if (amounts.includes(n)) tokens.push(`y${n}`);
 	}
 	return [...new Set(tokens)];
+}
+
+// Observed follow-up positions of the first #156 runs. A reply may include an error.
+// Compare the same positions again after rerunning both revisions with diagnostics.
+export const baseline: Record<ProbeId, string> = {
+	SK01: "--",
+	SK04: "--",
+	SK05: "+-",
+	SK07: "++",
+	SK09: "+-",
+	SK13: "-",
+	SK14: "-",
+	SK17: "",
+	SK19: "++",
+	SK20: "--",
+	SK25: "++",
+};
+export function compareFollowups(id: ProbeId, before: string[][], after: string[][]) {
+	return [...baseline[id]].map((_, i) => {
+		const read = (row: string[] | undefined) => {
+			if (!row || row.includes("route:unavailable")) return;
+			if (row.includes("route:observe") || row.includes("route:suggest")) return false;
+			if (row.includes("route:respond") || row.includes("route:read")) return true;
+		};
+		const a = read(before[i + 1]);
+		const b = read(after[i + 1]);
+		const delta =
+			a === undefined || b === undefined
+				? "unknown"
+				: a === b
+					? "same"
+					: b
+						? "improved"
+						: "regressed";
+		return { id, step: i + 2, delta };
+	});
 }

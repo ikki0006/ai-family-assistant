@@ -12,6 +12,7 @@ import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
 	previous: string[];
+	onEvidence?: (stage: "failed" | "returned" | "included") => void;
 	latest: string;
 	priorAnswer?: string;
 	advice?: boolean;
@@ -105,12 +106,15 @@ export async function answerWithSearch(
 			results = [{ title: request?.previous[0] ?? "収集日程", ...page }];
 		} else results = await search.search(target.query);
 	} catch {
+		request?.onEvidence?.("failed");
 		return unavailable("検索に失敗しました。最新情報は未確認です。");
 	}
+	request?.onEvidence?.("returned");
 	if (!results.length) return unavailable("検索しましたが、参考になる情報が見つかりませんでした。");
 	const evidence = withEvidence(context, results, now);
 	if (!evidence) return unavailable("検索資料が収まりませんでした。");
 	const answer = await generator.generate(evidence.input);
+	request?.onEvidence?.("included");
 	const sources = evidence.sources
 		.slice(0, 3)
 		.filter((r) => r.url.length <= 300)

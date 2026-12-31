@@ -3921,3 +3921,134 @@ it("can check public hours after a read without sending the private result to th
 		["other", "other"],
 	);
 });
+
+function reviewTrace(sql: SqlStorage) {
+	const trace = sql
+		.exec<{ trace: string }>("SELECT trace FROM turn_reviews ORDER BY rowid DESC LIMIT 1")
+		.one().trace;
+	expect(trace).not.toMatch(/架空|2023|321円|手提げ/);
+	return JSON.parse(trace);
+}
+it("probe A: task output is lost when search builds a fresh input", async () => {
+	const marker = "架空の紫の手提げ袋を返却";
+	await withAgent(async (_, run, send, _answers, _buttons, _click, sql) => {
+		run.mockResolvedValueOnce(
+			response("create_task", { ...entry, title: marker, names: ["自分"] }),
+		);
+		await send("来週から毎週自分の担当として準備タスクを登録");
+		expect(reviewTrace(sql)).toMatchObject({ stop: "operation" });
+		expect((await createFamilyTasks(db).load(group)).tasks.some((t) => t.title === marker)).toBe(
+			true,
+		);
+	});
+	await withAgent(async (instance, run, send, answers, _buttons, _click, sql) => {
+		Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+		const original = globalThis.fetch;
+		const sent: string[] = [];
+		globalThis.fetch = async (url, init) => {
+			if (!String(url).includes("tavily")) return original(url, init);
+			sent.push(JSON.parse(String(init?.body)).query);
+			return Response.json({
+				results: [
+					{
+						title: "営業日",
+						content: "架空の北館は臨時休館です",
+						url: "https://example.test/north",
+					},
+				],
+			});
+		};
+		run
+			.mockResolvedValueOnce(response("list_tasks"))
+			.mockResolvedValueOnce(response("search_web"))
+			.mockResolvedValueOnce(modelText('{"query":"架空の北館 営業時間"}'))
+			.mockResolvedValueOnce(modelText("確認結果です。"));
+		await send("架空の北館の開館状況と家族タスクを踏まえて行く順番を提案して");
+		const has = (n: number, t: string) =>
+			JSON.stringify(run.mock.calls[n]?.[0].query.contents).includes(t);
+		expect(has(1, marker)).toBe(true);
+		expect(has(2, marker)).toBe(false);
+		expect(sent).toEqual(["架空の北館 営業時間"]);
+		expect(has(3, "架空の北館は臨時休館です")).toBe(true);
+		expect(has(3, marker)).toBe(false);
+		expect(answers[0]).toContain("https://example.test/north");
+		expect(reviewTrace(sql)).toMatchObject({
+			stop: "search",
+			reads: { tasks: ["selected", "returned"], search: ["selected", "returned", "included"] },
+		});
+	});
+});
+it("probe B: asset tool terminates without further planning", async () => {
+	await assetPanel(db, group).saveSpending({
+		month: "2023-04",
+		version: 0,
+		source: "架空カード",
+		complete: true,
+		entries: [{ day: "2023-04-02", key: "x", shop: "架空専門店", yen: 321 }],
+	});
+	await withAgent(
+		async (instance, run, send, answers, _buttons, _click, sql) => {
+			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
+			const original = globalThis.fetch;
+			let count = 0;
+			globalThis.fetch = async (url, init) => {
+				if (String(url).includes("tavily")) {
+					count++;
+					return Response.json({ results: [] });
+				}
+				return original(url, init);
+			};
+			run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			await send("2023年4月の支出を見て業種を確かめてから分類の案をお願い");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("search_web");
+			expect(answers[0]).toContain("321円");
+			expect(run).toHaveBeenCalledTimes(1);
+			expect(count).toBe(0);
+			expect(reviewTrace(sql)).toMatchObject({
+				stop: "direct",
+				reads: { assets: ["selected", "direct"] },
+			});
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		["other"],
+	);
+});
+it("probe C: unsupported refusal passes if a plain response is selected", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			const reply = "台帳へのアクセス手段がありません。";
+			run.mockResolvedValueOnce(modelText(reply));
+			await send("修正済みだよ。2023年4月の利用明細も見せて");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("read_family_assets");
+			expect(answers[0]).toEqual(reply);
+			expect(run).toHaveBeenCalledTimes(1);
+			expect(reviewTrace(sql)).toMatchObject({ purpose: "respond", stop: "plain", reads: {} });
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		["other"],
+	);
+});
+it("probe D: direct spending returns the right month without generation", async () => {
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			await send("修正済みだよ。2023年4月の利用明細も見せて");
+			expect(answers[0]).toContain("2023-04");
+			expect(run).not.toHaveBeenCalled();
+			expect(reviewTrace(sql)).toMatchObject({ purpose: "spending", stop: "direct" });
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		["spending"],
+	);
+});

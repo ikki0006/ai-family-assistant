@@ -223,23 +223,29 @@ async function runTurns(
 	let available = tools;
 	let allowed = commands.filter((t) => !t.afterRead);
 	const seen = new Set<string>();
+	const inputs: string[] = [];
+	function completed(result: AgentResult) {
+		for (const name of inputs) diagnostics?.evidence?.(name, "included");
+		return result;
+	}
 	for (const tool of [...tools, ...allowed]) diagnostics?.tool?.(tool.name, true);
 	// Reads can refine the next lookup. A write can only follow its own initial inventory.
 	for (let round = 0; round < 3; round++) {
 		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
-		if (!available.length && !allowed.length) return { text: readCompletion(raw) };
+		if (!available.length && !allowed.length) return completed({ text: readCompletion(raw) });
 		const command = selectedCommand(raw, allowed);
 		if (command) return command;
 		const next = await readCalls(raw, available, seen, diagnostics);
-		if (!next) return { text: readCompletion(raw) };
+		if (!next) return completed({ text: readCompletion(raw) });
 		if (next === "repeat") break;
 		if (next.directReply !== undefined) return { text: next.directReply };
+		inputs.push(...next.names);
 		turns = [...turns, ...next.turns];
 		if (next.answerOnly) break;
 		allowed = followupCommands(commands, next.names, round);
 		available = remainingReads(tools, seen);
 	}
-	return finalAnswer(await readResponse(await request(turns, []), diagnostics));
+	return completed(finalAnswer(await readResponse(await request(turns, []), diagnostics)));
 }
 
 function finalAnswer(final: unknown): AgentResult {
@@ -294,6 +300,7 @@ async function readCalls(
 	// read-only round with a final answer, without replaying the same reads.
 	if (keys.every((key) => seen.has(key))) return "repeat";
 	for (const key of keys) seen.add(key);
+	for (const { tool } of validated) diagnostics?.evidence?.(tool.name, "selected");
 	const parts = await Promise.all(
 		validated.map(async ({ tool, call }) => ({
 			functionResponse: {
@@ -302,6 +309,7 @@ async function readCalls(
 				response: {
 					output: await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read()).catch(
 						() => {
+							diagnostics?.evidence?.(tool.name, "failed");
 							diagnostics?.failure("conversation_tool_read_failed");
 							throw new Error("Tool read failed");
 						},
@@ -310,7 +318,10 @@ async function readCalls(
 			},
 		})),
 	);
-	for (const { tool } of validated) diagnostics?.tool?.(tool.name);
+	for (const { tool } of validated) {
+		diagnostics?.tool?.(tool.name);
+		if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
+	}
 	return {
 		directReply:
 			validated[0]?.tool.answerOnly === "direct"

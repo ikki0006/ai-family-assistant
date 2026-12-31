@@ -464,7 +464,10 @@ export class ConversationPlanner {
 			(commit) => {
 				this.assetCommit = async () => {
 					this.log.tool("read_family_assets");
-					return commit();
+					this.log.evidence("read_family_assets", "selected");
+					const result = await commit();
+					this.log.evidence("read_family_assets", "direct");
+					return result;
 				};
 			},
 			(result, target) => {
@@ -718,6 +721,7 @@ export class ConversationPlanner {
 	) {
 		const { snapshot } = route;
 		this.searched = true;
+		this.log.evidence("search_web", "selected");
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw Error("Missing search request");
 		const day =
@@ -750,7 +754,12 @@ export class ConversationPlanner {
 				return reserved;
 			},
 			Date.now(),
-			{ previous, latest: latest.text, ...this.publicContext(route, job) },
+			{
+				previous,
+				latest: latest.text,
+				...this.publicContext(route, job),
+				onEvidence: (stage) => this.log.evidence("search_web", stage),
+			},
 			day
 				? {
 						read: async (url) => {

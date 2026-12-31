@@ -343,6 +343,11 @@ function observeOnly(
 	if (route.start || route.thread) store.threads.link(id, thread);
 }
 
+function traceRoute(log: ConversationLog, input: RoutingInput, route: DecisionRoute) {
+	log.trace.topic = input.quotedThread ? "quoted" : route.thread ? "matched" : "new";
+	log.trace.purpose = route.intent ?? (route.advice ? "advice" : route.mode);
+	if (route.mode === "observe") log.trace.stop = "observe";
+}
 function recordRoute(
 	store: SessionConversationStore,
 	route: DecisionRoute,
@@ -355,6 +360,7 @@ function recordRoute(
 	try {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
+		traceRoute(log, input, route);
 		if (route.intent === "preferences") store.settingsSource(latest.id);
 		const { address, proof } = reviewAddress(store, route, job, snapshot, latest.id);
 		store.reviews.start(

@@ -197,8 +197,15 @@ function comparedText(row: CardReview["comparison"]) {
 	const delta = now.net - prior.net;
 	return `両月の1〜${day}日の取込分は前月${yen(prior.net)}（${prior.count}件）、当月${yen(now.net)}（${now.count}件）。${delta ? `${yen(Math.abs(delta))}${delta > 0 ? "増" : "減"}` : "同額"}です。月全体の増減は未確定です。`;
 }
+function byCard(cards: CardReview["cards"]) {
+	if (cards.length < 2) return [];
+	return cards.map((c) => {
+		const parts = c.purposes.map((p) => `${p.name}${yen(p.yen)}`).join("、");
+		return `${c.source}（${c.complete ? "確認済み" : "取込分のみ"}）${yen(c.total)} ${parts}`;
+	});
+}
 function cardSummary(
-	{ current, shops, total, previous, purposes, comparison, differences }: CardReview,
+	{ current, shops, total, previous, purposes, comparison, differences, cards }: CardReview,
 	detail: boolean,
 ) {
 	if (!current.source) return "";
@@ -209,6 +216,7 @@ function cardSummary(
 		`${Number(current.month.slice(5))}月の${current.source}（${current.complete ? "確認済み" : "取込分のみ"}）`,
 		"利用日ベースです。家計収支には加算しません。",
 		`利用${uses}回、合計${yen(total)}${shops.some((r) => r.refund) ? "（返金を反映）" : ""}`,
+		...byCard(cards.filter((c) => c.active)),
 		comparedText(comparison),
 		...differences
 			.slice(0, 3)

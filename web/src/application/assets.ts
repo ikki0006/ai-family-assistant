@@ -19,7 +19,7 @@ export interface AssetApi {
 		file: { size: number; arrayBuffer(): Promise<ArrayBuffer> },
 		month: string,
 	): Promise<{ rows: SpendingView["current"]["entries"]; skipped: number; paypay: boolean }>;
-	spending(month: string): Promise<SpendingView>;
+	spending(month: string, cardId?: string): Promise<SpendingView>;
 	saveSpending(value: Command["spending"]): Promise<void>;
 	load(): Promise<Portfolio>;
 	change(value: Change): Promise<void>;

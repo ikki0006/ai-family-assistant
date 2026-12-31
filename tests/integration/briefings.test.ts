@@ -11,6 +11,7 @@ import spending from "../../migrations/0024_family_asset_spending.sql?raw";
 import household from "../../migrations/0025_family_asset_household.sql?raw";
 import principal from "../../migrations/0027_household_principal.sql?raw";
 import proposalMigration from "../../migrations/0028_moneytree_household.sql?raw";
+import spendingCards from "../../migrations/0032_spending_cards.sql?raw";
 import { deliverBriefings } from "../../src/application/proactive/deliver";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -34,6 +35,7 @@ beforeAll(async () => {
 		eventTime,
 		funds,
 		spending,
+		spendingCards,
 		household,
 		principal,
 	])

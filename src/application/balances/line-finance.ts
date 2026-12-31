@@ -8,6 +8,7 @@ import { type Proposal, example, invalidCardName, previewHousehold, proposal } f
 type Input = { rows: Row[]; card: string; ocr: boolean };
 type Batch = Input & {
 	type: "batch";
+	cardId?: string | undefined;
 	month: string;
 	version: number;
 	offset: number;
@@ -16,7 +17,7 @@ type Batch = Input & {
 	canComplete: boolean;
 	wasComplete: boolean;
 };
-export type Draft = Proposal | Batch | ({ type: "name" } & Input);
+export type Draft = Proposal | Batch | ({ type: "name"; finishMonth?: string } & Input);
 type Action = FinanceButton["action"];
 type Result = { text: string; draft?: Draft; actions?: [Action, string][] };
 const cancel: [Action, string] = ["cancel", "キャンセル"];
@@ -63,6 +64,21 @@ function validate(input: Input) {
 	)
 		return "日付・利用先・件数を確認してください。保存していません。";
 }
+async function finishMonth(panel: AssetPanel, month: string, source?: string): Promise<Result> {
+	const { cards: choices, current } = await panel.spending(month);
+	const cards = choices.filter((c) => c.active);
+	if (!cards.length || (!source && choices.length === 1)) return finish(current);
+	if (!source && cards.length === 1)
+		return finish((await panel.spending(month, cards[0]?.cardId)).current);
+	const selected = cards.filter((c) => cardName(c.source) === cardName(source ?? ""));
+	const id = selected.length === 1 && selected[0]?.cardId;
+	if (id) return finish((await panel.spending(month, id)).current);
+	return {
+		text: `${month}のどのカードを確認済みにしますか？「カード名は〇〇」の形で送ってください。\n${cards.map((c) => c.source).join("、")}`,
+		draft: { type: "name", finishMonth: month, rows: [], card: "", ocr: false },
+		actions: [cancel],
+	};
+}
 function finish(current: Awaited<ReturnType<AssetPanel["spending"]>>["current"]): Result {
 	if (!current.entries.length || current.complete)
 		return { text: current.complete ? "すでに確認済みです。" : "登録済みの明細がありません。" };
@@ -70,6 +86,7 @@ function finish(current: Awaited<ReturnType<AssetPanel["spending"]>>["current"])
 		type: "batch",
 		month: current.month,
 		card: current.source,
+		cardId: current.cardId,
 		version: current.version,
 		rows: [],
 		offset: 0,
@@ -91,6 +108,23 @@ function registered(current: Awaited<ReturnType<AssetPanel["spending"]>>["curren
 		"円",
 	].join(" ");
 }
+async function existingCard(panel: AssetPanel, month: string, source: string) {
+	const data = await panel.spending(month);
+	const matches = data.cards.filter((c) => cardName(c.source) === cardName(source));
+	if (!matches.length)
+		return {
+			month,
+			version: 0,
+			cardId: "new",
+			complete: false,
+			source: cardName(source),
+			entries: [],
+		};
+	if (matches.length !== 1) return null;
+	if (data.cards.length === 1) return data.current;
+	const { current } = await panel.spending(month, matches[0]?.cardId);
+	return current.version ? current : null;
+}
 async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 	const message = validate(input);
 	if (message) return { text: message };
@@ -101,26 +135,21 @@ async function batch(panel: AssetPanel, input: Input): Promise<Result> {
 			actions: [cancel],
 		};
 	const month = input.rows.map((r) => r.day.slice(0, 7)).sort()[0] ?? "";
-	const { current } = await panel.spending(month);
+	const current = await existingCard(panel, month, input.card);
+	if (!current) return { text: conflict };
 	const incoming = input.rows.filter((r) => r.day.startsWith(month));
 	const rest = input.rows.filter((r) => !r.day.startsWith(month));
 	const base = {
 		type: "batch" as const,
 		month,
 		version: current.version,
-		card: current.entries.length ? current.source : cardName(input.card),
+		card: current.source,
+		cardId: current.cardId,
 		ocr: input.ocr,
 		rest,
 		offset: 0,
 		wasComplete: current.complete,
 	};
-	if (current.entries.length && cardName(current.source) !== cardName(input.card))
-		return display({
-			...base,
-			rows: [],
-			canComplete: false,
-			summary: `${month}は別のカードが登録済みです。1か月に1枚までのため追加できません。`,
-		});
 	const items = preview(
 		current.entries.map((r) => ({ ...r, include: true, duplicate: false })),
 		incoming,
@@ -170,7 +199,7 @@ async function save(panel: AssetPanel, draft: Proposal | Batch, actor: string, c
 		return panel.change(actor, draft.change);
 	}
 	if ((!draft.rows.length && !complete) || (complete && !draft.canComplete)) return "invalid";
-	const { current } = await panel.spending(draft.month);
+	const { current } = await panel.spending(draft.month, draft.cardId);
 	if (current.version !== draft.version) return "conflict";
 	if (
 		!draft.rows.length &&
@@ -180,6 +209,7 @@ async function save(panel: AssetPanel, draft: Proposal | Batch, actor: string, c
 	return panel.saveSpending({
 		...current,
 		source: draft.card,
+		cardId: draft.cardId,
 		entries: [...current.entries, ...draft.rows],
 		complete,
 	});
@@ -191,8 +221,7 @@ async function handleText(
 	old: Draft | undefined,
 	key: string,
 ): Promise<Result> {
-	if (kind === "finish")
-		return finish((await panel.spending(shiftMonth(jst().slice(0, 7), -1))).current);
+	if (kind === "finish") return finishMonth(panel, shiftMonth(jst().slice(0, 7), -1));
 	if (kind === "help") return { text: help };
 	if (kind === "change" || kind === "draft") {
 		const data = await panel.planning();
@@ -205,6 +234,7 @@ async function handleText(
 		};
 	}
 	if (invalidCardName(text)) return { text: "カード番号を含まない短い呼び名で指定してください。" };
+	if (old?.type === "name" && old.finishMonth) return finishMonth(panel, old.finishMonth, text);
 	return old?.type === "name"
 		? batch(panel, { ...old, card: text })
 		: { text: "先に明細を送ってください。" };

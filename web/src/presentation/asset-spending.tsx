@@ -171,12 +171,13 @@ function Importer({
 	async function save() {
 		if (
 			!window.confirm(
-				`${c.month} の明細を選択した${checked.length}件で保存します。未選択の明細は除外されます。`,
+				`${c.month} の${source}の明細を選択した${checked.length}件で保存します。未選択の明細は除外されます。`,
 			)
 		)
 			return;
 		await api.saveSpending({
 			...c,
+			...(!c.version ? { cardId: "new" } : {}),
 			source,
 			complete,
 			entries: checked.map(({ key, shop, day, yen }) => ({
@@ -201,7 +202,7 @@ function Importer({
 					<input
 						className={field}
 						maxLength={80}
-						readOnly={c.entries.length > 0}
+						readOnly={c.version > 0}
 						value={source}
 						onChange={(e) => {
 							name(e.target.value);
@@ -244,6 +245,9 @@ function Importer({
 					/>
 					月末までの利用がすべてそろった（終了した月のみ）
 				</label>
+				{!checked.length && (
+					<p>0件で保存すると、確認済みなら利用0円、未確認なら集計対象外になります。</p>
+				)}
 				{error && <p role="alert">{error}</p>}
 				{[...marked].map((shop) => (
 					<label key={shop} className="flex items-center gap-2 break-all">
@@ -269,12 +273,14 @@ function Importer({
 	);
 }
 function Monthly({
+	leave,
 	api,
 	month,
 	today,
 	changed,
 	refresh,
 }: {
+	leave: () => boolean;
 	refresh: () => void;
 	changed: (d: boolean) => void;
 	api: AssetApi;
@@ -282,13 +288,18 @@ function Monthly({
 	today: string;
 }) {
 	const [view, set] = useState<SpendingView | null>();
+	const [selected, select] = useState("all");
+	const [cards, options] = useState<SpendingView["cards"]>([]);
 	const [revision, reload] = useState(0);
 	useEffect(() => {
 		let active = true;
+		if (selected === "new") return;
 		if (revision > 0) set(undefined);
-		void api.spending(month).then(
+		void api.spending(month, selected).then(
 			(v) => {
-				if (active) set(v);
+				if (!active) return;
+				if (selected === "all") options(v.cards ?? []);
+				set(v);
 			},
 			() => {
 				if (active) set(null);
@@ -297,7 +308,7 @@ function Monthly({
 		return () => {
 			active = false;
 		};
-	}, [api, month, revision]);
+	}, [api, month, revision, selected]);
 	if (!view)
 		return view === null ? (
 			<p role="alert">明細を取得できませんでした。</p>
@@ -306,21 +317,60 @@ function Monthly({
 		);
 	return (
 		<>
-			{view.current.version > 0 && <Breakdown view={view} />}
-			<div onChangeCapture={() => changed(true)}>
-				<Importer
-					key={view.current.version}
-					api={api}
-					view={view}
-					today={today}
-					refresh={() => {
-						changed(false);
-						refresh();
-						set(undefined);
-						reload((n) => n + 1);
-					}}
-				/>
-			</div>
+			{cards.length > 0 && (
+				<label className="block">
+					対象カード
+					<select
+						className={field}
+						value={selected}
+						onChange={(e) => {
+							if (!leave()) return;
+							const id = e.target.value;
+							if (id === "new")
+								set({
+									...view,
+									current: { month, entries: [], source: "", complete: false, version: 0 },
+									suggestion: null,
+								});
+							else set(undefined);
+							select(id);
+						}}
+					>
+						<option value="all">{cards.length > 1 ? "家族合計" : cards[0]?.source}</option>
+						{cards.length > 1 &&
+							cards.map((c) => (
+								<option key={c.cardId} value={c.cardId}>
+									{c.source}（
+									{c.complete ? "確認済み" : c.active === false ? "対象外" : "取込分のみ"}）
+								</option>
+							))}
+						<option value="new">別のカードを追加</option>
+					</select>
+				</label>
+			)}
+			{selected !== "new" &&
+				(view.cards?.some((c) => c.active !== false) ?? view.current.version > 0) && (
+					<Breakdown view={view} />
+				)}
+			{selected === "all" && cards.length > 1 ? (
+				<p>明細の確認・変更は対象カードを選んでください。</p>
+			) : (
+				<div onChangeCapture={() => changed(true)}>
+					<Importer
+						key={selected + view.current.version}
+						api={api}
+						view={view}
+						today={today}
+						refresh={() => {
+							changed(false);
+							refresh();
+							set(undefined);
+							select("all");
+							reload((n) => n + 1);
+						}}
+					/>
+				</div>
+			)}
 		</>
 	);
 }
@@ -379,6 +429,7 @@ export function Spending({
 					</Button>
 					{month && month <= today && (
 						<Monthly
+							leave={leave}
 							changed={dirtyState}
 							refresh={refresh}
 							key={month + serial}

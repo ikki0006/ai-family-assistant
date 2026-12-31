@@ -13,6 +13,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | --- | --- | --- |
 | [0071](0071-recipient-scope.md) | route-conversation route-thread conversation-planner | 宛先の三択と応答範囲を保ち、限定継続では単一の取得元だけを読む。 |
 | [0072](0072-delivered-order.md) | reply-targets delivered-order review-month | 送達した順番を保ち、現在の対象・期間を再照合する。 |
+| [0073](0073-card-references.md) | spending assets line-finance | 家族内のカードIDと月ごとに照合し、複数枚の取り違えを防ぐ。 |
 | [0067](0067-sent-replies.md) | sent-replies family-conversation-agent | 家族LINEへ送った返信・まとめは本文を履歴に残す。最新の金額・予定は再照会し、以前の発言を承認に使わない。 |
 | [0070](0070-verified-followup.md) | route-conversation routing-context gemini-decisions | 本人に配信した単一の参照先と宛先・目的が一致した場合、読み取りだけを続ける。 |
 | [0069](0069-family-rules.md) | memory-rules memory-rule period spending | 休止期間と費目の設定は明示依頼と本人承認後に長期記憶に結ぶ。推定では適用せず、根拠削除で外す。 |

@@ -77,7 +77,13 @@ const command = z.discriminatedUnion("type", [
 export type AssetInput = z.output<typeof command>;
 
 const period = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/);
+const card = z.string().regex(/^[0-9a-f]{32}$/);
+const selection = z.object({
+	month: period,
+	selected: z.union([z.literal("all"), card]).optional(),
+});
 const spending = z.strictObject({
+	cardId: z.union([card, z.literal("new")]).optional(),
 	month: period,
 	version: z.int().nonnegative(),
 	source: name.min(1),
@@ -110,9 +116,19 @@ export function assetRouter(panel?: AssetPanel) {
 	return new Hono<WebContext>()
 		.get("/api/spending", async (c) => {
 			if (!panel || !c.get("owner")?.trim()) return c.json({ error: "forbidden" }, 403);
-			const m = period.safeParse(c.req.header("X-Family-Month"));
-			if (!m.success) return c.json({ error: "invalid" }, 400);
-			return c.json(await panel.spending(m.data), 200);
+			const query = selection.safeParse({
+				month: c.req.header("X-Family-Month"),
+				selected: c.req.header("X-Family-Card"),
+			});
+			if (!query.success) return c.json({ error: "invalid" }, 400);
+			const { month, selected } = query.data;
+			const cardId = selected === "all" ? undefined : selected;
+			const result = await panel.spending(month, cardId);
+			if (!selected && result.cards.length > 1) return c.json({ error: "conflict" }, 409);
+			if (cardId && !result.current.cardId) return c.json({ error: "not_found" }, 404);
+			// Legacy editors spread the whole current object into a month-only POST.
+			if (!selected) result.current.cardId = undefined;
+			return c.json(result, 200);
 		})
 		.post("/api/spending", bodyLimit({ maxSize: 524288 }), async (c) => {
 			if (!panel || !validPost(c)) return c.json({ error: "forbidden" }, 403);

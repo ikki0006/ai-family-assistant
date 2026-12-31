@@ -1060,8 +1060,27 @@ it("links the approved document and revises it only in the original thread after
 	);
 });
 
-it("clarifies a departure range before a relative reminder even when Decisions would observe", async () => {
+const noon = Date.parse(`${at.slice(0, 10)}T12:00:00+09:00`) - 86400000;
+async function withAgentAt(time: number, ...args: Parameters<typeof withAgent>) {
+	const [test, ...options] = args;
 	await withAgent(
+		async (...context) => {
+			// Preserve the order of user and assistant messages within a multi-turn test.
+			let elapsed = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => time + elapsed++);
+			try {
+				await test(...context);
+			} finally {
+				clock.mockRestore();
+			}
+		},
+		...options,
+	);
+}
+
+it("clarifies a departure range before a relative reminder even when Decisions would observe", async () => {
+	await withAgentAt(
+		noon,
 		async (_, run, send, answers, buttons, click, sql) => {
 			const repo = createReminderRepository(db);
 			const before = await repo.list(group);
@@ -2229,7 +2248,8 @@ it("uses the shared one-off intent to correct a false claim after a paraphrased 
 	);
 });
 it("corrects a fabricated success without a second generation or write", async () => {
-	await withAgent(
+	await withAgentAt(
+		noon,
 		async (_, run, send, answers, buttons, _click, sql) => {
 			const repo = createReminderRepository(db);
 			const before = await repo.list(group);
@@ -2959,6 +2979,48 @@ it.each(["household", "spending"])(
 			0,
 			[],
 			[view, "other"],
+		);
+	},
+);
+
+it.each([0, 1, 2])(
+	"resolves a late-night reminder only through the chosen date button (%i)",
+	async (index) => {
+		await withAgentAt(
+			Date.parse("2032-12-31T01:10:00+09:00"),
+			async (_, run, send, answers, buttons, click) => {
+				const repo = createReminderRepository(db);
+				const before = await repo.list(group);
+				const title = "図書館に本を返しましょう。";
+				run.mockResolvedValueOnce(
+					response("create_reminder", { title, kind: "once", at: "2033-01-01T13:00:00+09:00" }),
+				);
+				await send("あした13時に本を返すのを忘れないようにして");
+				expect(answers[0]).toContain("12/31 13:00");
+				expect(answers[0]).toContain("01/01 13:00");
+				expect(await repo.list(group)).toEqual(before);
+				const choice = buttons[0]?.[index];
+				const other = buttons[0]?.[index === 0 ? 1 : 0];
+				if (!choice || !other) throw Error("Missing date button");
+				await click(choice);
+				await click(other);
+				expect(answers.at(-1)).toContain("期限切れ");
+				expect(run).toHaveBeenCalledOnce();
+				const rows = await repo.list(group);
+				if (index === 2) expect(rows).toEqual(before);
+				else {
+					expect(rows).toHaveLength(before.length + 1);
+					expect(rows.find((r) => !before.some((old) => old.id === r.id))?.next_at).toBe(
+						Date.parse(`${index === 0 ? "2032-12-31" : "2033-01-01"}T13:00:00+09:00`),
+					);
+				}
+			},
+			1,
+			[],
+			false,
+			0,
+			[],
+			["once"],
 		);
 	},
 );

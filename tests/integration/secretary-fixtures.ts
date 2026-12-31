@@ -362,8 +362,8 @@ export function inspectedPeriods() {
 				for (const c of data) periods.add(c.current.month);
 				return data;
 			},
-			async monthlyReview(target) {
-				const data = await panel.monthlyReview(target);
+			async monthlyReview(...args) {
+				const data = await panel.monthlyReview(...args);
 				const cards = data.cards;
 				periods.add(cards.current.month);
 				if (cards.previous !== null || cards.comparison?.prior)

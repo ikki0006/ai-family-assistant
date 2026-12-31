@@ -44,6 +44,16 @@ it("compares only like coverage and separates gross spending and refunds", () =>
 	expect(
 		comparedPeriod([{ ...prior, source: "別" }, current], current.month, "2031-05-15")?.prior,
 	).toBeUndefined();
+	const short = statement("2031-02", true, [4500]);
+	const march = statement("2031-03", true, [5000]);
+	const later = comparedPeriod([short, march], march.month, "2031-04-01", 30);
+	expect(later?.earlier?.day).toBe(28);
+	expect(
+		comparedPeriod([short, { ...march, complete: false }], march.month, "2031-03-30")?.day,
+	).toBe(later?.earlier?.day);
+	expect(
+		comparedPeriod([{ ...short, source: "別" }, march], march.month, "2031-04-01", 30)?.earlier,
+	).toBeUndefined();
 	const refund = statement(current.month, true, [72000, -2000]);
 	expect(comparedPeriod([refund], refund.month, "2031-06-01")?.now).toMatchObject({
 		gross: 72000,

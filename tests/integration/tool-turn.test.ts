@@ -5409,10 +5409,10 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 	const intents: Record<string, string[]> = {
 		SK01: ["schedule"],
 		SK18: ["spending"],
-		SK20: ["spending"],
+		SK20: Array(5).fill("spending"),
 		SK05: ["spending"],
 		SK07: ["spending"],
-		SK09: ["spending"],
+		SK09: Array(5).fill("spending"),
 		SK21: ["remember", "spending", "remember", "spending", "spending"],
 		SK22: ["remember", "spending", "spending", "spending", "spending"],
 		SK23: ["remember"],
@@ -5618,6 +5618,11 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(input(7)).toContain("候補は書籍");
 						}
 						if (id === "SK17") expect(observations[0]?.reply).toContain("270,000円");
+						if (id === "SK09" || id === "SK20") {
+							expect(result.status, JSON.stringify(result.rows)).toBe("pass");
+							expect(observations.flatMap((x) => x.searches)).toEqual([]);
+							expect(observations.flatMap((x) => x.writes ?? [])).toEqual([]);
+						}
 						if (id === "SK20") {
 							expect(observations[0]?.evidence).toEqual(
 								expect.arrayContaining(["month:2031-04", "month:2031-05"]),
@@ -5634,17 +5639,23 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					received.mockRestore();
 				}
 			},
-			1,
+			id === "SK09" ? 0.92 : 1,
 			id === "SK28" ? recoveryTopics() : ["new", ...Array(story.steps.length).fill("t0")],
 			false,
 			0,
 			id === "SK28"
 				? ["independent", "advice", "continuation", "independent", "independent"]
-				: Array(story.steps.length).fill("continuation"),
+				: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
 			intents[id] ?? [],
 			undefined,
-			id === "SK20"
-				? ["compare_periods"]
+			id === "SK09" || id === "SK20"
+				? [
+						id === "SK20" ? "compare_periods" : "card",
+						"resume_card",
+						id === "SK09" ? "" : "resume_card",
+						"resume_card",
+						"resume_card",
+					]
 				: id === "SK22"
 					? ["none", "card", "card", "card", "period_total"]
 					: id === "SK28"

@@ -224,6 +224,8 @@ export class ConversationPlanner {
 	}
 	private compare = false;
 	private periodTotal = false;
+	private factsOnly = false;
+	private observedAt?: number | undefined;
 	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
 		if (status === "mismatch") this.log.trace.mismatch = true;
 		this.log.trace.result = status;
@@ -315,7 +317,8 @@ export class ConversationPlanner {
 	) {
 		this.compare = route.need === "compare_periods";
 		this.periodTotal = route.need === "period_total";
-		if (route.need === "resume_card") this.spendingDetail = true;
+		this.factsOnly = route.need === "resume_card" || !!route.sourceOnly;
+		if (this.factsOnly) this.spendingDetail = true;
 		if (!this.canReadFamilyData(job, latest.speaker))
 			return preparedTurn(
 				{ answer: "家族の資産を照会できる送信元を確認できませんでした。" },
@@ -339,6 +342,10 @@ export class ConversationPlanner {
 		this.directed = route.directed;
 		this.localOnly = route.need === "local";
 		this.monthly = this.resolveMonthly(route, job);
+		const origin = this.monthly?.origin;
+		this.observedAt = origin
+			? route.snapshot.messages.find((m) => m.id === origin && m.role === "user")?.occurredAt
+			: undefined;
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
 	}
 	private async prepareRequest(job: GenerationJob, route: Routed) {
@@ -678,6 +685,8 @@ export class ConversationPlanner {
 			check: this.checkResult,
 			compare: this.compare,
 			periodTotal: this.periodTotal,
+			factsOnly: this.factsOnly,
+			observedAt: this.factsOnly ? this.observedAt : undefined,
 		};
 		return familyAssetQuery(
 			this.env.DB,

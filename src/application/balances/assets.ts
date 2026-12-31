@@ -114,14 +114,14 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 				new Date(now + 32400000).toISOString().slice(0, 7),
 			);
 		},
-		async monthlyReview(target) {
+		async monthlyReview(target, observedAt) {
 			const now = clock();
 			const month = new Date(now + 32400000).toISOString().slice(0, 7);
 			const [accounts, cards] = await Promise.all([
 				store.accounts(new Date(now).toISOString(), "monthly"),
 				cardReview(store, month, "available", target),
 			]);
-			const comparison = await compareTransactions(store, cards, now);
+			const comparison = await compareTransactions(store, cards, now, observedAt);
 			return {
 				...(await reviewFor(store, accounts, month, cards)),
 				cards: comparison ? { ...cards, comparison } : cards,
@@ -158,9 +158,19 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	};
 }
 
-async function compareTransactions(store: AssetStore, cards: CardReview, now: number) {
+async function compareTransactions(
+	store: AssetStore,
+	cards: CardReview,
+	now: number,
+	observedAt?: number,
+) {
 	const { month, source, complete } = cards.current;
-	if (!source || (complete && !cards.shops.some((s) => s.refund))) return;
+	const origin =
+		observedAt && observedAt < now
+			? new Date(observedAt + 32400000).toISOString().slice(0, 10)
+			: undefined;
+	const cutoff = origin?.startsWith(month) ? Number(origin.slice(-2)) : undefined;
+	if (!source || (complete && !cutoff && !cards.shops.some((s) => s.refund))) return;
 	const rows = await store.spending(shiftMonth(month, -1), month);
 	const today = new Date(now + 32400000).toISOString().slice(0, 10);
 	const snapshot = spendingView(rows, month, today.slice(0, 7));
@@ -171,5 +181,5 @@ async function compareTransactions(store: AssetStore, cards: CardReview, now: nu
 			view.shops.map((r) => [r.shop, r.count, r.yen, r.refund]),
 		]);
 	if (shape(cards) !== shape(snapshot)) throw Error("Statement changed during review");
-	return comparedPeriod(rows, month, today);
+	return comparedPeriod(rows, month, today, cutoff);
 }

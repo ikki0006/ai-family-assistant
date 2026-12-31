@@ -879,6 +879,21 @@ it("requires a single matching source, recipient and goal for continuing a read"
 		approval: true,
 		continued: true,
 	});
+	const sameList = {
+		...selected,
+		relation: { choice: "continuation", confidence: 0.91 },
+		evidence: { choice: "list_tasks", confidence: 0.92 },
+	};
+	decide.mockResolvedValueOnce(sameList);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		sourceOnly: "list_tasks",
+		mode: "read",
+	});
+	decide.mockResolvedValueOnce({
+		...sameList,
+		evidence: { choice: "list_reminders", confidence: 0.99 },
+	});
+	expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
 	for (const change of [
 		{ directed_to_bot: { noul: 0.89, confidence: 0.89 } },
 		{ evidence: { choice: "previous_result", confidence: 0.89 } },
@@ -1042,4 +1057,42 @@ it("asks for direction when a likely assistant request conflicts with its previo
 	expect(route.clarification).toBeTruthy();
 	expect(route.replyOnly).toBeUndefined();
 	expect(route.directed).toBeUndefined();
+});
+
+it("accepts a verified repeated read when the answer format is uncertain but the intent and relation agree", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "spending",
+		priorMonthly: true,
+		recent: [
+			message,
+			{ ...message, role: "assistant" as const, id: "answer:prior", text: "前月との比較です" },
+			{ ...message, id: "next", text: "回数が減ったのはどうして？" },
+		],
+	};
+	const agree = {
+		...result,
+		directed_to_bot: { choice: "assistant", noul: 0.92, confidence: 0.92 },
+		relation: { choice: "spending_detail", confidence: 0.92 },
+		intent: { choice: "spending", confidence: 0.91 },
+		evidence: { choice: "none", confidence: 0.6 },
+	};
+	const decide = vi.fn().mockResolvedValue(agree);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		sourceOnly: "spending",
+		need: "resume_card",
+		mode: "read",
+		approval: true,
+	});
+	for (const change of [
+		{ relation: { choice: "independent", confidence: 1 } },
+		{ thread: { choice: "new", confidence: 1 } },
+		{ intent: { choice: "spending", confidence: 0.89 } },
+		{ evidence: { choice: "list_tasks", confidence: 1 } },
+		{ directed_to_bot: { choice: "family", noul: 0, confidence: 1 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...agree, ...change });
+		expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
+	}
 });

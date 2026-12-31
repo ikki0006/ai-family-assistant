@@ -46,7 +46,10 @@ export interface AssetPanel {
 	spendingPeriod(months: string[]): Promise<CardReview[]>;
 	planning(): Promise<Pick<MonthlyReview, "household" | "funds"> & { accounts: Account[] }>;
 	review(): Promise<MonthlyReview>;
-	monthlyReview(target?: string): Promise<MonthlyReview & { cards: CardReview }>;
+	monthlyReview(
+		target?: string,
+		observedAt?: number,
+	): Promise<MonthlyReview & { cards: CardReview }>;
 	spending(month: string, cardId?: string): Promise<ReturnType<typeof spendingView<Spending>>>;
 	saveSpending(value: Spending): Promise<"ok" | "invalid" | "conflict">;
 	web(): Promise<Awaited<ReturnType<AssetPanel["load"]>> & MonthlyReview>;

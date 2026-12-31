@@ -1181,6 +1181,22 @@ it("selects private plan answers after routing and never writes a hypothetical a
 	expect(await ask("spending", "無駄遣いは？")).toContain("4か月");
 	expect(await ask("spending", "消費支出は？")).toContain("320,000円");
 	expect(observations.slice(2)).toEqual(["available", "available"]);
+	const statuses: string[] = [];
+	const narrowed = await consult(
+		p,
+		"spending",
+		"その内訳を知りたい",
+		(result) => statuses.push(result),
+		{
+			at: Date.parse("2026-01-10"),
+			resolvedMonth: "2025-12",
+			detail: true,
+			factsOnly: true,
+		},
+	);
+	expect(narrowed).toContain("未登録");
+	expect(narrowed).not.toContain("320,000円");
+	expect(statuses).toEqual(["empty"]);
 	expect(await p.web()).toEqual(before);
 	await store.saveSpending({
 		month: "2025-12",

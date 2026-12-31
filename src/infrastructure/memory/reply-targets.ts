@@ -54,18 +54,50 @@ export function recordTargets(
 			source,
 		);
 }
+const targetJoins = ` JOIN reply_targets p ON p.reply=t.message_id
+ JOIN thread_members u ON u.message_id=p.source AND u.thread=t.thread
+ JOIN thread_members o ON o.message_id=p.origin AND o.thread=t.thread
+ LEFT JOIN monthly_references x ON x.source=p.source
+`;
 export function replyTargets(sql: SqlStorage, thread: string, id: string) {
 	return sql
 		.exec<{ kind: string; local_only: number; month: string | null }>(
 			`SELECT p.kind,p.local_only,x.month FROM thread_members t
- JOIN reply_targets p ON p.reply=t.message_id
- JOIN thread_members u ON u.message_id=p.source AND u.thread=t.thread
- JOIN thread_members o ON o.message_id=p.origin AND o.thread=t.thread
- LEFT JOIN monthly_references x ON x.source=p.source
- WHERE t.thread=? AND (t.message_id=? OR t.line_id=?)`,
+ ${targetJoins} WHERE t.thread=? AND (t.message_id=? OR t.line_id=?)`,
 			thread,
 			id,
 			id,
 		)
 		.toArray();
+}
+
+// Only expose labels for verified sources on this page. No identifiers leave the store.
+export function pageSources(sql: SqlStorage, thread: string, ids: string[]) {
+	const sources = new Map<string, string[]>();
+	if (!ids.length) return sources;
+	const names = new Map([
+		["spending", "カード利用"],
+		["household", "家計"],
+		["list_tasks", "タスク"],
+		["list_collections", "共有リスト"],
+		["list_reminders", "通知"],
+		["get_garbage_schedule", "ごみ・資源"],
+	]);
+	for (const { reply, kind, month } of sql.exec<{
+		reply: string;
+		kind: string;
+		month: string | null;
+	}>(
+		`SELECT p.reply,p.kind,x.month FROM thread_members t ${targetJoins}
+		WHERE t.thread=? AND t.message_id IN (SELECT value FROM json_each(?)) ORDER BY p.kind`,
+		thread,
+		JSON.stringify(ids),
+	)) {
+		const name = names.get(kind);
+		if (!name) continue;
+		const label =
+			month && (kind === "spending" || kind === "household") ? `${name}（${month}）` : name;
+		sources.set(reply, [...(sources.get(reply) ?? []), label]);
+	}
+	return sources;
 }

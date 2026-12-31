@@ -3785,6 +3785,10 @@ it.each(["advice", "continuation"])(
 				const topic = (await instance.webTopics({ page: 1 }))?.items[0]?.ref;
 				if (!topic) throw Error("missing topic");
 				const web = await instance.webTopics({ page: 1, topic });
+				expect(web?.messages?.find((m) => m.role === "assistant")?.sources).toContain(
+					`カード利用（${month}）`,
+				);
+				expect(web?.messages?.some((m) => m.role === "user" && m.sources)).toBe(false);
 				expect(web?.messages?.filter((m) => m.role === "assistant").map((m) => m.text)).toEqual(
 					answers,
 				);
@@ -4683,6 +4687,22 @@ it("uses a confirmed family category across months, never infers a rule from a r
 		).toBe("ok");
 	}
 	const get = async (month: string) => (await panel.spending(month)).purposes[0]?.name;
+	const { createWeb } = await import("../../src/bootstrap/web");
+	const { webRouter } = await import("../../src/presentation/router/web");
+	const web = createWeb({
+		DB: db,
+		ASSETS: { fetch },
+		LINE_ALLOWED_GROUP_ID: group,
+		WEB_ACCESS_TEAM: "team",
+		WEB_ACCESS_EMAILS: "a@b.invalid",
+		WEB_ACCESS_AUD: "web",
+	});
+	if (!web) throw Error();
+	const api = webRouter({ ...web, verify: async () => ({ owner: "member" }) });
+	const url = "https://example.invalid/api/briefings/rules";
+	const settings = async () =>
+		(await api.request(url, { headers: { "Cf-Access-Jwt-Assertion": "test" } })).text();
+	expect((await api.request(url)).status).toBe(401);
 	await withAgent(
 		async (_, run, send, answers, buttons, click) => {
 			run.mockResolvedValueOnce(response("remember", { text: "架空市場はスーパー" }));
@@ -4698,11 +4718,15 @@ it("uses a confirmed family category across months, never infers a rule from a r
 			await send(`${text}して覚えて`);
 			expect(answers.at(-1)).toContain("2021-03");
 			expect(await get("2021-03")).toBe("用途不明");
+			expect(await settings()).not.toContain("架空市場");
 			const ok = buttons.at(-1)?.[0];
 			if (!ok) throw Error("missing confirmation");
 			await click(ok);
 			expect(await get("2021-02")).toBe("用途不明");
 			expect(await get("2021-03")).toBe("食料品");
+			expect((await panel.spending("2021-03")).shops[0]?.purpose).toBe("食料品");
+			expect(await settings()).toContain("架空市場");
+			expect(await settings()).not.toMatch(/memory_id|source_ids|explicit:rule:/);
 			expect(await get("2021-04")).toBe("食料品");
 			const report = await panel.monthlyReview("2021-04");
 			expect(report.cards.purposes[0]).toMatchObject({ name: "食料品", yen: 270 });
@@ -4713,6 +4737,7 @@ it("uses a confirmed family category across months, never infers a rule from a r
 			);
 			if (!rule) throw Error("missing confirmed rule");
 			await memory.removeSources(group, rule.sourceIds);
+			expect(await settings()).not.toContain("架空市場");
 			expect(await get("2021-04")).toBe("用途不明");
 		},
 		1,

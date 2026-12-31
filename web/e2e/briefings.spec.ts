@@ -211,3 +211,21 @@ test("changes family timing and initiative from the settings dialog", async ({ p
 	await expect(panel.getByLabel("朝の配信時刻")).toHaveValue("09:05");
 	await page.screenshot({ path: `test-results/briefings-${info.project.name}.png` });
 });
+
+test("reads family rules separately from timing and calendar settings", async ({ page }) => {
+	await page.route("**/api/reminders", (r) => r.fulfill({ json: { reminders: [] } }));
+	await page.route("**/api/calendar", (r) => r.fulfill({ status: 503 }));
+	await page.route("**/api/briefings/rules", (r) =>
+		r.fulfill({
+			json: {
+				pauses: ["2030-01-01〜2030-01-03の「図書館」をお休みにします。"],
+				purposes: ["2029-01以降の架空市場は食料品です。"],
+			},
+		}),
+	);
+	await page.goto("/app/?settings=family");
+	const panel = page.getByRole("dialog");
+	await panel.getByRole("button", { name: /家族で覚えた設定/ }).click();
+	await expect(panel.getByText(/図書館/)).toBeVisible();
+	await expect(panel.getByText(/2029-01以降/)).toBeVisible();
+});

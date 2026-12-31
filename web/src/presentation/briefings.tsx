@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BellRing } from "lucide-react";
+import { BellRing, Bookmark } from "lucide-react";
 import { useState } from "react";
 import { nextBriefing } from "../../../shared/briefings";
 import type {
@@ -252,6 +252,71 @@ function Form({
 	);
 }
 
+export function RememberedSettings({ api }: { api: BriefingApi }) {
+	const [open, toggle] = useState(false);
+	const query = useQuery({
+		queryKey: ["memory-rules"],
+		queryFn: api.memoryRules,
+		enabled: open,
+		retry: false,
+	});
+	return (
+		<section className="rounded-2xl border bg-card px-4">
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => toggle(!open)}
+				className="flex w-full items-center gap-2 py-4 text-left font-bold"
+			>
+				<Bookmark size={19} aria-hidden />
+				家族で覚えた設定<span className="ml-auto text-sm">{open ? "閉じる" : "一覧"}</span>
+			</button>
+			{open && (
+				<div className="space-y-3 pb-4 text-sm leading-6">
+					{query.isError ? (
+						<p role="alert">
+							設定を取得できませんでした。{" "}
+							<Button variant="outline" onClick={() => query.refetch()}>
+								再試行
+							</Button>
+						</p>
+					) : !query.data ? (
+						"読み込み中…"
+					) : (
+						<>
+							{(
+								[
+									["通知のお休み", query.data.pauses],
+									["カードの費目", query.data.purposes],
+								] as const
+							).map(([title, rows]) => (
+								<div key={title}>
+									<h3 className="font-bold text-primary">
+										{title}（{rows.length}件）
+									</h3>
+									{rows.length ? (
+										<ul className="max-h-56 divide-y overflow-y-auto [overflow-wrap:anywhere]">
+											{rows.map((row, i) => (
+												<li key={`${i}-${row}`} className="py-2">
+													{row}
+												</li>
+											))}
+										</ul>
+									) : (
+										<p>登録はありません。</p>
+									)}
+								</div>
+							))}
+						</>
+					)}
+					<p className="rounded-xl bg-secondary p-3">
+						家族LINEでくろひつじに「来月から架空市場は食料品に分類すると覚えて」のように伝え、内容を確認して「実行する」を押してください。削除はLINEの「記憶一覧」から確認できます。
+					</p>
+				</div>
+			)}
+		</section>
+	);
+}
 export function Briefings({ api }: { api: BriefingApi }) {
 	const [open, toggle] = useState(false);
 	const query = useQuery({

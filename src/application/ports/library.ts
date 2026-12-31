@@ -68,7 +68,7 @@ export type Topic = { ref: string; title: string; updated: number; count: number
 export type TopicPage = {
 	items: Topic[];
 	selected?: undefined | (Topic & { summary: string });
-	messages: { role: "user" | "assistant"; text: string; at: number }[];
+	messages: { role: "user" | "assistant"; text: string; at: number; sources?: string[] }[];
 	jobs: {
 		ref: string;
 		goal: string;

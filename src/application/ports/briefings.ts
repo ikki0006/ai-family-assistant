@@ -37,6 +37,7 @@ export interface DeliveryLog {
 }
 
 export type BriefingPanel = BriefingSettings & {
+	memoryRules(): Promise<{ pauses: string[]; purposes: string[] }>;
 	stats(): Promise<import("../../domain/proactive/schedule").BriefingStats | null>;
 };
 

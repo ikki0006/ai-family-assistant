@@ -30,6 +30,10 @@ export type BriefingInput = z.output<typeof preferences>;
 
 export function briefingRouter(service?: BriefingPanel) {
 	return new Hono<WebContext>()
+		.get("/api/briefings/rules", async (c) => {
+			if (!service || !c.get("owner")) return c.json({ error: "forbidden" }, 403);
+			return c.json(await service.memoryRules(), 200);
+		})
 		.get("/api/briefings", async (c) => {
 			if (!service || !c.get("owner")) return c.json({ error: "forbidden" }, 403);
 			return c.json({ settings: await service.load(), stats: await service.stats() }, 200);

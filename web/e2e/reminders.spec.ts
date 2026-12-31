@@ -524,7 +524,12 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 					jobs: [{ ...run, space: space.title, spaceRef: space.ref, document: null }],
 					messages: [
 						{ role: "user", at: date, text: "朝に出発したい" },
-						{ role: "assistant", at: date + 1000, text: "駅で待ち合わせましょう。" },
+						{
+							role: "assistant",
+							at: date + 1000,
+							text: "駅で待ち合わせましょう。",
+							sources: ["タスク"],
+						},
 					],
 					more: false,
 				}
@@ -565,6 +570,7 @@ test("opens pending jobs, unfiled documents and related spaces from a conversati
 	await expect(page.getByText("週末の予定を相談中")).toBeVisible();
 	await expect(page.getByText("朝に出発したい")).toBeVisible();
 	await expect(page.getByText("駅で待ち合わせましょう。")).toBeVisible();
+	await expect(page.getByText(/回答時に参照.*タスク/)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await page.screenshot({ path: info.outputPath("topic.png"), fullPage: true });
 	expect(

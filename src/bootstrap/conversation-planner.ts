@@ -54,11 +54,7 @@ import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
 
-import { suggestionPrompt } from "../application/prompts/workflow";
-import { validPlan } from "../domain/jobs/research";
-import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
-import { lineCommands, lineWorkflowPlan } from "../presentation/tools/line-input";
-
+import { suggestJob } from "./suggest-job";
 export class ConversationPlanner {
 	constructor(
 		private readonly env: Bindings,
@@ -122,40 +118,15 @@ export class ConversationPlanner {
 	}
 	private async suggest(snapshot: ConversationSnapshot) {
 		const latest = snapshot.messages.at(-1);
-		const { AI, AI_GATEWAY_ID, TAVILY_API_KEY } = this.env;
-		if (!latest || latest.speaker === "unknown" || !AI || !AI_GATEWAY_ID) return;
-		try {
-			const run = createGeminiToolAgent(AI, AI_GATEWAY_ID, this.log, 20000);
-			const history = snapshot.messages
-				.slice(-5)
-				.map(({ role, text }) => ({ role, text: text.slice(0, 800) }));
-			const result = await run(
-				{
-					system: suggestionPrompt,
-					messages: [
-						{ role: "user", content: JSON.stringify({ history, now: new Date().toISOString() }) },
-					],
-				},
-				[],
-				lineCommands(false).filter((t) => t.name === "plan_job"),
-			);
-			if ("text" in result || result.call.name !== "plan_job") return;
-			const plan = lineWorkflowPlan(result.call.args);
-			if ("update" in plan || "revise" in plan || !validPlan(plan, Date.now())) return;
-			if (!TAVILY_API_KEY?.trim() && plan.steps.some((s) => s.kind === "search")) return;
+		if (!latest || latest.speaker === "unknown") return;
+		const plan = await suggestJob(this.env, this.log, snapshot.messages);
+		if (plan)
 			return preparedTurn(
 				{
-					operation: {
-						action: "research",
-						request: { plan, source: latest.id, proactive: true },
-					},
+					operation: { action: "research", request: { plan, source: latest.id, proactive: true } },
 				},
 				latest.speaker,
 			);
-		} catch {
-			this.log.failure("conversation_tool_failed");
-			return;
-		}
 	}
 	async prepareAnswer(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;

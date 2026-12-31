@@ -114,6 +114,16 @@ export class FamilyDeliveries implements DeliveryLog {
 	prune(now: number) {
 		this.sql.exec("DELETE FROM family_deliveries WHERE at<?", now - 30 * 86400000);
 	}
+	claimExtra(slot: Slot, now: number) {
+		this.skip(slot, now, "stale");
+		return () => {
+			this.sql.exec(
+				"DELETE FROM family_deliveries WHERE slot=? AND status='skipped' AND at=?",
+				slot.key,
+				now,
+			);
+		};
+	}
 	available(slot: Slot, p: Preferences, now: number) {
 		if (this.sql.exec("SELECT 1 FROM family_deliveries WHERE slot=?", slot.key).toArray().length)
 			return false;

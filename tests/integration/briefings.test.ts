@@ -1235,3 +1235,69 @@ it("recovers a transient outage before the morning briefing and tracks the 80% e
 		});
 	});
 });
+
+it("proposes a due action once in its own thread without executing the job", async () => {
+	await withMondays(async ({ deliver, sql, store, run, messages, buttons }) => {
+		const due = monday + 3600000;
+		await store.append(
+			{
+				id: "original",
+				day: "2030-03-04",
+				occurredAt: monday - 7200000,
+				role: "user",
+				text: "今度の展示に必要な物を調べたい",
+				speaker: "a",
+			},
+			"ev",
+			monday,
+		);
+		store.threads.link("original", "exhibit");
+		const batch = await store.memoryBatch(store.claimMemory(monday, true) ?? "", monday);
+		if (!batch) throw Error();
+		await store.completeMemory(batch, "展示", {
+			title: "展示",
+			status: "active",
+			nextAction: {
+				action: "展示に必要な物を確認",
+				owner: null,
+				source: "original",
+				revisitAt: due,
+			},
+		});
+		run.mockResolvedValueOnce(modelText('{"index":0,"hint":"job"}')).mockResolvedValueOnce(
+			Response.json({
+				candidates: [
+					{
+						finishReason: "STOP",
+						content: {
+							role: "model",
+							parts: [
+								{
+									functionCall: {
+										name: "plan_job",
+										args: { goal: "展示の準備", steps: [{ kind: "lists" }, { kind: "tasks" }] },
+									},
+								},
+							],
+						},
+					},
+				],
+			}),
+		);
+		await Promise.all([deliver(due), deliver(due)]);
+		await deliver(due);
+		await deliver(due + 3600000);
+		expect(run).toHaveBeenCalledTimes(2);
+		expect(messages).toHaveLength(1);
+		expect(messages[0]).toContain("展示の準備");
+		expect(buttons[0]).toContain("今回だけ実行");
+		expect(sql.exec("SELECT 1 FROM research_jobs").toArray()).toHaveLength(0);
+		expect(store.threads.jobs.canSuggest("other", due + 3600000)).toBe(false);
+		const { payload } = sql
+			.exec<{ payload: string }>("SELECT payload FROM quick_replies LIMIT 1")
+			.one();
+		const { origin, request } = JSON.parse(payload);
+		expect(request).toMatchObject({ source: "original", proactive: true });
+		expect(store.threads.anchor(origin)).toBe("exhibit");
+	});
+});

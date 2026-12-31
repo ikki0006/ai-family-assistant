@@ -3,7 +3,11 @@ import type { WeatherAdvice } from "../../domain/proactive/weather";
 import type { Decision } from "../ports/briefings";
 import type { Suggestion as AgentSuggestion, Candidate } from "./suggest";
 export type Suggestion =
-	| (AgentSuggestion & { weather?: WeatherAdvice; original?: string })
+	| (AgentSuggestion & {
+			weather?: WeatherAdvice;
+			original?: string;
+			options?: NonNullable<import("../jobs/spaces").Menu["options"]>;
+	  })
 	| WeatherAdvice;
 export type Selection = {
 	trace?: import("../../domain/proactive/schedule").WeatherTrace | undefined;

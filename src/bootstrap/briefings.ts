@@ -15,6 +15,7 @@ import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
+import { canOffer, offerJob } from "./suggest-job";
 
 import {
 	type Candidate,
@@ -99,10 +100,9 @@ async function select(
 	calendar: CalendarInput,
 	advice: WeatherAdvice | undefined,
 ): Promise<Selection> {
-	const { env, store, log, tick } = ctx;
+	const { store, log, tick } = ctx;
 	const events = calendar?.truncated ? [] : (calendar?.events ?? []);
 	if (!p.conversations && !p.preparation) return { decision: "disabled" };
-	if (!env.AI || !env.AI_GATEWAY_ID) return { decision: "unavailable" };
 
 	const { reviews, proposal } = await reviewOptions(ctx, p, slot, tick);
 	const topics = p.conversations
@@ -153,6 +153,13 @@ async function select(
 		(i) =>
 			(i.kind === "topic" ? !blocked.has(i.key) : log.eligible(i.key, tick)) &&
 			log.allowed(subjectOf(i), tick) &&
+			!(
+				slot.kind !== "extra" &&
+				p.level !== "quiet" &&
+				p.limit > 0 &&
+				i.kind === "topic" &&
+				canOffer(store, i.topic, tick)
+			) &&
 			(i.kind !== "topic" || store.threads.jobs.topicAvailable(i.topic.thread, tick)),
 	);
 	const eligible = shortlist(
@@ -166,6 +173,20 @@ async function select(
 			decision: noSelection(options, topics, calendar),
 			linked: linked.matched,
 		};
+	const selected = await pick(ctx, p, eligible, slot.kind === "extra" && !advice);
+	return { ...selected, linked: linked.matched };
+}
+async function pick(
+	ctx: Context,
+	p: Preferences,
+	eligible: Candidate[],
+	allowJobs: boolean,
+): Promise<Selection> {
+	const { tick, store, env } = ctx;
+	if (!env.AI || !env.AI_GATEWAY_ID) return { decision: "unavailable" };
+	if (allowJobs)
+		for (const item of eligible)
+			if (item.kind === "topic" && canOffer(store, item.topic, tick)) item.canPlan = true;
 	const selected = await chooseSuggestion(
 		eligible,
 		p,
@@ -176,7 +197,14 @@ async function select(
 				.enabled()
 				.catch(() => false)),
 	);
-	return { ...selected, linked: linked.matched };
+	const item = selected.choice;
+	if (item?.kind === "topic" && item.job) {
+		const offer = await offerJob(store, env, item.topic);
+		return offer
+			? { decision: "selected", choice: { ...item, ...offer } }
+			: { decision: "declined" };
+	}
+	return selected;
 }
 function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 	const now = Date.now();
@@ -190,7 +218,11 @@ function relevant(ctx: Context, choice: Suggestion, reviewed: boolean) {
 		return false;
 	if (choice.kind === "improvement") return reviewed;
 	if (choice.kind === "calendar") return choice.start > formatJst(now);
-	return reviewed && topicCurrent(ctx, choice.topic, now);
+	return (
+		reviewed &&
+		topicCurrent(ctx, choice.topic, now) &&
+		(!choice.job || (choice.options !== undefined && canOffer(ctx.store, choice.topic, now)))
+	);
 }
 function topicCurrent(ctx: Context, topic: Topic, now: number) {
 	if (
@@ -247,19 +279,24 @@ async function send(
 	selected: boolean,
 ) {
 	const { token, store, group } = ctx;
-	const buttons = selected
-		? ctx.replies.issue(
-				reactions
-					.filter((r) => (choice && choice.kind !== "improvement") || r.value !== "later")
-					.map((r) => ({
-						label: r.label,
-						choice: { kind: "briefing" as const, slot: slot.key, reaction: r.value },
-					})),
-				"family",
-				Date.now(),
-				86400000,
-			)
-		: undefined;
+	const offer = choice?.kind === "topic" && choice.options;
+	if (offer && selected) store.threads.jobs.suggested(choice.topic.thread, Date.now());
+	const buttons =
+		selected && offer
+			? ctx.replies.issue(offer, "family", Date.now())
+			: selected
+				? ctx.replies.issue(
+						reactions
+							.filter((r) => (choice && choice.kind !== "improvement") || r.value !== "later")
+							.map((r) => ({
+								label: r.label,
+								choice: { kind: "briefing" as const, slot: slot.key, reaction: r.value },
+							})),
+						"family",
+						Date.now(),
+						86400000,
+					)
+				: undefined;
 	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
 		ctx.replies.link(buttons, `push:${id}`);
 		const history = briefingHistory(choice, agenda, slot);

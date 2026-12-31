@@ -21,6 +21,7 @@ import type { FamilyConversationAgent } from "../../src/bootstrap/family-convers
 import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { defaults } from "../../src/domain/proactive/schedule";
+import { QuickReplies } from "../../src/infrastructure/memory/quick-replies";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
 import { conversationLog } from "../../src/infrastructure/observability/diagnostics";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
@@ -1976,7 +1977,6 @@ it("proposes LINE calendar changes and checks actor, permission, source and Goog
 	const { calendarAccounts } = await import(
 		"../../src/infrastructure/persistence/d1/calendar-accounts"
 	);
-	const { QuickReplies } = await import("../../src/infrastructure/memory/quick-replies");
 	const { CompactEncrypt, base64url } = await import("jose");
 	const key = crypto.getRandomValues(new Uint8Array(32));
 	const id = crypto.randomUUID();

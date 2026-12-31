@@ -152,12 +152,17 @@ export type WeatherTrace = {
 export type BriefingStats = {
 	morningTrace?: (WeatherTrace & { at: number; status: string }) | null;
 	weatherTrace?: (WeatherTrace & { at: number; status: string }) | null;
+	morningFetch?: { at: number; outcome: string } | null;
 	weatherFetch?: { at: number; outcome: string } | null;
 	checks?: CheckCounts | null;
 	total: number;
 	plain: number;
 	bundled: number;
 	rejected: number;
+	rejectionDays: number;
+	denied: number;
+	weatherRejected: number;
+	otherRejected: number;
 	disabled: number;
 	unknownReason: number;
 

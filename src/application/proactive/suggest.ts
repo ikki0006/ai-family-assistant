@@ -111,6 +111,10 @@ const hints = {
 	prepare: "集合場所や事前に済ませたいことを確認しておくと安心です。",
 };
 function phrase(item: Candidate, hint: unknown, budget: boolean) {
+	if (item.kind === "improvement" && item.key === "improvement:delivery")
+		return hint === "discuss"
+			? "過去30日で、LINEへの送信を拒否された日が2日以上あります。配信の状況を調べましょうか？\nよければこのメッセージに「お願い」と返信してください。"
+			: undefined;
 	if (item.kind === "improvement")
 		return hint === "discuss"
 			? `${item.symptom}可能性が何度かあります。原因を調べて改善案を出しましょうか？\nよければこのメッセージに「お願い」と返信してください。`

@@ -70,5 +70,11 @@ export async function assessWeather(
 		return { trace: { revision, reason: state.status === "ready" ? "expired" : state.status } };
 	if (countUse) await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
 	const advice = weatherAdvice(p, slot, now, forecast.data);
-	return { trace: { revision, reason: advice ? "selected" : "clear" }, advice };
+	return {
+		trace: {
+			revision: saved?.revision ?? (state.status === "ready" ? revision : null),
+			reason: advice ? "selected" : "clear",
+		},
+		advice,
+	};
 }

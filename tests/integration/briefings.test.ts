@@ -564,6 +564,7 @@ async function withMondays(
 		store: SessionConversationStore;
 		run: ReturnType<typeof vi.fn>;
 	}) => Promise<void>,
+	investigations = false,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const group = `C${crypto.randomUUID().replaceAll("-", "")}`;
@@ -590,6 +591,7 @@ async function withMondays(
 				log.prune(now);
 				await runBriefings(
 					{
+						...(investigations ? { GH_IMPROVEMENT_TOKEN: "synthetic" } : {}),
 						DB: db,
 						LINE_ALLOWED_GROUP_ID: group,
 						LINE_CHANNEL_ACCESS_TOKEN: "test",
@@ -998,7 +1000,9 @@ it("partitions each recorded slot and assigns exactly one reason per omission", 
 			bundled: 1,
 			extra: 1,
 			proposals: 1,
-			rejected: 1,
+			rejected: 0,
+			denied: 1,
+			rejectionDays: 0,
 			uncertain: 1,
 			skipped: 3,
 			empty: 1,
@@ -1007,7 +1011,9 @@ it("partitions each recorded slot and assigns exactly one reason per omission", 
 			failed: 1,
 			filtered: 0,
 		});
-		expect(s.plain + s.bundled + s.extra + s.skipped + s.rejected + s.uncertain).toBe(s.total);
+		expect(s.plain + s.bundled + s.extra + s.skipped + s.rejected + s.denied + s.uncertain).toBe(
+			s.total,
+		);
 		expect(s.empty + s.declined + s.unknownReason + s.failed).toBe(s.plain + s.skipped);
 	});
 });
@@ -1382,3 +1388,76 @@ it.each([400, 503])(
 		});
 	},
 );
+
+import { weatherAtRevision } from "../../src/infrastructure/persistence/d1/public-checks";
+it("matches a weather fetch by its recorded revision even across a failed refresh", async () => {
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	const group = "match";
+	const store = publicChecks(db, group, "weather");
+	const now = Date.now();
+	const op = { scope: "zone", window: "a", until: now + 900000 };
+	await refresh(
+		store,
+		op,
+		async () => ({ value: "forecast", expires: op.until }),
+		async () => true,
+	);
+	await refresh(
+		store,
+		{ ...op, window: "b" },
+		async () => {
+			throw Error("synthetic");
+		},
+		async () => true,
+	);
+	const state = await store.load();
+	expect(state?.status).toBe("failed");
+	expect(state?.evidence?.revision).toBe(2);
+	expect((await weatherAtRevision(db, group, state?.evidence?.revision))?.outcome).toBe("ready");
+	expect((await weatherAtRevision(db, group, state?.revision))?.outcome).toBe("failed");
+	expect(await weatherAtRevision(db, group, 1)).toBeNull();
+	expect(await weatherAtRevision(db, "other-family", 2)).toBeNull();
+});
+it("counts only confirmed LINE rejections on distinct JST dates and offers investigation once", async () => {
+	await withMondays(async ({ sql, deliver, messages }) => {
+		const log = new FamilyDeliveries(sql);
+		const slot = { key: "rain", kind: "morning" as const, day: "2030-03-03" };
+		const midnight = monday - 8 * 3600000 - 86400000;
+		for (const status of [401, 403]) {
+			const denied = { ...slot, key: String(status) };
+			log.reserve(denied, midnight - (status - 400) * 86400000);
+			expect(() => trackFailure(log, denied, new LineReplyError(status))).toThrow();
+		}
+		expect(log.stats(monday)).toMatchObject({ rejectionDays: 0, denied: 2 });
+		log.reserve(slot, midnight + 60000, "weather/fixture", "selected");
+		log.traceWeather(slot, { revision: 2, reason: "selected" });
+		log.rejected(slot);
+		const evening = { ...slot, kind: "evening" as const, key: "evening" };
+		log.reserve(evening, midnight + 20 * 3600000);
+		log.rejected(evening);
+		log.reserve({ ...slot, key: "unknown" }, midnight - 60000);
+		log.skip({ ...slot, key: "quiet" }, midnight - 60001, "disabled");
+		expect(log.stats(monday)).toMatchObject({
+			rejectionDays: 1,
+			weatherRejected: 1,
+			otherRejected: 1,
+			uncertain: 1,
+		});
+		const other = { ...slot, key: "other" };
+		log.reserve(other, midnight - 120000);
+		log.rejected(other);
+		expect(log.stats(monday)).toMatchObject({
+			rejectionDays: 2,
+			rejected: 3,
+			weatherRejected: 1,
+			otherRejected: 1,
+		});
+		await deliver(monday);
+		await deliver(monday);
+		expect(messages).toHaveLength(1);
+		expect(messages[0]).toContain("送信を拒否");
+		expect(messages[0]).not.toContain("天気");
+	}, true);
+});

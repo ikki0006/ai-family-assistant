@@ -96,7 +96,15 @@ export function investigation(
 	available: (key: string) => boolean,
 	secretary: SecretaryReview | null = null,
 	rows: AreaReview[] | null = null,
+	rejectionDays = 0,
 ) {
+	if (rejectionDays >= 2 && available("improvement:delivery"))
+		return {
+			kind: "improvement" as const,
+			key: "improvement:delivery",
+			text: "LINE配信についての改善相談",
+			symptom: "別の日にもLINEで送信を拒否された",
+		};
 	const next = () =>
 		areaInvestigation(rows, available) ?? secretaryInvestigation(secretary, available);
 	if (!stats) return next();
@@ -116,6 +124,8 @@ export function investigation(
 export function investigationRequest(accepted: boolean, quotedKey: () => string | undefined) {
 	if (!accepted) return;
 	const key = quotedKey();
+	if (key === "improvement:delivery")
+		return "LINEの送信拒否が別の日にも発生しました。配信全体を調査して改善案を提示してください。架空の天気を含む枠と他の枠を比較し、LINE側の障害も考慮してください。天気が原因と断定せず、設定による抑止・未掲載・送信拒否・結果不明を区別し、自動再送しないこと。権限やインフラの変更が必要なら設計相談に留めてください。";
 	const area = Object.entries(areas).find(([id]) => key === `improvement:area:${id}`);
 	if (area)
 		return `${area[1]}の依頼への対応漏れを調査し、改善案を提示してください。実データを使わず、明示依頼と質問への短い回答・選択を架空の例で再現し、適切な返信と必要なツール利用を検証すること。家族同士の会話、撤回、情報不足、承認待ち、結果不明では勝手に実行・再送しないこと。`;

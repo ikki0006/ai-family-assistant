@@ -11,7 +11,7 @@ import {
 	recentContext,
 } from "../application/conversation/build-context";
 
-import { monthlyHistory, precedingExchange } from "../application/conversation/continuation";
+import { precedingExchange } from "../application/conversation/continuation";
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { readLink } from "../application/conversation/read-link";
@@ -19,7 +19,6 @@ import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
 import { investigationRequest } from "../application/improvements/investigation";
-const assetHistory = "家族の資産を照会しました。最新の状況は再確認してください。";
 import { familyAssetQuery, reviewMonth, verifiedMonth } from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink, privateLinks } from "./document-link";
@@ -95,7 +94,6 @@ export class ConversationPlanner {
 	private memoryRead = false;
 	private preview = false;
 	private monthly: { month: string; origin: string } | null | undefined;
-	private monthlyRead = false;
 	private spendingDetail = false;
 	private directed = false;
 	private assetCommit?: () => Promise<string>;
@@ -113,19 +111,6 @@ export class ConversationPlanner {
 			this.documentStamp === undefined ||
 			this.store.threads.jobs.spaces.stamp() === this.documentStamp
 		);
-	}
-	// Do not persist copies of potentially unrelated history search results into another topic.
-	storedAnswer(text: string) {
-		if (this.memoryRead) return "長期記憶を照会しました。";
-		if (this.monthlyRead) return monthlyHistory;
-		if (this.preview || this.assetCommit) return assetHistory;
-		if (this.calendarProposal) return "Googleカレンダーの操作に関する確認です。";
-		if (this.usedCalendar) return "家族カレンダーの照会です。最新の予定は再確認してください。";
-		if (this.documentStamp !== undefined)
-			return "保存済み資料の照会です。内容は必要に応じて資料から再確認してください。";
-		return this.usedHistory
-			? "過去の会話を検索して回答しました。詳細は必要に応じて再検索してください。"
-			: text;
 	}
 	private async suggest(snapshot: ConversationSnapshot) {
 		const latest = snapshot.messages.at(-1);
@@ -497,7 +482,6 @@ export class ConversationPlanner {
 				};
 			},
 			(result, target) => {
-				this.monthlyRead = true;
 				const resumed =
 					this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 				const origin = resumed && this.monthly ? this.monthly.origin : latest.id;

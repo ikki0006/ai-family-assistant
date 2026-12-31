@@ -269,14 +269,6 @@ function topicCurrent(ctx: Context, topic: Topic, now: number) {
 			)
 	);
 }
-function briefingHistory(choice: Suggestion | undefined, agenda: string, slot: Slot) {
-	if (choice?.kind === "topic" && choice.topic.preparation)
-		return "共有予定に向けて、以前の相談の進み具合を確認しました。";
-	if (choice && choice.kind !== "calendar") return choice.message;
-	return agenda
-		? `${agendaDay(slot)}の家族の予定・通知・タスクを案内しました。`
-		: "共有予定の準備を提案しました。";
-}
 export function trackFailure(log: FamilyDeliveries, slot: Slot | undefined, error: unknown): never {
 	if (slot && rejected(error)) log.rejected(slot, error.status === 401 || error.status === 403);
 	throw error;
@@ -317,14 +309,11 @@ async function send(
 						86400000,
 					)
 				: undefined;
-	const sender = createLinePushSender(token, fetch, diagnostics, async (id) => {
+	const sender = createLinePushSender(token, fetch, diagnostics, async (id, text) => {
 		ctx.replies.link(buttons, `push:${id}`);
-		const history =
-			briefingHistory(choice, agenda, slot) +
-			(collectionDay ? " まとめにはごみ収集の案内も含みます。" : "");
 		await store.appendAssistant(
 			`push:${id}`,
-			history,
+			text,
 			Date.now(),
 			id,
 			choice?.kind === "topic" ? choice.topic.thread : undefined,

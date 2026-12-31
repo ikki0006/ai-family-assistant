@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0067](0067-sent-replies.md) | sent-replies family-conversation-agent | 家族LINEへ送った返信・まとめは本文を履歴に残す。最新の金額・予定は再照会し、以前の発言を承認に使わない。 |
 | [0066](0066-automatic-improvements.md) | automatic-improvement investigation turn-reviews | 自動改善は許可した家族の反復した対応漏れに限定し、固定仕様でDraft PRまで。自由記述は個別承認を維持する。 |
 | [0065](0065-routing-errors.md) | route-thread decisions conversation-planner | 宛先判定失敗時は通常の回答や操作に進まず、家族LINEに失敗箇所と確認コードを返す。正常な静観とは区別する。 |
 | [0064](0064-inference-retry.md) | inference-retry gemini decisions | 予算付きGatewayの一時エラーだけを家族LINEのテキスト応答内で再試行。宛先判定と生成で回数を共有し、ツールやイベント全体を再実行しない。 |
@@ -21,13 +22,13 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0058](0058-family-tools.md) | mcp workflow lists documents | リストと資料を家族MCPに公開し、対象の版を共有処理で再検証する。 |
 | [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。候補から対象の文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
 | [0056](0056-assistant-review.md) | turn-reviews review-requests reminder-reviews | 振り返りは元発言と同時に消す。単発通知の未対応は既存の声かけで確認し、実行結果不明時は再実行しない。再確認後の登録にはLINEの承認を求める。 |
-| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。保存済みの口座データをモデルに渡さない。 |
+| [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。送信済み返信の扱いは0067参照。 |
 | [0063](0063-public-checks.md) | public-checks refresh weather garbage | 登録した公開情報だけを期限付きで更新。定時配信と分離し、版・有効期限・設定を再検査する。 |
 | [0054](0054-family-briefings.md) | proactive briefings | 自発通知は家族DOで根拠と配信枠を最終確認し、送信結果不明時も再送しない。AIは候補選択のみ。反応を実行承認に使わない。 |
 | [0053](0053-calendar-controls.md) | calendar accounts | Webは連携・権限設定のみ。予定名まで共有し編集を許可したカレンダーだけ、依頼者の確認と版照合を経てLINEから操作する。 |
 | [0052](0052-family-profile-selection.md) | calendar accounts web profile profiles | 家族用Webで未連携の自分を選ぶ。初回の候補は明示確認し、同名または未登録なら家族LINEのコードを使う。 |
 | [0051](0051-personal-calendar.md) | calendar accounts web | 家族LINEには共有範囲だけを渡す。本人の登録は0052、カレンダーの操作権限は0053で更新。 |
-| [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。予定名を含む照会回答を会話履歴に複製しない。 |
+| [0050](0050-family-calendar.md) | calendar | Google 家族カレンダーは許可グループの LINE でのみ参照する。送信済み返信の扱いは0067参照。 |
 | [0031](0031-private-balance-mcp.md) | balance balances mcp | 個人残高は記憶・LINE用モデルへ渡さない。家族LINEへの共有は0055参照。 |
 | [0032](0032-schedule-mcp.md) | mcp schedule schedules tasks reminders | 家族の予定はLINEとMCPで共有する。資産の統合は0055参照。LINEの本人性をMCPから推定しない。 |
 | [0038](0038-context-and-approval.md) | conversation context thread decisions approval | 話題の確定前に不足する原文を検索し再判定する。自発参加からの操作は具体的な提案への承認が必要。 |
@@ -136,6 +137,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0063](0063-public-checks.md) | 公開情報の確認と配信の分離 | 採用 |
 | [0064](0064-inference-retry.md) | 家族LINEの推論の再試行 | 採用 |
 | [0066](0066-automatic-improvements.md) | 固定仕様による対応漏れの自動改善 | 採用 |
+| [0067](0067-sent-replies.md) | 家族LINEに送信した回答を会話履歴に残す | 採用 |
 
 ## 新規ADRの基準
 

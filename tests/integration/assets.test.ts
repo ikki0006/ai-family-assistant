@@ -687,7 +687,7 @@ function client(agent: FamilyConversationAgent) {
 			});
 		}
 		replies.push(JSON.parse(String(init?.body)).messages[0]);
-		return Response.json({ sentMessages: [{ id: "reply" }] });
+		return Response.json({ sentMessages: [{ id: `reply-${replies.length}` }] });
 	};
 	const send = async (event: object, actor = "a", groupId = lineGroup) => {
 		const events = [
@@ -987,14 +987,22 @@ it("reviews just the available card data directly in family LINE even without a 
 				expect(c.decisions[0]).toMatchObject({
 					query: { questions: { intent: { type: "choice" } } },
 				});
-				expect(JSON.stringify(c.decisions)).not.toMatch(/架空カード|架空店|4,850|書店/);
+				expect(JSON.stringify(c.decisions[0])).not.toMatch(/架空カード|架空店|4,850|書店/);
+				expect(JSON.stringify(c.decisions[1])).toContain("4,850円");
+				expect(JSON.stringify(c.decisions)).not.toMatch(/別家族|前月店/);
 				expect((await linePanel.spending(month)).current.version).toBe(2);
 				expect((await linePanel.web()).household[0]?.result).toBeNull();
 				const stored = JSON.stringify(
 					state.storage.sql.exec("SELECT text FROM family_outgoing").toArray(),
 				);
-				expect(stored).toContain("家族の資産を照会しました");
-				expect(stored).not.toMatch(/架空カード|架空店|4,850|書店/);
+				expect(stored).toContain("4,850円");
+				expect(stored).not.toMatch(/別家族|前月店/);
+				expect(
+					state.storage.sql
+						.exec("SELECT text FROM family_outgoing")
+						.toArray()
+						.map((row) => row.text),
+				).toContain(reply);
 			});
 		},
 	);
@@ -1318,10 +1326,11 @@ it("routes counts, finance help and statement completion through Decisions witho
 				const button = c.button("この月を確認済みにする");
 				expect((await linePanel.spending(month)).current.complete).toBe(false);
 				expect(c.decisions).toHaveLength(6);
-				expect(JSON.stringify(c.decisions)).not.toMatch(/架空店|9,123/);
+				expect(JSON.stringify(c.decisions[0])).not.toMatch(/架空店|9,123/);
+				expect(JSON.stringify(c.decisions[1])).toContain("9,123円");
 				expect(
 					JSON.stringify(state.storage.sql.exec("SELECT text FROM family_outgoing").toArray()),
-				).not.toContain("架空カード");
+				).toContain("架空カード");
 				await c.press(button);
 				expect((await linePanel.spending(month)).current.complete).toBe(true);
 				await c.text("カード名は何？");

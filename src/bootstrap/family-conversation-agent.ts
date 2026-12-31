@@ -464,13 +464,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				choices,
 				speaker,
 				improvement,
-				planner.storedAnswer(text),
+				text,
 				`answer:${job.eventId}`,
 			);
 			if (!(await deliverAnswer(text, buttons, proposalButtons))) return;
 			const questionId = this.trackQuestion(
 				owner,
-				planner.storedAnswer(text),
+				text,
 				generated,
 				proposalButtons,
 				improvement,
@@ -493,15 +493,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			);
 			this.quickReplies.link(proposalButtons ?? buttons, id);
 			await this.store
-				.appendAssistant(
-					id,
-					planner.storedAnswer(text),
-					Date.now(),
-					sentId,
-					routed.thread,
-					questionId,
-					proposal,
-				)
+				.appendAssistant(id, text, Date.now(), sentId, routed.thread, questionId, proposal)
 				.catch(() => {
 					log.failure("conversation_record_failed");
 					throw new Error("Answer recording failed");
@@ -694,22 +686,6 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async deliverTasks() {
 		return this.notifications.deliverTasks();
 	}
-	private immediateHistory(request: string, answer: string) {
-		// Avoid copying another topic or a deletable inventory into a new summary.
-		if (
-			/^(?:スペース|資料)(?:作成|保存|一覧|詳細|削除)/.test(request.trim()) ||
-			request === "保存先を選ぶ" ||
-			request === "保存先を変える" ||
-			request === "次の候補" ||
-			request === "最初の候補"
-		)
-			return "資料の管理操作を案内しました。";
-		if (/^(?:話題|スレッド)(?:一覧|詳細|削除)/.test(request.trim()))
-			return "話題の情報を表示しました。";
-		if (memoryCommand(request)?.type === "list") return "記憶一覧を表示しました。";
-		if (parseProfileCommand(request)?.type === "list") return "プロフィール一覧を表示しました。";
-		return answer;
-	}
 	private immediateSender(
 		message: IncomingText,
 		recorded?: { thread: string; revision: number; at: number },
@@ -732,7 +708,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				this.quickReplies.link(buttons, id);
 				await this.store.appendAssistant(
 					id,
-					this.immediateHistory(message.text, text),
+					text,
 					Math.max(Date.now(), request.at + 1),
 					lineId,
 					request.thread,

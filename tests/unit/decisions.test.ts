@@ -383,7 +383,9 @@ it("keeps an investigation quote separate from collection follow-ups on a combin
 	expect(followup.improvement).toBeUndefined();
 });
 
-import { monthlyHistory } from "../../src/application/conversation/continuation";
+// Old placeholders in retained conversations are not evidence of a successful lookup.
+const monthlyHistory =
+	"家族の資産を照会しました。月次集計の内訳は対象月の資産データを再照会してください。";
 it("only infers the spending tool for a recent, unambiguous request to dig deeper", async () => {
 	const reply = { ...message, role: "assistant" as const, id: "reply", text: monthlyHistory };
 	const next = { ...message, id: "follow", text: "もう一歩掘り下げられる？" };

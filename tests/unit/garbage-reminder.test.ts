@@ -316,3 +316,35 @@ it("keeps collection outside the twelve-item agenda cap and honors disabled even
 	expect(text).toContain("架空品目");
 	expect(slots({ ...settings, evening: false }, at("2026-10-05T14:00:00Z"))).toEqual([]);
 });
+
+import { commonBreak, confirmedPeriod } from "../../src/application/reminder/collection-check";
+it("uses actual last and first pickups and invalidates a correction across scope and revision", () => {
+	const tables = ["176", "177_178", "179"].map((district, i) => {
+		const width = i === 1 ? 4 : 5;
+		return [
+			`令和8年度年末年始の資源回収・ごみ収集日一覧(〒${district.replace("_", "・")}地区)年内最終日年始開始日`,
+			"可燃不燃古紙プラスチックびん・缶ペットボトル".repeat(i ? 4 : 2),
+			...Array.from(
+				{ length: i ? 42 : 23 },
+				(_, j) => `地区${j}名${"12/29(火)".repeat(width)}地区${j}名${"1/5(火)".repeat(width)}`,
+			),
+		].join("\n");
+	});
+	const value = commonBreak(tables, 2026);
+	expect(value).toEqual({ from: "2026-12-30", through: "2027-01-04" });
+	expect(commonBreak(tables.slice(1), 2026)).toBeUndefined();
+	const state = {
+		scope: "2026/area",
+		revision: 2,
+		window: "w",
+		attempts: 1,
+		next: 0,
+		status: "ready" as const,
+		evidence: { checked: 10, expires: 20, revision: 2, value },
+	};
+	expect(confirmedPeriod(state, state.scope, 10)).toEqual(value);
+	expect(confirmedPeriod(state, "2026/other", 10)).toBeUndefined();
+	expect(confirmedPeriod(state, "2027/area", 10)).toBeUndefined();
+	expect(confirmedPeriod(state, state.scope, 20)).toBeUndefined();
+	expect(confirmedPeriod({ ...state, revision: 3 }, state.scope, 10)).toBeUndefined();
+});

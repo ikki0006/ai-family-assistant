@@ -13,6 +13,7 @@ export type AssetChange =
 	| ({ type: "profile"; profile: Profile } & Target)
 	| ({ type: "record" } & Entry);
 export interface AssetStore {
+	purposeRules?(): Promise<import("../../domain/assets/spending").PurposeRule[]>;
 	household(syncMonth?: string): Promise<HouseholdRecord[]>;
 	saveHousehold(row: HouseholdChange, syncMonth?: string): Promise<boolean>;
 	spendingSummary(

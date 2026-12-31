@@ -32,7 +32,11 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 			</p>
 			{!!v.purposes?.length && (
 				<div className="space-y-1 text-sm">
-					<h3 className="font-bold">使い道（店名から推定）</h3>
+					<h3 className="font-bold">
+						{v.shops.some((r) => "familyPurpose" in r)
+							? "使い道（家族の設定と店名からの推定）"
+							: "使い道（店名から推定）"}
+					</h3>
 					{v.purposes.map((p) => (
 						<p key={p.name} className="flex justify-between gap-2 tabular-nums">
 							<span>{p.name}</span>
@@ -57,7 +61,9 @@ function Breakdown({ view: v }: { view: SpendingView }) {
 				<summary className="cursor-pointer text-primary">利用先ごとの内訳</summary>
 				{v.shops.map((r) => (
 					<div key={r.shop} className="border-t py-2 break-all">
-						<strong>{r.shop}</strong> {r.recurring && "・4か月同額"}
+						<strong>{r.shop}</strong>
+						{"familyPurpose" in r && `（家族設定　${r.familyPurpose}）`}{" "}
+						{r.recurring && "・4か月同額"}
 						<br />
 						{money(r.yen)} ・ {r.count}回{" "}
 						{r.refund

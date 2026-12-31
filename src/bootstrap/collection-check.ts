@@ -2,11 +2,14 @@ import { due, evidence, refresh } from "../application/proactive/refresh";
 import {
 	applyClosure,
 	collectionOpportunity,
-	districtClosed,
+	commonBreak,
+	confirmedPeriod,
 	districts,
 	holidayUrl,
-	holidays,
+	reviewWindow,
 } from "../application/reminder/collection-check";
+import { covers } from "../domain/reminders/period";
+import { rules } from "../infrastructure/persistence/d1/memory-rules";
 
 import { CALENDAR_URL, collectionOn } from "../application/reminder/garbage-reminder";
 import { formatJst } from "../core/jst";
@@ -24,9 +27,14 @@ export function collectionStore(db: D1Database, group: string, day?: string) {
 			const schedule = await area.load();
 			if (!(await area.current())) return null;
 			if (!schedule) return null;
-			if (!collectionOpportunity(Date.now(), null)) return schedule;
+			const pauses = (await rules(db, group, "pause"))
+				.filter((r) => r.target === `collection/${area.suffix}`)
+				.map(({ from, through }) => ({ from, through }));
+			const local = pauses.length ? { ...schedule, pauses } : schedule;
+			if (!collectionOpportunity(Date.now(), null) && formatJst(Date.now()).slice(5, 7) !== "01")
+				return local;
 			const result = applyClosure(
-				schedule,
+				local,
 				await publicChecks(db, group, "collection")
 					.load()
 					.catch(() => null),
@@ -34,7 +42,7 @@ export function collectionStore(db: D1Database, group: string, day?: string) {
 				area.suffix,
 			);
 
-			if (result.closureYear && day && holidays(result.closureYear).includes(day))
+			if (day && covers(result.closure, day))
 				await recordCheck(db, group, "collection", `use/${day}`, "reused", Date.now());
 			return (await area.current()) ? result : null;
 		},
@@ -89,7 +97,8 @@ async function checkSeason(
 	const year = Number(op.scope.slice(0, 4));
 	if (
 		!baseline ||
-		!holidays(year).some((d) => d >= baseline.validFrom && d <= baseline.validThrough)
+		reviewWindow(year).through < baseline.validFrom ||
+		reviewWindow(year).from > baseline.validThrough
 	)
 		return;
 	const enabled = async () =>
@@ -102,8 +111,10 @@ async function checkSeason(
 		op,
 		async () => {
 			const tables = await nerimaTables(holidayUrl, year, districts);
-			if (!districts.every((d, i) => districtClosed(tables[i] ?? "", d, year))) return null;
-			return { value: "closed", expires: op.until };
+			const value = commonBreak(tables, year);
+			return value
+				? { value, expires: Date.parse(`${value.through}T00:00:00+09:00`) + 86400000 }
+				: null;
 		},
 		enabled,
 	);
@@ -129,7 +140,7 @@ export async function currentCollectionReply(env: Bindings, group: string, date:
 export async function holidayReference(env: Bindings, group: string, date: string) {
 	const now = Date.now();
 	const op = collectionOpportunity(now, null, true);
-	if (!env.DB || !op || !holidays(Number(op.scope)).includes(date)) return;
+	if (!env.DB || !op || !covers(reviewWindow(Number(op.scope)), date)) return;
 	const area = await collectionArea(env.DB, group, date);
 	const store = publicChecks(env.DB, group, "collection");
 	const initial = await store.load().catch(() => null);
@@ -138,15 +149,16 @@ export async function holidayReference(env: Bindings, group: string, date: strin
 	const state = await store.load();
 	if (!(await area.current())) return;
 	const record = evidence(state, op.scope + area.suffix, Date.now());
-	const known = record?.value === "closed";
+	const known = confirmedPeriod(state, op.scope + area.suffix, Date.now());
 	const status =
 		state?.status === "active" ? "確認中" : state?.status === "failed" ? "再取得失敗" : "資料不足";
 
 	return {
 		url: holidayUrl,
 		checked: record?.checked,
-		content: known
-			? `${state?.status === "ready" ? "" : `前回確認時の情報。最新状況は${status}`}練馬区の全地区の一覧で${op.scope}年12月31日から翌年1月3日まで資源回収・ごみ収集は休止。それ以外の日は地区・品目別で未確認。`
-			: `練馬区の年末年始の収集予定は${status}。収集の有無は未確認。`,
+		content:
+			known && covers(known, date)
+				? `${state?.status === "ready" ? "" : `前回確認時の情報。最新状況は${status}`}練馬区の全地区の一覧で${known.from}から${known.through}まで資源回収・ごみ収集は休止。それ以外の日は地区・品目別で未確認。`
+				: `練馬区の年末年始の収集予定は${status}。収集の有無は未確認。`,
 	};
 }

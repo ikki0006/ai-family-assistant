@@ -271,6 +271,14 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
  UNION ALL SELECT source,'improvement:area:'||area FROM eligible WHERE route='observe'
  UNION ALL SELECT source,'improvement:silent' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
  WHERE ${missed} AND route='observe' AND m.at BETWEEN ?1 AND ?2
+ UNION ALL SELECT r.source,'improvement:initiative' FROM turn_reviews r
+ JOIN family_messages m ON m.id=r.source JOIN reply_targets verified ON verified.source=r.source
+ JOIN thread_members original ON original.message_id=m.id
+ JOIN thread_members a ON a.message_id=verified.reply AND a.thread=original.thread
+ JOIN thread_members u ON u.message_id=verified.origin AND u.thread=original.thread
+ WHERE r.delivery='accepted' AND r.effect IN ('none','other') AND m.at BETWEEN ?1 AND ?2
+ AND json_extract(r.trace,'$.ungrounded')=1 AND json_extract(r.trace,'$.stop')='plain'
+ AND (r.address='direct' OR (r.address='continuation' AND r.proof IS NOT NULL))
  UNION ALL SELECT prior_source,'improvement:'||f.reply_gap FROM followups f
  JOIN turn_reviews t ON t.source=f.source
  WHERE f.reply_gap IN ('context','initiative') AND NOT f.asset_gap

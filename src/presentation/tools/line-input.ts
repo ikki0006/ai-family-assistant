@@ -30,7 +30,18 @@ const calendarIntent = z.strictObject({
 	newStart: localTime.optional(),
 	newTitle: title.optional(),
 });
-const remember = z.strictObject({ text: z.string().trim().min(1).max(300) });
+const remember = z.strictObject({
+	text: z.string().trim().min(1).max(300),
+	rule: z
+		.strictObject({
+			effect: z.enum(["pause", "collection", "purpose"]),
+			target: z.string().trim().min(1).max(100),
+			from: z.string().max(10),
+			through: z.string().max(10).optional(),
+			category: z.string().trim().min(1).max(24).optional(),
+		})
+		.optional(),
+});
 const requires: Partial<Record<WriteName, string>> = {
 	update_reminder: "list_reminders",
 	change_reminder: "list_reminders",
@@ -142,7 +153,7 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 		return { kind: "schedule" as const, command: scheduleCommand(name as WriteName, args, event) };
 	if (name === "manage_collection")
 		return { kind: "collection" as const, action: collection.parse(args) };
-	if (name === "remember") return { kind: "remember" as const, text: remember.parse(args).text };
+	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };
 	z.strictObject({}).parse(args);
 	if (name === "search_web" || name === "inspect_code" || name === "propose_improvement")
 		return { kind: name } as const;

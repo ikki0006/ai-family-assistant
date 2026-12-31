@@ -156,6 +156,7 @@ function suggestion(review: Data["review"]) {
 
 function cardSummary({ current, shops, total, previous, purposes }: CardReview) {
 	if (!current.source) return "";
+	const basis = shops.some((s) => s.familyPurpose) ? "家族設定・推定" : "推定";
 	const uses = shops.reduce((count, item) => count + item.count, 0);
 	const top = shops.filter((item) => item.yen > 0).slice(0, 3);
 	return [
@@ -167,7 +168,7 @@ function cardSummary({ current, shops, total, previous, purposes }: CardReview) 
 			.slice(0, 3)
 			.map(
 				(p) =>
-					`${p.name}（推定） ${yen(p.yen)}${p.average === null ? "" : `（直前3か月平均 ${yen(p.average)}）`}`,
+					`${p.name}（${basis}） ${yen(p.yen)}${p.average === null ? "" : `（直前3か月平均 ${yen(p.average)}）`}`,
 			),
 		purposes.some((p) => p.name === "用途不明")
 			? "「用途不明」は、明細はあるものの、利用先名から使い道を推定できなかった分です。合計に含んでいます。"

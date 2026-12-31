@@ -14,6 +14,7 @@ import moneytreeMigration from "../../migrations/0019_moneytree.sql?raw";
 import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql?raw";
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
+import memoryRules from "../../migrations/0031_memory_rules.sql?raw";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
@@ -71,7 +72,16 @@ beforeAll(async () => {
 	await db.exec(briefingMigration.replaceAll("\n", " "));
 	await briefingSettings(db, group).save({ ...defaults, quietTo: defaults.quietFrom });
 	await db.exec(claims.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
-	for (const sql of [reminders, memory, calendar, eventTimeMigration, profiles, lists, tasks])
+	for (const sql of [
+		reminders,
+		memory,
+		memoryRules,
+		calendar,
+		eventTimeMigration,
+		profiles,
+		lists,
+		tasks,
+	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
 function response(name: string, args: Record<string, unknown> = {}) {
@@ -4538,5 +4548,100 @@ it("rechecks the last task inventory on an implicit request for advice without a
 		["other", "other"],
 		undefined,
 		["list_tasks", "none"],
+	);
+});
+
+it.each(["架空小学校", "架空図書館"])(
+	"honors only confirmed date ranges for %s and restores on unsend",
+	async (title) => {
+		const at = Date.parse("2096-02-01T08:00:00+09:00");
+		const repo = createReminderRepository(db);
+		const row = await repo.create(group, crypto.randomUUID(), title, { kind: "daily", at });
+		const visible = async () => (await repo.list(group)).find((r) => r.id === row.id)?.next_at;
+		await withAgent(
+			async (_, run, send, answers, buttons, click) => {
+				const text = `${title}は2096年2月1日から3日まで休み`;
+				run.mockResolvedValueOnce(
+					response("remember", {
+						text,
+						rule: { effect: "pause", target: title, from: "2096-02-01", through: "2096-02-03" },
+					}),
+				);
+				await send(`${text}と覚えて`);
+				expect(answers[0]).toContain("2096-02-03");
+				expect(await visible()).toBe(at);
+				const ok = buttons.at(-1)?.[0];
+				if (!ok) throw Error("missing confirmation");
+				await click(ok);
+				expect(await visible()).toBe(at + 3 * 86400000);
+				expect((await repo.get(group, row.id))?.next_at).toBe(at);
+				const memory = createLongTermMemory(db);
+				const fact = (await memory.list(group, Date.now())).find((f) => f.text.includes(title));
+				if (!fact) throw Error("missing fact");
+				await memory.removeSources(group, fact.sourceIds);
+				expect(await visible()).toBe(at);
+			},
+			1,
+			[],
+			false,
+			0,
+			[],
+			["remember"],
+		);
+	},
+);
+
+it("uses a confirmed family category across months, never infers a rule from a remembered fact", async () => {
+	const panel = assetPanel(db, group);
+	for (const month of ["2021-02", "2021-03", "2021-04"]) {
+		expect(
+			await panel.saveSpending({
+				month,
+				version: 0,
+				source: "架空カード",
+				complete: true,
+				entries: [{ day: `${month}-01`, shop: "架空市場", key: "fake", yen: 270 }],
+			}),
+		).toBe("ok");
+	}
+	const get = async (month: string) => (await panel.spending(month)).purposes[0]?.name;
+	await withAgent(
+		async (_, run, send, answers, buttons, click) => {
+			run.mockResolvedValueOnce(response("remember", { text: "架空市場はスーパー" }));
+			await send("架空市場はスーパーと覚えて");
+			expect(await get("2021-04")).toBe("用途不明");
+			const text = "2021年3月から架空市場を食料品に分類";
+			run.mockResolvedValueOnce(
+				response("remember", {
+					text,
+					rule: { effect: "purpose", target: "架空市場", from: "2021-03", category: "食料品" },
+				}),
+			);
+			await send(`${text}して覚えて`);
+			expect(answers.at(-1)).toContain("2021-03");
+			expect(await get("2021-03")).toBe("用途不明");
+			const ok = buttons.at(-1)?.[0];
+			if (!ok) throw Error("missing confirmation");
+			await click(ok);
+			expect(await get("2021-02")).toBe("用途不明");
+			expect(await get("2021-03")).toBe("食料品");
+			expect(await get("2021-04")).toBe("食料品");
+			const report = await panel.monthlyReview("2021-04");
+			expect(report.cards.purposes[0]).toMatchObject({ name: "食料品", yen: 270 });
+			expect((await panel.spending("2021-04")).current.version).toBe(1);
+			const memory = createLongTermMemory(db);
+			const rule = (await memory.list(group, Date.now())).find((f) =>
+				f.key.startsWith("explicit:rule:"),
+			);
+			if (!rule) throw Error("missing confirmed rule");
+			await memory.removeSources(group, rule.sourceIds);
+			expect(await get("2021-04")).toBe("用途不明");
+		},
+		1,
+		[],
+		false,
+		0,
+		[],
+		["remember", "remember"],
 	);
 });

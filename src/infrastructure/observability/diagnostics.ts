@@ -64,6 +64,7 @@ export function conversationLog(receivedAt?: number) {
 	}
 	const observed: ObservedTools = {};
 	const trace = {
+		ungrounded: undefined as true | undefined,
 		topic: "new" as "new" | "matched" | "quoted",
 		purpose: "conversation",
 		stop: "pending" as

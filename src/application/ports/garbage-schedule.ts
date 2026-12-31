@@ -4,7 +4,8 @@ export interface CollectionRule {
 	weeks?: number[];
 }
 export interface GarbageSchedule {
-	closureYear?: number;
+	pauses?: import("../../domain/reminders/period").Period[];
+	closure?: import("../../domain/reminders/period").Period;
 	automatic?: boolean;
 	validFrom: string;
 	validThrough: string;

@@ -895,3 +895,23 @@ it("keeps finished history out of the limit and rejects conflicting retries", as
 	expect((await repo.list(group))[0]?.title).toBe("展示");
 	expect(await repo.active(group)).toHaveLength(1);
 });
+
+it("skips only the paused occurrence and resumes automatically once", async () => {
+	const row = await create("weekly");
+	const day = new Date(row.next_at + 9 * 3600000).toISOString().slice(0, 10);
+	const periods = [{ from: day, through: day, target: `reminder/${row.id}`, label: row.title }];
+	const sender = { push: vi.fn() };
+	const job = {
+		type: "reminder" as const,
+		groupId: group,
+		id: row.id,
+		version: 1,
+		at: row.next_at,
+	};
+	await deliverReminder(repo, sender, job, group, row.next_at, periods);
+	expect(sender.push).not.toHaveBeenCalled();
+	const next = { ...job, version: 2, at: row.next_at + 7 * 86400000 };
+	await deliverReminder(repo, sender, next, group, next.at, periods);
+	await deliverReminder(repo, sender, next, group, next.at, periods);
+	expect(sender.push).toHaveBeenCalledTimes(1);
+});

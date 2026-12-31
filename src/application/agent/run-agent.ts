@@ -30,7 +30,11 @@ export type Selection =
 	| { kind: "stop_research"; id: string; version: number }
 	| { kind: "schedule"; command: ScheduleCommand }
 	| { kind: "collection"; action: unknown }
-	| { kind: "remember"; text: string }
+	| {
+			kind: "remember";
+			text: string;
+			rule?: import("../ports/memory-rule").RuleRequest | undefined;
+	  }
 	| { kind: "search_web" | "inspect_code" | "propose_improvement" };
 export interface TurnPlan {
 	answer?: string;
@@ -71,6 +75,7 @@ export interface AgentTurn extends ReplyPolicy {
 
 	search?: (evidence: ReadEvidence[]) => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
+	proposeRule?: (rule: import("../ports/memory-rule").RuleRequest) => Promise<TurnPlan>;
 	remember: (text: string) => Promise<string | null>;
 }
 
@@ -128,10 +133,7 @@ export async function runAgent(
 			return collectionPlan(selected.action, inventory, turn.requireApproval);
 		}
 		case "remember": {
-			const { text } = selected;
-			if (!turn.allowRemember || turn.requireApproval || !latest.text.includes(text))
-				return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
-			return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
+			return rememberPlan(turn, selected);
 		}
 		case "search_web": {
 			return searchPlan(turn, evidence, tools);
@@ -139,6 +141,22 @@ export async function runAgent(
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}
+}
+async function rememberPlan(
+	turn: AgentTurn,
+	selected: Extract<Selection, { kind: "remember" }>,
+): Promise<TurnPlan> {
+	const { latest } = turn;
+	const { text } = selected;
+	if (!turn.allowRemember || turn.requireApproval || !latest.text.includes(text))
+		return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
+	if (selected.rule)
+		return (
+			turn.proposeRule?.(selected.rule) ?? {
+				answer: "設定内容を確認できませんでした。変更していません。",
+			}
+		);
+	return { commit: async () => (await turn.remember(text)) ?? "記憶を保存できませんでした。" };
 }
 async function searchPlan(
 	turn: AgentTurn,

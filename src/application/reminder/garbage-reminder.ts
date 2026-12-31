@@ -5,7 +5,8 @@ import type {
 	ReminderLedger,
 } from "../ports/garbage-schedule";
 
-import { holidayUrl, holidays, season } from "./collection-check";
+import { covers, daysIn } from "../../domain/reminders/period";
+import { holidayUrl, reviewWindow, season } from "./collection-check";
 const DAY = 86_400_000;
 
 export const CALENDAR_URL = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
@@ -15,7 +16,9 @@ export function collectionOn(schedule: GarbageSchedule, target: Date) {
 	const date = target.toISOString().slice(0, 10);
 	if (date < schedule.validFrom || date > schedule.validThrough) return null;
 	const override = schedule.overrides[date];
-	const specialPeriod = holidays(season(date)).includes(date);
+	if (override === undefined && schedule.pauses?.some((p) => covers(p, date)))
+		return { labels: [], unconfirmed: false };
+	const specialPeriod = covers(reviewWindow(season(date)), date);
 	if (specialPeriod && override === undefined) return { labels: [], unconfirmed: true };
 	const labels =
 		override ??
@@ -35,14 +38,14 @@ export function collectionNotice(schedule: GarbageSchedule, date: string, evenin
 	if (!collection) return null;
 	const title = `${evening ? "明日" : "今日"}（${target.getUTCMonth() + 1}/${target.getUTCDate()}）のごみ・資源`;
 	const key = `garbage:${date}:${evening ? "evening" : "morning"}`;
-	const year = season(date);
-	if (schedule.closureYear === year && holidays(year).includes(date)) {
+	const closure = schedule.closure;
+	if (closure && covers(closure, date)) {
 		if (collection.labels.length)
 			return {
 				key,
 				text: `${title}\n家族の個別設定　${collection.labels.join("・")}（区の公式日程は休止）\n${holidayUrl}`,
 			};
-		const conflict = holidays(year)
+		const conflict = daysIn(closure)
 			.filter((d) => d >= schedule.validFrom && d <= schedule.validThrough)
 			.flatMap((d) =>
 				schedule.overrides[d]?.length
@@ -50,13 +53,13 @@ export function collectionNotice(schedule: GarbageSchedule, date: string, evenin
 					: [],
 			);
 		return {
-			key: `garbage:${year}-12-31:closed`,
-			text: `練馬区の公式日程を確認しました。12月31日〜1月3日は資源回収・ごみ収集がお休みです。${conflict.length ? `家族の個別設定を優先して残していますが、公式案内と異なります。出す前に確認してください。\n${conflict.join("\n")}` : ""}\n${holidayUrl}`,
+			key: `garbage:${closure.from}:closed`,
+			text: `練馬区の公式日程を確認しました。${closure.from}〜${closure.through}は資源回収・ごみ収集がお休みです。${conflict.length ? `家族の個別設定を優先して残していますが、公式案内と異なります。出す前に確認してください。\n${conflict.join("\n")}` : ""}\n${holidayUrl}`,
 		};
 	}
 	if (collection.unconfirmed) {
 		return {
-			key: `garbage:${year}-12-31:unknown`,
+			key: `garbage:${reviewWindow(season(date)).from}:unknown`,
 			text: `${title}\n年末年始の特別日程は未確認です。通常の曜日から推測せず、公式発表を再確認します。\n${holidayUrl}`,
 		};
 	}

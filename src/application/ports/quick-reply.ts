@@ -2,6 +2,7 @@ import type { ListAction } from "./family-lists";
 import type { ScheduleCommand } from "./schedule-command";
 import type { Destination, SpaceChange } from "./spaces";
 export type ConfirmedChange =
+	| import("./memory-rule").RuleApproval
 	| import("./briefings").PreferenceChange
 	| import("./calendar-accounts").CalendarApproval
 	| {

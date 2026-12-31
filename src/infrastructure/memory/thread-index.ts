@@ -1,7 +1,7 @@
 // Only references. Removing a Sessions message (including unsend and reset)
 // also removes its memberships and reply anchors.
 import { rawLifetime } from "../../domain/threads/thread";
-import { importThreads } from "./schema-steps";
+import { importThreads, installOnce } from "./schema-steps";
 import { ThreadRepository } from "./thread-repository";
 export class ThreadIndex extends ThreadRepository {
 	constructor(sql: SqlStorage) {
@@ -15,6 +15,18 @@ export class ThreadIndex extends ThreadRepository {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS collection_notices(message_id TEXT PRIMARY KEY REFERENCES thread_members(message_id) ON DELETE CASCADE, day TEXT NOT NULL)",
 		);
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS notice_targets(message_id TEXT NOT NULL REFERENCES thread_members(message_id) ON DELETE CASCADE,position INTEGER NOT NULL,kind TEXT NOT NULL,day TEXT NOT NULL,PRIMARY KEY(message_id,position))",
+		);
+		installOnce(sql, "notice-targets-v1", () => {
+			const legacy = "SELECT message_id,0,'get_garbage_schedule',day FROM collection_notices";
+			sql.exec(`INSERT OR IGNORE INTO notice_targets ${legacy}`);
+			if (
+				sql.exec(`SELECT * FROM (${legacy} EXCEPT SELECT * FROM notice_targets) LIMIT 1`).toArray()
+					.length
+			)
+				return "thread_migration_mismatch";
+		});
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS proposal_questions(message_id TEXT PRIMARY KEY REFERENCES thread_members(message_id) ON DELETE CASCADE)",
 		);
@@ -55,34 +67,42 @@ export class ThreadIndex extends ThreadRepository {
 		if (inserted.rowsWritten) this.attach(id, thread);
 		if (proposal) this.markProposal(id);
 	}
-	linkCollection(lineId: string, day: string) {
-		this.sql.exec(
-			"INSERT OR IGNORE INTO collection_notices SELECT message_id,? FROM thread_members WHERE message_id=? AND line_id=?",
-			day,
-			`push:${lineId}`,
-			lineId,
-		);
+	linkNotice(lineId: string, day: string, sources: readonly string[]) {
+		for (const [position, kind] of sources.entries()) {
+			this.sql.exec(
+				"INSERT OR IGNORE INTO notice_targets SELECT message_id,?,?,? FROM thread_members WHERE message_id=? AND line_id=?",
+				position,
+				kind,
+				day,
+				`push:${lineId}`,
+				lineId,
+			);
+		}
 	}
-	onlyCollection(thread: string) {
+	onlyNotice(thread: string) {
 		return !!this.sql
 			.exec(
-				"SELECT 1 FROM thread_members t JOIN collection_notices n USING(message_id) WHERE t.thread=? AND NOT EXISTS(SELECT 1 FROM thread_members u WHERE u.thread=t.thread AND u.message_id!=t.message_id)",
+				"SELECT 1 FROM thread_members t JOIN notice_targets n USING(message_id) WHERE t.thread=? AND NOT EXISTS(SELECT 1 FROM thread_members u WHERE u.thread=t.thread AND u.message_id!=t.message_id)",
 				thread,
 			)
 			.toArray().length;
 	}
-	collectionDay(thread: string, quote: string, now: number) {
+	noticeTargets(thread: string, quote: string, now: number) {
 		return this.sql
-			.exec<{ day: string }>(
-				`SELECT n.day FROM collection_notices n JOIN thread_members t USING(message_id)
- JOIN family_messages m ON m.id=n.message_id WHERE t.thread=? AND (t.line_id=? OR t.message_id=?) AND m.at>? AND m.at<=?`,
+			.exec<{ kind: string; day: string }>(
+				`SELECT n.kind,n.day FROM notice_targets n JOIN thread_members t USING(message_id)
+ JOIN family_messages m ON m.id=n.message_id WHERE t.thread=? AND (t.line_id=? OR t.message_id=?) AND m.at>? AND m.at<=? ORDER BY n.position`,
 				thread,
 				quote,
 				quote,
 				now - rawLifetime,
 				now,
 			)
-			.toArray()[0]?.day;
+			.toArray();
+	}
+	collectionDay(thread: string, quote: string, now: number) {
+		return this.noticeTargets(thread, quote, now).find((r) => r.kind === "get_garbage_schedule")
+			?.day;
 	}
 	questionFor(quote: string) {
 		return this.sql

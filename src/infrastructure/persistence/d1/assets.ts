@@ -3,6 +3,7 @@ import { directSpending, householdDraft } from "../../../domain/assets/household
 import { cardName } from "../../../domain/assets/spending";
 import type { Account, Profile, Snapshot } from "../../../domain/assets/value";
 import { bankScope } from "./balances";
+import { rules } from "./memory-rules";
 
 const head =
 	"COALESCE((SELECT max(sequence) FROM private_balance_records r WHERE r.owner_id=a.owner_id AND r.account_id=a.id),0)";
@@ -35,6 +36,7 @@ function snapshot(row: Row): Snapshot {
 }
 export function assetStore(db: D1Database, group: string): AssetStore {
 	return {
+		purposeRules: () => rules(db, group, "purpose"),
 		// Only last month is still being synced. Older months keep the account set at the time.
 		async household(syncMonth = "") {
 			const rows = await db

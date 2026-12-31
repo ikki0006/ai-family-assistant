@@ -615,3 +615,41 @@ it("uses one slot for a timely preparation or the forecast without a competing g
 	expect(slots(weatherOnly, morning + 25 * 3600000)).toEqual([]);
 	expect(slots(weatherOnly, morning + 86400000)).toHaveLength(1);
 });
+
+it("provides bounded topic preferences only to the known owner and never adds an action", async () => {
+	const item = { kind: "topic" as const, topic, text: "外出の候補を相談", key: "key" };
+	const fact = {
+		id: "hidden",
+		subject: "owner-id",
+		key: "好み:外出",
+		text: "外出は屋内を優先",
+		sourceIds: ["secret"],
+		updatedAt: morning,
+		expiresAt: null,
+	};
+	const generate = vi.fn().mockResolvedValue('{"index":null}');
+	const run = async (owner: string | null, text: string) => {
+		generate.mockClear();
+		const choice = await chooseSuggestion(
+			[{ ...item, topic: { ...topic, owner }, text }],
+			defaults,
+			morning,
+			{ generate },
+			false,
+			[
+				fact,
+				{ ...fact, text: "外出は屋外を優先", expiresAt: morning },
+				{ ...fact, text: "秘密の金額を送る" },
+			],
+		);
+		expect(choice.decision).toBe("declined");
+		expect(generate).toHaveBeenCalledOnce();
+		return JSON.stringify(generate.mock.calls);
+	};
+	const first = await run(topic.owner, item.text);
+	expect(first).toContain(fact.text);
+	expect(first).not.toMatch(/owner-id|hidden|secret|秘密の金額|外出は屋外を優先/);
+	expect(await run(null, item.text)).not.toContain(fact.text);
+	expect(await run("other", item.text)).not.toContain(fact.text);
+	expect(await run(topic.owner, "食事の相談")).not.toContain(fact.text);
+});

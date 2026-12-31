@@ -1,7 +1,9 @@
 import type { Preferences, Slot } from "../../domain/proactive/schedule";
 import { formatJst } from "../../domain/reminders/recurrence";
 import type { OpenAction } from "../../domain/threads/thread";
+import { scopedFacts } from "../memory/memory-commands";
 import type { CalendarEvent } from "../ports/family-calendar";
+import type { MemoryFact } from "../ports/long-term-memory";
 import type { TextGenerator } from "../ports/text-generator";
 import { briefingPrompt, budgetHint, investigationHint, jobHint } from "../prompts/briefings";
 
@@ -31,7 +33,32 @@ export type Candidate = { key: string; text: string } & (
 	| { kind: "calendar"; start: string; occurrence?: string }
 	| { kind: "improvement"; symptom: string }
 );
-export type Suggestion = Candidate & { message: string; budget?: boolean; job?: boolean };
+// Only canonical preferences reach this background prompt. Never include free text or source ids.
+const allowed = [
+	["外出", ["屋内", "屋外"]],
+	["移動", ["徒歩", "電車", "車"]],
+	["時間帯", ["午前", "午後"]],
+] as const;
+export function topicPreferences(item: Candidate, facts: MemoryFact[], now: number) {
+	if (item.kind !== "topic") return [];
+	const relevant = scopedFacts(facts, item.topic.owner, now);
+	return allowed
+		.flatMap(([topic, values]) => {
+			if (!item.text.includes(topic)) return [];
+			return relevant.filter(
+				(f) =>
+					f.key === `好み:${topic}` &&
+					values.some((value) => f.text === `${topic}は${value}を優先`),
+			);
+		})
+		.slice(0, 2);
+}
+export type Suggestion = Candidate & {
+	preferenceIds?: string[];
+	message: string;
+	budget?: boolean;
+	job?: boolean;
+};
 export function candidates(
 	p: Preferences,
 	slot: Slot,
@@ -141,17 +168,20 @@ export async function chooseSuggestion(
 	now: number,
 	generator: TextGenerator,
 	budget = false,
+	facts: MemoryFact[] = [],
 ): Promise<
 	| { choice: Suggestion; decision: "selected" }
 	| { choice?: undefined; decision: "failed" | "declined" }
 > {
 	try {
+		const hints = items.map((i) => topicPreferences(i, facts, now));
 		const content = JSON.stringify({
 			now: formatJst(now),
 			level: { quiet: "控えめ", standard: "標準", active: "積極的" }[p.level],
 			candidates: items.map((i, index) => ({
 				index,
 				kind: i.kind,
+				preferences: hints[index]?.map((f) => f.text),
 				text: i.text,
 				at: candidateTime(i),
 				canPlan: i.kind === "topic" ? i.canPlan : undefined,
@@ -181,6 +211,9 @@ export async function chooseSuggestion(
 			? {
 					choice: {
 						...item,
+						...(hints[index]?.length
+							? { preferenceIds: hints[index].map((f) => `${f.id}/${f.updatedAt}`) }
+							: {}),
 						message,
 						...(hint === "job" ? { job: true } : {}),
 						...(hint === "budget" ? { budget: true } : {}),

@@ -36,7 +36,7 @@ export function createLongTermMemory(db: D1Database): LongTermMemory {
 				db.prepare("DELETE FROM long_term_memories WHERE group_id=? AND id=?").bind(group, id),
 			);
 			let count = existing.filter((f) => !retire.includes(f.id)).length;
-			for (const update of updates) {
+			for (const update of distinctUpdates(existing, retire, updates)) {
 				const old = existing.find((f) => f.subject === update.subject && f.key === update.key);
 				if (!old && count >= 200) continue;
 				if (!old) count++;
@@ -70,6 +70,30 @@ export function createLongTermMemory(db: D1Database): LongTermMemory {
 	};
 }
 
+function distinctUpdates(
+	existing: MemoryFact[],
+	retire: string[],
+	updates: Parameters<LongTermMemory["apply"]>[1],
+) {
+	const known = new Map(
+		existing.filter((f) => !retire.includes(f.id)).map((f) => [identity(f), f.key]),
+	);
+	const manualSources = new Set(
+		existing.filter((f) => f.key.startsWith("explicit:")).flatMap((f) => f.sourceIds),
+	);
+	return updates.filter((u) => {
+		if (!u.key.startsWith("explicit:") && u.sourceIds.some((id) => manualSources.has(id)))
+			return false;
+		const previous = known.get(identity(u));
+		const correction = existing.some((f) => f.subject === u.subject && f.key === u.key);
+		if (previous && !correction && !u.key.startsWith("explicit:")) return false;
+		known.set(identity(u), u.key);
+		return true;
+	});
+}
+function identity(f: Pick<MemoryFact, "subject" | "text" | "expiresAt">) {
+	return JSON.stringify([f.subject, f.text.trim().normalize("NFKC"), f.expiresAt]);
+}
 function memoryUpsert(
 	db: D1Database,
 	group: string,

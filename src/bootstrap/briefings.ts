@@ -19,6 +19,7 @@ import { pendingCollections } from "../application/reminder/garbage-reminder";
 import { reactions, suggestionsEnabled } from "../domain/proactive/schedule";
 import type { QuickReplies } from "../infrastructure/memory/quick-replies";
 import { createReminderLedger } from "../infrastructure/persistence/d1/garbage-schedule";
+import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
@@ -31,6 +32,7 @@ import {
 	candidates,
 	chooseSuggestion,
 	topicKey,
+	topicPreferences,
 } from "../application/proactive/suggest";
 import { type Preferences, type Slot, quiet, slots } from "../domain/proactive/schedule";
 import { formatJst } from "../domain/reminders/recurrence";
@@ -195,6 +197,7 @@ async function pick(
 	if (allowJobs)
 		for (const item of eligible)
 			if (item.kind === "topic" && canOffer(store, item.topic, tick)) item.canPlan = true;
+	const facts = eligible.some((i) => i.kind === "topic") ? await preferenceFacts(ctx) : [];
 	const selected = await chooseSuggestion(
 		eligible,
 		p,
@@ -204,6 +207,7 @@ async function pick(
 			(await assetBriefing(ctx.db, ctx.group)
 				.enabled()
 				.catch(() => false)),
+		facts,
 	);
 	const item = selected.choice;
 	if (item?.kind === "topic" && item.job) {
@@ -337,6 +341,19 @@ async function send(
 		buttons,
 	);
 }
+async function preferenceFacts(ctx: Context) {
+	if (ctx.store.pendingMemoryDeletions().length) return [];
+	return createLongTermMemory(ctx.db)
+		.list(ctx.group, Date.now())
+		.catch(() => []);
+}
+async function preferencesCurrent(ctx: Context, item: Exclude<Suggestion, { kind: "weather" }>) {
+	if (!item.preferenceIds) return true;
+	const current = topicPreferences(item, await preferenceFacts(ctx), Date.now()).map(
+		(f) => `${f.id}/${f.updatedAt}`,
+	);
+	return JSON.stringify(current) === JSON.stringify(item.preferenceIds);
+}
 async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: Suggestion) {
 	if (choice?.kind === "calendar") return true;
 	if (choice?.kind === "weather") {
@@ -349,7 +366,7 @@ async function currentReview(ctx: Context, slot: Slot, p: Preferences, choice?: 
 	}
 	if (choice?.kind === "improvement")
 		return (await reviewOptions(ctx, p, slot, Date.now())).proposal?.key === choice.key;
-	if (choice?.kind !== "topic") return false;
+	if (choice?.kind !== "topic" || !(await preferencesCurrent(ctx, choice))) return false;
 	if (!choice.topic.reminderAt) {
 		const state = await createFamilyTasks(ctx.db).load(ctx.group);
 		return !coveredByTask(choice.topic, state.tasks, Date.now());

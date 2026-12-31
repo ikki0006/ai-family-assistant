@@ -116,8 +116,17 @@ export async function organizeMemory(
 	const retire: string[] = value.retire.map((input: unknown) => {
 		if (!input || typeof input !== "object") throw new Error("Invalid retirement");
 		const v = input as Record<string, unknown>;
-		sources(v.sourceIds);
-		if (typeof v.id !== "string" || !existing.some((f) => f.id === v.id))
+		const ids = sources(v.sourceIds);
+		if (
+			typeof v.id !== "string" ||
+			!existing.some(
+				(f) =>
+					f.id === v.id &&
+					!f.key.startsWith("explicit:") &&
+					(f.subject === "family" ||
+						users.some((m) => m.speaker === f.subject && ids.includes(m.id))),
+			)
+		)
 			throw new Error("Unknown memory");
 		return v.id;
 	});
@@ -130,7 +139,7 @@ export async function organizeMemory(
 					nextAction: topicAction(value.nextAction, users, reviews.reviews ?? []),
 				}
 			: undefined,
-		updates,
+		updates: updates.filter((u) => !u.key.startsWith("explicit:")),
 		retire,
 		profiles: parseProfileProposals(value.profiles, users),
 		...reviews,

@@ -1,6 +1,7 @@
 import { scheduleContext } from "../conversation/schedule-context";
 import { collectionRows } from "../lists/manage-lists";
 import type { ListAction } from "../lists/manage-lists";
+import { scopedFacts } from "../memory/memory-commands";
 import type { FamilyLists, ListState } from "../ports/family-lists";
 import type { GarbageScheduleStore } from "../ports/garbage-schedule";
 import type { LongTermMemory } from "../ports/long-term-memory";
@@ -68,7 +69,7 @@ export function lineInventory(ctx: Repositories, question: string) {
 			name: "list_memories",
 			description: lineTools.list_memories,
 			async read() {
-				const facts = await ctx.memory.list(group, now);
+				const facts = scopedFacts(await ctx.memory.list(group, now), ctx.actor, now);
 				return JSON.stringify({
 					facts: facts.slice(0, 30).map(({ text, expiresAt }) => ({ text, expiresAt })),
 					truncated: facts.length > 30,

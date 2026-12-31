@@ -154,6 +154,27 @@ export function automaticSpecification(key: string) {
 	return `自動改善　${issue}
 架空の例で再現し、原因を調べて最小の修正と再現・反例テストを追加すること。通常のDecisionsと既存のツールを使い、決め打ちの文言や追加の分類呼び出しに頼らない。別の話題、家族同士の会話、取り消し、権限不足、確認待ちを区別すること。実データ・明細をモデルやログに渡さず、承認と重複防止を維持すること。\n検証対象: ${key}`;
 }
+export function improvementSummary(repeated: string[], requested: ReadonlyMap<string, string>) {
+	const issues = new Set([...repeated, ...requested.keys()]);
+	return {
+		scope: "同じ配備版の別々の依頼で過去30日以内に繰り返した症状と、この版の自動改善依頼。",
+		progress: Array.from(issues).flatMap((key) => {
+			const symptom = automaticIssue(key)?.split("。", 1)[0];
+			if (!symptom) return [];
+			const status = requested.get(key);
+			return [
+				{
+					symptom,
+					repeated: repeated.includes(key),
+					request: !status ? "依頼記録なし" : status === "dispatched" ? "受付済み" : "受付未確認",
+				},
+			];
+		}),
+		deployment:
+			"改善PRの通知は修正候補の作成まで。マージは人が判断。本番反映はこの記録では未確認。",
+	};
+}
+
 function automaticIssue(key: string) {
 	if (key === "improvement:candidate")
 		return "本人が訂正した相談が候補にありませんでした。複数話題の会話と原文補完で必要な相談が候補に入るか検証してください。";
@@ -165,6 +186,8 @@ function automaticIssue(key: string) {
 		return "参照できる月次データの照会機能が提供されませんでした。利用条件とツールの提供経路を検証してください。";
 	if (key === "improvement:context")
 		return "追加の質問で手元の情報を見落とした可能性があります。\n同じ話題の続きでは利用可能な記録を再照会し、提示済みの情報を聞き返さないこと。";
+	if (key === "improvement:grounding")
+		return "提案を取得済みの情報と照合できず、確認できた結果だけを返しました。\n架空の候補と一致する候補で、根拠のある提案だけを採用し、未達時に確認済みの結果を残して次の発言で再開できることを検証してください。";
 	if (key === "improvement:initiative")
 		return "自分で調べられることを家族に委ねた可能性があります。\n参照できる資料やツールを使って次の一手を提案し、不足する事実や新たな許可だけを尋ねること。公開情報の確認が必要な例と検索を断った例で、回答に使った根拠と外部送信の有無を合成試験で比較すること。";
 	if (key === "improvement:analysis")

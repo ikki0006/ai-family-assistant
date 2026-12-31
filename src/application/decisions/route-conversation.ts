@@ -440,8 +440,12 @@ function monthlyContext(input: RoutingInput) {
 	const exchange = precedingExchange(input.recent);
 	return !!exchange && !!input.priorMonthly;
 }
-function verifyRecipient(input: RoutingInput, direct: { noul: number; confidence: number }): Route {
-	if (monthlyContext(input) && certain(direct, 0.6, 0.6))
+function verifyRecipient(input: RoutingInput, direct: Answers["directed_to_bot"]): Route {
+	if (
+		(monthlyContext(input) ||
+			(direct.choice === "assistant" && input.previous && reviewable(input))) &&
+		certain(direct, 0.6, 0.6)
+	)
 		return {
 			mode: "respond",
 			approval: true,

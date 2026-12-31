@@ -182,7 +182,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				return;
 			}
 			if (await this.handleThreadCommand(message, now, sender)) return;
-			if (await this.askBeforeErase(incoming, now, sender)) return;
+			if (await this.askBeforeErase(incoming, group, now, sender)) return;
 			if (await this.memory.handleProfileCommand(incoming, group, now, sender)) return;
 			if (await this.memory.handleMemoryCommand(incoming, group, now, sender)) return;
 			await receiveConversation(this.store, group, respond, sender)(incoming);
@@ -263,7 +263,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		);
 		return true;
 	}
-	private async askBeforeErase(incoming: IncomingText, now: number, sender: ReplySender) {
+	private async askBeforeErase(
+		incoming: IncomingText,
+		group: string,
+		now: number,
+		sender: ReplySender,
+	) {
 		if (!incoming.mentioned || incoming.unsend) return false;
 		const request = eraseRequest(incoming.text);
 		if (!request) return false;
@@ -271,12 +276,25 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			await sender.reply(incoming.replyToken, "発言者を確認できないため削除できません。");
 			return true;
 		}
+		const command = memoryCommand(incoming.text);
+		const memory =
+			command?.type === "forget"
+				? await this.memory.removal(incoming, group, command.id, now)
+				: undefined;
+		if (command?.type === "forget" && !memory) {
+			await sender.reply(
+				incoming.replyToken,
+				"その記憶は見つかりません。記憶一覧でIDを確認してください。",
+			);
+			return true;
+		}
 		const buttons = this.quickReplies.issue(
 			confirmOptions("削除する", (approve) => ({
 				kind: "erase",
 				stamp: this.store.threads.jobs.spaces.stamp(),
 				text: incoming.text.trim(),
-				personal: request.personal,
+				personal: memory?.personal ?? request.personal,
+				...(memory ? { memory } : {}),
 				approve,
 			})),
 			incoming.speaker,

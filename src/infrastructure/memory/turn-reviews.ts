@@ -58,6 +58,27 @@ const misses = `misses AS (
  WHERE ${missed} AND route='respond' AND m.at BETWEEN ?1 AND ?2
  )`;
 
+// A rejected proposal counts once per original request, however many tools were
+// read or times it was retried. A deleted origin cannot fall back to the retry.
+const discarded = `discarded AS (
+ SELECT DISTINCT r.source, verified.origin AS request
+ FROM turn_reviews r JOIN family_messages m ON m.id=r.source
+ JOIN reply_targets verified ON verified.source=r.source AND verified.reply='answer:'||m.event_id
+ JOIN thread_members original ON original.message_id=m.id
+ JOIN thread_members a ON a.message_id=verified.reply AND a.thread=original.thread
+ JOIN thread_members u ON u.message_id=verified.origin AND u.thread=original.thread
+ LEFT JOIN monthly_references x ON x.source=r.source
+ WHERE r.delivery='accepted' AND r.effect IN ('none','other') AND m.at BETWEEN ?1 AND ?2
+ AND (x.source IS NULL OR verified.origin=x.origin)
+ AND json_extract(r.trace,'$.ungrounded')=1
+ AND (json_extract(r.trace,'$.stop')='plain' OR (
+ json_extract(r.trace,'$.stop')='search' AND EXISTS(
+ SELECT 1 FROM json_each(r.trace,'$.reads.search') WHERE value='included')))
+ AND json_extract(r.trace,'$.failure') IS NULL
+ AND (r.address='direct' OR (r.address='continuation' AND r.proof IS NOT NULL))
+ AND r.source NOT IN (SELECT source FROM routing_signals)
+ )`;
+
 const validRelease = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
@@ -275,19 +296,11 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 		if (!validRelease.test(active)) return [];
 		const rows = this.sql
 			.exec<{ issue: string }>(
-				`WITH ${followups}, ${eligible}, ${misses}, ${routingSignals}, generic AS (
+				`WITH ${followups}, ${eligible}, ${misses}, ${routingSignals}, ${discarded}, generic AS (
  SELECT source,issue FROM misses
  UNION ALL SELECT source,'improvement:area:'||area FROM eligible WHERE route='observe'
  UNION ALL SELECT source,'improvement:silent' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
  WHERE ${missed} AND route='observe' AND m.at BETWEEN ?1 AND ?2
- UNION ALL SELECT r.source,'improvement:initiative' FROM turn_reviews r
- JOIN family_messages m ON m.id=r.source JOIN reply_targets verified ON verified.source=r.source
- JOIN thread_members original ON original.message_id=m.id
- JOIN thread_members a ON a.message_id=verified.reply AND a.thread=original.thread
- JOIN thread_members u ON u.message_id=verified.origin AND u.thread=original.thread
- WHERE r.delivery='accepted' AND r.effect IN ('none','other') AND m.at BETWEEN ?1 AND ?2
- AND json_extract(r.trace,'$.ungrounded')=1 AND json_extract(r.trace,'$.stop')='plain'
- AND (r.address='direct' OR (r.address='continuation' AND r.proof IS NOT NULL))
  UNION ALL SELECT prior_source,'improvement:'||f.reply_gap FROM followups f
  JOIN turn_reviews t ON t.source=f.source
  WHERE f.reply_gap IN ('context','initiative') AND NOT f.asset_gap
@@ -295,16 +308,18 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
  AND NOT EXISTS (SELECT 1 FROM misses WHERE source IN (f.source,f.prior_source))
  )
  SELECT issue FROM (
- SELECT source,issue FROM routing_signals
- UNION ALL SELECT source,issue FROM generic WHERE source NOT IN (SELECT source FROM routing_signals)
+ SELECT source,source AS request,issue FROM routing_signals
+ UNION ALL SELECT source,request,'improvement:grounding' FROM discarded
+ UNION ALL SELECT source,source,issue FROM generic
+ WHERE source NOT IN (SELECT source FROM routing_signals UNION SELECT source FROM discarded)
  ) s JOIN turn_reviews r ON r.source=s.source
  WHERE r.release=?3 AND r.criteria=?4 AND r.route!='unavailable'
  AND r.effect NOT IN ('unknown','limited','pending') AND r.source NOT LIKE 'postback:%'
  AND (issue!='improvement:analysis' OR (r.analysis_criteria=?5 AND EXISTS (
  SELECT 1 FROM followups f JOIN turn_reviews p ON p.source=f.prior_source
  WHERE f.source=s.source AND p.release=?3 AND p.analysis_criteria=?5)))
- GROUP BY issue HAVING count(DISTINCT s.source)>=2
- ORDER BY issue='improvement:analysis' DESC,count(DISTINCT s.source) DESC,issue`,
+ GROUP BY issue HAVING count(DISTINCT s.request)>=2
+ ORDER BY issue='improvement:analysis' DESC,count(DISTINCT s.request) DESC,issue`,
 				now - rawLifetime,
 				now,
 				active,

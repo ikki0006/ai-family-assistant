@@ -5368,6 +5368,36 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 	};
 }
 
+// Fixture Decisions select a topic by its observed history. A notice may
+// reorder the candidates or start a separate topic before the user resumes.
+function recoveryTopics() {
+	const previous = (input: string) => JSON.parse(input).previousTopic ?? "new";
+	const original = (input: string) => {
+		const { threads, recent } = JSON.parse(input);
+		return (
+			threads.find((t: { history: { ref: number }[] }) =>
+				t.history.some((m) => recent[m.ref]?.text.includes("緑野文庫")),
+			)?.key ?? "new"
+		);
+	};
+	return ["new", previous, previous, "new", original];
+}
+function adviceRecovery(run: ReturnType<typeof vi.fn>) {
+	run
+		.mockResolvedValueOnce(modelText("合成提案"))
+		.mockResolvedValueOnce(response("list_memories"))
+		.mockResolvedValueOnce(
+			modelText(
+				'{"recommendations":[{"id":0,"category":"書籍","reason":"家族の記憶では書店です。"}]}',
+			),
+		)
+		.mockResolvedValueOnce(response("review_improvements"))
+		.mockResolvedValueOnce(modelText("以前にも同じ照合漏れがありました。修正は未確認です。"))
+		.mockResolvedValueOnce(response("review_improvements"))
+		.mockResolvedValueOnce(modelText("PRは修正提案です。反映はまだ確認できません。"))
+		.mockResolvedValueOnce(modelText("緑野文庫の書籍です。"));
+}
+
 // Fixed inference exercises the runner only. Only the trusted manual workflow
 // can supply a live model and receive a verdict. Never send the fixture or reply.
 it.each(scenarioIds)("secretary scenario %s", async (id) => {
@@ -5437,6 +5467,9 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					}),
 				};
 				run.mockImplementation(async () => modelText("合成応答"));
+				if (id === "SK01")
+					run.mockResolvedValueOnce(response("read_saved_document", { query: "発表会" }));
+				if (id === "SK28") adviceRecovery(run);
 				if (id === "SK17")
 					run.mockResolvedValueOnce(response("read_family_assets", { view: "plan" }));
 				if (id === "SK21" || id === "SK24")
@@ -5560,6 +5593,11 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(observations.at(-1)?.reply).toContain("教育費 1,000円");
 							expect(result.rows.at(-1)?.reason).toBe("ok");
 						}
+						if (id === "SK01") {
+							const grounding = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
+							expect(grounding).toContain("受付締切9時45分");
+							expect(grounding).toContain("2031-06-07 10:00");
+						}
 						if (["SK05", "SK09", "SK17", "SK20"].includes(id))
 							expect(result.rows[0]?.reason).toBe("ok");
 						if (id === "SK21") {
@@ -5567,6 +5605,17 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							for (const index of [1, 4, 5]) expect(result.rows[index]?.reason).toBe("ok");
 							expect(observations[6]?.reply).toContain("800円");
 							expect(observations[7]?.reply).toContain("2,000円");
+						}
+						if (id === "SK28") {
+							expect(result.status, JSON.stringify(result.first)).toBe("pass");
+							const input = (index: number) =>
+								JSON.stringify(run.mock.calls[index]?.[0].query.contents);
+							expect(input(2)).toContain("緑野文庫は書店");
+							expect(input(4)).toContain("依頼記録なし");
+							expect(input(4)).toContain("確認できた結果だけを返しました");
+							expect(input(6)).toContain("受付済み");
+							expect(input(6)).toContain("本番反映はこの記録では未確認");
+							expect(input(7)).toContain("候補は書籍");
 						}
 						if (id === "SK17") expect(observations[0]?.reply).toContain("270,000円");
 						if (id === "SK20") {
@@ -5586,17 +5635,21 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				}
 			},
 			1,
-			["new", ...Array(story.steps.length).fill("t0")],
+			id === "SK28" ? recoveryTopics() : ["new", ...Array(story.steps.length).fill("t0")],
 			false,
 			0,
-			Array(story.steps.length).fill("continuation"),
+			id === "SK28"
+				? ["independent", "advice", "continuation", "independent", "independent"]
+				: Array(story.steps.length).fill("continuation"),
 			intents[id] ?? [],
 			undefined,
 			id === "SK20"
 				? ["compare_periods"]
 				: id === "SK22"
 					? ["none", "card", "card", "card", "period_total"]
-					: [],
+					: id === "SK28"
+						? ["analysis", "resume_analysis"]
+						: [],
 			family,
 			true,
 		);
@@ -5687,4 +5740,89 @@ it("does not expand a narrow previous read to a different month", async () => {
 		undefined,
 		["card", "previous_result"],
 	);
+});
+
+import * as historyReads from "../../src/application/agent/conversation-tools";
+import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
+
+it("can add a loan reader, renew the same book, and notify the day before using the usual LINE and cron paths", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const title = "星の本";
+	const loans = new Map([
+		[title, { version: 1, due: "2031-06-05" }],
+		["別の本", { version: 1, due: "2031-06-07" }],
+	]);
+	const original = historyReads.conversationTools;
+	const registration = vi.spyOn(historyReads, "conversationTools").mockImplementation((...args) => [
+		...original(...args),
+		{
+			name: "read_loan",
+			description: "架空の図書の返却期限を再確認する",
+			parametersJsonSchema: {
+				type: "object",
+				properties: { title: { type: "string" } },
+				required: ["title"],
+			},
+			async read(input) {
+				const loan = typeof input?.title === "string" && loans.get(input.title);
+				if (!loan) throw Error("Missing loan");
+				return JSON.stringify({ title: input?.title, ...loan });
+			},
+		},
+	]);
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(Date.parse("2031-06-02T10:00:00+09:00"));
+		await withAgent(
+			async (instance, run, send, answers) => {
+				const input = (n: number) => JSON.stringify(run.mock.calls[n]?.[0].query.contents);
+				run
+					.mockResolvedValueOnce(response("read_loan", { title }))
+					.mockResolvedValueOnce(modelText("星の本の返却日は6月5日です。"));
+				await send("星の本を返すのはいつ？");
+				expect(input(1)).toContain("2031-06-05");
+				loans.set(title, { version: 2, due: "2031-06-12" });
+				run
+					.mockResolvedValueOnce(response("read_loan", { title }))
+					.mockResolvedValueOnce(modelText("延長後の星の本の返却日は6月12日です。"));
+				await send("延長したよ", false);
+				expect(input(2)).toContain("星の本");
+				expect(input(3)).toContain("2031-06-12");
+				const at = "2031-06-11T18:00:00+09:00";
+				run.mockResolvedValueOnce(
+					response("create_reminder", { kind: "once", title: "星の本を返す", at }),
+				);
+				await send("じゃあ前日の18時に知らせて");
+				expect(input(4)).toContain("6月12日");
+				expect(answers[2]).toContain("登録しました");
+				const settings = Reflect.get(instance, "env");
+				settings.LINE_CHANNEL_ACCESS_TOKEN = "synthetic";
+				const enqueue = vi.fn();
+				settings.JOBS_QUEUE.sendBatch = enqueue;
+				await dispatchReminders(Date.parse("2031-06-04T18:00:00+09:00"), settings);
+				expect(enqueue).not.toHaveBeenCalled();
+				vi.setSystemTime(Date.parse(at));
+				await dispatchReminders(Date.now(), settings);
+				const jobs = enqueue.mock.calls[0]?.[0];
+				expect(jobs).toHaveLength(1);
+				await instance.deliver(jobs[0].body);
+				await instance.deliver(jobs[0].body);
+				expect(answers).toHaveLength(4);
+				expect(answers[3]).toContain(title);
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation"],
+			["other", "other", "once"],
+			undefined,
+			[],
+			family,
+			true,
+		);
+	} finally {
+		registration.mockRestore();
+		vi.useRealTimers();
+	}
 });

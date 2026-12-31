@@ -1,3 +1,4 @@
+import { removalTarget } from "../application/agent/direct-inquiry";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
 import {
 	memoryCommand,
@@ -123,22 +124,31 @@ export class ConversationMemory {
 		});
 	}
 
+	async removal(incoming: IncomingText, group: string, id: string, now: number) {
+		if (!this.env.DB || !incoming.messageId) return;
+		const repo = createLongTermMemory(this.env.DB);
+		const fact = scopedFacts(await repo.list(group, now), incoming.speaker, now).find(
+			(f) => f.id === id,
+		);
+		return fact && removalTarget(fact, incoming.messageId);
+	}
 	private async forgetFact(
 		repo: LongTermMemory,
 		group: string,
 		id: string,
+		owner: string | undefined,
 		now: number,
 		expected?: MemoryRemoval,
 	): Promise<string> {
-		const fact = (await repo.list(group, now)).find((f) => f.id === id);
+		const fact = scopedFacts(await repo.list(group, now), owner, now).find((f) => f.id === id);
 		if (!fact) return "その記憶は見つかりません。記憶一覧でIDを確認してください。";
 		if (
-			expected &&
-			(!this.store.hasUserMessage(expected.source) ||
-				expected.id !== id ||
-				expected.updatedAt !== fact.updatedAt ||
-				expected.text !== fact.text ||
-				expected.personal !== (fact.subject !== "family"))
+			!expected ||
+			!this.store.hasUserMessage(expected.source) ||
+			expected.id !== id ||
+			expected.updatedAt !== fact.updatedAt ||
+			expected.text !== fact.text ||
+			expected.personal !== (fact.subject !== "family")
 		)
 			return "依頼か記憶が変わったため削除していません。";
 		await this.forgetSources(group, fact.sourceIds, now);
@@ -187,7 +197,14 @@ export class ConversationMemory {
 					"会話履歴・要約・長期記憶・スペース・資料を削除しました。登録した通知・共有リスト・家族プロフィールは残っています。";
 				break;
 			case "forget":
-				response = await this.forgetFact(repo, group, command.id, now, expected);
+				response = await this.forgetFact(
+					repo,
+					group,
+					command.id,
+					incoming.speaker ?? undefined,
+					now,
+					expected,
+				);
 				break;
 			case "remember":
 				response = await rememberText(

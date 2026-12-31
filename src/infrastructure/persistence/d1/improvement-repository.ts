@@ -67,6 +67,16 @@ export async function recentAutomaticIssues(db: D1Database, group: string, relea
 	return new Set(results.map((r) => r.issue));
 }
 
+export async function automaticRequests(db: D1Database, group: string, release: string) {
+	const { results } = await db
+		.prepare(
+			"SELECT substr(event_id,43) AS issue,status FROM improvements WHERE group_id=? AND substr(event_id,1,42)=?",
+		)
+		.bind(group, `auto:${release}:`)
+		.all<{ issue: string; status: string }>();
+	return new Map(results.map((r) => [r.issue, r.status]));
+}
+
 export async function reserveAutomaticImprovement(
 	db: D1Database,
 	group: string,

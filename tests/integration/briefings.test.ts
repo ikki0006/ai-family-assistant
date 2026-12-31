@@ -1778,7 +1778,7 @@ it("counts a discarded unsupported answer once per delivered suggestion only on 
 		const release = crypto.randomUUID();
 		const evidence = () => store.reviews.repeatedIssues(monday, release);
 		const reviews = store.reviews;
-		for (const id of ["case1", "case2"]) {
+		for (const id of ["case1", "retry", "case2"]) {
 			for (const [message, role] of [
 				[id, "user"],
 				[`answer:${id}`, "assistant"],
@@ -1796,24 +1796,40 @@ it("counts a discarded unsupported answer once per delivered suggestion only on 
 			reviews.start(id, "read", "direct", false, undefined, undefined, release);
 			reviews.sending(id);
 			reviews.accepted(id, false, false);
+			const origin = id === "retry" ? "case1" : id;
+			reviews.assetResult(id, "available", { month: "2030-03", view: "spending", origin });
 			reviews.rememberTargets(
 				`answer:${id}`,
 				id,
-				new Set(["list_tasks", "list_collections"]),
+				new Set(["read_family_assets", "list_collections"]),
 				false,
 			);
 			reviews.trace(id, {
 				...conversationLog().trace,
 				ungrounded: true,
-				stop: "plain",
+				stop: id === "case2" ? "search" : "plain",
 				purpose: "advice",
 				topic: "matched",
-				reads: {},
+				reads: id === "case2" ? { search: ["selected", "returned", "included"] } : {},
 			});
-			expect(evidence()).toEqual(id === "case1" ? [] : ["improvement:initiative"]);
+			expect(evidence()).toEqual(id === "case2" ? ["improvement:grounding"] : []);
 		}
 		expect(reviews.repeatedIssues(monday, crypto.randomUUID())).toEqual([]);
-		sql.exec("DELETE FROM family_messages WHERE id='answer:case2'");
+		sql.exec(
+			"UPDATE turn_reviews SET trace=json_set(trace,'$.failure','read') WHERE source='case2'",
+		);
+		expect(evidence()).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET trace=json_remove(trace,'$.failure') WHERE source='case2'");
+		expect(evidence()).toEqual(["improvement:grounding"]);
+		sql.exec(
+			"UPDATE turn_reviews SET trace=json_remove(trace,'$.reads.search') WHERE source='case2'",
+		);
+		expect(evidence()).toEqual([]);
+		sql.exec("UPDATE turn_reviews SET trace=json_set(trace,'$.stop','plain') WHERE source='case2'");
+		expect(evidence()).toEqual(["improvement:grounding"]);
+		sql.exec("DELETE FROM family_messages WHERE id='answer:case1'");
+		expect(evidence()).toEqual(["improvement:grounding"]);
+		sql.exec("DELETE FROM family_messages WHERE id='case1'");
 		expect(evidence()).toEqual([]);
 	});
 });

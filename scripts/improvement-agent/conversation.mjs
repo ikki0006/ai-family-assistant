@@ -130,6 +130,9 @@ function decisionSummary(answers) {
 			"analysis",
 			"resume_analysis",
 			"previous_result",
+			"consult",
+			"period_total",
+			"compare_periods",
 			"card",
 			"resume_card",
 			"local",
@@ -227,7 +230,7 @@ export async function trial(id, config, fetcher) {
 		},
 	);
 	await ctx.close();
-	if (scenario) return { scenario: scenario.summary(meter, process.exitCode) };
+	if (scenario) return { scenario: { ...scenario.summary(meter, process.exitCode), decisions } };
 	if (probe) {
 		const reason =
 			meter.reason || (seen.length !== probe.count || process.exitCode ? "観測の途中で終了" : "");
@@ -243,7 +246,28 @@ export async function trial(id, config, fetcher) {
 	return { result: { ...result, decisions } };
 }
 
-if (import.meta.main && process.argv[2] === "--summary") {
+if (import.meta.main && process.argv[2] === "--scenarios") {
+	const { readFileSync } = await import("node:fs");
+	const { runnerImport } = await import("vite");
+	const {
+		module: { gate },
+	} = await runnerImport("./tests/evals/scenarios/index.ts");
+	try {
+		const rows = readFileSync(0, "utf8")
+			.trim()
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		const result = gate(rows);
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+		if (!result.passed) process.exitCode = 1;
+	} catch {
+		process.stderr.write(
+			"通し評価の形式・版・実行回数を確認してください。未完の試行は合算できません。\n",
+		);
+		process.exitCode = 1;
+	}
+} else if (import.meta.main && process.argv[2] === "--summary") {
 	const { readFileSync } = await import("node:fs");
 	const rows = readFileSync(0, "utf8")
 		.trim()

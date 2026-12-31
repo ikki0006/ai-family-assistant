@@ -274,6 +274,16 @@ it("serves memory inventory and explicit save/delete from persisted data without
 			if (!fact) throw new Error("Missing fact");
 			await instance.receive({
 				...base,
+				speaker: "other",
+				eventId: "different",
+				messageId: "different",
+				occurredAt: time + 2,
+				text: `記憶削除 ${fact.id}`,
+			});
+			expect(approval).toBeUndefined();
+			expect(responses.at(-1)).toContain("見つかりません");
+			await instance.receive({
+				...base,
 				eventId: "delete",
 				messageId: "delete",
 				occurredAt: time + 2,

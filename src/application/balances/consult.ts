@@ -216,6 +216,7 @@ function cardSummary(
 	return [
 		`${Number(current.month.slice(5))}月の${current.source}（${current.complete ? "確認済み" : "取込分のみ"}）`,
 		"利用日ベースです。家計収支には加算しません。",
+		detail ? "" : statementCoverage(uses),
 		`利用${uses}回、合計${yen(total)}${shops.some((r) => r.refund) ? "（返金を反映）" : ""}`,
 		...byCard(cards.filter((c) => c.active)),
 		comparedText(comparison),
@@ -380,6 +381,9 @@ function availability(found: boolean) {
 	return found ? "available" : "empty";
 }
 
+function statementCoverage(count: number) {
+	return `登録済み${count}件の利用日・利用先・金額を集計できます。CSV原本・購入品名は保存していません。`;
+}
 export function spendingInsight(cards: CardReview, detail: boolean) {
 	if (!cards.shops.length) return "";
 	const { repeated, single, refunded, hasRefund, focus, unclassified } = frequencyBreakdown(cards);
@@ -394,7 +398,7 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 			? `「${focus.shop}」の${focus.count}回は1回平均${yen(Math.round(focus.yen / focus.count))}です。頻度と単価を分けて見ると、見直す余地が分かります。`
 			: `「${focus.shop}」はこの月に1回で${yen(focus.yen)}です。この1件を除くと利用額は${yen(cards.total - focus.yen)}です。`);
 	const count = cards.shops.reduce((n, shop) => n + shop.count, 0);
-	const scope = `登録済み${count}件の利用日・利用先・金額を集計できます。CSV原本・購入品名は保存していません。`;
+	const scope = statementCoverage(count);
 	return [scope, ...split, advice, unknownBreakdown(cards, unclassified)]
 		.filter(Boolean)
 		.join("\n");

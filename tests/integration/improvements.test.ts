@@ -9,11 +9,15 @@ import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import preferences from "../../migrations/0015_family_briefings.sql?raw";
 import notificationMigration from "../../migrations/0018_improvement_notifications.sql?raw";
+import { improvementSummary } from "../../src/application/improvements/investigation";
 import type { GenerationJob } from "../../src/application/ports/generation-queue";
 import { scheduleImprovement } from "../../src/bootstrap/automatic-improvement";
 import { notifyImprovementPulls } from "../../src/bootstrap/notify-improvement-pulls";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
-import { createImprovementRepository } from "../../src/infrastructure/persistence/d1/improvement-repository";
+import {
+	automaticRequests,
+	createImprovementRepository,
+} from "../../src/infrastructure/persistence/d1/improvement-repository";
 import { decision, modelText } from "./gemini-fixtures";
 
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -442,7 +446,13 @@ it("honors the family switch and only schedules fixed cases, at most once across
 	expect((await repository.get(group, pending.id))?.status).toBe("pending");
 	expect((await repository.get(group, inputs.request_id))?.status).toBe("dispatched");
 	await db.prepare("UPDATE family_briefings SET settings='{}' WHERE group_id=?").bind(group).run();
+	const release = bindings.CF_VERSION_METADATA.id;
+	expect(await automaticRequests(db, group, release)).toEqual(
+		new Map([["improvement:analysis", "dispatched"]]),
+	);
+	expect(await automaticRequests(db, "other", release)).toEqual(new Map());
 	bindings.CF_VERSION_METADATA.id = crypto.randomUUID();
+	expect(await automaticRequests(db, group, bindings.CF_VERSION_METADATA.id)).toEqual(new Map());
 	await tick();
 	expect(fetcher).toHaveBeenCalledTimes(1);
 	await db
@@ -456,4 +466,10 @@ it("honors the family switch and only schedules fixed cases, at most once across
 	const next = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).inputs;
 	expect(next.specification).toContain("見落とした");
 	expect((await repository.get(group, next.request_id))?.status).toBe("uncertain");
+	const summary = improvementSummary(
+		["private", "improvement:context"],
+		await automaticRequests(db, group, bindings.CF_VERSION_METADATA.id),
+	);
+	expect(summary.progress).toMatchObject([{ repeated: true, request: "受付未確認" }]);
+	expect(JSON.stringify(summary)).not.toContain("private");
 });

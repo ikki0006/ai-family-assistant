@@ -617,7 +617,7 @@ export async function setupScenario(
 				init?.method === "POST"
 			) {
 				const request_id = body.inputs?.request_id;
-				const specification = automaticSpecification("improvement:initiative");
+				const specification = automaticSpecification("improvement:grounding");
 				if (
 					!job &&
 					/^[a-f0-9-]{36}$/.test(request_id) &&

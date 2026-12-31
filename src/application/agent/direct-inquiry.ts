@@ -47,12 +47,14 @@ export function proposeRemoval(
 			answer:
 				"削除する記憶を一つに絞れませんでした。記憶一覧で確認し、「記憶削除 ID」と送ってください。",
 		};
-	const target = {
+	return { operation: { action: "confirm_erase", target: removalTarget(fact, latest.id) } };
+}
+export function removalTarget(fact: MemoryFact, source: string) {
+	return {
 		id: fact.id,
-		source: latest.id,
+		source,
 		updatedAt: fact.updatedAt,
 		text: fact.text,
 		personal: fact.subject !== "family",
 	};
-	return { operation: { action: "confirm_erase", target } };
 }

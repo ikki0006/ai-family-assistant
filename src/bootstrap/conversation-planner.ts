@@ -18,7 +18,10 @@ import { readLink } from "../application/conversation/read-link";
 import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
-import { investigationRequest } from "../application/improvements/investigation";
+import {
+	improvementSummary,
+	investigationRequest,
+} from "../application/improvements/investigation";
 import {
 	assetPanel,
 	familyAssetQuery,
@@ -62,6 +65,7 @@ import type { SessionConversationStore } from "../infrastructure/memory/session-
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { createFamilyProfiles } from "../infrastructure/persistence/d1/family-profiles";
+import { automaticRequests } from "../infrastructure/persistence/d1/improvement-repository";
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
@@ -154,7 +158,7 @@ export class ConversationPlanner {
 				latest.speaker,
 			);
 	}
-	private canReadAssets(job: GenerationJob, speaker: string) {
+	private canReadFamilyData(job: GenerationJob, speaker: string) {
 		return (
 			!!this.env.DB &&
 			speaker !== "unknown" &&
@@ -211,7 +215,7 @@ export class ConversationPlanner {
 		const verified = verifiedMonth(rows, route.snapshot);
 		if (
 			verified &&
-			this.canReadAssets(job, latest.speaker) &&
+			this.canReadFamilyData(job, latest.speaker) &&
 			reviewMonth(latest.text, { at: latest.occurredAt }) === undefined
 		) {
 			this.store.reviews.resuming(latest.id, verified.origin);
@@ -231,7 +235,7 @@ export class ConversationPlanner {
 	) {
 		const db = this.env.DB;
 		const answer = (answer: string) => preparedTurn({ answer }, latest.speaker);
-		if (!db || !this.canReadAssets(job, latest.speaker))
+		if (!db || !this.canReadFamilyData(job, latest.speaker))
 			return answer("家族の資産を照会できる送信元を確認できませんでした。");
 		const month = targetMonth(latest.text, {
 			at: latest.occurredAt,
@@ -312,7 +316,7 @@ export class ConversationPlanner {
 		this.compare = route.need === "compare_periods";
 		this.periodTotal = route.need === "period_total";
 		if (route.need === "resume_card") this.spendingDetail = true;
-		if (!this.canReadAssets(job, latest.speaker))
+		if (!this.canReadFamilyData(job, latest.speaker))
 			return preparedTurn(
 				{ answer: "家族の資産を照会できる送信元を確認できませんでした。" },
 				latest.speaker,
@@ -665,7 +669,7 @@ export class ConversationPlanner {
 		return preparedTurn(plan, latest.speaker);
 	}
 	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
-		if (!this.env.DB || !this.canReadAssets(job, latest.speaker)) return;
+		if (!this.env.DB || !this.canReadFamilyData(job, latest.speaker)) return;
 		const context = {
 			at: latest.occurredAt,
 
@@ -701,6 +705,28 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
+		const { DB: db, CF_VERSION_METADATA: release } = this.env;
+		if (
+			db &&
+			release?.id &&
+			this.directed &&
+			latest.speaker !== "unknown" &&
+			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
+		)
+			tools.push({
+				name: "review_improvements",
+				description:
+					"この秘書の対応漏れの再発・自動改善依頼・反映状況の確認。単独で使う。新規依頼や変更はしない。",
+				answerOnly: true,
+				read: async () => {
+					const requests = await automaticRequests(db, job.groupId, release.id);
+					if (this.store.meta().revision !== snapshot.revision) throw Error("Stale review");
+					this.usedHistory = true;
+					return JSON.stringify(
+						improvementSummary(this.store.reviews.repeatedIssues(Date.now(), release.id), requests),
+					);
+				},
+			});
 		const asset = this.directed && this.assetTool(job, latest);
 		if (asset) tools.push(this.analysis ? analysisTool(asset, this.analysis.output) : asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
@@ -727,6 +753,11 @@ export class ConversationPlanner {
 		const thread = this.topic;
 		if (thread && latest.speaker !== "unknown") {
 			const jobs = this.store.threads.jobs;
+			const db = this.env.DB;
+			const reminders =
+				db && this.canReadFamilyData(job, latest.speaker)
+					? () => createReminderRepository(db).list(job.groupId)
+					: undefined;
 			tools.push(
 				savedDocumentTool(
 					jobs.documents,
@@ -734,6 +765,7 @@ export class ConversationPlanner {
 						text: latest.text,
 						thread,
 						link: documentAddress(latest.text, this.env.MCP_RESOURCE),
+						reminders,
 						monthly: !!this.monthly,
 						quote: job.quotedMessageId,
 					},

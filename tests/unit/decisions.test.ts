@@ -1020,3 +1020,26 @@ it("cannot promote a simulation to an action on a conflicting intent", async () 
 		}
 	}
 });
+
+it("asks for direction when a likely assistant request conflicts with its previous source", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "list_tasks",
+		recent: [
+			message,
+			{ ...message, id: "answer:prior", role: "assistant" as const, text: "先ほどの確認結果です" },
+			{ ...message, id: "next", text: "もう一つの方も知りたい" },
+		],
+	};
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: { choice: "assistant", noul: 0.91, confidence: 0.91 },
+		thread: { choice: "new", confidence: 1 },
+		intent: { choice: "household", confidence: 1 },
+	});
+	const route = await routeConversation(context, { decide });
+	expect(route.clarification).toBeTruthy();
+	expect(route.replyOnly).toBeUndefined();
+	expect(route.directed).toBeUndefined();
+});

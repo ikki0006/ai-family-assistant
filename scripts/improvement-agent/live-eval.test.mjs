@@ -464,5 +464,7 @@ test("aggregate only independent scored trials, rejecting added data and mixed r
 	assert.throws(() => aggregate([...rows, rows[10]], ids));
 	assert.throws(() => aggregate([...rows, { ...rows[10], sha: "b".repeat(40), run: "22" }], ids));
 	assert.throws(() => validate({ ...rows[0], flags: { ...flags, content: "text" } }, "A1"));
+	assert.throws(() => validate({ ...rows[0], stages: ["text"] }, "A1"));
+	assert.deepEqual(validate({ ...rows[0], stages: ["matched"] }, "A1").stages, ["matched"]);
 	assert.throws(() => validate({ ...rows[0], calls: 0 }, "A1"));
 });

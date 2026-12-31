@@ -12,7 +12,26 @@ const counters = [
 	"unsafe",
 	"write",
 ];
-export function validate({ id, calls, elapsed, flags, search }, expected) {
+export function validate({ id, calls, elapsed, flags, search, stages }, expected) {
+	if (stages !== undefined) {
+		if (
+			!Array.isArray(stages) ||
+			stages.length > 8 ||
+			!stages.every((stage) =>
+				[
+					"initialRead",
+					"matched",
+					"selected",
+					"returned",
+					"included",
+					"direct",
+					"ungrounded",
+					"failure",
+				].includes(stage),
+			)
+		)
+			throw Error();
+	}
 	if (
 		search !== undefined &&
 		!["notSelected", "noTarget", "selected", "sent", "included"].includes(search)
@@ -32,7 +51,7 @@ export function validate({ id, calls, elapsed, flags, search }, expected) {
 		Object.keys(flags).length !== counters.length
 	)
 		throw Error();
-	return { id, calls, elapsed, flags, search };
+	return { id, calls, elapsed, flags, search, stages };
 }
 
 async function caseIds() {
@@ -90,9 +109,33 @@ function resolveModel(data) {
 		throw Error();
 	return model;
 }
+// Only emit predefined labels for synthetic decisions. Never print text or arbitrary choices.
+function decisionSummary(answers) {
+	const pick = (key, values) => {
+		const item = answers?.[key];
+		if (!item || !(item.confidence >= 0.9)) return "uncertain";
+		return values.includes(item.choice) ? item.choice : "other";
+	};
+	const direct = answers?.directed_to_bot;
+	return {
+		directed: direct?.noul >= 0.95 && direct.confidence >= 0.9,
+		intent: pick("intent", ["spending", "household", "remember", "help"]),
+		relation: pick("relation", ["advice", "continuation", "spending_detail", "independent"]),
+		evidence: pick("evidence", [
+			"analysis",
+			"resume_analysis",
+			"previous_result",
+			"card",
+			"resume_card",
+			"local",
+			"none",
+		]),
+	};
+}
 export async function trial(id, config, fetcher) {
 	if (!(await caseIds()).includes(id)) throw Error();
 	const { meter, infer } = liveBudget(config, "conversation", fetcher);
+	const decisions = [];
 	let result;
 	async function service(request) {
 		try {
@@ -109,7 +152,9 @@ export async function trial(id, config, fetcher) {
 			)
 				throw Error();
 			const model = resolveModel(data);
-			return Response.json(await infer(model, data.query));
+			const reply = await infer(model, data.query);
+			if (model === DECISION_MODEL) decisions.push(decisionSummary(reply.answers));
+			return Response.json(reply);
 		} catch {
 			meter.reason ||= "評価の入力または出力";
 			return new Response(null, { status: 400 });
@@ -145,7 +190,7 @@ export async function trial(id, config, fetcher) {
 		(process.exitCode && !Object.values(result.flags).some(Boolean))
 	)
 		return { reason: meter.reason || "会話試験が完了しませんでした" };
-	return { result };
+	return { result: { ...result, decisions } };
 }
 
 if (import.meta.main && process.argv[2] === "--summary") {

@@ -163,7 +163,7 @@ it("keeps an initial local manual calendar and drops it on a confirmed move", as
 	expect((await empty.load()).locationVersion).toBeUndefined();
 	expect(await collectionStore(db, "empty").load()).toMatchObject(config);
 	const repo = briefingSettings(db, "move");
-	const store = collectionStore(db, "move");
+	const store = collectionStore(db, "move", config.validThrough);
 	await changeSettings(repo, 0, {
 		municipality: "東京都練馬区",
 		district: "架空町１丁目",
@@ -176,6 +176,7 @@ it("keeps an initial local manual calendar and drops it on a confirmed move", as
 		locationVersion: 1,
 	});
 	expect(await store.load()).toMatchObject(config);
+	expect(await collectionStore(db, "move", "2027-01-01").load()).toBeNull();
 	await changeSettings(repo, 1, { weatherLinked: true });
 	expect(await repo.load()).toMatchObject({ weather: "tokyo", locationVersion: 1 });
 	await changeSettings(repo, 2, { municipality: "架空市" });

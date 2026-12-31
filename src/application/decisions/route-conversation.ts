@@ -437,6 +437,14 @@ function topicConflict(
 		}
 	}
 }
+function compatibleAdvice(
+	input: RoutingInput,
+	intent: { choice: string; confidence: number } | undefined,
+	response: Route,
+) {
+	if (response.intent === "spending") return monthlyContext(input);
+	return response.mode === "respond" && intent?.choice === "other" && intent.confidence >= 0.9;
+}
 function previousAdvice(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -444,10 +452,9 @@ function previousAdvice(
 ): Route | undefined {
 	const { relation, intent } = answers;
 	if (relation?.choice !== "advice" || !(relation.confidence >= 0.9)) return;
-	if (intent?.choice !== "other" || !(intent.confidence >= 0.9)) return;
 	if (
 		response.improvement ||
-		response.mode !== "respond" ||
+		!compatibleAdvice(input, intent, response) ||
 		(answers.needs_history && certain(answers.needs_history, 0.7, 0.7))
 	)
 		return;
@@ -459,6 +466,7 @@ function previousAdvice(
 		mode: "read",
 		thread: input.previous,
 		advice: true,
+		...(response.intent ? { intent: response.intent } : {}),
 		continued: true,
 		approval: true,
 		...(input.pending ? { answered: true } : {}),

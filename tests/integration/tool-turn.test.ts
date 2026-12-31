@@ -4443,6 +4443,15 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 						elapsed,
 						flags,
 						search: searchStage(trace, web.queries, answers.at(-1) ?? ""),
+						stages: [
+							initial?.reads.assets?.includes("direct") && "initialRead",
+							trace.topic === "matched" && "matched",
+							...["selected", "returned", "included", "direct"].filter((stage) =>
+								trace.reads.assets?.includes(stage),
+							),
+							trace.ungrounded && "ungrounded",
+							trace.stop === "failure" && "failure",
+						].filter(Boolean),
 					}),
 				});
 				expect(result.ok).toBe(true);
@@ -4491,6 +4500,41 @@ it.each(["none", "resume_analysis"])(
 			0,
 			["advice"],
 			["spending", "other"],
+			undefined,
+			["card", need],
+		);
+	},
+);
+
+it.each([
+	["none", "advice"],
+	["previous_result", "continuation"],
+])(
+	"preserves the follow-up goal with a compatible read intent (%s, %s)",
+	async (need, relation) => {
+		await seedReplay("架空専門店");
+		await withAgent(
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				await send("2023年4月の支出をまとめて", false);
+				run.mockResolvedValueOnce(
+					modelText(
+						JSON.stringify({
+							recommendations: [{ id: 0, category: "衣料費", reason: "衣料品店ならこの候補です" }],
+						}),
+					),
+				);
+				await send("残った分の振り分け案がほしい", false);
+				expect(answers[1]).toContain("衣料費");
+				expect(answers[1]).toContain("321円");
+				expect(reviewTrace(sql).reads.assets).toContain("included");
+				expect(run).toHaveBeenCalledOnce();
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			[relation],
+			["spending", "spending"],
 			undefined,
 			["card", need],
 		);

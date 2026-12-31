@@ -962,6 +962,13 @@ it("uses only the delivered reply for a possible follow-up below the threshold f
 			mode: "respond",
 			approval: true,
 			thread: context.previous,
+			replyOnly: "answer:prior",
 		});
+		decide.mockResolvedValueOnce({
+			...result,
+			directed_to_bot: { choice: "assistant", noul: 0.81, confidence: 0.81 },
+			thread: { choice: "new", confidence: 1 },
+		});
+		expect((await routeConversation(context, { decide })).replyOnly).toBeUndefined();
 	}
 });

@@ -16,6 +16,7 @@ export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
 	sourceOnly?: string;
+	replyOnly?: string;
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -220,9 +221,13 @@ function indirectRoute(
 		input.previous &&
 		reviewable(input) &&
 		!input.hasQuote &&
+		thread.choice !== "new" &&
 		!conflictingTopic(input, answers)
-	)
-		return { mode: "respond", approval: true, thread: input.previous };
+	) {
+		const pair = precedingExchange(input.recent);
+		if (pair)
+			return { mode: "respond", approval: true, thread: input.previous, replyOnly: pair.reply.id };
+	}
 	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
 		return verifyRecipient(input, answers.directed_to_bot);
 	const match = matchThread(input, thread);

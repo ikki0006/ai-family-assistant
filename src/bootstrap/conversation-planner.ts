@@ -290,12 +290,14 @@ export class ConversationPlanner {
 	}
 	async prepareAnswer(job: GenerationJob, input: Routed) {
 		const latest = input.snapshot.messages.at(-1);
-		if (input.generalOnly && latest && !input.clarification)
+		if (input.generalOnly && latest && !input.clarification) {
+			const previous = precedingExchange(input.snapshot.messages)?.reply;
 			return this.generalReply(
 				latest,
 				input.intent === "once",
-				precedingExchange(input.snapshot.messages)?.reply.text,
+				previous && previous.id === input.replyOnly ? previous.text : undefined,
 			);
+		}
 		return this.prepareRequest(job, this.resolveGoal(input, job));
 	}
 	private async prepareRequest(job: GenerationJob, route: Routed) {

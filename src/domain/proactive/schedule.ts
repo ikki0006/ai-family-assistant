@@ -114,6 +114,8 @@ export type SecretaryReview = {
 	assetAvailable?: number;
 	assetLimited?: number;
 	assetFollowups?: number;
+	contextMisses?: number;
+	initiativeMisses?: number;
 	assetEmpty?: number;
 	publicFailures?: number;
 	completed: number;

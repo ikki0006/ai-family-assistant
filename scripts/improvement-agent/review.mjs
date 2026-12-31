@@ -48,6 +48,8 @@ export function checkReview(files, report) {
 	if (
 		report?.digest !== digest(files) ||
 		!withinLimit(report.reviewRepairs, maxReviewRepairs) ||
+		!withinLimit(report.retries, 1) ||
+		report.reviewRepairs + report.retries > maxReviewRepairs ||
 		!withinLimit(report.validationRepairs, maxValidationRepairs) ||
 		report.rounds !== 1 + report.reviewRepairs + report.validationRepairs ||
 		parseReview(report.final, files).findings.length
@@ -57,6 +59,7 @@ export function checkReview(files, report) {
 
 export async function improve(config, fetcher = fetch, previous = undefined) {
 	let repair;
+	let retries = previous?.report.retries ?? 0;
 	let initialFindings = previous?.report.initialFindings;
 	let reviewRepairs = 0;
 	let validationRepairs = 0;
@@ -72,13 +75,16 @@ export async function improve(config, fetcher = fetch, previous = undefined) {
 		};
 	}
 	while (true) {
-		const files = await generateFiles(config, fetcher, repair);
+		const files = await generateFiles(config, fetcher, repair, () => {
+			retries++;
+		});
 		const candidate = files.map(({ path, content }) => ({ path, content }));
 		const final = parseReview(
 			await requestJson(config, instructions, { candidate }, fetcher),
 			files,
 		);
 		const report = {
+			retries,
 			rounds: 1 + reviewRepairs + validationRepairs,
 			reviewRepairs,
 			validationRepairs,
@@ -87,7 +93,7 @@ export async function improve(config, fetcher = fetch, previous = undefined) {
 			final,
 		};
 		if (!final.findings.length) return { files, report };
-		if (reviewRepairs === maxReviewRepairs) return { report };
+		if (reviewRepairs + retries >= maxReviewRepairs) return { report };
 		initialFindings ??= final.findings;
 		reviewRepairs++;
 		repair = { candidate, findings: final.findings };

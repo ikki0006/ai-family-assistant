@@ -15,6 +15,10 @@ const result = z.object({
 		should_propose_job: binary.optional(),
 		improvement_request: binary.optional(),
 		needs_history: binary.optional(),
+		reply_quality: z
+			.object({ choice: z.enum(["context", "initiative", "none"]), confidence: probability })
+			.optional()
+			.catch(undefined),
 		relation: z.object({ choice: z.string(), confidence: probability }).optional(),
 		intent: z.object({ choice: z.string(), confidence: probability }).optional(),
 		thread: z.object({ choice: z.string(), confidence: probability }),

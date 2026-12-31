@@ -24,6 +24,7 @@
 | URLから場所を確認・メンションなしの返答 | [URL参照と会話の続き](links-and-followups.md) |
 | 写真・レシート・文字の読み取り | [写真](photos.md) |
 | 改善依頼、承認、GitHub設定、修正できる範囲 | [自己改善](improvements.md) |
+| 返信から不足を見つけ、手助けと自己改善につなぐ再設計案 | [自己改善の実行計画](self-improvement-plan.md) |
 | 単発通知の対応漏れ・再確認と改善計画 | [秘書の振り返り](assistant-review.md) |
 | 配備済みの範囲、実機未確認、未実装 | [実装状況と残タスク](remaining-tasks.md) |
 | なぜこの構成にしたか | [ADR索引](adr/README.md) |

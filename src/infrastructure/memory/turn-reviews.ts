@@ -20,6 +20,23 @@ import { installOnce } from "./schema-steps";
 const missed = `expected='once' AND effect='none' AND (address='direct' OR (address='continuation' AND proof IS NOT NULL)) AND
  ((route='observe' AND delivery='none') OR (route='respond' AND delivery='accepted'))`;
 
+const followups = `followups AS (
+ SELECT t.source,prior.source AS prior_source,t.reply_gap,coalesce(t.address='continuation' AND prior.asset_result IN ('available','limited')
+ AND t.expected='assets' AND t.asset_result IS NULL AND t.effect='none'
+ AND json_extract(t.observed,'$.assets')=0,0) AS asset_gap
+ FROM turn_reviews t
+ JOIN family_messages m ON m.id=t.source
+ JOIN family_messages a ON a.id=t.proof AND a.role='assistant'
+ JOIN family_messages u ON a.id LIKE 'answer:%' AND u.event_id=substr(a.id,8) AND u.role='user'
+ JOIN turn_reviews prior ON prior.source=u.id
+ JOIN thread_members original ON original.message_id=u.id
+ JOIN thread_members follow ON follow.message_id=m.id AND follow.thread=original.thread
+ WHERE u.at BETWEEN ?1 AND ?2 AND m.at BETWEEN ?1 AND ?2
+ AND m.at BETWEEN a.at AND a.at+300000 AND m.id NOT LIKE 'postback:%'
+ AND prior.delivery='accepted'
+ AND t.route IN ('respond','read') AND t.delivery='accepted'
+ )`;
+
 const validRelease = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // One observation per source. No prompt, reply, calendar data or separate event log.
@@ -70,6 +87,15 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 					sql.exec("ALTER TABLE turn_reviews ADD COLUMN asset_result TEXT");
 				return undefined;
 			});
+			installOnce(sql, "review-reply-gap", () => {
+				if (
+					!sql
+						.exec("SELECT 1 FROM pragma_table_info('turn_reviews') WHERE name='reply_gap'")
+						.toArray().length
+				)
+					sql.exec("ALTER TABLE turn_reviews ADD COLUMN reply_gap TEXT");
+				return undefined;
+			});
 			installOnce(sql, "review-releases", () => {
 				for (const column of ["release", "criteria", "calls", "priced", "nano_usd"]) {
 					if (
@@ -102,10 +128,11 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		proof?: string,
 		quote?: string,
 		release?: string,
+		replyGap?: "context" | "initiative",
 	) {
 		this.write(
-			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria)
-SELECT id,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
+			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap)
+SELECT id,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			route,
 			address,
 			route === "observe" ? "none" : "pending",
@@ -113,6 +140,7 @@ SELECT id,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			proof ?? null,
 			release && validRelease.test(release) ? release : null,
 			reviewCriteria,
+			replyGap ?? null,
 			source,
 		);
 		if (quote)
@@ -254,7 +282,7 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
  WHERE r.at BETWEEN ?1 AND ?2 AND j.status IN ('completed','failed') AND j.workflow IS NOT NULL
  ), classified AS (
  SELECT *, coalesce(notice,'') IN ('incomplete','insufficient','malformed','disallowed','exhausted') AS stopped FROM concluded
- )
+ ), ${followups}
  SELECT count(*) FILTER (WHERE status='completed') AS completed,
  count(*) FILTER (WHERE status='completed' AND verification='object') AS verified,
  count(*) FILTER (WHERE replans>0) AS replanned,
@@ -265,23 +293,12 @@ SELECT release,min(at) AS first,max(at) AS last,min(criteria IS ?) AS comparable
  count(*) FILTER (WHERE notice='exhausted') AS exhausted,
  count(*) FILTER (WHERE status='failed' AND NOT stopped) AS failed,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='failed') AS assetFailures,
- (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result IN ('available','limited','limited_detail')) AS assetAvailable,
+ (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result IN ('available','limited')) AS assetAvailable,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id
- WHERE m.at BETWEEN ?1 AND ?2 AND t.asset_result IN ('limited','limited_detail') AND t.delivery='accepted') AS assetLimited,
- (SELECT count(DISTINCT prior.source) FROM turn_reviews t
- JOIN family_messages m ON m.id=t.source
- JOIN family_messages a ON a.id=t.proof AND a.role='assistant'
- JOIN family_messages u ON a.id='answer:'||u.event_id AND u.role='user'
- JOIN turn_reviews prior ON prior.source=u.id
- JOIN thread_members original ON original.message_id=u.id
- JOIN thread_members follow ON follow.message_id=m.id AND follow.thread=original.thread
- WHERE u.at BETWEEN ?1 AND ?2 AND m.at BETWEEN ?1 AND ?2 AND t.address='continuation'
- AND m.at BETWEEN a.at AND a.at+300000 AND m.id NOT LIKE 'postback:%'
- AND prior.asset_result IN ('available','limited','limited_detail') AND prior.delivery='accepted'
- AND t.route IN ('respond','read') AND t.delivery='accepted'
- AND ((prior.asset_result IN ('limited','limited_detail') AND t.asset_result='limited_detail')
- OR (t.expected='assets' AND t.asset_result IS NULL AND t.effect='none' AND t.observed IS NOT NULL
- AND coalesce(json_extract(t.observed,'$.assets'),0)=0))) AS assetFollowups,
+ WHERE m.at BETWEEN ?1 AND ?2 AND t.asset_result='limited' AND t.delivery='accepted') AS assetLimited,
+ (SELECT count(DISTINCT source) FROM followups WHERE asset_gap) AS assetFollowups,
+ (SELECT count(DISTINCT prior_source) FROM followups WHERE reply_gap='context' AND NOT asset_gap) AS contextMisses,
+ (SELECT count(DISTINCT prior_source) FROM followups WHERE reply_gap='initiative' AND NOT asset_gap) AS initiativeMisses,
  (SELECT count(*) FROM turn_reviews t JOIN family_messages m ON t.source=m.id WHERE m.at BETWEEN ?1 AND ?2 AND asset_result='empty') AS assetEmpty,
  (SELECT count(DISTINCT candidate) FROM family_deliveries WHERE status='sent'
  AND at BETWEEN ?1 AND ?2 AND reaction='dismiss' AND candidate NOT LIKE 'improvement:%') AS dismissed
@@ -359,14 +376,10 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			source,
 		);
 	}
-	assetResult(
-		source: string,
-		result: import("../../core/diagnostics").AssetResult,
-		sameMonth = false,
-	) {
+	assetResult(source: string, result: import("../../core/diagnostics").AssetResult) {
 		this.write(
 			"UPDATE turn_reviews SET asset_result=? WHERE source=? AND asset_result IS NULL",
-			result === "limited" && sameMonth ? "limited_detail" : result,
+			result,
 			source,
 		);
 	}
@@ -387,15 +400,15 @@ WHERE source=? AND delivery='unknown'`,
 			source,
 		);
 	}
-	areas(now: number): AreaReview[] | null {
+	areas(now: number, forProposal = false): AreaReview[] | null {
 		try {
 			const rows = this.sql
 				.exec<{ area: string; silent: number; unused: number; handled: number }>(
-					`WITH eligible AS (
+					`WITH ${followups}, eligible AS (
  SELECT expected AS area,route,
  CASE WHEN expected='reply' THEN 1 ELSE json_extract(r.observed,'$.'||expected) END AS matched
  FROM turn_reviews r JOIN family_messages m ON m.id=r.source
- WHERE m.at BETWEEN ? AND ? AND expected NOT IN ('screening','pending','once','other','uncertain')
+ WHERE m.at BETWEEN ?1 AND ?2 AND (?3=0 OR r.source NOT IN (SELECT source FROM followups WHERE asset_gap)) AND expected NOT IN ('screening','pending','once','other','uncertain')
  AND (address='direct' OR (address='continuation' AND proof IS NOT NULL))
  AND ((route='observe' AND delivery='none' AND effect='none') OR
  (route IN ('respond','read') AND delivery='accepted' AND observed IS NOT NULL AND
@@ -407,6 +420,7 @@ WHERE source=? AND delivery='unknown'`,
  FROM eligible GROUP BY area ORDER BY silent+unused DESC,area`,
 					now - rawLifetime,
 					now,
+					forProposal ? 1 : 0,
 				)
 				.toArray();
 			return rows.flatMap(({ area, ...counts }) =>

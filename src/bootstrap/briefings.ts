@@ -93,7 +93,7 @@ async function reviewOptions(ctx: Context, p: Preferences, slot: Slot, now: numb
 			ctx.store.reviews.stats(now),
 			(key) => ctx.log.disposition(key, now) === "new",
 			secretary,
-			ctx.store.reviews.areas(now),
+			ctx.store.reviews.areas(now, true),
 			ctx.log.stats(now).rejectionDays,
 		),
 	};

@@ -474,9 +474,7 @@ export class ConversationPlanner {
 			},
 			(result) => {
 				this.monthlyRead = result === "available" || result === "limited";
-				const sameMonth =
-					context.previous && reviewMonth(latest.text, context) === reviewMonth("", context);
-				this.store.reviews.assetResult(latest.id, result, Boolean(sameMonth));
+				this.store.reviews.assetResult(latest.id, result);
 			},
 			context,
 		);

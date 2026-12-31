@@ -196,6 +196,7 @@ export async function routeThread(
 			passive,
 			photos,
 			recent: snapshot.messages,
+			hasQuote: !!job.quotedMessageId,
 			candidates,
 			...refs,
 		};
@@ -289,6 +290,7 @@ function recordRoute(
 			proof,
 			job.quotedMessageId,
 			release,
+			proof ? route.replyGap : undefined,
 		);
 	} catch {
 		log.failure("conversation_review_failed");
@@ -303,21 +305,30 @@ function reviewAddress(
 	id: string,
 ) {
 	const passive = job.passive || (job.followupId && !job.quotedMessageId);
-	const pair =
-		(passive || route.continued) && route.thread ? precedingExchange(snapshot.messages) : undefined;
+	const linked = passive || route.continued;
+	const reply = linked || route.replyGap ? verifiedReply(store, route.thread, snapshot) : undefined;
 	const button =
 		id.startsWith("postback:") && route.thread
 			? store.threads.requestForReply(route.thread, job.quotedMessageId)
 			: undefined;
-	const continuation =
-		pair && store.threads.replyThread(pair.user.id, pair.reply.id) === route.thread;
 	return {
 		address:
-			continuation || button
+			(reply && linked) || button
 				? "continuation"
 				: passive || id.startsWith("postback:")
 					? "passive"
 					: "direct",
-		proof: continuation ? pair.reply.id : button,
+		proof: reply ?? button,
 	} as const;
+}
+
+function verifiedReply(
+	store: SessionConversationStore,
+	thread: string | undefined,
+	snapshot: ConversationSnapshot,
+) {
+	if (!thread) return;
+	const pair = precedingExchange(snapshot.messages);
+	if (pair && store.threads.replyThread(pair.user.id, pair.reply.id) === thread)
+		return pair.reply.id;
 }

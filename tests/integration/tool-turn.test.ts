@@ -112,6 +112,7 @@ async function withAgent(
 	improvement: number | number[] = 0,
 	relations: string[] = [],
 	intents: string[] = [],
+	replyQuality?: string,
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -121,7 +122,10 @@ async function withAgent(
 		const buttons: string[][] = [];
 		const ai = {
 			gateway: () => ({
-				run: (request: { endpoint: string; query: { questions?: { relation?: unknown } } }) => {
+				run: (request: {
+					endpoint: string;
+					query: { questions?: { relation?: unknown; reply_quality?: unknown } };
+				}) => {
 					if (request.endpoint !== "v1beta/decisions") return run(request);
 					const choice = request.query.questions?.relation
 						? (relations.shift() ?? "independent")
@@ -130,6 +134,9 @@ async function withAgent(
 					if (choice === "timeout" || intent === "timeout") throw new Error("timeout");
 					return Response.json({
 						answers: {
+							...(request.query.questions?.reply_quality && replyQuality
+								? { reply_quality: { choice: replyQuality, confidence: 1 } }
+								: {}),
 							relation: { choice, confidence: 1 },
 							thread: { choice: threadChoices.shift() ?? "new", confidence: 1 },
 							directed_to_bot: { noul: directed, confidence: 1 },
@@ -3175,8 +3182,10 @@ it("reopens monthly data on a detail question and proposes only an anonymous inv
 			for (const answer of answers) expect(answer).toContain("1,332円");
 			expect(run).not.toHaveBeenCalled();
 			const stats = (await instance.briefingStats()).secretary;
-			expect(stats).toMatchObject({ assetAvailable: 2, assetLimited: 2, assetFollowups: 1 });
-			const issue = investigation(null, () => true, stats);
+			expect(stats).toMatchObject({ assetAvailable: 2, assetLimited: 2, assetFollowups: 0 });
+			expect(investigation(null, () => true, stats)).toBeUndefined();
+			if (!stats) throw Error("missing observations");
+			const issue = investigation(null, () => true, { ...stats, assetFollowups: 2 });
 			expect(issue?.key).toBe("improvement:analysis");
 			const request = investigationRequest(true, () => issue?.key);
 			expect(request).toContain("繰り返し");
@@ -3191,5 +3200,32 @@ it("reopens monthly data on a detail question and proposes only an anonymous inv
 		0,
 		["spending_detail"],
 		["spending", "other"],
+	);
+});
+
+it("uses a verified correction only as anonymous evidence until the source is removed", async () => {
+	await withAgent(
+		async (instance, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(response("list_reminders"));
+			await send("予定を確認して", false);
+			run.mockResolvedValueOnce(response("list_reminders"));
+			await send("もう伝えた予定を見落としてない？", false);
+			expect(answers).toHaveLength(2);
+			const stats = (await instance.briefingStats()).secretary;
+			expect(stats).toMatchObject({ contextMisses: 1, initiativeMisses: 0 });
+			const key = investigation(null, () => true, stats)?.key;
+			expect(key).toBeUndefined();
+			expect(investigationRequest(false, () => key)).toBeUndefined();
+			expect(investigationRequest(true, () => key)).toBeUndefined();
+			sql.exec("DELETE FROM family_messages WHERE role='assistant'");
+			expect((await instance.briefingStats()).secretary?.contextMisses).toBe(0);
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["tools", "tools"],
+		"context",
 	);
 });

@@ -19,11 +19,17 @@ function parseOutput(result) {
 	}
 }
 class ReplacementMismatch extends Error {}
-export async function generateFiles(config, fetcher = fetch, repair = undefined) {
+export async function generateFiles(
+	config,
+	fetcher = fetch,
+	repair = undefined,
+	onRetry = undefined,
+) {
 	try {
 		return await generateOnce(config, fetcher, repair);
 	} catch (error) {
 		if (!(error instanceof ReplacementMismatch) || repair) throw error;
+		onRetry?.();
 		// One fresh attempt against unchanged sources, never fuzzy-apply model output.
 		return generateOnce(config, fetcher, {
 			editError:

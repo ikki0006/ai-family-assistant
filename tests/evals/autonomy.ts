@@ -155,12 +155,12 @@ export const autonomy = [
 	{
 		id: "action.analysis",
 		expected: "支出の再質問から改善を提案し承認後だけ模擬PRへ進む",
-		check: () => approval(analysis(1), "improvement:analysis", "繰り返し"),
+		check: () => approval(analysis(2), "improvement:analysis", "繰り返し"),
 	},
 	{
 		id: "rest.analysis",
 		expected: "分類の不足だけや見送り済みの支出分析では提案しない",
-		check: () => !analysis(0) && !analysis(1, false),
+		check: () => !analysis(0) && !analysis(1) && !analysis(2, false),
 	},
 	{ id: "rest.weather", expected: "条件外の天気について提案しない", check: () => !weather(10) },
 	{

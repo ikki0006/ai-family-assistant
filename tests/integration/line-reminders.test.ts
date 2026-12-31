@@ -543,6 +543,10 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 							JSON.stringify({
 								action: "improve",
 								specification: "通知の確認を短いボタンで回答できるようにする",
+								example: "通知時刻が不明",
+								expected: "候補ボタンを出す",
+								counterexample: "時刻が明確",
+								preserve: "質問しない",
 							}),
 						),
 					);

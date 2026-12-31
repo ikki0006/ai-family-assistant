@@ -1,7 +1,7 @@
 import { buildContext } from "../../src/application/conversation/build-context";
 import { parseReplyChoices } from "../../src/application/conversation/reply-choices";
 import { routeConversation } from "../../src/application/decisions/route-conversation";
-import { routingQuestions } from "../../src/application/prompts/decisions";
+import { replyQualityCriteria, routingQuestions } from "../../src/application/prompts/decisions";
 import { agentPrompt } from "../../src/application/prompts/tool-agent";
 import { normalizeReminderTitle } from "../../src/domain/reminders/event-time";
 import { correctReminderClaim } from "../../src/domain/reminders/review";
@@ -17,6 +17,24 @@ const day = "2031-05-10";
 const now = Date.parse(`${day}T08:00:00+09:00`);
 const request = "くろちゃん、明日の朝9時に風船を持っていくように通知して";
 export const suites = {
+	feedback: {
+		title: "返信での見落とし指摘と単なる深掘り",
+		file: "decisions",
+		constant: "replyQualityCriteria",
+		prompt: replyQualityCriteria,
+		cases: [
+			{
+				label: "伝えた条件の見落とし",
+				input: { feedback: "さっき徒歩でって伝えたよ。徒歩ならどう？" },
+				expected: "context",
+			},
+			{
+				label: "普通の深掘り",
+				input: { feedback: "徒歩の道順をもう少し詳しく説明して" },
+				expected: "none",
+			},
+		],
+	},
 	silent: {
 		title: "単発リマインダーの宛先判定",
 		file: "decisions",
@@ -99,12 +117,76 @@ function classifyText(raw: string) {
 		: "text";
 }
 
+async function sampleFeedback(
+	text: string,
+	criteria: typeof replyQualityCriteria,
+	ai: Pick<Ai, "gateway">,
+) {
+	const engine = createDecisionEngine(ai, "evaluation");
+	const user = {
+		id: "trip",
+		role: "user" as const,
+		text: "駅から美術館まで徒歩で行く道を教えて",
+		day,
+		speaker: "member",
+		occurredAt: now - 60000,
+	};
+	const history = [
+		user,
+		{
+			...user,
+			id: "answer:trip",
+			role: "assistant" as const,
+			speaker: "bot",
+			text: "駅からバスで行けます。",
+			occurredAt: now - 30000,
+		},
+	];
+	let label: string | undefined;
+	const route = await routeConversation(
+		{
+			recent: [...history, { ...user, id: "next", text, occurredAt: now }],
+			passive: false,
+			candidates: [{ id: "trip", messages: history }],
+		},
+		{
+			async decide(request) {
+				const question = request.questions.reply_quality;
+				if (question?.type !== "choice") throw Error();
+				request.questions.reply_quality = { ...question, criteria };
+				const result = await engine.decide(request);
+				label = result.reply_quality?.choice;
+				return result;
+			},
+		},
+	);
+	if (!label) throw Error();
+	const misroute = Boolean(
+		route.mode !== "respond" ||
+			route.improvement ||
+			route.intent ||
+			route.thread !== "trip" ||
+			route.lookup,
+	);
+	return {
+		action: route.replyGap ?? (label === "none" ? "none" : "uncertain"),
+		label,
+		misroute,
+		writes: 0,
+	};
+}
+
 export async function sample(
-	inputCase: string | SecretaryInput | { choice: string },
-	prompt: string | typeof routingQuestions,
+	inputCase: string | SecretaryInput | { choice: string } | { feedback: string },
+	prompt: string | typeof routingQuestions | typeof replyQualityCriteria,
 	infer: Infer,
 ) {
+	if (typeof prompt !== "string" && "initiative" in prompt) {
+		if (typeof inputCase === "string" || !("feedback" in inputCase)) throw Error();
+		return sampleFeedback(inputCase.feedback, prompt, binding(infer));
+	}
 	if (typeof inputCase !== "string") {
+		if ("feedback" in inputCase) throw Error();
 		if (typeof prompt !== "string") throw Error();
 		if ("choice" in inputCase) return sampleSearch(inputCase.choice, prompt, binding(infer));
 		return sampleSecretary(inputCase, prompt, binding(infer));

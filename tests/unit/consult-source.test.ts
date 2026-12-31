@@ -22,7 +22,14 @@ it("selects only supplied paths, pins the revision and asks about missing requir
 	expect(ai.generate.mock.calls).toHaveLength(2);
 });
 it("includes source evidence in proposals and cannot propose from read-only inspection", async () => {
-	const proposed = { action: "improve", specification: "削除に失敗したら登録を止める" };
+	const proposed = {
+		action: "improve",
+		specification: "削除に失敗したら登録を止める",
+		example: "削除失敗",
+		expected: "登録を止める",
+		counterexample: "削除成功",
+		preserve: "登録する",
+	};
 	expect(
 		await consultSource("改善して", "", true, repo(), generator([path], proposed)),
 	).toMatchObject({ action: "improve", specification: expect.stringContaining(revision) });
@@ -31,6 +38,18 @@ it("includes source evidence in proposals and cannot propose from read-only insp
 	).toMatchObject({
 		action: "clarify",
 		question: expect.stringContaining("source_consult_failed"),
+	});
+});
+it("holds an incomplete specification after successful source inspection", async () => {
+	const spec = {
+		action: "improve",
+		specification: "通知を短くまとめる",
+		example: "単発",
+		expected: "一文",
+	};
+	expect(await consultSource("改善して", "", true, repo(), generator([path], spec))).toMatchObject({
+		action: "clarify",
+		question: expect.stringContaining("反例"),
 	});
 });
 it.each([[".dev.vars"], [path, path], [], ["https://other.example/code"]])(

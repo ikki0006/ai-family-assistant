@@ -2512,7 +2512,9 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 					run
 						.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
 						.mockResolvedValueOnce(
-							modelText('{"action":"improve","specification":"通知の依頼への返信漏れを防ぐ"}'),
+							modelText(
+								'{"action":"improve","specification":"通知の依頼への返信漏れを防ぐ","example": "通知して", "expected": "返答する", "counterexample": "家族内の会話", "preserve": "静観"}',
+							),
 						);
 					clock.mockReturnValue(tick + 1000);
 					await send("調べてほしい", false, quote);
@@ -2524,6 +2526,14 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 					expect(JSON.stringify(run.mock.calls[2])).toContain("架空の例と反例");
 					expect(JSON.stringify(run.mock.calls[2])).not.toContain("合言葉");
 					expect(approve).toBeTruthy();
+					const approved = await db
+						.prepare(
+							"SELECT specification FROM improvements WHERE group_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
+						)
+						.bind(group)
+						.first();
+					expect(approved?.specification).toContain("検証対象: improvement:silent");
+					expect(approved?.specification).not.toContain("合言葉");
 					expect(dispatch).not.toHaveBeenCalled();
 					await click(approve);
 					await click(approve);
@@ -2615,7 +2625,9 @@ it("routes a paraphrased PR request through consultation before creating a draft
 			run
 				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
 				.mockResolvedValueOnce(
-					modelText('{"action":"improve","specification":"ゴミの予定をDBから参照する"}'),
+					modelText(
+						'{"action":"improve","specification":"ゴミの予定をDBから参照する","example": "登録あり", "expected": "参照する", "counterexample": "登録なし", "preserve": "推測しない"}',
+					),
 				);
 			await send("ゴミの予定をDBから参照できるように改良してプルリク上げて");
 			expect(answers).toHaveLength(1);
@@ -2642,7 +2654,9 @@ it("takes a short unmentioned correction about the last bot reply to a proposal,
 				.mockResolvedValueOnce(modelText("検索の対象を教えてください。"))
 				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
 				.mockResolvedValueOnce(
-					modelText('{"action":"improve","specification":"検索の対象を引き継ぐ"}'),
+					modelText(
+						'{"action":"improve","specification":"検索の対象を引き継ぐ","example": "直前の続き", "expected": "検索する", "counterexample": "辞退", "preserve": "検索しない"}',
+					),
 				);
 			await send("架空のお店を探して");
 			await send("なぜ調べてくれないの？ 改善して", false);
@@ -2702,7 +2716,9 @@ it("routes an independent feature request while another question is open and con
 				)
 				.mockResolvedValueOnce(modelText('["src/application/prompts/tool-agent.ts"]'))
 				.mockResolvedValueOnce(
-					modelText('{"action":"improve","specification":"一覧を新しい順に表示する"}'),
+					modelText(
+						'{"action":"improve","specification":"一覧を新しい順に表示する","example": "タスク一覧", "expected": "新しい順", "counterexample": "予定", "preserve": "日時順"}',
+					),
 				);
 			await send("架空の旅行を計画したい");
 			await send("このbotの一覧を並べ替えられるようにしてほしい", false);

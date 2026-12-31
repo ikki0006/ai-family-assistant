@@ -40,7 +40,7 @@ export function describePullRequest(files, specification, id, version) {
 		.join("\n");
 	return {
 		title,
-		body: `## 要望\n\n${request}\n\n## 変更内容\n\n${changes}\n\n## 検証\n\n- 隔離した検証ジョブで \`pnpm verify\` が成功しました。\n- 固定のモデル応答を使った合成評価に合格しました。変更前との比較はActionsの検証ジョブのサマリーで確認できます。\n- 変更理由は実装AIによる説明です。差分と動作をレビューしてからマージしてください。\n- Draft PRとして作成し、自動承認・自動マージは行いません。\n\n追跡用: 依頼 ${id} / 版 ${version}\n`,
+		body: `## 要望\n\n${request}\n\n## 変更内容\n\n${changes}\n\n## 検証\n\n- 隔離した検証ジョブで \`pnpm verify\` が成功しました。\n- 追加した再現・反例テストで確認した挙動と承認した仕様を照合してください。\n- 固定のモデル応答を使った合成評価に合格しました。変更前との比較はActionsの検証ジョブのサマリーで確認できます。\n- 変更理由は実装AIによる説明です。差分と動作をレビューしてからマージしてください。\n- Draft PRとして作成し、自動承認・自動マージは行いません。\n\n追跡用: 依頼 ${id} / 版 ${version}\n`,
 	};
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

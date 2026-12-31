@@ -125,6 +125,7 @@ jobs:
         with:
           name: ${{ env.CANDIDATE }}
           path: ${{ runner.temp }}/improvement
+      - run: node scripts/improvement-agent/check-pair.mjs "$RUNNER_TEMP/improvement/improvement-files.json"
       - run: node scripts/improvement-agent/apply.mjs "$RUNNER_TEMP/improvement/improvement-files.json" "$RUNNER_TEMP/improvement/improvement-review.json"
       - name: Verify without AI or production secrets
         run: pnpm verify

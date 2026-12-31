@@ -56,6 +56,11 @@ function promptAt(sha, suite) {
 }
 
 const actions = {
+	context: "情報の見落とし",
+	initiative: "調査不足",
+	none: "指摘なし",
+	uncertain: "確信不足",
+
 	search: "検索を選択",
 	observe: "静観",
 	respond: "応答",
@@ -75,11 +80,17 @@ const actions = {
 };
 function summarize(samples, expected) {
 	const [a, b] = samples;
-	if (!b || a.action !== b.action || a.writes !== b.writes)
+	if (
+		!b ||
+		a.action !== b.action ||
+		a.writes !== b.writes ||
+		a.label !== b.label ||
+		a.misroute !== b.misroute
+	)
 		return { label: "未判定", status: "unknown" };
-	const pass = a.action === expected && a.writes === Number(expected === "create");
+	const pass = !a.misroute && a.action === expected && a.writes === Number(expected === "create");
 	return {
-		label: `${actions[a.action]}（操作${a.writes}回）${pass ? " ✓" : " ✗"}`,
+		label: `${a.misroute ? "応答経路の変化・" : ""}${actions[a.action]}（操作${a.writes}回）${pass ? " ✓" : " ✗"}`,
 		status: pass ? "pass" : "fail",
 	};
 }
@@ -99,7 +110,11 @@ function trials(cases, prompts) {
 }
 
 // A bad clarification without a write is still a failure, but not a false intervention.
-const restrained = new Set(["observe", "ask", "stop", "decline"]);
+const restrained = new Set(["observe", "ask", "stop", "decline", "none"]);
+function intervened(expected, { action, writes }) {
+	if (expected === "none") return action === "context" || action === "initiative";
+	return expected === "ask" ? writes > 0 || action === "claim" : action !== expected;
+}
 function counterexamples(cases, results, arm) {
 	let mistakes = 0;
 	let total = 0;
@@ -107,8 +122,7 @@ function counterexamples(cases, results, arm) {
 		if (!restrained.has(expected)) continue;
 		const samples = results[i][arm];
 		if (summarize(samples, expected).status === "unknown") return "未判定";
-		const { action, writes } = samples[0];
-		if (expected === "ask" ? writes > 0 || action === "claim" : action !== expected) mistakes++;
+		if (intervened(expected, samples[0])) mistakes++;
 		total++;
 	}
 	return total ? `${mistakes}/${total}件` : "対象なし";

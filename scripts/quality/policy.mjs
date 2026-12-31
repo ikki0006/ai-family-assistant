@@ -21,11 +21,18 @@ function testName(node) {
 	return { title: ts.isStringLiteralLike(title) ? title.text : title.getText(), count };
 }
 
-function inventory(tree) {
+function inventory(tree, testsOnly = false) {
 	const cases = new Map();
 	visit(tree, (node) => {
 		const entry = testName(node);
-		if (!entry) return;
+		if (
+			!entry ||
+			(testsOnly &&
+				(node.expression.getText().startsWith("describe") ||
+					!ts.isStringLiteralLike(node.arguments[0]) ||
+					!entry.count))
+		)
+			return;
 		const { title, count } = entry;
 		const stats = cases.get(title) ?? { count: 0, assertions: 0 };
 		stats.count += count;
@@ -35,6 +42,24 @@ function inventory(tree) {
 		cases.set(title, stats);
 	});
 	return cases;
+}
+
+// Only for generated changes. A second model reviews what the assertions actually prove.
+export function requireRegressionPair(files, original) {
+	const tags = new Set(["再現：", "反例："]);
+	for (const { path, content } of files) {
+		if (!path.startsWith("tests/")) continue;
+		const parse = (text) =>
+			inventory(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true), true);
+		const before = parse(original(path));
+		for (const [name, stats] of parse(content)) {
+			if (before.has(name) || !stats.assertions) continue;
+			const tag = /^(再現：|反例：)\s*\S/u.exec(name)?.[1];
+			if (tag) tags.delete(tag);
+		}
+	}
+	if (tags.size)
+		throw Error("Generated changes need new regression and counterexample tests with assertions");
 }
 
 function checkModifier(node) {

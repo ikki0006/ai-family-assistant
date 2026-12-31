@@ -354,15 +354,9 @@ export class ConversationPlanner {
 				},
 				latest.speaker,
 			);
-		const lineId = job.quotedMessageId;
-		const now = Date.now();
-		const investigation = investigationRequest(
+		const { key, investigation } = this.quotedInvestigation(
 			improvement === "investigate",
-			() =>
-				lineId && this.env.GH_IMPROVEMENT_TOKEN
-					? this.store.reviews.investigationKey(lineId, now)
-					: undefined,
-			() => (lineId ? this.store.reviews.investigationHint(lineId, now) : undefined),
+			job.quotedMessageId,
 		);
 		if (improvement === "investigate" && !investigation)
 			return preparedTurn(
@@ -371,7 +365,21 @@ export class ConversationPlanner {
 			);
 		this.log.tool("propose_improvement");
 		const operation = await this.consult(job, snapshot, deadline, true, investigation);
+		if (key && operation.action === "improve") operation.specification += `\n検証対象: ${key}`;
 		return preparedTurn({ operation }, latest.speaker);
+	}
+	private quotedInvestigation(accepted: boolean, lineId?: string) {
+		const now = Date.now();
+		const key =
+			accepted && lineId && this.env.GH_IMPROVEMENT_TOKEN
+				? this.store.reviews.investigationKey(lineId, now)
+				: undefined;
+		const investigation = investigationRequest(
+			accepted,
+			() => key,
+			() => (lineId ? this.store.reviews.investigationHint(lineId, now) : undefined),
+		);
+		return { key, investigation };
 	}
 	private async readConversationLink(
 		latest: string,

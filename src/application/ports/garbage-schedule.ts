@@ -5,6 +5,7 @@ export interface CollectionRule {
 }
 export interface GarbageSchedule {
 	closureYear?: number;
+	automatic?: boolean;
 	validFrom: string;
 	validThrough: string;
 	rules: CollectionRule[];

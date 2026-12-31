@@ -133,7 +133,10 @@ export function Lists({ lists }: { lists: SharedList[] }) {
 	);
 }
 export function Collections({ schedule }: { schedule: CollectionCalendar | null }) {
-	if (!schedule) return <Empty text="収集カレンダーは未登録です。" />;
+	if (!schedule)
+		return (
+			<Empty text="収集日程を確認できません。設定で市区町村と町丁目を確認してください。自動取得は練馬区の町丁目で特定できる地区に対応しています。" />
+		);
 	const { today, days, rules, validFrom, validThrough } = schedule;
 	if (today > validThrough)
 		return <Empty text={`収集カレンダーは${validThrough}で期限切れです。`} />;

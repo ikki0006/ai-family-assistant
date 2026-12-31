@@ -80,7 +80,7 @@ export async function pendingCollections(
 	const notice = collectionNotice(schedule, day, evening);
 	const notes = notice ? [notice] : [];
 	const remaining = (Date.parse(schedule.validThrough) - Date.parse(day)) / DAY;
-	if (remaining >= 0 && remaining < 30)
+	if (!schedule.automatic && remaining >= 0 && remaining < 30)
 		notes.push({
 			key: `garbage:${schedule.validThrough}:expiry`,
 			text: `ごみ収集の登録日程は${schedule.validThrough}までです。次の年度の曜日は地区によって異なるので、地区を確認して更新してください。\n${CALENDAR_URL}`,

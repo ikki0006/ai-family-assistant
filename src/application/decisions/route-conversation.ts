@@ -14,7 +14,7 @@ export type Route = {
 	mode: ConversationMode;
 	directed?: true;
 	spendingDetail?: boolean;
-	replyGap?: "context" | "initiative";
+	replyGap?: "context" | "initiative" | "topic";
 	answered?: boolean;
 	continued?: boolean;
 	collection?: boolean;
@@ -32,9 +32,7 @@ export type Route = {
 
 function reviewable(input: RoutingInput) {
 	if (
-		input.hasQuote ||
-		input.quotedThread ||
-		input.quotedBot ||
+		((input.hasQuote || input.quotedBot) && !input.quotedThread) ||
 		input.investigation ||
 		input.pending
 	)
@@ -113,6 +111,10 @@ export async function routeConversation(
 	return reviewedRoute(input, answers, !!request.questions.reply_quality);
 }
 
+function validGap(input: RoutingInput, choice: string): choice is NonNullable<Route["replyGap"]> {
+	if (input.quotedThread) return choice === "topic";
+	return choice === "context" || choice === "initiative";
+}
 function reviewedRoute(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -130,7 +132,7 @@ function reviewedRoute(
 		review &&
 		gap &&
 		gap.confidence >= 0.95 &&
-		(gap.choice === "context" || gap.choice === "initiative") &&
+		validGap(input, gap.choice) &&
 		route.thread &&
 		!route.improvement &&
 		(route.mode === "respond" || route.mode === "read") &&

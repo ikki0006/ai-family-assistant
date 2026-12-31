@@ -1677,3 +1677,73 @@ it("requires distinct verified replies or observable misses and forgets withdraw
 		expect(evidence()).toEqual([]);
 	});
 });
+
+import { automaticSpecification } from "../../src/application/improvements/investigation";
+it.each(["candidate", "selection", "restore", "offer", "area:assets"])(
+	"requires two grounded %s misses, preserves one primary issue and retracts cancelled evidence",
+	async (kind) => {
+		await withMondays(async ({ store, sql }) => {
+			const release = crypto.randomUUID();
+			const { reviews } = store;
+			function pair(id: string, thread: string, offset: number) {
+				for (const name of [id, `answer:${id}`]) {
+					sql.exec(
+						"INSERT INTO family_messages(id,event_id,day,at,role) VALUES(?,?,?,?,?)",
+						name,
+						name,
+						"2030-03-04",
+						monday - offset,
+						name === id ? "user" : "assistant",
+					);
+					sql.exec("INSERT INTO thread_members(message_id,thread) VALUES(?,?)", name, thread);
+				}
+				reviews.start(id, "respond", "direct", false, undefined, undefined, release);
+				reviews.sending(id);
+			}
+			const evidence = () => reviews.repeatedIssues(monday, release);
+			for (const key of ["a", "b"]) {
+				const first = `private-original-${key}`;
+				const bad = `private-miss-${key}`;
+				pair(first, "wanted", 4000000);
+				reviews.assetResult(first, "available", {
+					origin: first,
+					view: "spending",
+					month: "2029-10",
+				});
+				reviews.accepted(first, false, false);
+				const correction = kind === "candidate" || kind === "selection";
+				pair(bad, correction ? "unrelated" : "wanted", 3500000);
+				reviews.routing(bad, kind === "candidate" ? [] : ["wanted"]);
+				reviews.classify([{ source: bad, expected: "assets" }]);
+				if (!correction) reviews.resuming(bad, first);
+				if (kind === "restore")
+					reviews.assetResult(bad, "available", {
+						origin: first,
+						view: "spending",
+						month: "2029-11",
+					});
+				reviews.accepted(
+					bad,
+					false,
+					true,
+					kind === "offer" ? {} : { assets: kind === "restore" ? 1 : 0 },
+				);
+				if (correction) {
+					for (const suffix of ["1", "2"]) {
+						const id = `fix-${key}${suffix}`;
+						pair(id, "wanted", 1000);
+						reviews.routing(id, undefined, { wrong: bad, target: first });
+						reviews.accepted(id, false, true);
+					}
+				}
+				if (key === "a") expect(evidence()).toEqual([]);
+			}
+			expect(evidence()).toEqual([`improvement:${kind}`]);
+			const spec = automaticSpecification(evidence()[0] ?? "");
+			expect(spec).toContain("架空");
+			expect(spec).not.toMatch(/private-|wanted|2029-/);
+			sql.exec("DELETE FROM family_messages WHERE id='private-miss-a'");
+			expect(evidence()).toEqual([]);
+		});
+	},
+);

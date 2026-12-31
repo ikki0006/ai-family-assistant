@@ -14,6 +14,7 @@ import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
 import { type TurnUsage, analysisCriteria, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
 import type { FinanceInbox } from "./finance-inbox";
+import { routingSignals } from "./routing-evidence";
 import { installOnce } from "./schema-steps";
 
 // Silence and a plain reply are reviewable. A pending operation or uncertain delivery never is.
@@ -32,7 +33,7 @@ const followups = `followups AS (
  JOIN thread_members original ON original.message_id=u.id
  JOIN thread_members follow ON follow.message_id=m.id AND follow.thread=original.thread
  WHERE u.at BETWEEN ?1 AND ?2 AND m.at BETWEEN ?1 AND ?2
- AND m.at BETWEEN a.at AND a.at+300000 AND m.id NOT LIKE 'postback:%'
+ AND m.at>=a.at AND m.id NOT LIKE 'postback:%'
  AND prior.delivery='accepted'
  AND t.route IN ('respond','read') AND t.delivery='accepted'
  )`;
@@ -51,7 +52,7 @@ const eligible = `eligible AS (
 const misses = `misses AS (
  SELECT source,'improvement:analysis' AS issue FROM followups WHERE asset_gap
  UNION ALL SELECT source,'improvement:area:'||area FROM eligible
- WHERE matched=0 AND source NOT IN (SELECT source FROM followups WHERE asset_gap)
+ WHERE matched=0 AND (area!='assets' OR source NOT IN (SELECT source FROM turn_reviews WHERE asset_result IS NOT NULL)) AND source NOT IN (SELECT source FROM followups WHERE asset_gap)
  UNION ALL SELECT source,'improvement:plain' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
  WHERE ${missed} AND route='respond' AND m.at BETWEEN ?1 AND ?2
  )`;
@@ -69,6 +70,12 @@ source TEXT PRIMARY KEY REFERENCES family_messages(id) ON DELETE CASCADE,
 proof TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
 route TEXT NOT NULL, address TEXT NOT NULL, effect TEXT NOT NULL,
 delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')`);
+		this.write(`CREATE TABLE IF NOT EXISTS review_routing(
+ source TEXT PRIMARY KEY REFERENCES turn_reviews(source) ON DELETE CASCADE,
+ candidates TEXT,
+ wrong TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
+ target TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
+ origin TEXT REFERENCES family_messages(id) ON DELETE SET NULL)`);
 		this.write(`CREATE TABLE IF NOT EXISTS monthly_references(
  source TEXT PRIMARY KEY REFERENCES turn_reviews(source) ON DELETE CASCADE,
  origin TEXT REFERENCES family_messages(id) ON DELETE SET NULL,
@@ -216,12 +223,25 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			diagnostics.failure("conversation_review_failed");
 		}
 	}
+	// Local references only. A missing candidate set means the comparison is not valid.
+	routing(source: string, offered?: string[], correction?: { wrong: string; target: string }) {
+		this.write(
+			"INSERT OR IGNORE INTO review_routing(source,candidates,wrong,target) VALUES(?,?,?,?)",
+			source,
+			offered ? JSON.stringify(offered) : null,
+			correction?.wrong ?? null,
+			correction?.target ?? null,
+		);
+	}
+	resuming(source: string, origin: string) {
+		this.write("UPDATE review_routing SET origin=? WHERE source=?", origin, source);
+	}
 	// Count independent requests, never multiple reactions to the same answer.
 	repeatedIssues(now: number, active: string) {
 		if (!validRelease.test(active)) return [];
 		const rows = this.sql
 			.exec<{ issue: string }>(
-				`WITH ${followups}, ${eligible}, ${misses}, signals AS (
+				`WITH ${followups}, ${eligible}, ${misses}, ${routingSignals}, generic AS (
  SELECT source,issue FROM misses
  UNION ALL SELECT source,'improvement:area:'||area FROM eligible WHERE route='observe'
  UNION ALL SELECT source,'improvement:silent' FROM turn_reviews r JOIN family_messages m ON m.id=r.source
@@ -232,7 +252,10 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
  AND t.release=?3 AND t.effect IN ('none','other','question')
  AND NOT EXISTS (SELECT 1 FROM misses WHERE source IN (f.source,f.prior_source))
  )
- SELECT issue FROM signals s JOIN turn_reviews r ON r.source=s.source
+ SELECT issue FROM (
+ SELECT source,issue FROM routing_signals
+ UNION ALL SELECT source,issue FROM generic WHERE source NOT IN (SELECT source FROM routing_signals)
+ ) s JOIN turn_reviews r ON r.source=s.source
  WHERE r.release=?3 AND r.criteria=?4 AND r.route!='unavailable'
  AND r.effect NOT IN ('unknown','limited','pending') AND r.source NOT LIKE 'postback:%'
  AND (issue!='improvement:analysis' OR (r.analysis_criteria=?5 AND EXISTS (

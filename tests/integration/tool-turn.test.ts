@@ -3529,3 +3529,37 @@ it("resumes a verified month across a calendar boundary and narrows competing mo
 		Array(6).fill("spending"),
 	);
 });
+
+it("links a same-speaker explicit topic correction to the actual quoted request", async () => {
+	await withAgent(
+		async (_, run, send, answers, _b, _c, sql) => {
+			run.mockResolvedValue(response("list_reminders"));
+			await send("公園に行く予定について通知を確認", false);
+			const first = sql
+				.exec<{ source: string; line_id: string; thread: string }>(
+					"SELECT m.id AS source,a.line_id,a.thread FROM family_messages m JOIN thread_members a ON a.message_id='answer:'||m.event_id",
+				)
+				.one();
+			await send("さっきの続きを確認して", false);
+			await send("違う、この公園の話のつもりだったよ", true, first.line_id);
+			expect(answers).toHaveLength(3);
+			expect(
+				sql.exec("SELECT target FROM review_routing WHERE wrong IS NOT NULL").toArray(),
+			).toContainEqual(expect.objectContaining({ target: first.source }));
+			const row = sql
+				.exec<{ target: string; candidates: string }>(
+					"SELECT fix.target,bad.candidates FROM review_routing fix JOIN review_routing bad ON bad.source=fix.wrong",
+				)
+				.one();
+			expect(row.target).toBe(first.source);
+			expect(JSON.parse(row.candidates)).toContain(first.thread);
+		},
+		1,
+		["new", "new", "t0"],
+		false,
+		0,
+		[],
+		["tools", "tools", "tools"],
+		"topic",
+	);
+});

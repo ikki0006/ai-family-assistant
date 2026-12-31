@@ -6,7 +6,7 @@ export const GEMINI_MODEL = "gemini-helium";
 export const reviewCriteria = `once-v5/${DECISION_MODEL}/${GEMINI_MODEL}`;
 
 // Version of the monthly lookup and its follow-up evidence, independent of reminders.
-export const analysisCriteria = `asset-followup-v2/${DECISION_MODEL}/${GEMINI_MODEL}`;
+export const analysisCriteria = `asset-followup-v3/${DECISION_MODEL}/${GEMINI_MODEL}`;
 
 const tokens = z.number().int().min(0).max(100_000_000);
 const usage = z.object({

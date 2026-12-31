@@ -34,7 +34,7 @@ function linkRequest(input: RoutingInput, route: Route, latest: RoutingInput["re
 }
 export type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
 
-type DecisionRoute = Route & { unavailable?: boolean };
+type DecisionRoute = Route & { unavailable?: boolean; offered?: string[] };
 function independent(route: DecisionRoute) {
 	return !route.answered && !route.continued && route.mode !== "observe";
 }
@@ -65,6 +65,7 @@ async function decide(
 		return { mode: "observe", unavailable: true };
 	if (!initial.lookup || initial.mode === "observe") return initial;
 	log.at("履歴の検索語生成");
+	const offered = new Set(input.candidates.map((t) => t.id));
 	const result = await resolveContext(
 		input,
 		initial,
@@ -79,9 +80,12 @@ async function decide(
 			log.at("Decisions・話題の再判定");
 			return originalCandidates(rows, (id) => store.threads.anchor(id) ?? crypto.randomUUID());
 		},
+		(topics) => {
+			for (const topic of topics) offered.add(topic.id);
+		},
 	);
 	log.context(result.rounds, !!result.thread);
-	return { ...result, lookup: true };
+	return { ...result, lookup: true, offered: [...offered] };
 }
 function needsApproval(route: Route) {
 	return route.mode === "suggest" || !!route.approval || !!route.lookup || !!route.originals;
@@ -295,7 +299,7 @@ export async function routeThread(
 	return locked(async () => {
 		const meta = store.meta();
 		if (meta.revision !== snapshot.revision || meta.epoch !== snapshot.epoch) return;
-		recordRoute(store, route, effective, snapshot, log, env.CF_VERSION_METADATA?.id);
+		recordRoute(store, route, effective, input, snapshot, log, env.CF_VERSION_METADATA?.id);
 		if (route.mode === "observe") return observeOnly(store, route, latest.id, thread);
 
 		const history = await store.threadHistory(thread, latest.occurredAt);
@@ -340,6 +344,7 @@ function recordRoute(
 	store: SessionConversationStore,
 	route: DecisionRoute,
 	job: GenerationJob,
+	input: RoutingInput,
 	snapshot: ConversationSnapshot,
 	log: ConversationLog,
 	release?: string,
@@ -357,13 +362,34 @@ function recordRoute(
 			proof,
 			job.quotedMessageId,
 			release,
-			proof ? route.replyGap : undefined,
+			proof && route.replyGap !== "topic" ? route.replyGap : undefined,
 		);
+		if (address !== "passive" && route.mode !== "observe" && !route.clarification) {
+			const offered =
+				!input.hasQuote && !input.pending
+					? (route.offered ?? input.candidates.map((t) => t.id))
+					: undefined;
+			const correction = verifiedCorrection(store, route, job, snapshot);
+			store.reviews.routing(latest.id, offered, correction);
+		}
 	} catch {
 		log.failure("conversation_review_failed");
 	}
 }
 
+function verifiedCorrection(
+	store: SessionConversationStore,
+	route: DecisionRoute,
+	job: GenerationJob,
+	snapshot: ConversationSnapshot,
+) {
+	if (route.replyGap !== "topic" || !route.thread || !job.quotedMessageId) return;
+	const pair = precedingExchange(snapshot.messages);
+	if (!pair || pair.user.id.startsWith("postback:")) return;
+	const from = store.threads.replyThread(pair.user.id, pair.reply.id);
+	const target = store.threads.requestForReply(route.thread, job.quotedMessageId);
+	if (from && from !== route.thread && target) return { wrong: pair.user.id, target };
+}
 function reviewAddress(
 	store: SessionConversationStore,
 	route: DecisionRoute,
@@ -382,7 +408,7 @@ function reviewAddress(
 		address:
 			(reply && linked) || button
 				? "continuation"
-				: passive || id.startsWith("postback:")
+				: (passive && !route.directed) || id.startsWith("postback:")
 					? "passive"
 					: "direct",
 		proof: reply ?? button,

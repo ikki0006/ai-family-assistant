@@ -168,6 +168,7 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	if (input.passive) route.directed = true;
 	const need = evidenceChoice(answers.evidence);
 	if (need) route.need = need;
+	if (need === "consult" || need === "previous_result") route = consultation(route);
 	const gap = answers.reply_quality;
 	if (
 		review &&
@@ -179,6 +180,19 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	)
 		route.replyGap = gap.choice;
 	return route;
+}
+
+function consultation(route: Route): Route {
+	// Intent and evidence are independent. Do not offer a mutation or accept
+	// pending approval when the same decision described a hypothetical question.
+	if (route.improvement || (route.intent && route.mode === "respond") || route.intent === "finish")
+		return {
+			mode: "respond",
+			approval: true,
+			clarification:
+				"今は試算や説明だけでよいですか？ 実際に変更する場合は、対象と変更内容を確認します。",
+		};
+	return { ...route, mode: "read" };
 }
 
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {

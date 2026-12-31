@@ -972,3 +972,20 @@ it("uses only the delivered reply for a possible follow-up below the threshold f
 		expect((await routeConversation(context, { decide })).replyOnly).toBeUndefined();
 	}
 });
+it("cannot promote a simulation to an action on a conflicting intent", async () => {
+	const decide = vi.fn();
+	for (const choice of ["once", "remember", "preferences", "finish", "other"]) {
+		decide.mockResolvedValueOnce({
+			...result,
+			directed_to_bot: yes,
+			intent: { choice, confidence: 1 },
+			evidence: { choice: "consult", confidence: 1 },
+		});
+		const route = await routeConversation(input, { decide });
+		if (choice === "other") expect(route.mode).toBe("read");
+		else {
+			expect(route.clarification).toBeTruthy();
+			expect(route.intent).toBeUndefined();
+		}
+	}
+});

@@ -86,6 +86,7 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private readonly reads = new Set<string>();
+	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
 	private priorItems: PriorItem[] = [];
 	rememberTargets(reply: string, source: string, operation: boolean, text: string) {
@@ -166,8 +167,18 @@ export class ConversationPlanner {
 			const targets = this.store.reviews.targets(route.thread, active);
 			if (!route.sourceOnly || route.sourceOnly === "list_collections")
 				this.priorItems = this.store.reviews.order(route.thread, job.quotedMessageId);
+			if (
+				targets.length > 1 &&
+				usesPreviousResult(route) &&
+				!route.sourceOnly &&
+				targets.every((t) => inventory(t.kind))
+			)
+				this.inheritedReads = targets.map((t) => t.kind);
 			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
 		}
+		return this.noticeTarget(route);
+	}
+	private noticeTarget(route: Routed) {
 		if (!route.priorNotice || !route.continues) return;
 		const sources = this.store.threads.noticeTargets(route.thread, route.priorNotice, Date.now());
 		const kinds = [...new Set(sources.map((s) => s.kind))];
@@ -274,6 +285,24 @@ export class ConversationPlanner {
 			latest.speaker,
 		);
 	}
+	private previousCards(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
+		if (
+			!this.monthly ||
+			reviewMonth(latest.text, { at: latest.occurredAt, resolvedMonth: this.monthly.month }) !==
+				this.monthly.month
+		)
+			return preparedTurn(
+				{ answer: "前の結果とは対象が異なるため、メンションして対象月を指定してください。" },
+				latest.speaker,
+			);
+		return isCardAdvice(route)
+			? this.analyze(job, route, latest)
+			: this.readCards(job, route, latest);
+	}
 	private readCards(
 		job: GenerationJob,
 		route: Routed,
@@ -300,17 +329,20 @@ export class ConversationPlanner {
 		}
 		return this.prepareRequest(job, this.resolveGoal(input, job));
 	}
-	private async prepareRequest(job: GenerationJob, route: Routed) {
-		const { snapshot, mode, proposeJob, clarification } = route;
+	private bindSources(job: GenerationJob, route: Routed) {
 		this.directed = route.directed;
-
 		this.localOnly = route.need === "local";
 		this.monthly = this.resolveMonthly(route, job);
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
+	}
+	private async prepareRequest(job: GenerationJob, route: Routed) {
+		const { snapshot, mode, proposeJob, clarification } = route;
+		this.bindSources(job, route);
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
 
+		if (route.sourceOnly === "read_family_assets") return this.previousCards(job, route, latest);
 		if (proposeJob) return this.suggest(snapshot);
 		if (isCardAdvice(route)) return this.analyze(job, route, latest);
 		if (needsCardRead(route)) return this.readCards(job, route, latest);
@@ -722,7 +754,11 @@ export class ConversationPlanner {
 	): Promise<TurnPlan> {
 		const { snapshot, requireApproval, advice } = route;
 		const passiveSuggestion = route.mode === "suggest";
-		const { readOnly, required, allowRecovery } = readPolicy(route, !!this.analysis);
+		const { readOnly, required, allowRecovery } = readPolicy(
+			route,
+			!!this.analysis,
+			this.inheritedReads,
+		);
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
@@ -1017,13 +1053,10 @@ function needsCardRead(route: Routed) {
 		(route.need === "card" || route.need === "compare_periods" || route.need === "resume_card")
 	);
 }
-function readPolicy(route: Routed, analysis: boolean) {
+function readPolicy(route: Routed, analysis: boolean, inherited?: string[]) {
 	const allowRecovery = recoverable(route) && !analysis;
-	const required = allowRecovery ? requiredRead(route) : undefined;
-	// A hypothetical question has no write step. Keep all normally available read tools.
-	const consultation =
-		allowRecovery && (route.need === "consult" || route.need === "previous_result");
-	return { readOnly: route.mode === "read" || !!required || consultation, required, allowRecovery };
+	const required = allowRecovery ? (requiredRead(route) ?? inherited) : undefined;
+	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
 }
 function recoverable(route: Routed) {
 	return !route.intent && canResume(route);

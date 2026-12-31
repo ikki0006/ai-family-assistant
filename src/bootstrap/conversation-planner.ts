@@ -104,7 +104,7 @@ export class ConversationPlanner {
 	private memoryRead = false;
 	private preview = false;
 	private hasReports = false;
-	private monthly: { month: string; origin: string } | null | undefined;
+	private monthly: { month: string; origin: string; previousCard?: boolean } | null | undefined;
 	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
 	private spendingDetail = false;
 	private directed = false;
@@ -156,6 +156,9 @@ export class ConversationPlanner {
 			reviewMonth(latest.text, { at: latest.occurredAt }) === undefined
 		) {
 			this.store.reviews.resuming(latest.id, verified.origin);
+			const report = rows[0];
+			if (report?.view === "spending" && report.reply === route.snapshot.messages.at(-2)?.id)
+				return { ...verified, previousCard: true };
 		}
 		return verified;
 	}
@@ -212,7 +215,7 @@ export class ConversationPlanner {
 			{
 				commit: async () =>
 					(await data.current())
-						? data.checkedAnswer(response.answer)
+						? data.checkedAnswer(response.answer, this.log.trace.reads.search?.includes("included"))
 						: "確認中に明細が更新されました。最新の集計で再確認が必要です。",
 			},
 			latest.speaker,
@@ -240,7 +243,7 @@ export class ConversationPlanner {
 		if (!latest) return;
 		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
 		if (proposeJob) return this.suggest(snapshot);
-		if (isCardAdvice(route)) return this.analyze(job, route, latest);
+		if (isCardAdvice(route, !!this.monthly?.previousCard)) return this.analyze(job, route, latest);
 		if (needsCardRead(route)) return this.readCards(job, route, latest);
 		const inquiry = directIntent(route.intent);
 		if (inquiry) return this.prepareInquiry(job, latest, inquiry);
@@ -754,7 +757,7 @@ export class ConversationPlanner {
 					instructions: this.analysis
 						? [
 								...instructions,
-								"今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定は区別し、検索は必要な業種確認だけ。",
+								"登録カードの月次集計を取得済み。shopsの利用先名を挙げ、用途不明の分類にはunclassified=trueの利用先から費目の候補と理由、保留するものを示す。明細の再提出は不要。金額は集計の値と試算だけを使用する。検索は必要な業種確認だけ。",
 							]
 						: this.spendingDetail
 							? [...instructions, monthlyReadPrompt]
@@ -915,10 +918,12 @@ function requiredRead(route: Routed) {
 	)
 		return route.need;
 }
-function isCardAdvice(route: Routed) {
+function isCardAdvice(route: Routed, previousCard: boolean) {
 	if (!route.directed || route.mode === "suggest" || route.improvement || route.notice)
 		return false;
 	if (route.intent && route.intent !== "spending") return false;
+	// A confirmed request for advice on the just-delivered report already identifies its source.
+	if (!route.need && route.advice && previousCard) return true;
 	return route.need === "analysis" || route.need === "resume_analysis" || route.need === "local";
 }
 function analysisTool(tool: ReadTool, output: string): ReadTool {

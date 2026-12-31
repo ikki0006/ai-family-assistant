@@ -34,17 +34,29 @@ export async function spendingAdvice(panel: AssetPanel, month: string) {
 		...shops.flatMap((s) => [s.yen, s.remainingIfClassified]),
 	]);
 	return {
-		checkedAnswer: (text: string) =>
-			amountsMatch(text, amounts)
-				? text
-				: [
-						`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
-						`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
-						"提案の金額を集計と照合できなかったため、確認できた内訳を示します。",
-						...shops
-							.filter((s) => s.unclassified)
-							.map((s) => `${s.shop} ${s.yen.toLocaleString("ja-JP")}円`),
-					].join("\n"),
+		checkedAnswer(text: string, hasSource = false) {
+			const valid = amountsMatch(text, amounts);
+			if (
+				valid &&
+				(hasSource || !unclassified.length || merchants.some((name) => text.includes(name)))
+			)
+				return text;
+			const first = shops.find((s) => s.unclassified);
+			return [
+				`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
+				`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
+				!valid && "提案の金額を集計と照合できなかったため、確認できた内訳を示します。",
+				...unclassified.map(
+					(s) => `・${s.shop} ${s.yen.toLocaleString("ja-JP")}円（${s.count}回）`,
+				),
+				first &&
+					`まず金額の大きい「${first.shop}」から、用途が絞れるものを仮分類し、複数の業種が入る施設は保留にしましょう。`,
+				first?.remainingIfClassified !== undefined &&
+					`この利用先をすべて分類できれば、用途不明は残り${first.remainingIfClassified.toLocaleString("ja-JP")}円です。`,
+			]
+				.filter(Boolean)
+				.join("\n");
+		},
 		month,
 		merchants,
 		output,

@@ -1,10 +1,10 @@
 import { monthIndex, project } from "../../../shared/life-plan";
 
 import { spendingReview } from "../../domain/assets/review";
-import { shiftMonth } from "../../domain/assets/spending";
+import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
-import { type ReviewContext, reviewMonth } from "./review-month";
+import { type ReviewContext, targetMonth } from "./review-month";
 
 export const questions = ["household", "spending", "plan", "expense", "extra"] as const;
 type Data = Awaited<ReturnType<AssetPanel["review"]>>;
@@ -196,19 +196,20 @@ export async function consult(
 ) {
 	if (view !== "household" && view !== "spending")
 		return simulate(await panel.planning(), view, latest.normalize("NFKC"));
-	const target = reviewMonth(latest, context);
+	const target = targetMonth(latest, context);
 	if (target === null) return "確認したい年月を一つ教えてください。";
 	const data = await panel.monthlyReview(target).catch(() => undefined);
 	if (!data) {
 		observe?.("failed");
 		return "資産データを取得できませんでした。時間をおいてもう一度お試しください。";
 	}
-	return monthlyAnswer(data, view, observe);
+	return monthlyAnswer(data, view, observe, context?.detail);
 }
 function monthlyAnswer(
 	data: Awaited<ReturnType<AssetPanel["monthlyReview"]>>,
 	view: string,
 	observe?: (result: import("../../core/diagnostics").AssetResult) => void,
+	detail = false,
 ) {
 	const { cards } = data;
 	const month = cards.current.month;
@@ -235,7 +236,7 @@ function monthlyAnswer(
 			.filter(Boolean)
 			.join("\n\n");
 	}
-	const note = cardNote(cards, card);
+	const note = cardNote(cards, card, detail);
 	return [label, last?.draft?.needsReview ? householdAnswer(data, month) : "", bank, card, note]
 		.filter(Boolean)
 		.join("\n\n");
@@ -252,13 +253,42 @@ function availability(found: boolean) {
 	return found ? "available" : "empty";
 }
 
-function cardNote(cards: CardReview, card: string) {
+export function spendingInsight(cards: CardReview, detail: boolean) {
+	if (!cards.shops.length) return "";
+	const { repeated, single, refunded, hasRefund, focus } = frequencyBreakdown(cards);
+	const split = [
+		`同じ利用先で月に複数回 ${yen(repeated)}、1回のみ ${yen(single)}`,
+		hasRefund ? `返金のある利用先は別集計で差引${yen(refunded)}です。` : "",
+	].filter(Boolean);
+	if (!detail) return split.join("\n");
+	const advice =
+		focus &&
+		(focus.count > 1
+			? `「${focus.shop}」の${focus.count}回は1回平均${yen(Math.round(focus.yen / focus.count))}です。頻度と単価を分けて見ると、見直す余地が分かります。`
+			: `「${focus.shop}」はこの月に1回で${yen(focus.yen)}です。この1件を除くと利用額は${yen(cards.total - focus.yen)}です。`);
+	return [
+		...split,
+		advice,
+		limitedBreakdown(cards)
+			? "用途が分からない分は、金額の大きい利用先から公開情報で業種を確認する方法もあります。"
+			: "",
+	]
+		.filter(Boolean)
+		.join("\n");
+}
+function cardNote(cards: CardReview, card: string, detail: boolean) {
 	const review = spendingReview(cards.current.month, cards);
-	return review
-		? suggestion(review)
-		: card
-			? cards.periods < 3
-				? "支出の増加を調べるには、対象月まで同じカードで4か月分の明細確認が必要です。"
-				: "この月のカード利用で見直し候補になる増加はありませんでした。"
-			: "この月のカード明細は未登録です。1か月分で利用先、確認済み4か月分で支出の増加を確認できます。";
+	if (!card)
+		return "この月のカード明細は未登録です。1か月分で利用先、確認済み4か月分で支出の増加を確認できます。";
+	if (review && !detail) return suggestion(review);
+	return [
+		spendingInsight(cards, detail),
+		review
+			? suggestion(review)
+			: cards.periods === 3
+				? "この月のカード利用で見直し候補になる増加はありませんでした。"
+				: "",
+	]
+		.filter(Boolean)
+		.join("\n");
 }

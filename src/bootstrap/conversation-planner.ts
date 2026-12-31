@@ -172,7 +172,7 @@ export class ConversationPlanner {
 			route.intent !== "preferences" &&
 			latest
 		)
-			return this.prepareInquiry(job, latest, route.intent);
+			return this.prepareInquiry(job, latest, route.intent, route.spendingDetail);
 		const reply = await this.prepareReply(job, route);
 		if (this.assetCommit && latest && reply?.generated)
 			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
@@ -419,6 +419,7 @@ export class ConversationPlanner {
 			NonNullable<Routed["intent"]>,
 			"remember" | "once" | "read_link" | "preferences"
 		>,
+		detail: boolean,
 	) {
 		const db = this.env.DB;
 		if (intent === "leave_home" && db) {
@@ -428,7 +429,7 @@ export class ConversationPlanner {
 		if (intent === "leave_home") return;
 		const plan = await directInquiry(intent, {
 			assets: async (view) => {
-				const tool = this.assetTool(job, latest);
+				const tool = this.assetTool(job, latest, detail);
 				if (!tool) return;
 				await tool.read({ view });
 				if (this.assetCommit) return { commit: this.assetCommit };
@@ -454,14 +455,18 @@ export class ConversationPlanner {
 		this.preview = plan.operation?.action === "finance_preview";
 		return preparedTurn(plan, latest.speaker);
 	}
-	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
+	private assetTool(
+		job: GenerationJob,
+		latest: ConversationSnapshot["messages"][number],
+		detail = false,
+	) {
 		if (
 			!this.env.DB ||
 			latest.speaker === "unknown" ||
 			job.groupId !== this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		)
 			return;
-		const context = { at: latest.occurredAt, previous: this.priorRequest };
+		const context = { at: latest.occurredAt, previous: this.priorRequest, detail };
 		return familyAssetQuery(
 			this.env.DB,
 			job.groupId,

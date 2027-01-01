@@ -5531,6 +5531,8 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					return net.fetcher(url, init);
 				};
 				try {
+					if (liveTrial)
+						await liveTrial.fetch("https://eval.invalid/begin", { method: "POST", body: "{}" });
 					for (const step of story.steps) {
 						coverage?.periods.clear();
 						net.queries.length = 0;
@@ -5573,7 +5575,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							const rows = assess(id, observations).rows.slice(0, observations.length);
 							const r = await liveTrial.fetch("https://eval.invalid/scenario", {
 								method: "POST",
-								body: JSON.stringify({ id, rows, calls }),
+								body: JSON.stringify({ id, rows, calls, reads: x.reads, delivery: x.delivery }),
 							});
 							if (!r.ok) break;
 						}

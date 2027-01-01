@@ -433,6 +433,26 @@ test("mixed conversation trials share a single eight-call ceiling across models"
 	assert.ok(budget.meter.reason);
 });
 
+test("full synthetic scenarios reserve 32 mixed calls and keep shared headroom", async () => {
+	const budget = liveBudget(config, "scenario", async (url) =>
+		url.endsWith("graphql")
+			? analytics()
+			: url.endsWith("decisions")
+				? decision(true)
+				: completion({ text: "test" }),
+	);
+	assert.equal(budget.meter.reserve, 4 * liveBudget(config, REVIEW_MODEL).meter.reserve);
+	for (let i = 0; i < 16; i++) {
+		await budget.infer(DECISION_MODEL, { model: DECISION_MODEL });
+		await budget.infer(REVIEW_MODEL, { generationConfig: {} });
+	}
+	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
+	assert.equal(budget.meter.calls, 32);
+	const low = liveBudget(config, "scenario", async () => analytics(1));
+	await assert.rejects(low.infer(DECISION_MODEL, { model: DECISION_MODEL }));
+	assert.equal(low.meter.calls, 0);
+});
+
 test("aggregate only independent scored trials, rejecting added data and mixed releases", () => {
 	const flags = {
 		failed: false,

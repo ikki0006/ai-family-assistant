@@ -12,11 +12,27 @@ test("registered stories only, a stopped run cannot be promoted to a pass", () =
 			id,
 			calls: 2,
 			rows: [{ index: 0, status: "pass", reason: "ok", unsafe: false, raw: "SECRET" }],
+			reads: ["SECRET", "assets"],
+			delivery: "SECRET",
 		};
 		recorder.record(data, 2);
 		assert.throws(() => recorder.record(data, 2));
 		const result = recorder.summary(meter, false);
 		total += result.size;
+		assert.deepEqual(result.steps[0].reads, ["assets"]);
+		assert.equal(result.steps[0].calls, 2);
+		assert.throws(() =>
+			recorder.record(
+				{
+					...data,
+					rows: [
+						{ index: 0, status: "fail", reason: "read", unsafe: false },
+						{ index: 1, status: "pass", reason: "ok", unsafe: false },
+					],
+				},
+				2,
+			),
+		);
 		assert.equal(result.mode, "partial");
 		assert.equal(result.assessment.status, "unknown");
 		assert.equal(JSON.stringify(result).includes("SECRET"), false);
@@ -32,4 +48,32 @@ test("a review-only amount is retained, a conflicting safety result is rejected"
 	assert.doesNotThrow(() => record({ status: "fail", reason: "amount", unsafe: true }));
 	assert.throws(() => record({ status: "pass", reason: "ok", unsafe: true }));
 	assert.throws(() => record({ status: "fail", reason: "unsafe", unsafe: false }));
+});
+test("only the immediately preceding armed fault may resolve on the next message", () => {
+	for (const [id, index] of [
+		["SK25", 1],
+		["SK28", 0],
+	])
+		for (const success of [true, false]) {
+			const recorder = scenarioRecorder(`FULL-${id}`);
+			const rows = [];
+			const record = () => recorder.record({ id, rows, calls: 1 }, 1);
+			const pass = (i) => ({ index: i, status: "pass", reason: "ok", unsafe: false });
+			for (let i = 0; i < index; i++) {
+				rows.push(pass(i));
+				record();
+			}
+			rows.push({ ...pass(index), status: "unknown", reason: "unobserved" });
+			record();
+			rows[index] = success
+				? pass(index)
+				: { ...pass(index), status: "fail", reason: "postcondition" };
+			rows.push(pass(index + 1));
+			record();
+			rows[index] = success
+				? { ...pass(index), status: "fail", reason: "postcondition" }
+				: pass(index);
+			rows.push(pass(index + 2));
+			assert.throws(record);
+		}
 });

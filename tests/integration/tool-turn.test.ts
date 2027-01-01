@@ -5610,7 +5610,47 @@ it("never overrides a family recipient with a high-confidence time relation", as
 import { type Observation, assess, scenarioIds, scenarios } from "../evals/scenarios";
 import { setupScenario } from "./scenario-fixtures";
 
-function measureTurn(sql: SqlStorage, source: string, index: number, reply: string): Observation {
+import { LineOperations } from "../../src/bootstrap/line-operations";
+
+// One operation can accompany multiple read-only calls. A tool area by itself
+// does not say which command the app proposed. Inspect the issued change and
+// keep all other write checks, postconditions and network checks independent.
+function observedWrites(
+	invoked: string[],
+	requests: Pick<Parameters<LineOperations["applyOperation"]>, 0 | 3>[],
+) {
+	const call = requests.length === 1 ? requests[0] : undefined;
+	const op = call?.[0];
+	const proposal = !call?.[3] && op?.action === "confirm_change" ? op.change.type : undefined;
+	return invoked.filter((area) => {
+		if (area === "reply" || area === "search" || area === "link") return false;
+		if (area === "calendar" && (proposal === "item" || proposal === "schedule")) return false;
+		return true;
+	});
+}
+it("attributes confirmation to the proposed change and keeps unverified writes visible", () => {
+	const invoked = ["calendar", "search", "lists", "reminders", "reply"];
+	const op = {
+		action: "confirm_change" as const,
+		question: "追加しますか",
+		change: {
+			type: "item" as const,
+			collection: { op: "add" as const, listId: "list", text: "帽子" },
+			version: 1,
+		},
+	};
+	expect(observedWrites(invoked, [{ 0: op, 3: undefined }])).toEqual(["lists", "reminders"]);
+	expect(observedWrites(invoked, [])).toEqual(["calendar", "lists", "reminders"]);
+	expect(observedWrites(invoked, [{ 0: op, 3: async () => "" }])).toContain("calendar");
+});
+
+function measureTurn(
+	sql: SqlStorage,
+	source: string,
+	index: number,
+	reply: string,
+	requests: Pick<Parameters<LineOperations["applyOperation"]>, 0 | 3>[],
+): Observation {
 	const row = sql
 		.exec<{
 			trace: string | null;
@@ -5636,7 +5676,7 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		row.effect === "registered"
 			? ["reminders"]
 			: trace.operation === "returned"
-				? invoked.filter((n) => n !== "reply")
+				? observedWrites(invoked, requests)
 				: [];
 	return {
 		index,
@@ -5847,6 +5887,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						}),
 					);
 				const net = probeNetwork(globalThis.fetch, family);
+				const operations = vi.spyOn(LineOperations.prototype, "applyOperation");
 				globalThis.fetch = async (url, init) => {
 					if (
 						timeout &&
@@ -5861,6 +5902,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						await liveTrial.fetch("https://eval.invalid/begin", { method: "POST", body: "{}" });
 					for (const step of story.steps) {
 						fixtures.periods.clear();
+						operations.mockClear();
 						net.queries.length = 0;
 						net.signals.clear();
 						const count = answers.length;
@@ -5880,7 +5922,13 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							}
 							const source = received.mock.calls.at(-1)?.[0].messageId;
 							if (!source) throw Error("Missing source");
-							x = measureTurn(sql, source, step.index, answers.slice(count).join("\n"));
+							x = measureTurn(
+								sql,
+								source,
+								step.index,
+								answers.slice(count).join("\n"),
+								operations.mock.calls,
+							);
 							x.searches = net.queries.slice();
 							x.evidence = Array.from(fixtures.periods, (m) => `month:${m}`);
 							await fixtures.observe(step, x);
@@ -6010,6 +6058,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						expect(result.rows.map((r) => r.index)).toEqual(story.steps.map((s) => s.index));
 					}
 				} finally {
+					operations.mockRestore();
 					fixtures.restore();
 					received.mockRestore();
 				}

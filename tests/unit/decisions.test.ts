@@ -903,6 +903,8 @@ it("requires a single matching source, recipient and goal for continuing a read"
 		need: "previous_result",
 	});
 	for (const change of [
+		{ evidence: undefined },
+		{ evidence: { choice: "unsupported", confidence: 0.2 } },
 		{ needs_history: yes },
 		{ thread: { choice: "new", confidence: 1 } },
 		{ evidence: { choice: "card", confidence: 0.98 } },

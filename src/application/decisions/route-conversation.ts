@@ -592,6 +592,8 @@ function repeatedRead(input: RoutingInput, answers: Answers) {
 		return "resume_card";
 }
 function compatiblePriorGoal(answers: Answers) {
+	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))
+		return false;
 	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
 	return (
 		!answers.intent ||

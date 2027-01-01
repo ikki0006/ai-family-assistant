@@ -5963,9 +5963,14 @@ it("explains a delivered answer without consuming an unresolved question or expo
 			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("徒歩なら20分です");
 			expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
 			expect(pending()).toEqual(original);
+			run.mockResolvedValueOnce(modelText("徒歩の目安が20分です。"));
+			await send("どの移動の目安だった？", false);
+			expect(JSON.stringify(run.mock.calls[3]?.[0].query.contents)).toContain("歩くのは20分です");
+			expect(run.mock.calls[3]?.[0].query.tools).toBeUndefined();
+			expect(pending()).toEqual(original);
 		},
 		0.8,
-		["new", "t0", "t0"],
+		["new", "t0", "t0", "t0"],
 		false,
 		0,
 		["answer"],

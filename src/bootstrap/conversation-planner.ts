@@ -47,13 +47,8 @@ import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
-import {
-	advicePrompt,
-	evidencePrompt,
-	monthlyReadPrompt,
-	readToolsPrompt,
-} from "../application/prompts/read-tools";
-import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
+import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
+import { planningPrompts } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
 import { departure } from "../domain/proactive/home";
@@ -873,7 +868,7 @@ export class ConversationPlanner {
 		context: BuildInput,
 		deadline: number,
 	): Promise<TurnPlan> {
-		const { snapshot, requireApproval, advice } = route;
+		const { snapshot, requireApproval } = route;
 		const passiveSuggestion = route.mode === "suggest";
 		const { readOnly, required, allowRecovery } = readPolicy(
 			route,
@@ -884,8 +879,6 @@ export class ConversationPlanner {
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
 			throw new Error("Invalid agent context");
-		const instructions = readOnly ? [readToolsPrompt] : requireApproval ? [proposalPrompt] : [];
-		if (advice) instructions.push(advicePrompt);
 		const referencesOnly = passiveSuggestion || readOnly;
 		const titles = referencesOnly
 			? []
@@ -893,10 +886,8 @@ export class ConversationPlanner {
 					.list(0)
 					.slice(0, 5)
 					.map((s) => s.title);
-		const planningInput = context(
-			[...(readOnly ? instructions : [...instructions, agentPrompt]), evidencePrompt],
-			titles,
-		);
+		const { instructions, planning } = planningPrompts(readOnly, route);
+		const planningInput = context(planning, titles);
 		const calendar = referencesOnly
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);

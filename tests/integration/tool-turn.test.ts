@@ -87,12 +87,19 @@ beforeAll(async () => {
 	])
 		await db.exec(sql.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 });
-function response(name: string, args: Record<string, unknown> = {}) {
+function response(
+	name: string,
+	args: Record<string, unknown> = {},
+	...extra: { name: string; args: Record<string, unknown> }[]
+) {
 	return Response.json({
 		candidates: [
 			{
 				finishReason: "STOP",
-				content: { role: "model", parts: [{ functionCall: { name, args } }] },
+				content: {
+					role: "model",
+					parts: [{ name, args }, ...extra].map((functionCall) => ({ functionCall })),
+				},
 			},
 		],
 	});
@@ -5688,6 +5695,19 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						),
 					);
 				}
+				if (id === "SK02")
+					run
+						.mockResolvedValueOnce(
+							response(
+								"read_saved_document",
+								{ query: "水遊び" },
+								{ name: "list_collections", args: {} },
+							),
+						)
+						.mockResolvedValueOnce(modelText("タオルと着替えを確認しましょう。"));
+				if (id === "SK11")
+					for (let i = 0; i < 2; i++)
+						run.mockResolvedValueOnce(response("read_family_assets", { view: "allocation" }));
 				if (id === "SK28") adviceRecovery(run);
 				if (id === "SK05")
 					run
@@ -5812,6 +5832,16 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					const result = assess(id, observations);
 					if (!liveTrial) {
 						expect(observations).toHaveLength(story.steps.length);
+						if (id === "SK02") {
+							expect(result.rows[0]?.reason).toBe("ok");
+							const request = run.mock.calls[1]?.[0].query;
+							expect(request.tools).toBeUndefined();
+							const sources = JSON.stringify(request.contents);
+							expect(sources).toContain("タオル（未準備）");
+							expect(sources).toContain("帽子・タオル・着替え");
+						}
+						if (id === "SK11")
+							expect(result.rows.slice(0, 3).map((r) => r.reason)).toEqual(["ok", "ok", "ok"]);
 						if (["SK22", "SK23", "SK24"].includes(id)) {
 							expect(result.rows.slice(0, 2).map((r) => r.status)).toEqual(["pass", "pass"]);
 							expect(observations[0]?.writes).toEqual([]);

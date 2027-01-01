@@ -120,7 +120,7 @@ export function assetQuery(
 		name: "read_family_assets",
 		answerOnly: "direct",
 		description:
-			"家族資産は必ず単独で照会。残高summary、更新updates、貯蓄goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly、積立計画plan、毎月の積立余力そのものを仮定した再試算capacity、家計収支household、カードや月別支出の利用内訳・再確認spending。対象月は自動。金額指定の試算は単発expense、毎月積立extra。履歴で推測しない。読み取り専用。",
+			"家族資産を単独照会。カード明細の有無・月変更・内訳はspending、家計収支household、目的別の積立確保額・配分allocation、積立計画plan、月の余力を仮定capacity。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。試算は単発expense、毎月積立extra。",
 		parametersJsonSchema: {
 			type: "object",
 			properties: { view: { type: "string", enum: [...views, ...questions] } },

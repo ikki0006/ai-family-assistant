@@ -3,10 +3,20 @@ import type { ConversationMessage } from "./conversation";
 const timeRange =
 	/[0-9]{1,2}(?:時(?:[0-9]{1,2}分)?|:[0-9]{2})(?:〜|~|から|[-–—])(?:午前|午後)?[0-9]{1,2}(?:時|:)/u;
 
-export function precedingExchange(messages: ConversationMessage[]) {
+export function precedingExchange(
+	messages: ConversationMessage[],
+	speaker: "same" | "other" = "same",
+) {
 	const [user, reply, latest] = messages.slice(-3);
 	if (user?.role !== "user" || reply?.role !== "assistant" || latest?.role !== "user") return;
-	if (!user.speaker || user.speaker === "unknown" || user.speaker !== latest.speaker) return;
+	if (
+		!user.speaker ||
+		!latest.speaker ||
+		user.speaker === "unknown" ||
+		latest.speaker === "unknown"
+	)
+		return;
+	if ((speaker === "same") !== (user.speaker === latest.speaker)) return;
 	if (latest.occurredAt < reply.occurredAt) return;
 	return { user, reply, latest };
 }

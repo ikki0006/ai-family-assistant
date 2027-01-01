@@ -397,6 +397,11 @@ export function inspectedPeriods() {
 					periods.add(shiftMonth(cards.current.month, -1));
 				return data;
 			},
+			async allocations() {
+				const rows = await panel.allocations();
+				for (const row of rows) periods.add(row.confirmed);
+				return rows;
+			},
 			async planning() {
 				const data = await panel.planning();
 				periods.add(data.funds.month);

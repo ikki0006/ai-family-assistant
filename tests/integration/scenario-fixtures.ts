@@ -84,6 +84,7 @@ function calendarFixture(id: string) {
 					(e) => e.start >= from && e.start < until && !(partial && e.title.startsWith("蓮・")),
 				),
 				truncated: partial,
+				...(partial ? { unavailable: ["蓮"] } : {}),
 			};
 		},
 	});

@@ -308,8 +308,9 @@ async function readCalls(
 	if (!turn) throw new Error("Missing model turn");
 	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	if (!requested.length) return;
+	// Final-only tools own one permission check and version stamp per source.
 	const keys = requested.map((c) =>
-		tools.some((t) => t.name === c.name && t.parametersJsonSchema)
+		tools.some((t) => t.name === c.name && !t.answerOnly && t.parametersJsonSchema)
 			? JSON.stringify([
 					c.name,
 					Object.entries(c.args ?? {}).sort(([a], [b]) => a.localeCompare(b)),
@@ -326,12 +327,19 @@ async function readCalls(
 				: tools.find((t) => t.name === call.name);
 		if (
 			!tool ||
-			(tool.answerOnly && requested.length !== 1) ||
+			(tool.answerOnly === "direct" && requested.length !== 1) ||
 			(!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length)
 		)
 			throw new ModelFailure("llm_unexpected_tool");
 		return { tool, call };
 	});
+	// Final-only sources can join other family reads selected before any
+	// results were seen. Never mix them with even a deferred external lookup.
+	if (
+		validated.some(({ tool }) => tool.answerOnly) &&
+		validated.some(({ tool }) => tool === deferredLookup)
+	)
+		throw new ModelFailure("llm_unexpected_tool");
 	// The previous responses are already in the model history. Close a repeated
 	// read-only round with a final answer, without replaying the same reads.
 	if (keys.every((key) => seen.has(key))) return "repeat";

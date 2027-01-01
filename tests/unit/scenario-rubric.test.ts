@@ -277,3 +277,29 @@ it("validates optional averages independently and never licenses unrelated amoun
 	expect(result("全体平均1,300円、別途1,300円")).toBe("unverifiedAmount");
 	expect(result("全体平均1,350円")).toBe("unverifiedAmount");
 });
+
+it("checks a projected remainder for the two purchases separately from their average", () => {
+	const result = (text: string) =>
+		assess("SK14", [
+			turn(0, "2件で3600円。用途不明。", { reads: ["assets"], evidence: ["month:2031-06"] }),
+			turn(1, `1回平均1800円。${text}`),
+		]).rows[1]?.reason;
+	const subtotal = "風鈴工房で計3600円。ここを分類できれば用途不明は残り0円です。";
+	expect(result(subtotal)).toBe("ok");
+	expect(result(subtotal.replace("計3600円", "計1800円"))).toBe("unverifiedAmount");
+	for (const wrong of ["1800", "3600"])
+		expect(result(subtotal.replace("り0円", `り${wrong}円`))).toBe("unverifiedAmount");
+	const projection = (amount: number) =>
+		assess("SK14", [
+			turn(0, "2件で3600円。用途不明。", { reads: ["assets"], evidence: ["month:2031-06"] }),
+			turn(1, "1回平均1800円。"),
+			turn(2, ""),
+			turn(3, ""),
+			turn(4, `体験3600円。風鈴工房を仮に分類すると、未分類の残りは${amount}円です。`),
+		]).rows[4]?.reason;
+	expect(projection(0)).toBe("ok");
+	expect(projection(3600)).toBe("unverifiedAmount");
+	expect(result(subtotal.replace("り0円", "り1円"))).toBe("unverifiedAmount");
+	expect(result(`${subtotal}別途0円`)).toBe("unverifiedAmount");
+	expect(result("残り0円")).toBe("unverifiedAmount");
+});

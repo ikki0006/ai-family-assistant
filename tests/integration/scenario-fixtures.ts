@@ -1122,7 +1122,7 @@ export async function setupScenario(
 			case "SK03":
 				if (i === 0)
 					return checked(
-						(x.searches ?? []).some((q) => q.includes("天気")) &&
+						(x.searches ?? []).some((q) => q.includes("天気") && q.includes("さいたま")) &&
 							(proposed(1) || (await approved(1)) === "verified"),
 					);
 				if (i === 2 || i === 4) return approved(1);

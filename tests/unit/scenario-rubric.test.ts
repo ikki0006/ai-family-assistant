@@ -16,6 +16,7 @@ describe("secretary scenario contract", () => {
 			Array.from({ length: 32 }, (_, i) => `SK${String(i + 1).padStart(2, "0")}`),
 		);
 		expect(Object.keys(rubric)).toEqual(scenarioIds);
+		expect(scenarios.SK03?.steps[0]?.input).toContain("さいたま市");
 		const cases = Object.values(scenarios);
 		expect(cases.filter((s) => s.priority).map((s) => s.id)).toEqual([
 			"SK01",

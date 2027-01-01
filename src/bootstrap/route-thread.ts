@@ -383,6 +383,7 @@ export async function routeThread(
 			intent: route.intent,
 			need: route.need,
 			external: route.external,
+			tentative: route.tentative,
 			spendingDetail: route.spendingDetail === true,
 			advice: route.advice === true,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,

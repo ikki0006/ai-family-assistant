@@ -117,6 +117,10 @@ function decisionSummary(answers) {
 		if (!item || !(item.confidence >= 0.9)) return "uncertain";
 		return values.includes(item.choice) ? item.choice : "other";
 	};
+	const external = () =>
+		answers?.external?.choice === "normal" && answers.external.confidence < 0.9
+			? "review"
+			: pick("external", ["normal", "local", "reuse", "named"]);
 	const direct = answers?.directed_to_bot;
 	const confidence = direct?.confidence;
 	return {
@@ -138,7 +142,7 @@ function decisionSummary(answers) {
 					: confidence >= 0.6
 						? "limited"
 						: "low",
-		external: pick("external", ["normal", "local", "reuse", "named"]),
+		external: external(),
 		intent: pick("intent", ["spending", "household", "remember", "help"]),
 		relation: pick("relation", ["advice", "continuation", "spending_detail", "independent"]),
 		evidence: pick("evidence", [

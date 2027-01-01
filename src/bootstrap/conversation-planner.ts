@@ -108,12 +108,31 @@ export class ConversationPlanner {
 	private localOnly = false;
 	private canSearch: () => boolean = () => false;
 	private namedOnly = false;
-	private permitWeb(route: Routed, source: string) {
+	private review?: { ids: string[]; texts: string[] };
+	private permitWeb(route: Routed, source: string, stage?: "plan" | "selected") {
 		const scope = this.store.reviews.externalScope(route.thread, source);
-		if (!scope || scope.policy !== route.external || scope.missing.length) return false;
-		if (scope.policy === "named") return this.permitNamed(route, scope.limits);
+		if (route.tentative || !scope || scope.policy !== route.external || scope.missing.length)
+			return false;
+		if (scope.policy === "named")
+			return !scope.review.length && this.permitNamed(route, scope.limits);
 		if (this.localOnly || scope.limits.length) return false;
-		return scope.policy === "normal" || (scope.policy === "reuse" && !scope.searched);
+		if (scope.policy === "reuse" && scope.searched) return false;
+		if (scope.review.length) return !!stage && this.sameReview(scope.review, route, stage);
+		return scope.policy === "normal" || scope.policy === "reuse";
+	}
+	private sameReview(ids: string[], route: Routed, stage: "plan" | "selected") {
+		if (this.review)
+			return (
+				ids.length === this.review.ids.length && ids.every((id) => this.review?.ids.includes(id))
+			);
+		if (stage !== "plan") return false;
+		const messages = route.snapshot.messages.filter((m) => m.role === "user" && ids.includes(m.id));
+		if (messages.length !== ids.length || route.snapshot.revision !== this.store.meta().revision)
+			return false;
+		const texts = messages.map((m) => m.text);
+		if (contextSize(JSON.stringify(texts)) > 5000) return false;
+		this.review = { ids, texts };
+		return true;
 	}
 	private permitNamed(route: Routed, limits: string[]) {
 		const { messages } = route.snapshot;
@@ -137,8 +156,11 @@ export class ConversationPlanner {
 	private blockExternalTools() {
 		return this.localOnly && !this.namedOnly;
 	}
-	private webEnabled() {
-		return !!this.env.TAVILY_API_KEY?.trim() && this.canSearch();
+	private webEnabled(route: Routed) {
+		const latest = route.snapshot.messages.at(-1);
+		return (
+			!!latest && !!this.env.TAVILY_API_KEY?.trim() && this.permitWeb(route, latest.id, "plan")
+		);
 	}
 	private usedHistory = false;
 	private searched = false;
@@ -887,7 +909,7 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			localOnly: this.blockExternalTools(),
-			...(this.webEnabled()
+			...(this.webEnabled(route)
 				? {
 						search: (reads, compare) =>
 							this.searchAnswer(context(instructions), deadline, route, job, reads, compare),
@@ -1048,9 +1070,13 @@ export class ConversationPlanner {
 			generate: (request: typeof input) =>
 				this.generator(Math.max(1, deadline - Date.now())).generate(request),
 		};
-		const local = day
-			? await holidayReference(this.env, job.groupId, day, this.canSearch)
-			: undefined;
+		const webAllowed = () =>
+			this.permitWeb(route, latest.id, "selected") &&
+			snapshot.revision === this.store.meta().revision;
+		const local =
+			day && !this.review
+				? await holidayReference(this.env, job.groupId, day, this.canSearch)
+				: undefined;
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
 		return answerWithSearch(
@@ -1059,13 +1085,13 @@ export class ConversationPlanner {
 			{
 				search: async (query) => {
 					if (this.namedOnly && !(await this.analysis?.current())) throw Error("Selection changed");
-					if (!this.canSearch()) throw Error("External restriction");
+					if (!webAllowed()) throw Error("External restriction");
 					this.log.tool("search_web");
 					return createTavilyWebSearch(key).search(query);
 				},
 			},
 			async () => {
-				if (!this.canSearch()) return false;
+				if (!webAllowed()) return false;
 				if (local) return true;
 				const reserved = await this.reserve();
 				if (!reserved) this.log.unavailable("search");
@@ -1074,6 +1100,7 @@ export class ConversationPlanner {
 			Date.now(),
 			{
 				previous: this.hasReports ? [] : previous,
+				constraints: this.review?.texts,
 				latest: latest.text,
 				...this.publicContext(route, job),
 				compare: compare && !!this.analysis,

@@ -19,8 +19,9 @@ export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
 	separate?: true;
+	tentative?: true;
 	correction?: true;
-	external?: keyof typeof externalQuestion.criteria | "unknown";
+	external?: keyof typeof externalQuestion.criteria | "unknown" | "review";
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -202,7 +203,8 @@ function constrain(route: Route, answers: Answers) {
 }
 
 function externalPolicy(policy: Answers["external"]) {
-	if (!policy || policy.confidence < 0.9) return "unknown";
+	if (!policy) return "unknown";
+	if (policy.confidence < 0.9) return policy.choice === "normal" ? "review" : "unknown";
 	const { choice } = policy;
 	return choice === "normal" || choice === "reuse" || choice === "named" ? choice : "unknown";
 }
@@ -308,29 +310,57 @@ function consultation(route: Route): Route {
 
 // A verified read in a different topic can supply the object of the
 // request. It cannot change its recipient, execute an action or accept a pending choice.
-function resumeRequest(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
-	if (input.hasQuote || input.pending || response.improvement || response.mode !== "read") return;
+function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undefined {
+	if (
+		input.hasQuote ||
+		input.pending ||
+		r.improvement ||
+		(r.intent && r.mode !== "read") ||
+		certain(a.schedule_read)
+	)
+		return;
 	const latest = input.recent.at(-1);
-	const kind = response.intent ?? inventory(evidenceChoice(answers.evidence) ?? "");
-	if (!kind || !latest || latest.speaker === "unknown") return;
-	const topics = input.candidates.filter(
+	if (!latest || latest.speaker === "unknown" || a.thread.choice === "ambiguous") return;
+	const eligible = input.candidates.filter(
 		(c) =>
-			c.resume?.kind === kind &&
+			c.resume?.kind &&
 			c.resume.goal.speaker === latest.speaker &&
-			c.matchesTarget !== false,
+			c.matchesTarget !== false &&
+			refersTo(c.resume.kind, a, r),
 	);
-	const match = matchThread(input, answers.thread);
-	const chosen = "thread" in match ? topics.find((c) => c.id === match.thread) : undefined;
-	const point = chosen ?? (topics.length === 1 && !input.moreCandidates ? topics[0] : undefined);
-	if (!point || !canUsePoint(input, answers, point, !!chosen)) return;
-	return {
-		...response,
+	const match = matchThread(input, a.thread);
+	const chosen = "thread" in match ? eligible.find((c) => c.id === match.thread) : undefined;
+	const point =
+		chosen ?? (eligible.length === 1 && !input.moreCandidates ? eligible[0] : undefined);
+	if (!point?.resume?.kind) return;
+	return resumeRead(input, a, r, point, !!chosen, point.resume.kind);
+}
+function resumeRead(
+	input: RoutingInput,
+	a: Answers,
+	r: Route,
+	point: RoutingInput["candidates"][number],
+	chosen: boolean,
+	kind: string,
+): Route | undefined {
+	const direct = (r.intent ?? inventory(evidenceChoice(a.evidence) ?? "")) === kind;
+	const link = {
 		thread: point.id,
 		continued: true,
 		approval: true,
-		...(answers.relation?.choice === "advice" ? { advice: true } : {}),
-		...(monthlyIntent(response) ? { spendingDetail: true } : {}),
+		...(chosen ? {} : { tentative: true as const }),
 	};
+	if (direct && canUsePoint(input, a, point, chosen))
+		return {
+			...r,
+			...link,
+			...(a.relation?.choice === "advice" ? { advice: true } : {}),
+			spendingDetail: monthlyIntent(r),
+		};
+	if (!pointsBack(a) || (!chosen && (a.thread.choice === "search" || a.thread.confidence >= 0.8)))
+		return;
+	const need = inventory(kind) ?? (kind === "spending" ? "resume_analysis" : undefined);
+	if (need) return { ...link, mode: "read", advice: true, need };
 }
 function canUsePoint(
 	input: RoutingInput,
@@ -357,6 +387,32 @@ function canUsePoint(
 		!!relation &&
 		["continuation", "advice", "spending_detail"].includes(relation.choice) &&
 		relation.confidence >= 0.8
+	);
+}
+function pointsBack({ relation, evidence }: Answers) {
+	if (
+		!relation ||
+		relation.confidence < 0.6 ||
+		!evidence ||
+		evidence.confidence < 0.6 ||
+		evidence.confidence >= 0.9
+	)
+		return false;
+	return (
+		["advice", "continuation", "spending_detail"].includes(relation.choice) &&
+		(["resume_analysis", "previous_result"].includes(evidence.choice) ||
+			!!inventory(evidence.choice))
+	);
+}
+function refersTo(kind: string, a: Answers, response: Route) {
+	if (response.intent) return response.intent === kind;
+	if (inventory(kind))
+		return a.evidence?.choice === kind || a.evidence?.choice === "previous_result";
+	if (kind !== "spending") return false;
+	return (
+		a.intent?.choice === kind ||
+		a.evidence?.choice === "resume_analysis" ||
+		a.relation?.choice === "spending_detail"
 	);
 }
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {

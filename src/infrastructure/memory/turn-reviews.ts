@@ -224,6 +224,7 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 			return {
 				policy: current.external,
 				limits: limits.map((r) => r.id),
+				review: rows.filter((r) => r.external === "review").map((r) => r.id),
 				missing: rows.filter((r) => !r.external || r.external === "unknown").map((r) => r.id),
 				searched: rows.some((r) => r.searched),
 			};

@@ -6664,6 +6664,7 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 						const followup = run.mock.calls.at(-3)?.[0].query;
 						expect(JSON.stringify(followup.tools)).toContain("search_web");
 						expect(JSON.stringify(followup.systemInstruction)).toContain("送達済みの調査結果");
+						expect(JSON.stringify(followup.systemInstruction)).toContain("確認済みの公開出典URL");
 						expect(JSON.stringify(followup.contents)).toContain("土曜日は休館");
 						expect(JSON.stringify(run.mock.calls[0]?.[0].query.systemInstruction)).not.toContain(
 							"送達済みの調査結果",

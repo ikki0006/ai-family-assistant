@@ -921,7 +921,7 @@ export class ConversationPlanner {
 		const web = this.webEnabled(route);
 		if (web && this.checkedAnswers(route, true)?.length)
 			planning.push(
-				"この相談には送達済みの調査結果がある。まずその回答で今回の条件を検討し、説明できれば根拠を添えて直接答える。候補の変更や再調査を勝手に仮定しない。別の対象・不足する事実・更新が必要なら検索できる。",
+				"この相談には送達済みの調査結果がある。まずその回答で今回の条件を検討し、説明できれば根拠を添えて直接答える。情報が食い違うときは採用理由を説明し、確認済みの公開出典URLがあれば原文どおりに添える。URLは推測しない。候補の変更や再調査を勝手に仮定しない。別の対象・不足する事実・更新が必要なら検索できる。",
 			);
 		const planningInput = context(planning, titles);
 		// Structured analysis must retain its output schema.

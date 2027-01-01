@@ -7157,3 +7157,135 @@ it.each(["none", "card"])(
 		);
 	},
 );
+
+it.each([true, false])(
+	"keeps verified public evidence through an indirect answer to an optional question (%s)",
+	async (question) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK13", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (instance, run, send, answers, buttons, click, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				let calls = 0;
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					calls++;
+					return Response.json({
+						results: [
+							{
+								title: "星見館",
+								content: "土曜休館。日曜は家族で2400円です。",
+								url: "https://example.test/visit",
+							},
+						],
+					});
+				};
+				try {
+					run
+						.mockResolvedValueOnce(response("search_web", { subject: "星見館" }))
+						.mockResolvedValueOnce(modelText('{"publicName":true}'))
+						.mockResolvedValueOnce(
+							modelText(
+								JSON.stringify({
+									text: `星見館は土曜休館。日曜の入場料は家族で2,400円です。${question ? "日曜にしますか？" : ""}`,
+									question,
+									choices: question ? ["日曜", "別の日"] : [],
+								}),
+							),
+						);
+					await send("候補の星見館は週末行けそう？");
+					expect(answers[0]).toContain("土曜休館");
+					expect(sql.exec("select * from pending_questions").toArray()).toHaveLength(
+						question ? 1 : 0,
+					);
+					run.mockResolvedValueOnce(modelText("土曜は朝から休館です。"));
+					await send("午前中ならどう？", false);
+					expect(answers[1]).toContain("朝から休館");
+					expect(reviewTrace(sql).topic).toBe("matched");
+					expect(reviewTrace(sql).web).toBe("absent");
+					expect(JSON.stringify(run.mock.calls.at(-1))).toContain("土曜休館");
+					expect(sql.exec("select * from pending_questions").toArray()).toHaveLength(
+						question ? 1 : 0,
+					);
+					expect(calls).toBe(1);
+					expect(
+						sql.exec("select * from reply_context where basis IS NOT NULL").toArray(),
+					).toHaveLength(2);
+					if (question) {
+						const choice = buttons[0]?.[0];
+						if (!choice) throw Error("missing choice");
+						run.mockResolvedValueOnce(modelText("3千円なら入場料は予算内です。"));
+						await send("予算3千円だとどう？", false);
+						expect(answers[2]).toContain("予算内");
+						expect(reviewTrace(sql).web).toBe("absent");
+						expect(sql.exec("select * from pending_questions").toArray()).toHaveLength(1);
+						run.mockResolvedValueOnce(modelText("日曜日ですね。"));
+						await click(choice);
+						expect(answers.at(-1)).toContain("日曜日");
+						expect(sql.exec("select * from pending_questions").toArray()).toHaveLength(0);
+						expect(calls).toBe(1);
+					}
+				} finally {
+					globalThis.fetch = original;
+				}
+			},
+			1,
+			["new", { choice: "t0", confidence: 0.74 }, "t0"],
+			false,
+			0,
+			[
+				{ choice: "continuation", confidence: 0.72 },
+				{ choice: "continuation", confidence: 0.75 },
+			],
+			["other", "other"],
+			undefined,
+			["none", { choice: "none", confidence: 0.5 }, { choice: "none", confidence: 0.5 }],
+			family,
+			true,
+		);
+	},
+);
+
+it("rechecks the delivered source if the topic and request for detail agree despite uncertain intent", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-02T08:00:00+09:00"),
+		async (instance, run, send, answers, _b, _c, sql) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			await send("4月分の明細を見て");
+			expect(answers[0]).toContain("4,000");
+			const restore = wrongMonth();
+			try {
+				await send("どういう分け方になりそう？", false);
+			} finally {
+				expect(restore()).toBe(true);
+			}
+			expect(answers[1]).toContain("未確認");
+			run.mockResolvedValueOnce(
+				modelText(
+					'{"recommendations":[{"id":0,"category":"書籍","reason":"書店です。"},{"id":1,"category":"保留","reason":"複合施設です。"}]}',
+				),
+			);
+			await send("4月分だよ", false);
+			expect(answers[2]).toContain("3,200円");
+			expect(reviewTrace(sql).reads.assets).toContain("included");
+			expect(reviewTrace(sql).web).toBe("absent");
+		},
+		1,
+		["new", "t0", "t0"],
+		false,
+		0,
+		[
+			{ choice: "spending_detail", confidence: 0.55 },
+			{ choice: "continuation", confidence: 0.74 },
+		],
+		["spending", "other", "other"],
+		undefined,
+		["card", { choice: "resume_analysis", confidence: 0.58 }, { choice: "none", confidence: 0.65 }],
+		family,
+		true,
+	);
+});

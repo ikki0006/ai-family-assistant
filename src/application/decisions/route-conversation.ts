@@ -506,13 +506,19 @@ function refersToVerifiedRead(
 		return false;
 	if (
 		!a.relation ||
-		!(a.relation.confidence >= 0.6 && a.relation.confidence < 0.9) ||
+		a.relation.confidence >= 0.9 ||
+		!corroboratedRead(a, point.resume?.kind) ||
 		!compatiblePriorGoal(a) ||
 		(a.intent && a.intent.confidence >= 0.9 && a.intent.choice !== "other") ||
 		(a.evidence && a.evidence.confidence >= 0.9)
 	)
 		return false;
 	return ["advice", "spending_detail"].includes(a.relation.choice);
+}
+function corroboratedRead(a: Answers, kind: string | null | undefined) {
+	if (a.relation && a.relation.confidence >= 0.6) return true;
+	const source = resumeNeed(kind ?? "");
+	return !!source && a.thread.confidence >= 0.9 && a.evidence?.choice === source;
 }
 function confirmedExchange(
 	input: RoutingInput,
@@ -616,26 +622,28 @@ function provisionalRead(input: RoutingInput, a: Answers, r: Route): Route | und
 	const pair = addressedExchange(input);
 	if (
 		!pair ||
-		input.pending ||
+		input.pending?.target ||
 		point?.id !== input.previous ||
 		point?.resume?.goal.speaker !== pair.latest.speaker ||
 		point.matchesTarget === false
 	)
 		return;
-	if (r.intent || r.improvement || certain(a.schedule_read) || !weakLink(a)) return;
+	if (r.intent || r.improvement || certain(a.schedule_read) || !weakLink(a, !!input.pending))
+		return;
 	return (
 		resumeAfterFailure(a, r, point) ?? {
 			mode: "read",
 			approval: true,
 			thread: point.id,
 			continued: true,
+			// Explanations do not consume the outstanding question or its buttons.
 			tentative: true,
 		}
 	);
 }
-function weakLink(a: Answers) {
+function weakLink(a: Answers, pending: boolean) {
 	if (
-		!(a.thread.confidence >= 0.6 && a.thread.confidence < topicThreshold) ||
+		!(a.thread.confidence >= 0.6 && (pending || a.thread.confidence < topicThreshold)) ||
 		!a.relation ||
 		!(a.relation.confidence >= 0.6)
 	)
@@ -652,14 +660,11 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 	const linked = relatedTopic(input, answers, response);
 	if (linked && linked.mode !== "observe") return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
+	const read = provisionalRead(input, answers, response);
+	if (read) return read;
 	if (linked?.mode === "observe" && input.pending)
 		return clarifyTopic("進めていた相談の続きですか？ 今回の用件だけ教えてください。");
-	return (
-		provisionalRead(input, answers, response) ?? {
-			...response,
-			...matchThread(input, answers.thread, answers.needs_history),
-		}
-	);
+	return { ...response, ...matchThread(input, answers.thread, answers.needs_history) };
 }
 
 function observedTopic(input: RoutingInput, thread: Answers["thread"]) {

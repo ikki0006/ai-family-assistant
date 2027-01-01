@@ -33,8 +33,11 @@ export function savePoint(
 	const obtained = !!sql.exec("SELECT 1 FROM reply_targets WHERE reply=? LIMIT 1", reply).toArray()
 		.length;
 	const issue = gap(trace);
-	if (!prior && !obtained && !issue && trace.stop !== "clarify") return;
-	const basis = obtained ? reply : (prior?.basis ?? null);
+	// Checked information can be part of a delivered answer without a
+	// reusable tool target. Keep the reply itself, never invent a resource ID.
+	const included = Object.values(trace.reads).some((stages) => stages?.includes("included"));
+	if (!prior && !obtained && !included && !issue && trace.stop !== "clarify") return;
+	const basis = obtained ? reply : (prior?.basis ?? (included ? reply : null));
 	const goal = prior?.goal ?? source;
 	// Preserve the question behind an interrupted investigation, not the error message.
 	// A request to disambiguate is only about this question, never the goal of later turns.

@@ -197,7 +197,7 @@ function suggestion(review: Data["review"]) {
 	return review ? [review.title, review.reason, review.action].join("\n") : "";
 }
 
-function comparedText(row: CardReview["comparison"]) {
+export function comparedText(row: CardReview["comparison"]) {
 	if (!row) return "";
 	const { now, prior, day, partial } = row;
 	if (partial) {

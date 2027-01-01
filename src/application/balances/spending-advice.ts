@@ -1,17 +1,26 @@
-import { frequencyBreakdown } from "../../domain/assets/spending";
+import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { PublicEvidence } from "../conversation/public-evidence";
 import type { AssetPanel } from "../ports/assets";
+import { comparedText } from "./consult";
 import { publicProposal } from "./public-proposal";
 import { type Checked, checkedRead } from "./review-month";
 
 // Select display fields explicitly. Never serialize the underlying ledger or its keys.
-export async function spendingAdvice(panel: AssetPanel, month: string, check?: Checked) {
+export async function spendingAdvice(
+	panel: AssetPanel,
+	month: string,
+	check?: Checked,
+	observedAt?: number,
+) {
 	const data = await checkedRead(
-		() => panel.spending(month),
+		() => panel.spending(month, undefined, observedAt),
 		(row) => row.current.month === month,
 		check,
 	);
 	const { complete } = data.current;
+	const comparison = data.comparison?.earlier
+		? `${shiftMonth(month, -1)}と${month}のカード利用を比較しました。\n${comparedText(data.comparison)}`
+		: undefined;
 	const { unclassified, hasRefund } = frequencyBreakdown(data);
 	const unknown = data.purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
 	const top = data.shops.slice(0, 3);
@@ -39,6 +48,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		month,
 		complete,
 		total: data.total,
+		comparison,
 		unknown,
 		shops,
 		purposes: data.purposes.map(({ name, yen }) => ({ name, yen })),
@@ -52,7 +62,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 	return {
 		assess: (...results: PublicEvidence[]) => publicProposal(shops, unknown, ...results),
 		checkedAnswer: (text: string, unsupported?: () => void) => {
-			const proposal = render(text, shops, unknown, complete);
+			const proposal = render(text, shops, unknown, complete, comparison);
 			if (proposal && amountsMatch(text, amounts)) return proposal;
 			unsupported?.();
 			return [
@@ -71,10 +81,11 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		empty: !shops.length,
 		registered: data.cards.some((c) => c.active),
 		current: async () => {
-			const latest = await panel.spending(month);
+			const latest = await panel.spending(month, undefined, observedAt);
 			return (
 				latest.current.month === month &&
 				latest.current.complete === complete &&
+				JSON.stringify(latest.comparison) === JSON.stringify(data.comparison) &&
 				JSON.stringify(latest.cards) === JSON.stringify(data.cards) &&
 				JSON.stringify(latest.shops) === JSON.stringify(data.shops)
 			);
@@ -128,11 +139,21 @@ function frequencyEstimate(shops: AdviceShop[], choice: unknown) {
 	].join("\n");
 }
 
-function render(text: string, shops: AdviceShop[], unknown: number, canEstimate: boolean) {
+function render(
+	text: string,
+	shops: AdviceShop[],
+	unknown: number,
+	canEstimate: boolean,
+	comparison?: string,
+) {
 	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
 	if (!raw.startsWith("{")) return shops.some((s) => text.includes(s.shop)) ? text : undefined;
 	try {
 		const payload = JSON.parse(raw);
+		if ("comparison" in payload)
+			return payload.comparison === true && Object.keys(payload).length === 1
+				? comparison
+				: undefined;
 		if ("frequency" in payload) {
 			if (!canEstimate || Object.keys(payload).length !== 1) return;
 			return frequencyEstimate(shops, payload.frequency);

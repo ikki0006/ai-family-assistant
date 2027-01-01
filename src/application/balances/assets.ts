@@ -92,14 +92,16 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 			const now = new Date(clock() + 32400000).toISOString().slice(0, 7);
 			return months.map((month) => spendingView(rows, month, now, rules));
 		},
-		async spending(month, cardId) {
+		async spending(month, cardId, observedAt) {
 			const rows = await store.spending(shiftMonth(month, -3), month);
-			return spendingView(
-				cardId ? rows.filter((r) => r.cardId === cardId) : rows,
-				month,
-				new Date(clock() + 9 * 3600000).toISOString().slice(0, 7),
-				await store.purposeRules?.(),
-			);
+			const selected = cardId ? rows.filter((r) => r.cardId === cardId) : rows;
+			const now = clock();
+			const today = new Date(now + 32400000).toISOString().slice(0, 10);
+			const view = spendingView(selected, month, today.slice(0, 7), await store.purposeRules?.());
+			const cutoff = reviewCutoff(month, now, observedAt);
+			return cutoff
+				? { ...view, comparison: comparedPeriod(selected, month, today, cutoff) }
+				: view;
 		},
 		async saveSpending(value) {
 			if (!validSpending(value, new Date(clock() + 9 * 3600000).toISOString().slice(0, 10)))
@@ -168,6 +170,14 @@ export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	};
 }
 
+function reviewCutoff(month: string, now: number, observedAt?: number) {
+	const origin =
+		observedAt && observedAt < now
+			? new Date(observedAt + 32400000).toISOString().slice(0, 10)
+			: undefined;
+	return origin?.startsWith(month) ? Number(origin.slice(-2)) : undefined;
+}
+
 async function compareTransactions(
 	store: AssetStore,
 	cards: CardReview,
@@ -175,11 +185,7 @@ async function compareTransactions(
 	observedAt?: number,
 ) {
 	const { month, source, complete } = cards.current;
-	const origin =
-		observedAt && observedAt < now
-			? new Date(observedAt + 32400000).toISOString().slice(0, 10)
-			: undefined;
-	const cutoff = origin?.startsWith(month) ? Number(origin.slice(-2)) : undefined;
+	const cutoff = reviewCutoff(month, now, observedAt);
 	if (!source || (complete && !cutoff && !cards.shops.some((s) => s.refund))) return;
 	const rows = await store.spending(shiftMonth(month, -1), month);
 	const today = new Date(now + 32400000).toISOString().slice(0, 10);

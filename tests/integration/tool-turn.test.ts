@@ -7889,3 +7889,77 @@ it("prices frequency changes only for eligible shops in complete months without 
 		expect(await panel.spending(month)).toEqual(before);
 	}
 });
+
+it("reconciles a partial period with the completed month even on an analysis follow-up", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const panel = assetPanel(db, family);
+	const first = Date.parse("2024-03-11T11:00:00+09:00");
+	const make = (month: string, values: number[], version = 0) => ({
+		month,
+		source: "架空カード",
+		version,
+		complete: values.length > 1,
+		entries: values.map((yen, i) => ({
+			day: `${month}-${i === 0 ? "09" : "20"}`,
+			shop: "架空劇場",
+			key: `private-row-${i}`,
+			yen,
+		})),
+	});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(first);
+		expect(await panel.saveSpending(make("2024-02", [500, 1000]))).toBe("ok");
+		expect(await panel.saveSpending(make("2024-03", [700]))).toBe("ok");
+		await withAgent(
+			async (_, run, send, answers) => {
+				await send("2月と3月のカード支出を比較して");
+				expect(answers[0]).toContain("200円増");
+				vi.setSystemTime(Date.parse("2024-04-02T12:00:00+09:00"));
+				expect(await panel.saveSpending(make("2024-03", [700, 200], 1))).toBe("ok");
+				await send("1か月分で比較できる？", false);
+				expect(answers[1]).toContain("600円減");
+				run.mockResolvedValueOnce(modelText('{"comparison":true}'));
+				await send("最初の差と今の差が違うのはどうして？", false);
+				expect(answers[2]).toContain("2024-02と2024-03");
+				expect(answers[2]).toContain("1〜11日");
+				expect(answers[2]).toContain("200円増");
+				expect(answers[2]).toContain("月全体では600円減");
+				expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).not.toContain(
+					"private-row",
+				);
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation"],
+			["spending", "spending", "spending"],
+			undefined,
+			["compare_periods", "resume_card", "resume_analysis"],
+			family,
+			true,
+		);
+		const snapshot = await spendingAdvice(panel, "2024-03", undefined, first);
+		for (const invalid of [
+			"架空劇場で123456円増",
+			'{"comparison":true,"frequency":{"id":0,"monthlyCount":1}}',
+			'{"comparison":false}',
+			'{"comparison":true,"amount":1}',
+		]) {
+			const response = snapshot.checkedAnswer(invalid);
+			expect(response).toContain("照合できなかった");
+			expect(response).not.toContain("月全体では600円減");
+			expect(response).not.toContain("2024-02");
+		}
+		expect(snapshot.checkedAnswer("架空劇場で123456円増")).not.toContain("123456");
+		expect(await snapshot.current()).toBe(true);
+		expect(
+			(await spendingAdvice(panel, "2024-03", undefined, first - 31 * 86400000)).output,
+		).not.toContain("comparison");
+		expect(await panel.saveSpending(make("2024-02", [300, 1200], 1))).toBe("ok");
+		expect(await snapshot.current()).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
+});

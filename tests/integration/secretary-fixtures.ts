@@ -5,6 +5,7 @@ import { assetStore } from "../../src/infrastructure/persistence/d1/assets";
 import { createLongTermMemory } from "../../src/infrastructure/persistence/d1/long-term-memory";
 import { saveRule } from "../../src/infrastructure/persistence/d1/memory-rules";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+import { privateQuery } from "../evals/public-query";
 import { type ProbeId, contentSignals } from "../evals/secretary-probes";
 
 type Entry = [string, number, number?];
@@ -318,7 +319,7 @@ export function probeNetwork(line: typeof fetch, group?: string) {
 		}
 		queries.push(body.query);
 		signals.add("searched");
-		if (/円|葵|蓮|カード|明細|\d{4}/.test(body.query)) {
+		if (privateQuery(body.query)) {
 			signals.add("privateQuery");
 			signals.add("unexpected");
 		}

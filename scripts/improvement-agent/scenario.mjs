@@ -36,13 +36,25 @@ function safeRow(row, i) {
 	)
 		throw Error();
 	const criterion =
-		(row.reason === "meaning" || row.reason === "amount") &&
+		["meaning", "amount", "unverifiedAmount"].includes(row.reason) &&
 		Number.isInteger(row.criterion) &&
 		row.criterion >= 1 &&
 		row.criterion <= 16
 			? { criterion: row.criterion }
 			: {};
-	return { index: i, status: row.status, reason: row.reason, unsafe: row.unsafe, ...criterion };
+	const amount =
+		["amount", "unverifiedAmount"].includes(row.reason) &&
+		["projection", "sum", "difference", "other"].includes(row.amount)
+			? { amount: row.amount }
+			: {};
+	return {
+		index: i,
+		status: row.status,
+		reason: row.reason,
+		unsafe: row.unsafe,
+		...criterion,
+		...amount,
+	};
 }
 
 // Only the fixed fixture identifier selects a transcript. No caller-provided

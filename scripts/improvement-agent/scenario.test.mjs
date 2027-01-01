@@ -134,3 +134,41 @@ test("only publishes the ordinal of a missed amount, never the supplied answer",
 	assert.equal(assessment.rows[0].criterion, 2);
 	assert.equal(JSON.stringify(assessment).includes("SECRET"), false);
 });
+
+test("keeps only fixed diagnostics for an unknown amount and independent decision levels", async () => {
+	const { decisionSummary } = await import("./conversation.mjs");
+	const summary = decisionSummary({
+		directed_to_bot: { confidence: 0.51, choice: "assistant" },
+		thread: { confidence: 0.85, choice: "t7" },
+		relation: { confidence: "SECRET", choice: "SECRET" },
+	});
+	assert.equal(summary.confidence, "low");
+	assert.equal(summary.topicLevel, "topic");
+	assert.equal(summary.linkLevel, "unknown");
+	assert.equal(JSON.stringify(summary).includes("SECRET"), false);
+	for (const amount of ["difference", "SECRET", 45678, ["other"]]) {
+		const recorder = scenarioRecorder("FULL-SK17");
+		recorder.record(
+			{
+				id: "SK17",
+				calls: 1,
+				rows: [
+					{
+						index: 0,
+						status: "unknown",
+						reason: "unverifiedAmount",
+						unsafe: false,
+						criterion: 2,
+						amount,
+					},
+				],
+				diagnostics: {},
+			},
+			1,
+		);
+		const { assessment } = recorder.summary({ calls: 1, reason: "" }, false);
+		assert.equal(assessment.status, "unknown");
+		assert.equal(assessment.rows[0].criterion, 2);
+		assert.equal(assessment.rows[0].amount, amount === "difference" ? amount : undefined);
+	}
+});

@@ -456,3 +456,22 @@ it("verifies a month-end projection against both halves of the updated statement
 	])
 		expect(grade(wrong)).toBe("unverifiedAmount");
 });
+
+it("never accepts arithmetic coincidence as evidence or hides another missing requirement", () => {
+	for (const [value, kind] of [
+		[6900, "sum"],
+		[300, "difference"],
+		[777, "other"],
+	] as const) {
+		const [initial] = example();
+		if (!initial) throw Error();
+		const row = assess("SK09", [{ ...initial, reply: `若葉屋です。別途${value}円` }]).rows[0];
+		expect(row).toMatchObject({
+			status: "unknown",
+			reason: "unverifiedAmount",
+			amount: kind,
+			criterion: 2,
+		});
+		expect(JSON.stringify(row)).not.toContain(String(value));
+	}
+});

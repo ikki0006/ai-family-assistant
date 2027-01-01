@@ -378,7 +378,8 @@ function confirmedExchange(input: RoutingInput, a: Answers, id: string, kind: st
 // Topic and requested source can agree even when the exact follow-up
 // (detail vs explanation) is unclear. Bind only a read, never an operation.
 function matchingRead(input: RoutingInput, a: Answers, chosen: boolean) {
-	if (!deliveredPair(input) || !input.previousSource || !a.relation) return false;
+	if (!deliveredPair(input) || !input.previousSource || !a.relation || a.relation.confidence >= 0.9)
+		return false;
 	if (!["spending_detail", "continuation"].includes(a.relation.choice)) return false;
 	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
 	if (a.evidence && a.evidence.confidence >= 0.9 && !sameRead(input, a.evidence)) return false;

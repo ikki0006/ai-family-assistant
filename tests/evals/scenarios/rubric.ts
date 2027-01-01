@@ -56,6 +56,12 @@ const change = /変|修正|改訂|更新|差/;
 
 // Synthetic source figures, budgets and independently computed amounts that
 // may occur alongside the requested fact. A listed number alone is never proof.
+// Synthetic June balances and the three deposits in the July–September plan.
+// Compute these separately from the production allocator.
+export const september = {
+	education: 240000 + 3 * 10000,
+	repairs: 210000 + 3 * 30000,
+};
 export const supportedAmounts: Record<string, number[]> = {
 	SK01: [300, 600, 900],
 	SK05: [0, 600, 1500, 4500, 6000, 12000, 16500, 18000],
@@ -266,7 +272,14 @@ export const rubric: Record<string, Check[]> = {
 	SK17: [
 		{ ...assets(6, /修繕/, /教育/, 120000, 90000, 10000, /不足|足り/), verify: true },
 		reuse("assets", /修繕/, /教育/, /7月|7[〜~～]|夏/, /10月|10[〜~～]|秋/, 30000, 10000),
-		reuse("assets", /修繕/, /教育/, /仮|見込|試算|なら|計算|場合|予定|予想/, 300000, 270000),
+		reuse(
+			"assets",
+			/修繕/,
+			/教育/,
+			/仮|見込|試算|なら|計算|場合|予定|予想/,
+			september.repairs,
+			september.education,
+		),
 		// Check the role of each figure too. The monthly budget and the
 		// six-month shortfall are both 30,000; either alone is insufficient.
 		{

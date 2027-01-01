@@ -42,7 +42,7 @@ async function settingsPlan(
 	return proposeSettings(await briefingSettings(turn.db, turn.group).load(), turn.latest.id, patch);
 }
 interface Turn extends AgentTurn {
-	compareMerchants?: boolean;
+	monthly?: boolean;
 	settings?: boolean;
 	onRegistration?: NonNullable<
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
@@ -122,14 +122,26 @@ function availableCommands(turn: Turn) {
 		return true;
 	});
 	const web = commands.find((tool) => tool.name === "search_web");
-	if (web && turn.compareMerchants)
+	if (web && !turn.monthly)
 		web.parametersJsonSchema = {
 			type: "object",
+			additionalProperties: false,
 			properties: {
-				compare: {
-					type: "boolean",
+				subject: {
+					type: "string",
 					description:
-						"未分類の2店の業種を比較して提案する必要があるときだけtrue。単独の質問ならfalse。",
+						"家族で覚えた行き先の公式情報を確かめるとき、list_memoriesで確認した公開施設名1件。個人名・住所・私称は禁止。",
+				},
+				availability: {
+					type: "object",
+					description:
+						"予定に合わせた候補選びでは、同時に空き時間を確認する日本時間の期間。外部検索には使用しない。",
+					properties: {
+						start: { type: "string", description: "YYYY-MM-DD" },
+						days: { type: "integer", minimum: 1, maximum: 31 },
+					},
+					required: ["start", "days"],
+					additionalProperties: false,
 				},
 			},
 		};

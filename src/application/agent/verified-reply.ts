@@ -2,7 +2,17 @@ import { fitEvidence } from "../conversation/build-context";
 import type { GenerationInput } from "../conversation/conversation";
 import { parseReplyChoices, replyReference } from "../conversation/reply-choices";
 import type { ReadTool } from "../ports/read-tools";
-export type ReadEvidence = { name: string; output: string; isolated?: true };
+export type SearchPlan = {
+	subject?: string | undefined;
+	availability?: { start: string; days: number } | undefined;
+};
+export type ReadEvidence = {
+	name: string;
+	output: string;
+	current?: () => Promise<boolean>;
+	isolated?: true;
+	unavailable?: true;
+};
 export interface ReplyPolicy {
 	onRead?: (name: string) => void;
 	input: GenerationInput;
@@ -77,11 +87,11 @@ function checkReply(raw: string, results: ReadEvidence[]) {
 	return reply(raw);
 }
 
-async function supplement(turn: ReplyPolicy, tool: ReadTool) {
+async function supplement(turn: ReplyPolicy, tool: ReadTool, args?: Record<string, unknown>) {
 	const log = turn.diagnostic;
 	log?.tool?.(tool.name);
 	log?.evidence?.(tool.name, "selected");
-	const output = await tool.read().catch(() => undefined);
+	const output = await tool.read(args).catch(() => undefined);
 	if (output === undefined) {
 		log?.evidence?.(tool.name, "failed");
 		return;
@@ -95,8 +105,35 @@ export async function completeSearchReads(
 	turn: ReplyPolicy,
 	evidence: ReadEvidence[],
 	tools: ReadTool[],
+	plan: SearchPlan = {},
 ) {
-	return collect(turn, evidence, tools, missingReads(turn.requiredRead, evidence));
+	const reads = await collect(turn, evidence, tools, missingReads(turn.requiredRead, evidence));
+	if (!reads) return;
+	const results = [...reads];
+	const needed = [
+		...(plan.subject ? [{ name: "list_memories", args: undefined }] : []),
+		...(plan.availability ? [{ name: "read_family_calendar", args: plan.availability }] : []),
+	];
+	// Isolated calendar data goes only into the final response, after query selection.
+	// A model cannot request further actions using its contents.
+	for (const { name, args } of needed) {
+		if (results.some((r) => r.name === name)) continue;
+		const tool = tools.find((t) => t.name === name);
+		if (results.length >= 4) return;
+		const item = tool && (await supplement(turn, tool, args));
+		if (item) results.push(item);
+		else if (name === "read_family_calendar")
+			results.push({ name, unavailable: true, output: JSON.stringify({ unavailable: true }) });
+		else return;
+	}
+	return plan.subject ? attachCheck(results, tools) : results;
+}
+function attachCheck(results: ReadEvidence[], tools: ReadTool[]) {
+	const memory = results.find((r) => r.name === "list_memories");
+	const tool = tools.find((t) => t.name === "list_memories");
+	if (!memory || !tool) return;
+	memory.current = async () => (await tool.read()) === memory.output;
+	return results;
 }
 async function collect(
 	turn: ReplyPolicy,

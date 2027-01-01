@@ -442,7 +442,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			routed.mode === "read" &&
 			!job.followupId &&
 			this.questions.hasActive(prepared.owner, Date.now());
-		const { commit } = prepared;
+		const { commit, read } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
 		const improvement = operation?.action === "clarify" && !!operation.resumeImprovement;
@@ -462,6 +462,34 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (slot) this.deliveries.sent(slot);
 			return true;
 		};
+		const finish = async () => {
+			log.at(read ? "情報の照会" : "操作の実行");
+			log.operation(!!operation);
+			return read
+				? await finalRead(read, log)
+				: await this.operations
+						.applyOperation(
+							operation,
+							{
+								job,
+								owner,
+								listVersion,
+								thread: routed.thread,
+								latestText: routed.snapshot.messages.at(-1)?.text ?? "",
+							},
+							choices,
+							commit,
+						)
+						.catch(() => {
+							log.failure("conversation_commit_failed");
+							return {
+								text: `操作結果を確認できませんでした。一覧を確認してから再度お試しください。（確認コード ${log.reference}）`,
+								choices: [],
+								buttons: undefined,
+								failed: true,
+							};
+						});
+		};
 		const ready = async () =>
 			(await this.canReply(routed, job.groupId)) && planner.sourcesCurrent();
 		await this.locked(async () => {
@@ -470,31 +498,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.prepareQuestion(owner, job.followupId, preserveQuestion);
 			let proposalButtons: QuickReply[] | undefined;
 
-			log.at("操作の実行");
-			log.operation(!!operation);
-			const outcome = await this.operations
-				.applyOperation(
-					operation,
-					{
-						job,
-						owner,
-						listVersion,
-						thread: routed.thread,
-						latestText: routed.snapshot.messages.at(-1)?.text ?? "",
-					},
-					choices,
-					commit,
-				)
-				.catch(() => {
-					log.failure("conversation_commit_failed");
-					return {
-						text: `操作結果を確認できませんでした。一覧を確認してから再度お試しください。（確認コード ${log.reference}）`,
-						choices: [],
-						buttons: undefined,
-						failed: true,
-					};
-				});
-
+			const outcome = await finish();
 			if (outcome) {
 				answer = outcome.text;
 				choices = outcome.choices;
@@ -525,7 +529,13 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				prepared.question,
 				preserveQuestion,
 			);
-			log.trace.stop = finishTrace(log.trace, generated, !!commit, !!operation, !!questionId);
+			log.trace.stop = finishTrace(
+				log.trace,
+				generated,
+				!!(commit || read),
+				!!operation,
+				!!questionId,
+			);
 			this.store.reviews.accepted(
 				messageId,
 				Boolean(questionId ?? proposalButtons),
@@ -939,4 +949,21 @@ async function researchKey(input: import("../application/ports/research").Resear
 
 function markProposal(reconfirm: boolean, requireApproval: boolean, question: boolean) {
 	return reconfirm || (requireApproval && question);
+}
+
+async function finalRead(
+	read: () => Promise<string>,
+	log: import("../infrastructure/observability/diagnostics").ConversationLog,
+) {
+	try {
+		return { text: await read(), choices: [], buttons: undefined };
+	} catch {
+		log.trace.failure = "read";
+		return {
+			text: `照会を完了できませんでした。登録の有無は未確認です。（確認コード ${log.reference}）`,
+			choices: [],
+			buttons: undefined,
+			failed: true,
+		};
+	}
 }

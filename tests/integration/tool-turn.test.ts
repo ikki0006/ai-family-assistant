@@ -5667,7 +5667,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				if (id === "SK28") adviceRecovery(run);
 				if (id === "SK05")
 					run
-						.mockResolvedValueOnce(response("search_web", { compare: true }))
+						.mockResolvedValueOnce(response("search_web"))
 						.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0","second":"m1"}'))
 						.mockResolvedValueOnce(modelText('{"source":0,"fact":"食品店"}'))
 						.mockResolvedValueOnce(modelText("{}"));
@@ -6438,5 +6438,92 @@ it.each(["checked", "omitted", "local"] as const)(
 			false,
 			[{ choice: variant === "local" ? "local" : "normal", confidence: 0.7 }, "normal"],
 		);
+	},
+);
+
+it.each(["晴空館", "北風館", "未登録館"])(
+	"combines saved candidates with a calendar-only constraint and verifies the public name %s",
+	async (subject) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await createLongTermMemory(db).apply(
+			family,
+			[
+				{
+					key: "explicit:private",
+					text: "北風館は非公開の私称。",
+					sourceIds: ["private"],
+					subject: "family",
+					expiresAt: null,
+				},
+				{
+					key: "explicit:synthetic",
+					text: "屋内の晴空館が候補。",
+					sourceIds: ["synthetic"],
+					subject: "family",
+					expiresAt: null,
+				},
+			],
+			[],
+			Date.now() - 60000,
+		);
+		const list = vi.fn().mockResolvedValue({
+			events: [
+				{
+					title: "家族だけの用事",
+					start: "2031-06-07 13:00",
+					endExclusive: "2031-06-07 15:00",
+					allDay: false,
+				},
+			],
+			truncated: false,
+		});
+		const calendar = vi
+			.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+			.mockReturnValue({ list });
+		try {
+			await withAgent(
+				async (instance, run, send, answers) => {
+					Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+					const original = globalThis.fetch;
+					const queries: string[] = [];
+					globalThis.fetch = async (url, init) => {
+						if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+						queries.push(JSON.parse(String(init?.body)).query);
+						return Response.json({
+							results: [
+								{ title: "晴空館", content: "土曜日は休館", url: "https://example.test/visit" },
+							],
+						});
+					};
+					run.mockResolvedValueOnce(
+						response("search_web", { subject, availability: { start: "2031-06-07", days: 2 } }),
+					);
+					if (subject === "晴空館") run.mockResolvedValueOnce(modelText('{"publicName":true}'));
+					run.mockResolvedValueOnce(modelText("土曜日は休館なので日曜にしましょう。"));
+					await send("前に挙げた場所へ今週末行けるかな");
+					expect(list).toHaveBeenCalledOnce();
+					expect(queries).toEqual(subject === "晴空館" ? ["晴空館 公式 営業時間 休館日 料金"] : []);
+					if (subject === "晴空館") {
+						const selection = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
+						expect(selection).not.toMatch(/家族だけの用事|2031-06-07|北風館/);
+						const final = run.mock.calls.at(-1)?.[0].query;
+						expect(JSON.stringify(final.contents)).toContain("家族だけの用事");
+						expect(final.tools).toBeUndefined();
+						expect(answers.at(-1)).toContain("https://example.test/visit");
+					}
+				},
+				1,
+				["new"],
+				false,
+				0,
+				[],
+				[],
+				undefined,
+				[],
+				family,
+			);
+		} finally {
+			calendar.mockRestore();
+		}
 	},
 );

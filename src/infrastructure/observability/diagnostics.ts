@@ -114,6 +114,7 @@ export function conversationLog(receivedAt?: number) {
 				| "AI接続設定"
 				| "回答の準備"
 				| "操作の実行"
+				| "情報の照会"
 				| "画像の確認",
 		) {
 			stage = label;

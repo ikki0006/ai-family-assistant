@@ -344,11 +344,12 @@ function resumeRead(
 	kind: string,
 ): Route | undefined {
 	const direct = (r.intent ?? inventory(evidenceChoice(a.evidence) ?? "")) === kind;
+	const confirmed = chosen || confirmedExchange(input, a, point.id, kind);
 	const link = {
 		thread: point.id,
 		continued: true,
 		approval: true,
-		...(chosen ? {} : { tentative: true as const }),
+		...(confirmed ? {} : { tentative: true as const }),
 	};
 	if (direct && canUsePoint(input, a, point, chosen))
 		return {
@@ -361,6 +362,18 @@ function resumeRead(
 		return;
 	const need = inventory(kind) ?? (kind === "spending" ? "resume_analysis" : undefined);
 	if (need) return { ...link, mode: "read", advice: true, need };
+}
+function confirmedExchange(input: RoutingInput, a: Answers, id: string, kind: string) {
+	return (
+		input.previous === id &&
+		input.previousSource === kind &&
+		!!deliveredPair(input) &&
+		!!a.relation &&
+		a.relation.confidence >= 0.9 &&
+		["advice", "spending_detail", "continuation"].includes(a.relation.choice) &&
+		a.thread.choice !== "new" &&
+		a.thread.choice !== "search"
+	);
 }
 function canUsePoint(
 	input: RoutingInput,

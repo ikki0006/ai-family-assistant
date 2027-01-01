@@ -8,6 +8,7 @@ import type { ScheduleCommand } from "../ports/schedule-command";
 import {
 	type ReadEvidence,
 	type ReplyPolicy,
+	type SearchPlan,
 	completeSearchReads,
 	verifiedReply,
 } from "./verified-reply";
@@ -37,7 +38,7 @@ export type Selection =
 			family?: boolean | undefined;
 			rule?: import("../ports/memory-rule").RuleRequest | undefined;
 	  }
-	| { kind: "search_web"; compare?: boolean }
+	| ({ kind: "search_web" } & SearchPlan)
 	| { kind: "inspect_code" | "propose_improvement" };
 export interface TurnPlan {
 	answer?: string;
@@ -45,9 +46,10 @@ export interface TurnPlan {
 	question?: boolean | undefined;
 	operation?: ConversationOperation;
 	listVersion?: number;
+	read?: () => Promise<string>;
 	commit?: () => Promise<string>;
 }
-export type { ReadEvidence };
+export type { ReadEvidence, SearchPlan };
 function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolicy): ReadTool {
 	return {
 		...tool,
@@ -77,7 +79,7 @@ export interface AgentTurn extends ReplyPolicy {
 	requireApproval?: boolean;
 	allowRemember?: boolean;
 
-	search?: (evidence: ReadEvidence[], compare: boolean) => Promise<ConversationReply>;
+	search?: (evidence: ReadEvidence[], plan: SearchPlan) => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
 	proposeRule?: (rule: import("../ports/memory-rule").RuleRequest) => Promise<TurnPlan>;
 	remember: (text: string) => Promise<string | null>;
@@ -140,7 +142,7 @@ export async function runAgent(
 			return rememberPlan(turn, selected);
 		}
 		case "search_web": {
-			return searchPlan(turn, evidence, tools, selected.compare === true);
+			return searchPlan(turn, evidence, tools, selected);
 		}
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
@@ -181,12 +183,12 @@ async function searchPlan(
 	turn: AgentTurn,
 	evidence: ReadEvidence[],
 	tools: ReadTool[],
-	compare: boolean,
+	plan: SearchPlan,
 ): Promise<TurnPlan> {
-	const reads = await completeSearchReads(turn, evidence, tools);
+	const reads = await completeSearchReads(turn, evidence, tools, plan);
 	if (!reads)
 		return { answer: "必要な登録情報を確認できなかったため、検索結果との照合は未完了です。" };
-	const reply = await turn.search?.(reads, compare);
+	const reply = await turn.search?.(reads, plan);
 	return {
 		answer: reply?.text ?? "検索は現在利用できません。",
 		choices: reply?.choices ?? [],

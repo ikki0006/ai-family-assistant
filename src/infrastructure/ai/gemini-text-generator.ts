@@ -280,7 +280,7 @@ const deferredLookup: ReadTool = {
 	description: "",
 	parametersJsonSchema: {},
 	read: async () =>
-		"未実行。今回の家族内の照会結果を先に確認し、それでも公開情報が必要なら検索を単独で依頼してください。",
+		"未実行。今回の家族内の照会結果を先に確認し、それでも公開情報が必要なら対象と必要な期間を再指定して検索を単独で依頼してください。",
 };
 async function readCalls(
 	raw: unknown,

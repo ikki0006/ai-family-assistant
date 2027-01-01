@@ -86,3 +86,30 @@ it("asks before selecting source when the target is missing, and never accepts a
 		await consultSource("調べて", "", false, repository, generator([path], question)),
 	).not.toHaveProperty("resumeImprovement");
 });
+it("limits citations to sources actually read and identifies the failure stage without leaking data", async () => {
+	const repository = repo();
+	repository.manifest.mockResolvedValue({ revision, paths: [path, "README.md"] });
+	const result = await consultSource(
+		"調査",
+		"",
+		true,
+		repository,
+		generator([path, "README.md"], {
+			action: "improve",
+			specification: "通知を短くまとめる",
+			example: "朝",
+			expected: "一文",
+			counterexample: "夜",
+			preserve: "通常",
+		}),
+	);
+	expect(result).toMatchObject({ action: "improve", specification: expect.stringContaining(path) });
+	expect(JSON.stringify(result)).not.toContain("README.md");
+	repository.read.mockRejectedValueOnce(new Error("sensitive"));
+	const failure = await consultSource("調査", "", true, repository, generator([path]));
+	expect(failure).toMatchObject({
+		action: "clarify",
+		question: expect.stringContaining("source_consult_failed_read"),
+	});
+	expect(JSON.stringify(failure)).not.toContain("sensitive");
+});

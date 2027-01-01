@@ -1,6 +1,6 @@
 import { validChoices } from "../conversation/reply-choices";
-import type { SourceRepository } from "../ports/source-repository";
-import type { TextGenerator } from "../ports/text-generator";
+import { SourceReadError, type SourceRepository } from "../ports/source-repository";
+import { AiUsageLimitError, type TextGenerator } from "../ports/text-generator";
 import { identityPrompt } from "../prompts/identity";
 import { sourceConsultationPrompt, sourceSelectionPrompt } from "../prompts/improvements";
 
@@ -75,6 +75,15 @@ function consultation(
 	throw new Error("Invalid source consultation");
 }
 
+const steps = {
+	manifest: "GitHubのソース一覧取得",
+	select: "調査対象のAI選択",
+	selection: "調査対象の照合",
+	read: "GitHubのファイル取得",
+	analyze: "AIによる調査",
+	result: "調査結果の検証",
+};
+
 /** Read-only investigation: it cannot approve or dispatch an improvement. */
 export async function consultSource(
 	request: string,
@@ -83,23 +92,33 @@ export async function consultSource(
 	repository: SourceRepository,
 	generator: TextGenerator,
 ): Promise<SourceConsultation> {
+	let step: keyof typeof steps = "manifest";
 	try {
 		const manifest = await repository.manifest();
-		const selection = json(
-			await generator.generate({
-				system: sourceSelectionPrompt,
-				messages: [
-					{
-						role: "user",
-						content: JSON.stringify({ request, history, propose, paths: manifest.paths }),
-					},
-				],
-			}),
-		);
+		step = "select";
+		const response = await generator.generate({
+			system: sourceSelectionPrompt,
+			messages: [
+				{
+					role: "user",
+					content: JSON.stringify({ request, history, propose, paths: manifest.paths }),
+				},
+			],
+		});
+		step = "selection";
+		const selection = json(response);
 		if (propose && !Array.isArray(selection))
 			return consultation(selection, manifest.revision, [], true);
 		const selected = selectedPaths(selection, manifest.paths);
+		step = "read";
 		const files = await repository.read(manifest.revision, selected);
+		if (
+			!files.length ||
+			files.length > selected.length ||
+			files.some((f, i) => f.path !== selected[i] || !f.content.trim())
+		)
+			throw new Error("Invalid sources");
+		step = "analyze";
 		const raw = await generator.generate({
 			system: `${identityPrompt}\n${sourceConsultationPrompt}`,
 			messages: [
@@ -111,17 +130,44 @@ export async function consultSource(
 						propose,
 						revision: manifest.revision,
 						files,
+						omitted: selected.slice(files.length),
 					}),
 				},
 			],
 		});
-		return consultation(json(raw), manifest.revision, selected, propose);
-	} catch {
-		return {
-			action: "clarify",
-			question:
-				"ソースの取得・調査を完了できませんでした。現状を確認できていないため、改善案の承認には進めません。少し待って再度依頼してください。（確認コード: source_consult_failed）",
-			choices: [],
-		};
+		step = "result";
+		return consultation(
+			json(raw),
+			manifest.revision,
+			files.map((f) => f.path),
+			propose,
+		);
+	} catch (error) {
+		return investigationFailure(error, step, propose);
 	}
+}
+function investigationFailure(
+	error: unknown,
+	step: keyof typeof steps,
+	propose: boolean,
+): SourceConsultation {
+	const cause =
+		error instanceof SourceReadError
+			? error.reason
+			: error instanceof AiUsageLimitError
+				? error.status
+				: undefined;
+	const advice =
+		error instanceof AiUsageLimitError
+			? error.guidance
+			: cause === "limited"
+				? "GitHubの取得回数が制限されています。時間を置いてください。"
+				: cause === "size"
+					? "読み取れるサイズを超えました。"
+					: "少し待ってから再度依頼してください。";
+	return {
+		action: "clarify",
+		question: `${steps[step]}で止まりました。${propose ? "改善案の承認には進んでいません。" : ""}${advice}${propose ? "まとめへの返信なら元の提案をもう一度引用してください。" : ""}（確認コード: source_consult_failed_${step}${cause ? `_${cause}` : ""}）`,
+		choices: [],
+	};
 }

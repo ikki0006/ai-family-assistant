@@ -131,10 +131,18 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 		let dispatched = 0;
 		globalThis.fetch = async (url, init) => {
 			if (String(url).startsWith("https://api.github.com/") && init?.method === "GET") {
-				if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+				if (String(url).endsWith("git/ref/heads/main"))
+					return Response.json({ object: { type: "commit", sha: "a".repeat(40) } });
 				if (String(url).includes("git/trees/"))
 					return Response.json({
-						tree: [{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" }],
+						tree: [
+							{
+								path: "src/application/prompts/tool-agent.ts",
+								mode: "100644",
+								type: "blob",
+								size: 18,
+							},
+						],
 					});
 				return new Response("reference source");
 			}

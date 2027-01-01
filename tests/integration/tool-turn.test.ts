@@ -2569,6 +2569,7 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 					const line = globalThis.fetch;
 					const dispatch = vi.fn(() => new Response(null, { status: 204 }));
 					let approve = "";
+					let throttle = true;
 					globalThis.fetch = async (url, init) => {
 						if (!String(url).startsWith("https://api.github.com/")) {
 							const msg = JSON.parse(String(init?.body)).messages[0];
@@ -2576,11 +2577,21 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 							return line(url, init);
 						}
 						if (init?.method !== "GET") return dispatch();
-						if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+						if (throttle) {
+							throttle = false;
+							return new Response("", { status: 429 });
+						}
+						if (String(url).endsWith("git/ref/heads/main"))
+							return Response.json({ object: { type: "commit", sha: "a".repeat(40) } });
 						if (String(url).includes("git/trees/"))
 							return Response.json({
 								tree: [
-									{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" },
+									{
+										path: "src/application/prompts/tool-agent.ts",
+										mode: "100644",
+										type: "blob",
+										size: 18,
+									},
 								],
 							});
 						return new Response("synthetic source");
@@ -2597,6 +2608,12 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 					expect(run).toHaveBeenCalledTimes(1);
 					await send("使える機能を見せて", false, quote);
 					expect(answers.at(-1)).toContain("家族で使えるツール");
+					await send("お願い", false, quote);
+					expect(answers.at(-1)).toContain("source_consult_failed_manifest_limited");
+					expect(answers.at(-1)).toContain("元の提案");
+					expect(approve).toBe("");
+					expect(dispatch).not.toHaveBeenCalled();
+					expect(run).toHaveBeenCalledTimes(1);
 					await send("その件を掘り下げてもらえるかな", false, quote);
 					expect(run).toHaveBeenCalledTimes(3);
 					expect(JSON.stringify(run.mock.calls[2])).toContain("架空の例と反例");
@@ -2623,7 +2640,7 @@ it.each(["accepted", "dismissed", "ignored", "withdrawn", "disabled", "quiet", "
 			false,
 			0,
 			[],
-			["timeout", "tools", "investigate"],
+			["timeout", "tools", "investigate", "investigate"],
 		);
 	},
 );
@@ -2685,10 +2702,13 @@ function mockImprovementSource(instance: FamilyConversationAgent) {
 	globalThis.fetch = async (url, init) => {
 		if (!String(url).startsWith("https://api.github.com/")) return original(url, init);
 		if (init?.method !== "GET") dispatch();
-		if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+		if (String(url).endsWith("git/ref/heads/main"))
+			return Response.json({ object: { type: "commit", sha: "a".repeat(40) } });
 		if (String(url).includes("git/trees/"))
 			return Response.json({
-				tree: [{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" }],
+				tree: [
+					{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob", size: 18 },
+				],
 			});
 		return new Response("source");
 	};

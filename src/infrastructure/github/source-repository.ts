@@ -1,14 +1,27 @@
-import type { SourceRepository } from "../../application/ports/source-repository";
+import { SourceReadError, type SourceRepository } from "../../application/ports/source-repository";
 
 const ROOT = "https://api.github.com/repos/ikki0006/ai-family-assistant";
 const SHA = /^[a-f0-9]{40}$/;
+const fileLimit = 60_000;
 const permitted = (path: string) =>
-	/^(src|tests)\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.ts$/.test(path) ||
+	/^(?:src\/(?:[a-z0-9-]+\/)*[a-z0-9-]+|tests\/(?:[a-z0-9-]+\/)*[a-z0-9-]+(?:\.test)?)\.ts$/.test(
+		path,
+	) ||
 	/^docs\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.md$/.test(path) ||
 	path === "README.md";
 
 async function boundedText(response: Response, limit: number): Promise<string> {
-	if (!response.ok || !response.body) throw new Error("Repository read failed");
+	if (!response.ok || !response.body) {
+		await response.body?.cancel();
+		throw new SourceReadError(
+			response.status === 429 ||
+				(response.status === 403 &&
+					(response.headers.has("retry-after") ||
+						response.headers.get("x-ratelimit-remaining") === "0"))
+				? "limited"
+				: "unavailable",
+		);
+	}
 	const reader = response.body.getReader();
 	const decoder = new TextDecoder();
 	let text = "";
@@ -18,7 +31,7 @@ async function boundedText(response: Response, limit: number): Promise<string> {
 			const chunk = await reader.read();
 			if (chunk.done) break;
 			bytes += chunk.value.byteLength;
-			if (bytes > limit) throw new Error("Repository response too large");
+			if (bytes > limit) throw new SourceReadError("size");
 			text += decoder.decode(chunk.value, { stream: true });
 		}
 		return text + decoder.decode();
@@ -28,36 +41,51 @@ async function boundedText(response: Response, limit: number): Promise<string> {
 }
 
 export function createSourceRepository(fetcher: typeof fetch = fetch): SourceRepository {
-	async function get(path: string, raw = false, limit = 250_000) {
-		const response = await fetcher(`${ROOT}/${path}`, {
-			method: "GET",
-			redirect: "manual",
-			headers: {
-				Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
-				"User-Agent": "ai-family-assistant",
-				"X-GitHub-Api-Version": "2022-11-28",
-			},
-			signal: AbortSignal.timeout(8000),
-		});
+	async function get(path: string, raw: boolean, limit: number) {
+		const signal = AbortSignal.timeout(8000);
+		const request = () =>
+			fetcher(`${ROOT}/${path}`, {
+				method: "GET",
+				redirect: "manual",
+				headers: {
+					Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+					"User-Agent": "ai-family-assistant",
+					"X-GitHub-Api-Version": "2022-11-28",
+				},
+				signal,
+			});
+		let response = await request();
+		if (
+			[502, 503, 504].includes(response.status) &&
+			!response.headers.has("retry-after") &&
+			!signal.aborted
+		) {
+			await response.body?.cancel();
+			response = await request();
+		}
 		return boundedText(response, limit);
 	}
 	return {
 		async manifest() {
-			const commit = JSON.parse(await get("commits/main"));
-			if (!SHA.test(commit.sha)) throw new Error("Invalid repository revision");
-			const tree = JSON.parse(await get(`git/trees/${commit.sha}?recursive=1`));
+			const commit = JSON.parse(await get("git/ref/heads/main", false, 4096)).object;
+			if (commit?.type !== "commit" || typeof commit.sha !== "string" || !SHA.test(commit.sha))
+				throw new Error("Invalid repository revision");
+			const tree = JSON.parse(await get(`git/trees/${commit.sha}?recursive=1`, false, 500_000));
 			if (tree.truncated || !Array.isArray(tree.tree))
 				throw new Error("Incomplete repository tree");
 			const paths: string[] = tree.tree
 				.filter(
-					(entry: { type: string; mode: string; path: string }) =>
+					(entry: { type: string; mode: string; path: string; size: number }) =>
 						entry.type === "blob" &&
 						entry.mode === "100644" &&
+						Number.isSafeInteger(entry.size) &&
+						entry.size > 0 &&
+						entry.size <= fileLimit &&
 						typeof entry.path === "string" &&
 						permitted(entry.path),
 				)
 				.map((entry: { path: string }) => entry.path);
-			if (paths.length > 1000) throw new Error("Repository tree too large");
+			if (!paths.length || paths.length > 1000) throw new Error("Repository tree too large");
 			return { revision: commit.sha, paths };
 		},
 		async read(revision, paths) {
@@ -72,9 +100,10 @@ export function createSourceRepository(fetcher: typeof fetch = fetch): SourceRep
 			const files = [];
 			let size = 0;
 			for (const path of paths) {
-				const content = await get(`contents/${path}?ref=${revision}`, true, 60_000);
+				const content = await get(`contents/${path}?ref=${revision}`, true, fileLimit);
+				if (!content.trim()) throw new SourceReadError("unavailable");
+				if (size + content.length > fileLimit) break;
 				size += content.length;
-				if (size > 60_000) throw new Error("Selected sources too large");
 				files.push({ path, content });
 			}
 			return files;

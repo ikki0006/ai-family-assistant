@@ -8,12 +8,13 @@ it("uses fixed read-only endpoints and pins file reads to the resolved commit in
 	const fetcher: typeof fetch = async (url, init) => {
 		const request = new Request(url, init);
 		requests.push(request);
-		if (request.url.endsWith("commits/main")) return Response.json({ sha: revision });
+		if (request.url.endsWith("git/ref/heads/main"))
+			return Response.json({ object: { type: "commit", sha: revision } });
 		if (request.url.includes("git/trees/"))
 			return Response.json({
 				tree: [
-					{ path, mode: "100644", type: "blob" },
-					{ path: ".dev.vars", mode: "100644", type: "blob" },
+					{ path, mode: "100644", type: "blob", size: 18 },
+					{ path: ".dev.vars", mode: "100644", type: "blob", size: 18 },
 					{ path: "src/link.ts", mode: "120000", type: "blob" },
 				],
 			});
@@ -54,7 +55,57 @@ it("rejects redirects, rate limits, oversized content and truncated manifests", 
 	let calls = 0;
 	await expect(
 		createSourceRepository(async () =>
-			Response.json(calls++ ? { truncated: true, tree: [] } : { sha: revision }),
+			Response.json(
+				calls++ ? { truncated: true, tree: [] } : { object: { type: "commit", sha: revision } },
+			),
 		).manifest(),
 	).rejects.toThrow("Incomplete");
+});
+it("retries one upstream outage, excludes oversized blobs, and admits ordinary test files", async () => {
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(new Response("", { status: 503 }))
+		.mockResolvedValueOnce(Response.json({ object: { type: "commit", sha: revision } }))
+		.mockResolvedValueOnce(
+			Response.json({
+				tree: [
+					{ path: "docs/large.md", mode: "100644", type: "blob", size: 60001 },
+					{ path: "tests/unit/review.test.ts", mode: "100644", type: "blob", size: 20 },
+				],
+			}),
+		);
+	expect((await createSourceRepository(fetcher).manifest()).paths).toEqual([
+		"tests/unit/review.test.ts",
+	]);
+	expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it("keeps complete priority files within the shared cap and never retries throttled reads", async () => {
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(new Response("a".repeat(40000)))
+		.mockResolvedValueOnce(new Response("b".repeat(22000)));
+	const files = await createSourceRepository(fetcher).read(revision, [
+		path,
+		"README.md",
+		"docs/spec.md",
+	]);
+	expect(files.map((f) => f.path)).toEqual([path]);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+	const limited = vi.fn().mockResolvedValueOnce(new Response("", { status: 429 }));
+	await expect(createSourceRepository(limited).manifest()).rejects.toMatchObject({
+		reason: "limited",
+	});
+	expect(limited).toHaveBeenCalledOnce();
+});
+it("reports secondary throttling without retrying it", async () => {
+	const fetcher = vi.fn().mockResolvedValueOnce(
+		new Response("", {
+			status: 403,
+			headers: { "retry-after": "60", "x-ratelimit-remaining": "5" },
+		}),
+	);
+	await expect(createSourceRepository(fetcher).manifest()).rejects.toMatchObject({
+		reason: "limited",
+	});
+	expect(fetcher).toHaveBeenCalledOnce();
 });

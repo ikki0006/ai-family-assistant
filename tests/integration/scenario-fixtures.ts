@@ -27,7 +27,7 @@ import { publicChecks } from "../../src/infrastructure/persistence/d1/public-che
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
 import type { Observation, Step } from "../evals/scenarios";
 import { type ProbeId, probes } from "../evals/secretary-probes";
-import { seedProbe, wrongMonth } from "./secretary-fixtures";
+import { inspectedPeriods, seedProbe } from "./secretary-fixtures";
 
 const speakers = { 葵: `U${"a".repeat(32)}`, 蓮: `U${"b".repeat(32)}` };
 const start: Record<string, string> = {
@@ -1008,9 +1008,10 @@ export async function setupScenario(
 		return approved(index);
 	}
 
+	const coverage = inspectedPeriods();
 	function obstruct(): Result {
 		if (id === "SK25") {
-			fault = wrongMonth(() => {
+			fault = coverage.injectWrongMonth(() => {
 				injected = true;
 			});
 			return "verified";
@@ -1292,11 +1293,13 @@ export async function setupScenario(
 	return {
 		event,
 		observe,
+		periods: coverage.periods,
 		async memoryState() {
 			return JSON.stringify(await memory.list(group, Date.now()));
 		},
 		restore() {
 			fault?.();
+			coverage.restore();
 			calendarState?.restore();
 		},
 	};

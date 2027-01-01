@@ -224,25 +224,11 @@ export async function seedProbe(
 
 // One bad *return value*, not a user message or a forced model decision.
 export function wrongMonth(injected?: () => void) {
-	const make = family.familyAssets;
-	let attempts = 0;
-	const spy = vi.spyOn(family, "familyAssets").mockImplementation((...args) => {
-		const panel = make(...args);
-		function replace(month: string | undefined) {
-			if (month !== "2031-04") return month;
-			if (attempts++) throw Error("synthetic outage");
-			injected?.();
-			return "2031-05";
-		}
-		return {
-			...panel,
-			spending: async (m) => panel.spending(replace(m) ?? m),
-			monthlyReview: async (m) => panel.monthlyReview(replace(m)),
-		};
-	});
+	const inspector = inspectedPeriods();
+	const stop = inspector.injectWrongMonth(injected);
 	return () => {
-		spy.mockRestore();
-		return attempts > 0;
+		inspector.restore();
+		return stop();
 	};
 }
 
@@ -372,18 +358,39 @@ export function observeProbe(trace: ConversationLog["trace"], text: string, netw
 import { shiftMonth } from "../../src/domain/assets/spending";
 export function inspectedPeriods() {
 	const periods = new Set<string>();
+	// Use a single adapter for fault injection and measurement. Nesting spies on
+	// familyAssets would also remove the observer when the fault is cleared.
+	let fault: ((month: string | undefined) => string | undefined) | undefined;
+	function injectWrongMonth(injected?: () => void) {
+		let attempts = 0;
+		fault = (month) => {
+			if (month !== "2031-04") return month;
+			if (attempts++) throw Error("synthetic outage");
+			injected?.();
+			return "2031-05";
+		};
+		return () => {
+			fault = undefined;
+			return attempts > 0;
+		};
+	}
 	const make = family.familyAssets;
 	const spy = vi.spyOn(family, "familyAssets").mockImplementation((...args) => {
 		const panel = make(...args);
 		return {
 			...panel,
+			async spending(month, card) {
+				const data = await panel.spending(fault?.(month) ?? month, card);
+				periods.add(data.current.month);
+				return data;
+			},
 			async spendingPeriod(months) {
 				const data = await panel.spendingPeriod(months);
 				for (const c of data) periods.add(c.current.month);
 				return data;
 			},
-			async monthlyReview(...args) {
-				const data = await panel.monthlyReview(...args);
+			async monthlyReview(month, observedAt) {
+				const data = await panel.monthlyReview(fault?.(month) ?? month, observedAt);
 				const cards = data.cards;
 				periods.add(cards.current.month);
 				if (cards.previous !== null || cards.comparison?.prior)
@@ -397,5 +404,5 @@ export function inspectedPeriods() {
 			},
 		};
 	});
-	return { periods, restore: () => spy.mockRestore() };
+	return { periods, injectWrongMonth, restore: () => spy.mockRestore() };
 }

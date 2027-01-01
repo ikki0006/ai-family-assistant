@@ -1629,3 +1629,64 @@ it("uses the latest verified purpose only for a compatible supplement", async ()
 	for (const mode of ["quote", "history", "read", "schedule", "separate"])
 		expect((await resolve(mode)).need, mode).not.toBe("previous_result");
 });
+
+it("carries the basis of a delivered proposal across a different conversation only when returning to it", async () => {
+	const resolve = (mode: string) =>
+		routeConversation(
+			{
+				...input,
+				previous: "different",
+				recent: [
+					message,
+					{ ...message, id: "answer:other", role: "assistant" as const },
+					{ ...message, id: "latest", text: "さっきの案で一部を残した理由は？" },
+				],
+				candidates: [
+					{
+						id: "internal-thread",
+						messages: [message],
+						...(mode === "newPeriod" ? { matchesTarget: true } : {}),
+						resume: {
+							kind: "spending",
+							purpose: mode === "plain" ? "card" : "resume_analysis",
+							goal: message,
+							month: "2026-04",
+							gap: null,
+						},
+					},
+					{ id: "different", messages: [] },
+				],
+			},
+			{
+				decide: async () => ({
+					...result,
+					directed_to_bot: yes,
+					needs_history: mode === "history" ? yes : no,
+					relation: { choice: "continuation", confidence: 0.8 },
+					evidence: {
+						choice:
+							mode === "newRead"
+								? "card"
+								: mode === "tasks"
+									? "list_tasks"
+									: mode === "total" || mode === "unclear"
+										? "none"
+										: "previous_result",
+						confidence: mode === "newRead" || mode === "total" ? 1 : 0.65,
+					},
+					intent: { choice: "spending", confidence: 1 },
+				}),
+			},
+		);
+	expect(await resolve("explain")).toMatchObject({
+		mode: "read",
+		tentative: true,
+		need: "previous_result",
+		thread: "internal-thread",
+	});
+	for (const mode of ["plain", "newRead", "history", "newPeriod", "total", "unclear", "tasks"]) {
+		const route = await resolve(mode);
+		expect(route.advice, mode).not.toBe(true);
+		expect(route.need, mode).not.toBe("previous_result");
+	}
+});

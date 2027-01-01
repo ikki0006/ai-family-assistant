@@ -77,6 +77,7 @@ function diagnostics(data) {
 		]),
 		web: safe(tags.web, ["offered", "absent"]),
 		lookup: safe(tags.lookup, [
+			"sourceNeeded",
 			"unresolved",
 			"unverifiedFacility",
 			"covered",

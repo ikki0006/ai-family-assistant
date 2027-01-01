@@ -535,3 +535,35 @@ test("evaluation distinguishes upstream throttling from invalid usage without re
 	await assert.rejects(bad.infer(REVIEW_MODEL, { generationConfig: {} }));
 	assert.match(bad.meter.reason, /使用量/);
 });
+
+test("FULL runs production-length generations without increasing the cost envelope", async () => {
+	let sent = 0;
+	const budget = liveBudget(config, "scenario", async (url, request) => {
+		if (url.endsWith("graphql")) return analytics();
+		sent++;
+		assert.equal(JSON.parse(request.body).generationConfig.maxOutputTokens, 2048);
+		return Response.json({
+			usageMetadata: {
+				promptTokenCount: 30000,
+				candidatesTokenCount: 1700,
+				thoughtsTokenCount: 300,
+			},
+		});
+	});
+	assert.equal(budget.meter.reserve, 4 * liveBudget(config, REVIEW_MODEL).meter.reserve);
+	const call = () => budget.infer(REVIEW_MODEL, { generationConfig: {}, text: "x".repeat(30000) });
+	await call();
+	for (let i = 1; i < 18; i++) await call();
+	await assert.rejects(call());
+	// 18 * 0.06 plus the next maximum (0.066048) exceeds the original 1.132032 ceiling.
+	assert.equal(sent, 18);
+	assert.match(budget.meter.reason, /予算/);
+});
+test("FULL rejects excessive request sizes before model inference", async () => {
+	const plan = liveBudget(config, "scenario", async () => {
+		throw Error("unexpected call");
+	});
+	await assert.rejects(plan.infer(REVIEW_MODEL, { generationConfig: {}, text: "x".repeat(32768) }));
+	assert.equal(plan.meter.calls, 0);
+	assert.match(plan.meter.reason, /入力上限/);
+});

@@ -586,11 +586,17 @@ it("turns contextual improvement intent into buttons without dispatching, but ig
 						String(url).startsWith("https://api.github.com/repos/ikki0006/ai-family-assistant/")
 					) {
 						expect(passive).toBe(false);
-						if (String(url).endsWith("commits/main")) return Response.json({ sha: "a".repeat(40) });
+						if (String(url).endsWith("git/ref/heads/main"))
+							return Response.json({ object: { type: "commit", sha: "a".repeat(40) } });
 						if (String(url).includes("git/trees/"))
 							return Response.json({
 								tree: [
-									{ path: "src/application/prompts/tool-agent.ts", mode: "100644", type: "blob" },
+									{
+										path: "src/application/prompts/tool-agent.ts",
+										mode: "100644",
+										type: "blob",
+										size: 18,
+									},
 								],
 							});
 						return new Response("reference source");

@@ -1,6 +1,5 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
 import { proposeSettings } from "../application/proactive/preferences";
-import { combinedPrompt } from "../application/prompts/tool-agent";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
@@ -93,10 +92,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		async (input, reads) => {
 			const commands = availableCommands(turn);
 			turn.log.trace.web = commands.some((c) => c.name === "search_web") ? "offered" : "absent";
-			const request = canCombine(turn)
-				? { ...input, system: [input.system, combinedPrompt].join("\n") }
-				: input;
-			const result = await run(request, reads, commands);
+			const result = await run(input, reads, commands);
 			if ("text" in result) return result;
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))

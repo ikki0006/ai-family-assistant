@@ -117,7 +117,7 @@ export async function runAgent(
 		const op = plan.operation;
 		if (!lookup || (op?.action !== "confirm_change" && op?.action !== "confirm_dates")) return plan;
 		// Freeze the change before any external input. Only the final LINE text can change.
-		const reply = await searchPlan(turn, evidence, tools, lookup);
+		const reply = await searchPlan(turn, evidence, tools, { ...lookup, withProposal: true });
 		const room = 2000 - Array.from(op.question).length - 2;
 		const detail = Array.from(reply.answer ?? "");
 		const answer =

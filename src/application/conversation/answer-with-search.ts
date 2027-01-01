@@ -407,7 +407,7 @@ function withEvidence(
 				messages: [{ role: "user", content: JSON.stringify({ subject }) }],
 			}
 		: {
-				system: `${input.system}\n${system}同時に頼まれた独立の登録はアプリが別途扱う。登録を報告・質問せず調査結果だけを答える。依頼が行動の相談なら、対象日と時間帯を照合し、何をすべきかと理由を具体的に示す。天気なら雨などの現象と降水確率を併記。対象外の情報から断定しない。回答は700文字以内。URLは後から付けるため本文に書かない。`,
+				system: `${input.system}\n${system}依頼が行動の相談なら、対象日と時間帯を照合し、何をすべきかと理由を具体的に示す。天気なら雨などの現象と降水確率を併記。対象外の情報から断定しない。回答は700文字以内。URLは後から付けるため本文に書かない。`,
 				messages: input.messages,
 			};
 	return fitEvidence(

@@ -49,7 +49,7 @@ import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
 import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
-import { planningPrompts } from "../application/prompts/tool-agent";
+import { combinedPrompt, planningPrompts } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
 import { departure } from "../domain/proactive/home";
@@ -906,6 +906,9 @@ export class ConversationPlanner {
 					.slice(0, 5)
 					.map((s) => s.title);
 		const { instructions, planning } = planningPrompts(readOnly, route);
+		const web = this.webEnabled(route);
+		if (web && !referencesOnly && !this.analysis && !this.blockExternalTools())
+			planning.push(combinedPrompt);
 		const planningInput = context(planning, titles);
 		const calendar = referencesOnly
 			? undefined
@@ -950,11 +953,25 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			localOnly: this.blockExternalTools(),
-			...(this.webEnabled(route)
+			...(web
 				? {
 						relatedFacts: this.searchFacts(route, job),
 						search: (reads, plan) =>
-							this.searchAnswer(context(instructions), deadline, route, job, reads, plan),
+							this.searchAnswer(
+								context(
+									plan.withProposal
+										? [
+												...instructions,
+												"登録はアプリが別途確認する。登録を報告・質問せず調査結果だけを答える。",
+											]
+										: instructions,
+								),
+								deadline,
+								route,
+								job,
+								reads,
+								plan,
+							),
 					}
 				: {}),
 			allowImprovement:

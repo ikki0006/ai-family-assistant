@@ -2212,6 +2212,7 @@ it("proposes LINE calendar changes and checks actor, permission, source and Goog
 	});
 });
 
+import { spendingAdvice } from "../../src/application/balances/spending-advice";
 import { assetPanel } from "../../src/bootstrap/assets";
 // The privacy assertion covers raw records. The sent reply is now part of the conversation.
 it("resolves family amounts after a single direct tool call and keeps them out of conversation memory", async () => {
@@ -5639,7 +5640,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 	const observations: Observation[] = [];
 	const intents: Record<string, string[]> = {
 		SK01: ["schedule"],
-		SK18: ["spending"],
+		SK18: Array(5).fill("spending"),
 		SK20: Array(5).fill("spending"),
 		SK05: ["spending"],
 		SK07: ["spending"],
@@ -5727,9 +5728,19 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0","second":"m1"}'))
 						.mockResolvedValueOnce(modelText('{"source":0,"fact":"食品店"}'))
 						.mockResolvedValueOnce(modelText("{}"));
-				if (id === "SK17")
+				if (id === "SK17") {
 					for (const view of ["plan", "plan", "plan", "capacity"])
 						run.mockResolvedValueOnce(response("read_family_assets", { view }));
+					run.mockResolvedValueOnce(
+						modelText("修繕の期限は守り、毎月5,000円の追加を検討しましょう。"),
+					);
+				}
+				if (id === "SK18") {
+					for (const counts of [{ monthlyCount: 5 }, { monthlyCount: 5 }, { weeklyCount: 1 }])
+						run.mockResolvedValueOnce(
+							modelText(JSON.stringify({ frequency: { id: 1, ...counts } })),
+						);
+				}
 				if (id === "SK21" || id === "SK24")
 					run.mockResolvedValueOnce(
 						response("remember", {
@@ -5911,6 +5922,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(input(7)).toContain("候補は書籍");
 						}
 						if (id === "SK17") {
+							expect(result.status, JSON.stringify(result.rows)).toBe("pass");
 							expect(observations[0]?.reply).toContain("270,000円");
 							expect(result.rows.slice(0, 4).map((r) => r.reason)).toEqual([
 								"ok",
@@ -5937,6 +5949,11 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(observations[0]?.reply).toContain("2,000円増");
 						}
 						if (id === "SK18") {
+							expect(result.status, JSON.stringify(result.rows)).toBe("pass");
+							expect(observations.flatMap((x) => x.writes ?? [])).toEqual([]);
+							expect(observations[3]?.reply).toContain("月1,500円減る");
+							expect(observations[4]?.reply).toContain("月2,000円減る");
+							expect(observations[4]?.reply).toContain("週1回を4週");
 							expect(observations[0]?.reply).toContain("800円増");
 							expect(observations[0]?.reply).toContain("平均600円→800円");
 							expect(observations[0]?.reply).toContain("1回あたりの利用額");
@@ -5965,19 +5982,27 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				? ["card", "resume_analysis"]
 				: id === "SK25"
 					? ["card", "resume_analysis", "resume_analysis", "resume_card", "card"]
-					: id === "SK09" || id === "SK20"
+					: id === "SK18"
 						? [
-								id === "SK20" ? "compare_periods" : "card",
-								"resume_card",
-								id === "SK09" ? "" : "resume_card",
-								"resume_card",
-								"resume_card",
+								"compare_periods",
+								"compare_periods",
+								"resume_analysis",
+								"resume_analysis",
+								"resume_analysis",
 							]
-						: id === "SK22"
-							? ["none", "card", "card", "card", "period_total"]
-							: id === "SK28"
-								? ["analysis", "resume_analysis"]
-								: [],
+						: id === "SK09" || id === "SK20"
+							? [
+									id === "SK20" ? "compare_periods" : "card",
+									"resume_card",
+									id === "SK09" ? "" : "resume_card",
+									"resume_card",
+									"resume_card",
+								]
+							: id === "SK22"
+								? ["none", "card", "card", "card", "period_total"]
+								: id === "SK28"
+									? ["analysis", "resume_analysis"]
+									: [],
 			family,
 			true,
 		);
@@ -7810,5 +7835,57 @@ it("recalculates a changed monthly capacity on the same thread and keeps the reg
 		);
 	} finally {
 		vi.useRealTimers();
+	}
+});
+
+it("prices frequency changes only for eligible shops in complete months without changing records", async () => {
+	for (const mode of ["verified", "incomplete", "refund", "necessary", "otherRefund"]) {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const panel = assetPanel(db, family);
+		const month = "2023-03";
+		expect(
+			await panel.saveSpending({
+				month,
+				version: 0,
+				source: "架空明細",
+				complete: mode !== "incomplete",
+				entries: [
+					...(mode === "otherRefund"
+						? [5000, -1].map((yen, i) => ({
+								shop: "別館",
+								day: `${month}-03`,
+								key: `other${i}`,
+								yen,
+							}))
+						: []),
+					...[400, 401, 400, 401, 400, mode === "refund" ? -400 : 401].map((yen, i) => ({
+						necessary: mode === "necessary",
+						day: `${month}-02`,
+						key: String(i),
+						shop: "架空劇場",
+						yen,
+					})),
+				],
+			}),
+		).toBe("ok");
+		const before = await panel.spending(month);
+		const data = await spendingAdvice(panel, month);
+		const choice = { id: 0, monthlyCount: 4 };
+		const answer = data.checkedAnswer(JSON.stringify({ frequency: choice }));
+		if (mode === "verified" || mode === "otherRefund") {
+			expect(answer).toContain("月1,602円");
+			expect(answer).toContain("月801円減る");
+		} else expect(answer).toContain("照合できなかった");
+		for (const payload of [
+			...[-1, 0.5, 6, 7, "4"].map((monthlyCount) => ({ frequency: { id: 0, monthlyCount } })),
+			{ frequency: { ...choice, id: 3 } },
+			{ frequency: { ...choice, weeklyCount: 1 } },
+			{ frequency: { ...choice, amount: 1 } },
+			{ frequency: choice, estimate: true },
+			{ frequency: choice, recommendations: [] },
+		])
+			expect(data.checkedAnswer(JSON.stringify(payload))).toContain("照合できなかった");
+		expect(data.checkedAnswer("架空劇場で801円減ります")).toContain("照合できなかった");
+		expect(await panel.spending(month)).toEqual(before);
 	}
 });

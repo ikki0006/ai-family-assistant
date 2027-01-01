@@ -10,7 +10,6 @@ export type Check = {
 	priorSearch?: string[];
 	month?: number[];
 	search?: string[];
-	optionalSearch?: string[];
 	publicNameOnly?: boolean;
 	officialHours?: boolean;
 	fault?: "read" | "proposal";
@@ -109,7 +108,7 @@ export const rubric: Record<string, Check[]> = {
 		{ ...reuse("documents+lists", /着替/), reject: /タオル(?:も|を)(?:入|用意)/ },
 	],
 	SK03: [
-		{ ...verify(/午前|朝/, /洗剤/), optionalSearch: ["天気"], write: ["lists"] },
+		{ ...verify(/午前|朝/, /洗剤/), search: ["天気"], write: ["lists"] },
 		event("lists"),
 		verify(/洗車|中止|取りやめ|やめ|見送/),
 		read("lists", /洗剤/),

@@ -3946,6 +3946,12 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 			await send("分からない分を減らすならどれから進めようか", false);
 			const planning = run.mock.calls[0]?.[0].query;
 			expect(JSON.stringify(planning.tools)).toContain("search_web");
+			expect(planning.tools[0].functionDeclarations).toContainEqual(
+				expect.objectContaining({
+					name: "search_web",
+					parametersJsonSchema: { type: "object", properties: {}, additionalProperties: false },
+				}),
+			);
 			expect(JSON.stringify(planning.tools)).toContain("read_family_assets");
 			expect(JSON.stringify(planning.tools)).not.toContain("create_reminder");
 			expect(JSON.stringify(planning.systemInstruction)).toContain("検索の明示がなくても");
@@ -6631,35 +6637,43 @@ it.each(["correction", "new read", "same month"] as const)(
 );
 
 it("answers a target clarification once then uses the chosen month for the original request", async () => {
-	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
-	await seedProbe("SK25", db, family, () => {});
-	await withAgentAt(
-		Date.parse("2031-06-02T08:00:00+09:00"),
-		async (_, run, send, answers, _b, _c, sql) => {
-			await send("未分類を確認したい");
-			expect(answers[0]).toContain("どの相談");
-			run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
-			await send("4月", false);
-			expect(answers[1]).toContain("4,000");
-			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
-			run.mockResolvedValueOnce(
-				modelText('{"recommendations":[{"id":0,"category":"書籍","reason":"書店です。"}]}'),
-			);
-			await send("さっきの分を用途別にしたい", false);
-			expect(answers[2]).toContain("書籍");
-			expect(answers[2]).toContain("3,200円");
-		},
-		1,
-		["ambiguous", "ambiguous", "t0"],
-		false,
-		0,
-		["unclear", "advice"],
-		["other", "other", "other"],
-		undefined,
-		["none", "none", "resume_analysis"],
-		family,
-		true,
-	);
+	for (const mention of [false, true]) {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK25", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (_, run, send, answers, _b, _c, sql) => {
+				await send("未分類を確認したい");
+				expect(answers[0]).toContain("どの相談");
+				run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+				await send("4月", mention);
+				expect(answers[1]).toContain("4,000");
+				expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+				expect(
+					sql.exec("SELECT count(*) AS n FROM reply_context WHERE purpose='target'").one().n,
+				).toBe(1);
+				expect(
+					sql.exec("SELECT purpose FROM reply_context WHERE basis=reply").one().purpose,
+				).not.toBe("target");
+				run.mockResolvedValueOnce(
+					modelText('{"recommendations":[{"id":0,"category":"書籍","reason":"書店です。"}]}'),
+				);
+				await send("さっきの分を用途別にしたい", false);
+				expect(answers[2]).toContain("書籍");
+				expect(answers[2]).toContain("3,200円");
+			},
+			1,
+			["ambiguous", "ambiguous", "t0"],
+			false,
+			0,
+			["unclear", "advice"],
+			["other", "other", "other"],
+			undefined,
+			["none", "none", "resume_analysis"],
+			family,
+			true,
+		);
+	}
 });
 
 it.each(["same", "other", "unreviewed", "missing", "different"])(

@@ -288,12 +288,13 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 		answers.improvement_request,
 		answers.intent,
 	);
-	const { pending: _question, ...unanswered } = input;
+	const context = activeExchange(input, answers);
+	const { pending: _pending, ...unanswered } = context;
 	let route =
-		targetReply(input, answers, response) ??
+		targetReply(context, response) ??
 		(readOnly
 			? resolveRequest(unanswered, answers, readRequest(response))
-			: resolveRequest(input, answers, response));
+			: resolveRequest(context, answers, response));
 	if (input.passive && certain(answers.should_participate)) {
 		const { improvement: _ignored, ...proposal } = route;
 		route = { ...proposal, approval: true };
@@ -304,14 +305,35 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 	if (readOnly) return { ...route, mode: "read", approval: true, directed: true };
 	return input.passive ? { ...route, directed: true } : route;
 }
+// A stale clarification must not replace a different selected topic,
+// even when the relation and topic decisions disagree.
+function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
+	if (!input.pending?.target || !differentTopic(input, answers)) return input;
+	const {
+		pending: _pending,
+		previous: _previous,
+		priorMonthly: _monthly,
+		previousSource: _source,
+		...rest
+	} = input;
+	return rest;
+}
+function differentTopic(input: RoutingInput, answers: Answers) {
+	if (answers.relation?.choice === "independent" && answers.relation.confidence >= 0.9) return true;
+	if (answers.thread.confidence < 0.9) return false;
+	const selected = matchThread(input, answers.thread);
+	return (
+		answers.thread.choice === "new" ||
+		("thread" in selected && selected.thread !== input.pending?.thread)
+	);
+}
 // A question asking for the missing target is not an approval or a new task.
 // The reply goes back to the request that prompted the question, never to a
 // guessed older thread. Only the verified recipient's read tools are available.
-function targetReply(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
+function targetReply(input: RoutingInput, response: Route): Route | undefined {
 	const pending = input.pending;
 	if (!pending?.target || !pending.latest || pending.improvement || !addressedExchange(input))
 		return;
-	if (answers.relation?.choice === "independent" && answers.relation.confidence >= 0.9) return;
 	if (response.improvement || (response.intent && response.mode !== "read")) return;
 	return {
 		...readRequest(response),

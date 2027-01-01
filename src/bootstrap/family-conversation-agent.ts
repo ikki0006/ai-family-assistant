@@ -887,7 +887,11 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			message.speaker &&
 			message.speaker !== "unknown" &&
 			message.text.length <= 2000
-			? this.questions.candidate(message.occurredAt ?? 0, now, message.mentioned)
+			? this.questions.candidate(
+					message.occurredAt ?? 0,
+					now,
+					message.mentioned ? message.speaker : undefined,
+				)
 			: undefined;
 	}
 

@@ -37,8 +37,11 @@ export function savePoint(
 	const basis = obtained ? reply : (prior?.basis ?? null);
 	const goal = prior?.goal ?? source;
 	// Preserve the question behind an interrupted investigation, not the error message.
+	// A request to disambiguate is only about this question, never the goal of later turns.
 	const purpose =
-		prior && ["read", "respond", "previous_result", "consult"].includes(trace.purpose)
+		prior &&
+		prior.purpose !== "target" &&
+		["read", "respond", "previous_result", "consult"].includes(trace.purpose)
 			? prior.purpose
 			: trace.purpose;
 	sql.exec(

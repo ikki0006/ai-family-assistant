@@ -230,3 +230,39 @@ it.each(["search_web", "save", "unavailable", "isolated"] as const)(
 		]);
 	},
 );
+
+it.each(["empty", "arguments", "ordinary", "mixed", "change", "limit"])(
+	"combines only repeated empty calls for one offered lookup (%s)",
+	async (variant) => {
+		const name = variant === "change" ? "save" : "search_web";
+		const parts = Array.from({ length: variant === "limit" ? 4 : 2 }, (_, i) => ({
+			functionCall: {
+				name: variant === "mixed" && i === 1 ? "save" : name,
+				args: variant === "arguments" && i === 1 ? { subject: "架空公園" } : {},
+			},
+		}));
+		const { run, ai } = binding(
+			Response.json({ candidates: [{ finishReason: "STOP", content: { role: "model", parts } }] }),
+		);
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "候補ごとに確認して" }] },
+			[],
+			[
+				{
+					name: "search_web",
+					description: "調査",
+					...(variant === "ordinary" ? {} : { singleLookup: true as const }),
+				},
+				{ name: "save", description: "記録" },
+			],
+		);
+		if (variant === "empty") expect(await task).toEqual({ call: { name: "search_web", args: {} } });
+		else await expect(task).rejects.toThrow();
+		expect(run).toHaveBeenCalledTimes(1);
+	},
+);

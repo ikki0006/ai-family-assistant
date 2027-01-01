@@ -13,6 +13,8 @@ export interface CommandTool {
 	description: string;
 	parametersJsonSchema?: Record<string, unknown>;
 	afterRead?: string;
+	// Only for a read whose complete candidate set is already determined by the server.
+	singleLookup?: true;
 }
 export interface ToolCall {
 	name: string;

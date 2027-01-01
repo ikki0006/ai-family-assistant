@@ -50,13 +50,19 @@ export class PendingQuestions {
 			.exec("SELECT 1 FROM pending_questions WHERE owner=? AND expires>?", owner, now)
 			.toArray().length;
 	}
-	candidate(occurredAt: number, now: number, improvementOnly = false): Question | undefined {
+	candidate(occurredAt: number, now: number, mentionedBy?: string): Question | undefined {
 		this.prune(now);
 		return this.sql
 			.exec<Question>(
-				"UPDATE pending_questions SET attempts=attempts+1 WHERE created<=? AND attempts<5 AND (?=0 OR improvement=1) AND (SELECT COUNT(*) FROM pending_questions)=1 RETURNING *",
+				`UPDATE pending_questions SET attempts=attempts+1
+ WHERE created<=?1 AND attempts<5 AND (SELECT COUNT(*) FROM pending_questions)=1
+ AND (?2 IS NULL OR improvement=1 OR (owner=?2 AND EXISTS(
+ SELECT 1 FROM thread_members t JOIN reply_context c ON c.reply=t.message_id
+ WHERE t.question_id=pending_questions.id AND c.purpose='target'
+  AND t.message_id=(SELECT id FROM family_messages ORDER BY at DESC,rowid DESC LIMIT 1)
+ ))) RETURNING *`,
 				occurredAt,
-				Number(improvementOnly),
+				mentionedBy ?? null,
 			)
 			.toArray()[0];
 	}

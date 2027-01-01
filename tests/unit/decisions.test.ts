@@ -1515,3 +1515,41 @@ it.each(["list_tasks", "spending"])(
 		).toBeUndefined();
 	},
 );
+
+it("keeps another selected request separate from a question about the active target", async () => {
+	const context = {
+		...input,
+		passive: false,
+		previous: "internal-thread",
+		pending: {
+			text: "どの相談ですか？",
+			thread: "internal-thread",
+			latest: true,
+			target: true,
+			improvement: false,
+		},
+		recent: [
+			message,
+			{ ...message, id: "answer:which", role: "assistant" as const },
+			{ ...message, id: "latest", text: "旅行の方を続けよう" },
+		],
+		candidates: [...input.candidates, { id: "trip", messages: [message] }],
+	};
+	for (const choice of ["t1", "new"])
+		for (const relation of [
+			{ choice: "unclear", confidence: 0.65 },
+			{ choice: "continuation", confidence: 0.98 },
+		]) {
+			const route = await routeConversation(context, {
+				decide: async () => ({
+					...result,
+					thread: { choice, confidence: 0.98 },
+					relation,
+				}),
+			});
+			expect(route.thread).toBe(choice === "new" ? undefined : "trip");
+			expect(route.answered).toBeUndefined();
+			expect(route.clarification).toBeUndefined();
+			expect(route.tentative).toBeUndefined();
+		}
+});

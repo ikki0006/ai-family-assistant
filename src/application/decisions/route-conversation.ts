@@ -319,7 +319,7 @@ function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
 	return rest;
 }
 function differentTopic(input: RoutingInput, answers: Answers) {
-	if (answers.relation?.choice === "independent" && answers.relation.confidence >= 0.9) return true;
+	if (independent(answers.relation)) return true;
 	if (answers.thread.confidence < 0.9) return false;
 	const selected = matchThread(input, answers.thread);
 	return (
@@ -438,7 +438,7 @@ function resumeRead(
 	kind: string,
 ): Route | undefined {
 	const direct = (r.intent ?? inventory(evidenceChoice(a.evidence) ?? "")) === kind;
-	const confirmed = chosen || confirmedExchange(input, a, point.id, kind);
+	const confirmed = confirmedExchange(input, a, point.id, kind, chosen);
 	const link = {
 		thread: point.id,
 		continued: true,
@@ -452,15 +452,45 @@ function resumeRead(
 			...(a.relation?.choice === "advice" ? { advice: true } : {}),
 			spendingDetail: monthlyIntent(r) && a.relation?.choice !== "continuation",
 		};
-	if (
-		!pointsBack(a) ||
-		(!chosen && (a.thread.choice === "search" || a.thread.confidence >= topicThreshold))
-	)
-		return;
+	if (!chosen && (a.thread.choice === "search" || a.thread.confidence >= topicThreshold)) return;
 	const need = resumeNeed(kind);
-	if (need) return { ...link, mode: "read", advice: true, need };
+	if (!need) return;
+	if (pointsBack(a)) return { ...link, mode: "read", advice: true, need };
+	if (chosen && refersToVerifiedRead(input, a, point))
+		return { ...link, mode: "read", advice: true, need, tentative: true };
 }
-function confirmedExchange(input: RoutingInput, a: Answers, id: string, kind: string) {
+// Decisions identified both the same task and its source, but the exact
+// form of the request is uncertain. Refresh just that source before answering.
+function refersToVerifiedRead(
+	input: RoutingInput,
+	a: Answers,
+	point: RoutingInput["candidates"][number],
+) {
+	if (
+		input.previous !== point.id ||
+		input.previousSource !== point.resume?.kind ||
+		point.resume?.gap ||
+		!deliveredPair(input)
+	)
+		return false;
+	if (
+		!a.relation ||
+		!(a.relation.confidence >= 0.6 && a.relation.confidence < 0.9) ||
+		!compatiblePriorGoal(a) ||
+		(a.intent && a.intent.confidence >= 0.9 && a.intent.choice !== "other") ||
+		(a.evidence && a.evidence.confidence >= 0.9)
+	)
+		return false;
+	return ["advice", "spending_detail"].includes(a.relation.choice);
+}
+function confirmedExchange(
+	input: RoutingInput,
+	a: Answers,
+	id: string,
+	kind: string,
+	chosen: boolean,
+) {
+	if (chosen) return true;
 	return (
 		input.previous === id &&
 		input.previousSource === kind &&
@@ -474,19 +504,26 @@ function confirmedExchange(input: RoutingInput, a: Answers, id: string, kind: st
 }
 // Topic and requested source can agree even when the exact follow-up
 // (detail vs explanation) is unclear. Bind only a read, never an operation.
-function matchingRead(input: RoutingInput, a: Answers, chosen: boolean) {
-	if (!deliveredPair(input) || !input.previousSource || !a.relation || a.relation.confidence >= 0.9)
+function matchingRead(input: RoutingInput, a: Answers, point: RoutingInput["candidates"][number]) {
+	// An explanation can have a verified basis without re-reading it.
+	const source = point.resume?.kind;
+	if (!source || point.resume?.gap || (input.previousSource && input.previousSource !== source))
 		return false;
+	if (!deliveredPair(input) || !a.relation || a.relation.confidence >= 0.9) return false;
 	if (!["spending_detail", "continuation"].includes(a.relation.choice)) return false;
 	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
-	if (a.evidence && a.evidence.confidence >= 0.9 && !sameRead(input, a.evidence)) return false;
-	return chosen && a.intent?.choice === input.previousSource && a.intent.confidence >= 0.9;
+	if (a.evidence && a.evidence.confidence >= 0.9 && !sameRead(input, a.evidence, source))
+		return false;
+	return a.intent?.choice === source && a.intent.confidence >= 0.9;
 }
-function sameRead(input: RoutingInput, evidence: NonNullable<Answers["evidence"]>) {
+function sameRead(input: RoutingInput, evidence: NonNullable<Answers["evidence"]>, source: string) {
 	if (previousNeed(input, evidence)) return true;
-	return input.previousSource === "spending"
+	return source === "spending"
 		? ["card", "analysis", "local"].includes(evidence.choice)
-		: input.previousSource === evidence.choice;
+		: source === evidence.choice;
+}
+function independent(relation: Answers["relation"]) {
+	return relation?.choice === "independent" && relation.confidence >= 0.9;
 }
 function canUsePoint(
 	input: RoutingInput,
@@ -495,12 +532,12 @@ function canUsePoint(
 	chosen: boolean,
 ) {
 	const { thread, relation } = answers;
-	if (relation?.choice === "independent" && relation.confidence >= 0.9) return false;
+	if (independent(relation)) return false;
 	if (!chosen && thread.confidence >= topicThreshold && thread.choice !== "new") return false;
 	if (point.id === input.previous) {
 		if (point.resume?.gap === "read")
 			return point.matchesTarget === true || (chosen && !point.resume.month);
-		return matchingRead(input, answers, chosen);
+		return chosen && matchingRead(input, answers, point);
 	}
 	if (chosen) return true;
 	if (["ambiguous", "search"].includes(thread.choice) || thread.confidence >= topicThreshold)
@@ -902,7 +939,7 @@ function conflictingTopic(
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
 ) {
 	const { thread, relation } = answers;
-	if (relation?.choice === "independent" && relation.confidence >= 0.9) return true;
+	if (independent(relation)) return true;
 	if (thread.choice === "ambiguous" || certain(answers.schedule_read)) return true;
 	const match = matchThread(input, thread);
 	return "thread" in match && match.thread && match.thread !== input.previous;

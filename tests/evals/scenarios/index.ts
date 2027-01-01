@@ -190,10 +190,10 @@ function verifyBalances(text: string, education: number) {
 		suffix,
 		september.repairs + education,
 	);
-	const value = balances.find((m) => m[1] === "教育");
-	return value && checked
-		? checked.replace(section.slice(0, after), section.slice(0, after).replace(value[0], ""))
-		: checked;
+	const value = balances.filter((m) => m[1] === "教育").at(-1);
+	if (!value || !checked) return;
+	const offset = Math.max(0, start) + value.index;
+	return checked.slice(0, offset) + checked.slice(offset + value[0].length);
 }
 function excludeCombined(text: string, after: number, suffix: string, total: number) {
 	const label =
@@ -306,12 +306,10 @@ function content(x: Observation, check: Check) {
 function allocation(text: string) {
 	// Only validate two equal monthly allocations over the stated periods.
 	const early =
-		/(?:2031-07〜2031-09|7月?(?:から|〜|~|-)9月|7月(?!から|〜|~|-))[^。\n]*?(?=10月|。|\n|$)/.exec(
+		/(?:2031-07〜2031-09|7月?(?:から|〜|~|-)9月|7月から毎月)[^。\n]*?(?=10月|。|\n|$)/.exec(
 			text,
 		)?.[0];
-	const late = /(?:2031-10〜2031-12|10月?(?:から|〜|~|-)12月|10月(?!から|〜|~|-))[^。\n]*/.exec(
-		text,
-	)?.[0];
+	const late = /(?:2031-10〜2031-12|10月?(?:から|〜|~|-)12月|10月以降)[^。\n]*/.exec(text)?.[0];
 	if (!early || !late || late.includes("修繕")) return;
 	const amount = (part: string, subject: string) => {
 		const values = Array.from(

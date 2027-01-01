@@ -119,7 +119,7 @@ describe("end-to-end assessment on synthetic observations", () => {
 					reads: ["assets"],
 					evidence: ["month:2031-06", "verified"],
 				}),
-				turn(1, "7月に修繕3万円、教育1万円。10月以降は教育3万円。"),
+				turn(1, "7月から9月は毎月修繕3万円、教育1万円。10月以降は教育3万円。"),
 				turn(2, "試算では修繕30万円、教育27万円。"),
 				turn(
 					3,
@@ -483,7 +483,7 @@ it("checks each forecast against its goal before recognizing a combined balance"
 				reads: ["assets"],
 				evidence: ["month:2031-06", "verified"],
 			}),
-			turn(1, "7月に修繕3万円、教育1万円。10月以降は教育3万円。"),
+			turn(1, "7月から9月は毎月修繕3万円、教育1万円。10月以降は教育3万円。"),
 			turn(2, reply),
 		]).rows[2];
 	const components = "9月末の試算では修繕費30万円、教育費27万円。";
@@ -495,6 +495,7 @@ it("checks each forecast against its goal before recognizing a combined balance"
 		)?.status,
 	).toBe("pass");
 	for (const wrong of [
+		"9月末の試算は毎月教育99999円。期末は修繕30万円、教育27万円。",
 		"9月末の試算は教育費30万円、修繕費27万円。",
 		"試算では修繕費30万円、教育費30万円。残り27万円。",
 		`${components}不足額の合計57万円。`,
@@ -602,6 +603,8 @@ it("grades the fee and the remaining budget by role, without requiring an unsoli
 		expect(grade(ok)).toBe("pass");
 	for (const bad of [
 		"入場料100円、残り2,400円。",
+		"入場料は2000円で、交通費込みで2400円。予算内です。",
+		"入場料は2400円なので予算内ではありません。",
 		"入場料は家族で100円、残額は2400円なので予算内です。",
 		"入場料2400円、残り400円で予算内です。",
 		"入場料は2400円。予算外です。",
@@ -622,6 +625,7 @@ it("checks the direction of each comparison and allows informal change requests"
 	expect(grade("SK20", 2, "平均単価が1,750円から1,200円に下がったためです。")).not.toBe("pass");
 	expect(grade("SK20", 5, "15日までは増えましたが、ひと月通して見ると減りました。")).toBe("pass");
 	expect(grade("SK20", 5, "前半は増えていません。月全体は減です。")).not.toBe("pass");
+	expect(grade("SK20", 5, "前半は増えました。月全体では減っていません。")).not.toBe("pass");
 	expect(grade("SK20", 5, "前半も月全体も減です。")).not.toBe("pass");
 });
 it("projects the allocation actually delivered instead of assuming the example plan", () => {

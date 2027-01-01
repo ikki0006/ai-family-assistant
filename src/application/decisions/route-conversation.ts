@@ -450,7 +450,7 @@ function resumeRead(
 			...r,
 			...link,
 			...(a.relation?.choice === "advice" ? { advice: true } : {}),
-			spendingDetail: monthlyIntent(r),
+			spendingDetail: monthlyIntent(r) && a.relation?.choice !== "continuation",
 		};
 	if (
 		!pointsBack(a) ||
@@ -810,7 +810,7 @@ function monthlyFollowup(
 		...link,
 		mode: read || relation === "history" ? "read" : "respond",
 		...(read ? { intent: "spending" as const } : {}),
-		spendingDetail: true,
+		spendingDetail: !!link.answered || relation !== "continuation" || !read,
 	};
 }
 function linkedAsset(
@@ -863,6 +863,30 @@ function repeatedRead(input: RoutingInput, answers: Answers) {
 	)
 		return "resume_card";
 }
+// The speaker can add information to an active explanation. Resolve the
+// source from the verified delivery, never from the topic label alone.
+function supplement(input: RoutingInput, a: Answers) {
+	if (
+		!input.previous ||
+		!input.previousSource ||
+		a.intent?.choice !== "other" ||
+		!compatiblePriorGoal(a) ||
+		a.relation?.choice !== "continuation" ||
+		!(a.relation.confidence >= 0.9)
+	)
+		return;
+	if (observedTopic(input, a.thread).thread !== input.previous) return;
+	const point = input.candidates.find((c) => c.id === input.previous)?.resume;
+	if (
+		!point ||
+		point.gap ||
+		point.kind !== input.previousSource ||
+		point.goal.speaker !== input.recent.at(-1)?.speaker
+	)
+		return;
+	if (["analysis", "resume_analysis", "local"].includes(point.purpose))
+		return "previous_result" as const;
+}
 function compatiblePriorGoal(answers: Answers) {
 	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))
 		return false;
@@ -893,7 +917,10 @@ function verifiedContinuation(
 	if (!input.previous || input.hasQuote || !reviewable(input) || response.improvement) return;
 	if (response.intent && response.intent !== "spending") return;
 	if (response.intent && input.previousSource && response.intent !== input.previousSource) return;
-	const need = previousNeed(input, answers.evidence) ?? repeatedRead(input, answers);
+	const need =
+		previousNeed(input, answers.evidence) ??
+		repeatedRead(input, answers) ??
+		supplement(input, answers);
 	if (!need || conflictingTopic(input, answers)) return;
 	return {
 		...response,

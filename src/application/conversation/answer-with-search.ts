@@ -378,7 +378,7 @@ function withEvidence(
 				messages: [{ role: "user", content: JSON.stringify({ subject }) }],
 			}
 		: {
-				system: `${input.system}\n${system}回答は700文字以内。URLは後から付けるため本文に書かない。`,
+				system: `${input.system}\n${system}依頼が行動の相談なら、対象日と時間帯を照合し、何をすべきかと根拠を明示する。対象外の情報から断定しない。回答は700文字以内。URLは後から付けるため本文に書かない。`,
 				messages: input.messages,
 			};
 	return fitEvidence(

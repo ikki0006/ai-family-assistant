@@ -6842,6 +6842,7 @@ it.each(["configured", "missing", "unsafe", "changed", "during", "offline"])(
 						"https://www.jma.go.jp/bosai/forecast/data/forecast/120000.json",
 					]);
 					expect(answers[0]).toContain("千葉県北西部");
+					expect(JSON.stringify(run.mock.calls.at(-1))).toContain("対象日と時間帯を照合");
 					expect(JSON.stringify(run.mock.calls)).toContain("80%");
 					expect(JSON.stringify(run.mock.calls)).toContain("予想最高気温22℃");
 					expect(JSON.stringify(run.mock.calls)).not.toContain("12℃");
@@ -6894,6 +6895,64 @@ it("accepts a mentioned target after a clarification without a question mark", a
 		["spending", "other", "other", "other"],
 		undefined,
 		[],
+		family,
+		true,
+	);
+});
+
+it("reopens a delivered estimate for a clarification, then distinguishes the saved totals", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await assetPanel(db, family).saveSpending({
+		month: "2023-04",
+		version: 0,
+		source: "架空明細",
+		complete: true,
+		entries: Array.from({ length: 10 }, (_, i) => ({
+			day: "2023-04-02",
+			key: String(i),
+			shop: i < 8 ? "架空書店" : "架空ビル",
+			yen: 400,
+		})),
+	});
+	await withAgentAt(
+		Date.parse("2023-06-02T08:00:00+09:00"),
+		async (_, run, send, answers, _b, _c, sql) => {
+			await send("4月の明細を確認したい");
+			const first = { id: 0, category: "書籍", reason: "書店のため", include: true };
+			run.mockResolvedValueOnce(
+				modelText(JSON.stringify({ estimate: true, recommendations: [first] })),
+			);
+			await send("書店の分だけ分類したら残りは？", false);
+			expect(answers[1]).toContain("残りは800円");
+			run.mockResolvedValueOnce(
+				modelText(
+					JSON.stringify({
+						estimate: true,
+						recommendations: [
+							first,
+							{ id: 1, category: "雑貨", reason: "今回の補足", include: true },
+						],
+					}),
+				),
+			);
+			await send("もう一方で買ったのは雑貨だったよ", false);
+			expect(answers[2]).toContain("雑貨");
+			expect(answers[2]).toContain("残りは0円");
+			expect(answers[2]).toContain("変更していません");
+			expect(reviewTrace(sql).reads.assets).toContain("included");
+			await send("最初の明細の合計は？", false);
+			expect(answers[3]).toContain("4,000円");
+			expect(answers[3]).not.toContain("残り");
+			expect(run).toHaveBeenCalledTimes(2);
+		},
+		1,
+		["new", "t0", "t0", "t0"],
+		false,
+		0,
+		["advice", "continuation", "continuation"],
+		["spending", "other", "other", "spending"],
+		undefined,
+		["card", "previous_result", "none", "none"],
 		family,
 		true,
 	);

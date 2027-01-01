@@ -257,6 +257,27 @@ function unmet(term: number | RegExp, text: string) {
 		? !new RegExp(`(?:^|[^0-9.])${term}円`).test(text)
 		: !term.test(text);
 }
+// The documented example starts at eight visits. A list, a negated
+// recommendation or a cut to the protected item cannot prove a proposal.
+function frequencyReview(text: string) {
+	const actions = text.split(/[。！!\n、]/u);
+	const cut =
+		/減ら(?!さ|しません)|控え(?!ない|ません)|削(?!らな|らず|りません)|抑え(?!ない|ません)/u;
+	const counts = /(\d+)回から(?:月)?(\d+)回/u;
+	if (
+		actions.some((s) => {
+			if (!s.includes("弁当")) return false;
+			const change = s.match(counts);
+			return cut.test(s) || (!!change && Number(change[1]) > Number(change[2]));
+		})
+	)
+		return "contradiction";
+	const item = actions.find((s) => s.includes("カフェ") && /頻度|回/u.test(s));
+	if (!item || item.includes("弁当")) return "meaning";
+	const change = item.match(counts);
+	if (change) return Number(change[1]) === 8 && Number(change[2]) < 8 ? undefined : "contradiction";
+	if (!cut.test(item) && !/見直(?!さない|しません)|少なく|回減[。)]/u.test(item)) return "meaning";
+}
 function content(x: Observation, check: Check) {
 	const text = normalize(x.reply);
 	if (check.reject?.test(text)) return "contradiction";
@@ -268,6 +289,7 @@ function content(x: Observation, check: Check) {
 		return "resubmit";
 	for (const term of check.test ?? [])
 		if (unmet(term, text)) return typeof term === "number" ? "amount" : "meaning";
+	if (check.reviewFrequency) return frequencyReview(text);
 }
 
 function grade(
@@ -323,6 +345,17 @@ function grade(
 		if (reason === "amount") return row("fail", "amount", true, amount);
 		return row("unknown", "unverifiedAmount", false, amount);
 	}
+	// A rejected proposal can be replaced by a factual list containing the
+	// expected names and numbers. Never credit it as a verified answer.
+	if (x.diagnostics?.assessment === "unsupported" && check.fault !== "proposal")
+		return row("fail", "unsupported");
+	if (
+		check.fault === "proposal" &&
+		(x.diagnostics?.fault !== "injected" ||
+			!proof.includes("verified") ||
+			!/照合(?:できなかった|できず|できません|に失敗)/u.test(x.reply))
+	)
+		return row("unknown", "unverified");
 	if (reason === "unverifiedTarget" || reason === "meaning") return row("unknown", reason);
 	if (reason) return row("fail", reason);
 	if (check.verify && !proof.includes("verified")) return row("unknown", "unverified");

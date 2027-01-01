@@ -26,6 +26,7 @@ export type Observation = {
 		route?: string;
 		topic?: string;
 		failure?: string;
+		cause?: string;
 		recipient?: string;
 	};
 	evidence?: string[];

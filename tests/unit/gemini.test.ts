@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { answerWithSearch } from "../../src/application/conversation/answer-with-search";
-import { createGeminiTextGenerator } from "../../src/infrastructure/ai/gemini-text-generator";
+import {
+	createGeminiTextGenerator,
+	createGeminiToolAgent,
+} from "../../src/infrastructure/ai/gemini-text-generator";
 import { diagnostics } from "../../src/infrastructure/observability/diagnostics";
 
 afterEach(() => vi.restoreAllMocks());
@@ -167,3 +170,63 @@ it("uses Helium throughout a web search turn", async () => {
 		"v1beta/models/gemini-helium:generateContent",
 	]);
 });
+
+it.each(["search_web", "save", "unavailable", "isolated"] as const)(
+	"validates mixed calls before reading and defers only an offered public lookup (%s)",
+	async (variant) => {
+		const packet = (names: string[]) =>
+			Response.json({
+				candidates: [
+					{
+						finishReason: "STOP",
+						content: {
+							role: "model",
+							parts: names.map((name, i) => ({ functionCall: { name, id: String(i), args: {} } })),
+						},
+					},
+				],
+			});
+		const { run, ai } = binding(packet(["search_web"]));
+		run.mockResolvedValueOnce(packet([variant === "save" ? "save" : "search_web", "inventory"]));
+		const read = vi.fn().mockResolvedValue("確認できた候補");
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "候補を比べて" }] },
+			[
+				{
+					name: "inventory",
+					description: "候補",
+					read,
+					...(variant === "isolated" ? { answerOnly: true as const } : {}),
+				},
+			],
+			[
+				{ name: "save", description: "記録" },
+				{ name: "change", description: "変更", afterRead: "inventory" },
+				...(variant === "unavailable" ? [] : [{ name: "search_web", description: "検索" }]),
+			],
+		);
+		if (variant !== "search_web") {
+			await expect(task).rejects.toThrow();
+			expect(read).not.toHaveBeenCalled();
+			return;
+		}
+		expect(await task).toEqual({ call: { name: "search_web", args: {} } });
+		expect(read).toHaveBeenCalledOnce();
+		const query = run.mock.calls[1]?.[0].query;
+		expect(
+			query.contents
+				.at(-1)
+				.parts.map((p: { functionResponse: { id: string } }) => p.functionResponse.id),
+		).toEqual(["0", "1"]);
+		expect(JSON.stringify(query.contents.at(-1))).toContain("未実行");
+		expect(JSON.stringify(query.contents.at(-1))).toContain("確認できた候補");
+		expect(query.tools[0].functionDeclarations.map((t: { name: string }) => t.name)).toEqual([
+			"search_web",
+		]);
+	},
+);

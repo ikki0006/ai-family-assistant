@@ -5560,6 +5560,7 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 			route: trace.route,
 			topic: trace.topic,
 			failure: trace.failure,
+			cause: trace.cause,
 			recipient: trace.recipient,
 		},
 		delivery: trace.delivery ?? row.delivery,

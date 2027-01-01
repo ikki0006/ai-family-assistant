@@ -410,6 +410,14 @@ export class ConversationPlanner {
 			? route.snapshot.messages.find((m) => m.id === origin && m.role === "user")?.occurredAt
 			: undefined;
 		this.spendingDetail = route.spendingDetail || !!this.monthly;
+		// A follow-up asking for the underlying numbers should not add unrelated
+		// advice or an unrequested simulation to the answer.
+		this.factsOnly =
+			!!this.monthly &&
+			route.intent === "spending" &&
+			!route.advice &&
+			!route.need &&
+			!route.spendingDetail;
 	}
 	private async prepareRequest(job: GenerationJob, route: Routed) {
 		const { snapshot, mode, proposeJob, clarification } = route;

@@ -512,6 +512,41 @@ function refersTo(kind: string, a: Answers, response: Route) {
 		a.relation?.choice === "spending_detail"
 	);
 }
+// A provisional link only carries context for a read. The two model choices
+// must agree with the same speaker's immediately preceding delivered answer.
+function provisionalRead(input: RoutingInput, a: Answers, r: Route): Route | undefined {
+	const point = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
+	const pair = addressedExchange(input);
+	if (
+		!pair ||
+		input.pending ||
+		point?.id !== input.previous ||
+		point?.resume?.goal.speaker !== pair.latest.speaker ||
+		point.matchesTarget === false
+	)
+		return;
+	if (r.intent || r.improvement || certain(a.schedule_read) || !weakLink(a)) return;
+	return (
+		resumeAfterFailure(a, r, point) ?? {
+			mode: "read",
+			approval: true,
+			thread: point.id,
+			continued: true,
+			tentative: true,
+		}
+	);
+}
+function weakLink(a: Answers) {
+	if (
+		!(a.thread.confidence >= 0.6 && a.thread.confidence < 0.8) ||
+		!a.relation ||
+		!(a.relation.confidence >= 0.6)
+	)
+		return false;
+	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
+	if (a.evidence && a.evidence.confidence >= 0.9) return false;
+	return ["advice", "spending_detail", "continuation", "correction"].includes(a.relation.choice);
+}
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
 	if (input.investigation && !input.passive)
 		return investigationRoute(input, response, answers.intent, answers.relation);
@@ -527,7 +562,12 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 			asksTarget: true,
 			clarification: "進めていた相談の続きですか？ 今回の用件だけ教えてください。",
 		};
-	return { ...response, ...matchThread(input, answers.thread, answers.needs_history) };
+	return (
+		provisionalRead(input, answers, response) ?? {
+			...response,
+			...matchThread(input, answers.thread, answers.needs_history),
+		}
+	);
 }
 
 function observedTopic(input: RoutingInput, thread: Answers["thread"]) {

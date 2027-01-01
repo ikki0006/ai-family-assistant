@@ -286,6 +286,7 @@ it("checks a projected remainder for the two purchases separately from their ave
 		]).rows[1]?.reason;
 	const subtotal = "風鈴工房で計3600円。ここを分類できれば用途不明は残り0円です。";
 	expect(result(subtotal)).toBe("ok");
+	expect(result(`・${subtotal.replace("り0", "り1800")}`)).toBe("unverifiedAmount");
 	expect(result(subtotal.replace("計3600円", "計1800円"))).toBe("unverifiedAmount");
 	for (const wrong of ["1800", "3600"])
 		expect(result(subtotal.replace("り0円", `り${wrong}円`))).toBe("unverifiedAmount");
@@ -316,9 +317,13 @@ ${extra}`,
 		]).rows[0]?.reason;
 	const actual = "弁当で計3,200円。ここを分類できれば用途不明は残り0円です。";
 	expect(result(actual)).toBe("ok");
+	expect(result(` ・${actual}`)).toBe("ok");
 	for (const invalid of [
 		actual.replace("3,200", "4,000"),
 		actual.replace("り0", "り800"),
+		`・${actual.replace("り0", "り800")}`,
+		`　${actual.replace("り0", "り800")}`,
+		`・別の${actual.replace("り0", "り800")}`,
 		`${actual}${actual.replace("り0", "り800")}`,
 		actual.replace("弁当", "カフェ"),
 		actual.replace("弁当", "別の弁当"),

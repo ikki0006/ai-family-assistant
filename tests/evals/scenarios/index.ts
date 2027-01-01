@@ -134,11 +134,10 @@ function excludeDerived(id: string, index: number, text: string) {
 	const projection = projections[id];
 	if (projection?.steps.includes(index)) {
 		const { name, subtotal, unknown } = projection;
-		const statement = new RegExp(
-			`(?<=^|[。\\n])${name}(?:で計(\\d+)円。ここを分類できれば用途不明は残り|を仮に分類すると、未分類の残りは)(\\d+)円です。`,
-			"g",
-		);
-		for (const [, sum, amount] of text.matchAll(statement)) {
+		const statement =
+			/(?<=^|[。\n])([^。\n]*?)(?:で計(\d+)円。ここを分類できれば用途不明は残り|を仮に分類すると、未分類の残りは)(\d+)円です。/g;
+		for (const [, subject, sum, amount] of text.matchAll(statement)) {
+			if (subject?.replace(/^[\s・*-]+/u, "").trim() !== name) return;
 			if ((sum !== undefined && Number(sum) !== subtotal) || Number(amount) !== unknown - subtotal)
 				return;
 		}

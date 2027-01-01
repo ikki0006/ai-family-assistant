@@ -505,8 +505,8 @@ test("prefix reports contain only fixed observations, in sequence, separate from
 
 test("FULL includes unreported calls in both rolling windows and stops before spending the buffer", async () => {
 	for (const cost of [
-		[1.863, 0],
-		[0, 39.863],
+		[1.833, 0],
+		[0, 39.833],
 	]) {
 		let sent = 0;
 		const plan = liveBudget(config, "scenario", async (url) => {

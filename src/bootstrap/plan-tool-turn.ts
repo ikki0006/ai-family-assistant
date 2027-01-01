@@ -101,18 +101,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))
 					throw Error("Unexpected command");
-				if (
-					turn.monthly &&
-					result.call.name === "search_web" &&
-					Object.keys(result.call.args).length
-				)
-					throw Error("Unexpected search arguments");
-				const { lookup: query, ...args } = result.call.args;
-				const selected = parseLineCommand({ name: result.call.name, args }, turn.event);
-				if (query !== undefined && (!canCombine(turn) || !isAddition(selected)))
-					throw Error("Unexpected combined lookup");
-				if (selected.kind !== "search_web") turn.log.tool(result.call.name);
-				return query === undefined ? { selected } : { selected, lookup: lookup.parse(query) };
+				return parseSelection(turn, result.call);
 			} catch {
 				turn.log.failure("conversation_tool_invalid");
 				throw new Error("Invalid tool input");
@@ -121,6 +110,16 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 	);
 }
 
+function parseSelection(turn: Turn, call: import("../application/ports/read-tools").ToolCall) {
+	if (turn.monthly && call.name === "search_web" && Object.keys(call.args).length)
+		throw Error("Unexpected search arguments");
+	const { lookup: query, ...args } = call.args;
+	const selected = parseLineCommand({ name: call.name, args }, turn.event);
+	if (query !== undefined && (!canCombine(turn) || !isAddition(selected)))
+		throw Error("Unexpected combined lookup");
+	if (selected.kind !== "search_web") turn.log.tool(call.name);
+	return query === undefined ? { selected } : { selected, lookup: lookup.parse(query) };
+}
 function canCombine(turn: Turn) {
 	return (
 		!!turn.search && !turn.localOnly && !turn.monthly && !turn.readOnly && !turn.passiveSuggestion

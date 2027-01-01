@@ -991,7 +991,7 @@ export class ConversationPlanner {
 					instructions: this.analysis
 						? [
 								...instructions,
-								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定の公開店名を調べると分類を進められる場合、まずsearch_web。分類提案や仮の残額を答える場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。金額はアプリで再計算する。',
+								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。gap=readなら訂正後の集計でfollowupの依頼まで完了する。未確定の公開店名を調べると分類を進められる場合、まずsearch_web。分類提案や仮の残額を答える場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。家族の記憶に業種や品目があれば優先し、既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。金額はアプリで再計算する。',
 							]
 						: this.spendingDetail
 							? [...instructions, monthlyReadPrompt]
@@ -1136,14 +1136,18 @@ export class ConversationPlanner {
 	}
 }
 function retryRead(route: Routed, kind: string) {
+	// A new, explicit read or simulation takes priority over any unfinished request.
+	if (route.need && route.need !== "previous_result") return false;
 	const prior = route.resume;
 	if (!prior || prior.gap !== "read" || prior.kind !== kind || route.clarification) return false;
 	const latest = route.snapshot.messages.at(-1);
 	if (!latest || latest.speaker === "unknown") return false;
 	if (!prior.month) return !!inventory(kind) && route.continues;
+	// A failed late-bound read may only have a generic purpose. The actual
+	// unanswered request is still present in the pinned followup message.
 	return (
 		reviewMonth(latest.text, { at: latest.occurredAt }) === prior.month &&
-		["analysis", "resume_analysis", "local"].includes(prior.purpose)
+		(route.correction === true || ["analysis", "resume_analysis", "local"].includes(prior.purpose))
 	);
 }
 function directIntent(intent: Routed["intent"]) {

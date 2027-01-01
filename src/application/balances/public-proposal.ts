@@ -48,7 +48,13 @@ function appendFinding(
 	const selected = matches.length === 1 ? matches[0] : undefined;
 	const category = evidence.fact && purposes.get(evidence.fact);
 	if (selected) pending.delete(selected);
-	if (selected?.unclassified && category) {
+	const amount = selected ? `（${yen(selected.yen)}）` : "";
+	if (evidence.activities) {
+		const options = evidence.activities.map((a) => `「${a}」`).join("・");
+		lines.push(
+			`${evidence.subject}${amount}の案内には${options}があります。明細だけではどれを利用したか特定できないため、費目は保留です。`,
+		);
+	} else if (selected?.unclassified && category) {
 		lines.push(
 			`${selected.shop}（${yen(selected.yen)}）は「${evidence.fact}」とあるため、${category}の候補です。購入品は未確認です。`,
 		);
@@ -57,7 +63,6 @@ function appendFinding(
 				`この利用先だけを仮に分類すると、残りは${yen(selected.remainingIfClassified)}です。`,
 			);
 	} else {
-		const amount = selected ? `（${yen(selected.yen)}）` : "";
 		const reason = evidence.mixed
 			? "複合施設で、どの店舗で何を買ったか特定できない"
 			: "費目を絞り込めない";

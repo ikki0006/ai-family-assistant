@@ -209,8 +209,14 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 	externalScope(thread: string, source: string) {
 		try {
 			const rows = this.sql
-				.exec<{ id: string; external: string | null; restricted: number; searched: number }>(
-					`SELECT m.id,r.external,(r.delivery='accepted' AND json_extract(r.trace,'$.reads.search') IS NOT NULL AND json_extract(r.trace,'$.failure') IS NULL) searched, EXISTS(SELECT 1 FROM reply_targets p WHERE p.source=m.id AND p.local_only=1) restricted
+				.exec<{
+					id: string;
+					external: string | null;
+					restricted: number;
+					searched: number;
+					reply: string;
+				}>(
+					`SELECT m.id,'answer:'||m.event_id AS reply,r.external,(r.delivery='accepted' AND EXISTS(SELECT 1 FROM json_each(r.trace,'$.reads.search') WHERE value='included')) searched, EXISTS(SELECT 1 FROM reply_targets p WHERE p.source=m.id AND p.local_only=1) restricted
  FROM thread_members t JOIN family_messages m ON m.id=t.message_id
  LEFT JOIN turn_reviews r ON r.source=m.id
  WHERE t.thread=? AND m.role='user' AND (m.id=? OR (m.id NOT LIKE 'postback:%' AND r.route IS NOT 'observe'))`,
@@ -230,7 +236,7 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 					)
 					.map((r) => r.id),
 				missing: rows.filter((r) => !r.external || r.external === "unknown").map((r) => r.id),
-				searched: rows.some((r) => r.searched),
+				searched: rows.filter((r) => r.searched).map((r) => r.reply),
 			};
 		} catch {
 			diagnostics.failure("conversation_review_failed");

@@ -382,3 +382,31 @@ it.each(["needed", "ambiguous", "denied", "single", "covered"])(
 		expect(JSON.stringify(search.mock.calls)).not.toContain("週末");
 	},
 );
+
+it.each(["covered", "missing", "wrong", "new", "refresh", "fact"])(
+	"requires a current need before another lookup in a researched thread (%s)",
+	async (mode) => {
+		const latest = "新しい展示もあるの？";
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce(
+				JSON.stringify({
+					query: "架空美術館 展示",
+					publicLookup: "necessary",
+					covered: mode === "covered",
+					gap: mode === "wrong" ? "new" : mode,
+					basis: mode === "wrong" ? "別の展示" : "新しい展示",
+				}),
+			)
+			.mockResolvedValue("展示の案内です。");
+		const search = vi.fn().mockResolvedValue([]);
+		const reserve = vi.fn().mockResolvedValue(true);
+		await answerWithSearch(input, { generate }, { search }, reserve, 0, {
+			checked: [],
+			latest,
+			previous: [],
+		});
+		expect(search).toHaveBeenCalledTimes(Number(["new", "refresh", "fact"].includes(mode)));
+		expect(reserve).toHaveBeenCalledTimes(search.mock.calls.length);
+	},
+);

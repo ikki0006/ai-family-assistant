@@ -153,7 +153,7 @@ function previousTarget(
 	const previousSource = targets.length === 1 ? targets[0]?.kind : undefined;
 	const previous =
 		((job.passive || priorMonthly || targets.length) && related) || previousNotice(store, snapshot);
-	return { pair, previous, priorMonthly, previousSource };
+	return { pair, previous, priorMonthly, previousSource, topicHint: related };
 }
 function references(
 	store: SessionConversationStore,
@@ -166,12 +166,17 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const { pair, previous, priorMonthly, previousSource } = previousTarget(store, snapshot, job);
+	const { pair, previous, priorMonthly, previousSource, topicHint } = previousTarget(
+		store,
+		snapshot,
+		job,
+	);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	return {
 		...(previous ? { previous, priorMonthly } : {}),
 		...(previousSource ? { previousSource } : {}),
+		...(topicHint && !previous ? { topicHint } : {}),
 		...(thread && question
 			? {
 					pending: {
@@ -252,7 +257,7 @@ export async function routeThread(
 					latest.occurredAt,
 					latest.text,
 					snapshot.messages.slice(0, -1).map((m) => m.id),
-					refs.pending?.thread ?? refs.previous,
+					refs.pending?.thread ?? refs.previous ?? refs.topicHint,
 				);
 		const unassigned = snapshot.messages
 			.slice(0, -1)

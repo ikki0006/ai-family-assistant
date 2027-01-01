@@ -1108,3 +1108,50 @@ it("accepts a verified repeated read when the answer format is uncertain but the
 		expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
 	}
 });
+
+it("keeps the recipient question for the same speaker's pending exchange without granting action", async () => {
+	const previous = "internal-thread";
+	const context = {
+		...input,
+		previous,
+		pending: { text: "優先する条件は？", thread: previous, latest: true, improvement: false },
+		recent: [
+			message,
+			{
+				...message,
+				role: "assistant" as const,
+				id: "answer:last",
+				text: "候補は二つ。優先する条件は？",
+			},
+			{ ...message, id: "next", text: "余裕がある方がいいな" },
+		],
+	};
+	const request = decisionRequest(context);
+	expect(request.questions.directed_to_bot.type).toBe("choice");
+	expect(request.questions.reply_quality).toBeUndefined();
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: { choice: "assistant", confidence: 0.8, noul: 0.8 },
+		relation: { choice: "answer", confidence: 1 },
+		intent: { choice: "once", confidence: 1 },
+	});
+	expect(await routeConversation(context, { decide })).toEqual({
+		mode: "respond",
+		thread: previous,
+		approval: true,
+		replyOnly: "answer:last",
+	});
+	for (const diff of [{ latest: false }, { improvement: true }, { thread: "other" }]) {
+		const other = { ...context, pending: { ...context.pending, ...diff } };
+		expect(decisionRequest(other).questions.directed_to_bot.type).toBe("noul");
+		expect(await routeConversation(other, { decide })).toEqual({ mode: "observe" });
+	}
+	for (const choice of ["family", "unclear"]) {
+		decide.mockResolvedValueOnce({
+			...result,
+			directed_to_bot: { choice, confidence: 1, noul: 0 },
+			relation: { choice: "answer", confidence: 1 },
+		});
+		expect((await routeConversation(context, { decide })).mode).toBe("observe");
+	}
+});

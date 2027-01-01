@@ -39,6 +39,28 @@ export type Route = {
 	originals?: ConversationMessage[];
 };
 
+// A question can be part of an exchange without making the user's next
+// message feedback, a confirmed answer or permission to read a new source.
+function deliveredPair(input: RoutingInput) {
+	const pair = precedingExchange(input.recent);
+	if (
+		pair?.reply.id.startsWith("answer:") &&
+		!pair.latest.id.startsWith("postback:") &&
+		!pair.user.id.startsWith("postback:")
+	)
+		return pair;
+}
+function addressedExchange(input: RoutingInput) {
+	if (
+		!input.previous ||
+		input.hasQuote ||
+		input.quotedBot ||
+		input.investigation ||
+		blocksReview(input)
+	)
+		return;
+	return deliveredPair(input);
+}
 function reviewable(input: RoutingInput) {
 	if (
 		((input.hasQuote || input.quotedBot) && !input.quotedThread) ||
@@ -46,12 +68,7 @@ function reviewable(input: RoutingInput) {
 		input.pending
 	)
 		return false;
-	const pair = precedingExchange(input.recent);
-	return (
-		pair?.reply.id.startsWith("answer:") &&
-		!pair.latest.id.startsWith("postback:") &&
-		!pair.user.id.startsWith("postback:")
-	);
+	return !!deliveredPair(input);
 }
 
 export function decisionRequest(input: RoutingInput): DecisionRequest {
@@ -79,7 +96,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 					? { relation: relationQuestion }
 					: {}),
 			directed_to_bot:
-				input.passive && previous && reviewable(input)
+				input.passive && addressedExchange(input)
 					? replyRecipient
 					: { type: "noul", instructions: routingQuestions.directed_to_bot },
 			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
@@ -265,22 +282,20 @@ function indirectRoute(
 		should_propose_job: propose,
 		schedule_read: read,
 	} = answers;
-	if (input.pending) return { mode: "observe" };
 	// Same-speaker replies below the read threshold can only use what the
 	// assistant already said. No new source, search, command or approval.
 	if (
 		access === "limited" &&
 		answers.directed_to_bot.choice === "assistant" &&
 		input.previous &&
-		reviewable(input) &&
-		!input.hasQuote &&
 		thread.choice !== "new" &&
 		replyMatches(input, answers)
 	) {
-		const pair = precedingExchange(input.recent);
+		const pair = addressedExchange(input);
 		if (pair)
 			return { mode: "respond", approval: true, thread: input.previous, replyOnly: pair.reply.id };
 	}
+	if (input.pending) return { mode: "observe" };
 	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
 		return verifyRecipient(input, answers.directed_to_bot);
 	const match = matchThread(input, thread);

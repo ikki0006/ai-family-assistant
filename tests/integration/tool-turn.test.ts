@@ -5850,3 +5850,65 @@ it("can add a loan reader, renew the same book, and notify the day before using 
 		vi.useRealTimers();
 	}
 });
+
+it.each([true, false])(
+	"retains the same speaker's unquoted goal across an explicit or omitted mention (%s)",
+	async (mentioned) => {
+		let context: { previousTopic?: string; replyToSelf?: unknown } = {};
+		await withAgent(
+			async (_, run, send, answers) => {
+				run.mockResolvedValueOnce(modelText("散歩なら川沿いの道もあります。"));
+				await send("休日に子どもと散歩したい");
+				run.mockResolvedValueOnce(modelText("日陰の多い公園も候補です。"));
+				await send("日陰が多い方がいいな", mentioned);
+				expect(context.previousTopic).toBeTruthy();
+				expect(context.replyToSelf).toBeDefined();
+				expect(answers.at(-1)).toContain("公園");
+			},
+			1,
+			[
+				"new",
+				(input) => {
+					context = JSON.parse(input);
+					return context.previousTopic ?? "new";
+				},
+			],
+			false,
+			0,
+			["continuation"],
+		);
+	},
+);
+
+it("explains a delivered answer without consuming an unresolved question or exposing tools", async () => {
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(
+				modelText(
+					'{"text":"徒歩なら20分、自転車なら10分。どちらにしますか？","question":true,"choices":["徒歩","自転車"]}',
+				),
+			);
+			await send("出発方法を相談したい");
+			const pending = () =>
+				sql
+					.exec(
+						"SELECT id FROM pending_questions UNION ALL SELECT id FROM quick_replies ORDER BY id",
+					)
+					.toArray();
+			const original = pending();
+			expect(original).toHaveLength(3);
+			run.mockResolvedValueOnce(modelText("徒歩なら20分です。"));
+			await send("歩く方はどのくらいだっけ", false);
+			const request = run.mock.calls[1]?.[0].query;
+			expect(JSON.stringify(request.contents)).toContain("自転車なら10分");
+			expect(request.tools).toBeUndefined();
+			expect(answers.at(-1)).toContain("20分");
+			expect(pending()).toEqual(original);
+		},
+		0.8,
+		["new", "t0"],
+		false,
+		0,
+		["answer"],
+	);
+});

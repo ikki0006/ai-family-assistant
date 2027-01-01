@@ -7680,3 +7680,25 @@ it("signals a single matching statement month without putting the ledger in the 
 		expect(answers.at(-1)).toContain("予定を確認");
 	});
 });
+
+it("looks up a newly supplied statement month without borrowing the previously delivered period", async () => {
+	await seedReplay("架空工芸館");
+	await withAgentAt(
+		Date.parse("2023-06-05T10:00:00+09:00"),
+		async (_instance, run, send, answers) => {
+			await send("2023年4月のカード明細を確認して");
+			await send("5月の分も届いているかな？", false);
+			expect(answers[0]).toContain("321円");
+			expect(answers[1]).toContain("2023-05");
+			expect(answers[1]).toContain("未登録");
+			expect(answers[1]).not.toContain("321円");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "new"],
+		false,
+		0,
+		[{ choice: "spending_detail", confidence: 0.39 }],
+		["spending", "spending"],
+	);
+});

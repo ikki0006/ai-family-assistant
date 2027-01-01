@@ -1125,6 +1125,16 @@ function resolveFollowup(
 			periodCompatible(input, answers, response.intent)
 		)
 			return { ...response, ...match, continued: true, approval: true, mode: "read" };
+		// Uncertainty about the earlier topic does not erase an explicit period.
+		// Do not inherit a target, approval or search permission from that topic.
+		if (
+			input.statedMonth &&
+			!input.hasQuote &&
+			!input.pending &&
+			answers.thread.choice === "new" &&
+			periodCompatible(input, answers, response.intent)
+		)
+			return { ...response, mode: "read", approval: true, start: true, tentative: true };
 		return clarifyTopic("どの月の支出を確認しましょうか？");
 	}
 }
@@ -1135,7 +1145,9 @@ function periodCompatible(input: RoutingInput, a: Answers, intent: Route["intent
 	// The household report has no standalone evidence choice. A change of
 	// view only carries the period; never reuse the previous amount.
 	if (evidence.choice === "none")
-		return intent === "household" || input.previousSource === "household";
+		return (
+			input.statedMonth === true || intent === "household" || input.previousSource === "household"
+		);
 	return sameRead(input, evidence, intent);
 }
 function clarifyTopic(

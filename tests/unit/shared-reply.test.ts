@@ -366,3 +366,49 @@ it("uses both verified replies in one discussion to recognize a returning partic
 		).toBe("observe");
 	}
 });
+
+it("does not ask for an explicitly supplied month when only the prior topic is uncertain", async () => {
+	const ctx = {
+		...input,
+		priorMonthly: true,
+		previous: "internal-thread",
+		previousSource: "spending",
+		statedMonth: true,
+		recent: exchange(
+			{ id: "answer:previous", text: "前月の明細です" },
+			{ id: "month", text: "ところで5月分の記録もある？" },
+		),
+	};
+	const decisions = {
+		...result,
+		directed_to_bot: { noul: 1, choice: "assistant" as const, confidence: 0.85 },
+		thread: { choice: "new", confidence: 0.53 },
+		relation: { choice: "spending_detail", confidence: 0.39 },
+		intent: { choice: "spending", confidence: 0.98 },
+		evidence: { choice: "none", confidence: 0.6 },
+	};
+	const fresh = await routeConversation(ctx, { decide: async () => decisions });
+	expect(fresh).toMatchObject({
+		mode: "read",
+		intent: "spending",
+		approval: true,
+		tentative: true,
+	});
+	expect(fresh.thread).toBeUndefined();
+	expect(fresh.clarification).toBeUndefined();
+	const noOtherSource = await routeConversation(ctx, {
+		decide: async () => ({ ...decisions, evidence: { choice: "none", confidence: 0.96 } }),
+	});
+	expect(noOtherSource).toMatchObject({ mode: "read", intent: "spending", tentative: true });
+	const conflict = await routeConversation(ctx, {
+		decide: async () => ({ ...decisions, evidence: { choice: "list_tasks", confidence: 0.96 } }),
+	});
+	expect(conflict.asksTarget).toBe(true);
+	for (const patch of [{ statedMonth: false }, { hasQuote: true }]) {
+		const unresolved = await routeConversation(
+			{ ...ctx, ...patch },
+			{ decide: async () => decisions },
+		);
+		expect(unresolved.asksTarget).toBe(true);
+	}
+});

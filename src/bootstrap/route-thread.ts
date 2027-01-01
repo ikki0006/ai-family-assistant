@@ -313,6 +313,7 @@ export async function routeThread(
 				question || refs.investigation || latest.speaker === "unknown"
 					? undefined
 					: replies?.declinable(job.quotedMessageId ?? recentPush(snapshot), Date.now()),
+			statedMonth: !!when,
 			hasQuote: !!job.quotedMessageId,
 			candidates,
 			...refs,

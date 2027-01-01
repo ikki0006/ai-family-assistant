@@ -49,6 +49,8 @@ export interface RoutingInput {
 	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
 	previousSource?: string;
 	priorMonthly?: boolean;
+	// Exactly one usable month in this request, independently of past turns.
+	statedMonth?: boolean;
 	moreCandidates?: boolean;
 	photos?: { id: string; at: number }[];
 }

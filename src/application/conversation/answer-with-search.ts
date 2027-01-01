@@ -16,7 +16,7 @@ import {
 import { holidayUrl } from "../reminder/collection-check";
 import { CALENDAR_URL } from "../reminder/garbage-reminder";
 import { fitEvidence } from "./build-context";
-import { type PublicEvidence, publicEvidence } from "./public-evidence";
+import { type PublicEvidence, activities, publicEvidence } from "./public-evidence";
 
 import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
@@ -403,7 +403,7 @@ function withEvidence(
 	// Extracting a fact about a selected public candidate needs neither the thread nor local records.
 	const request: GenerationInput = subject
 		? {
-				system: `${system}\n${candidateEvidencePrompt}`,
+				system: `${system}\n${candidateEvidencePrompt([...activities])}`,
 				messages: [{ role: "user", content: JSON.stringify({ subject }) }],
 			}
 		: {

@@ -81,6 +81,10 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 	};
 }
 
+function validLabel(s: unknown) {
+	return typeof s === "string" && !!s.trim() && s.length <= 180 && amountsMatch(s, new Set());
+}
+
 function render(
 	text: string,
 	shops: { shop: string; yen: number; remainingIfClassified: number | undefined }[],
@@ -89,19 +93,14 @@ function render(
 	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
 	if (!raw.startsWith("{")) return shops.some((s) => text.includes(s.shop)) ? text : undefined;
 	try {
-		const { recommendations } = JSON.parse(raw);
+		const { recommendations, estimate } = JSON.parse(raw);
 		if (!Array.isArray(recommendations) || recommendations.length > shops.length) return;
 		const rows = new Map<number, string>();
 		const selected: number[] = [];
 		for (const { id, category, reason, include } of recommendations) {
 			const item = shops[id];
 			if (!item || !Number.isInteger(id) || rows.has(id)) return;
-			if (
-				![category, reason].every(
-					(s) => typeof s === "string" && s.trim() && s.length <= 180 && amountsMatch(s, new Set()),
-				)
-			)
-				return;
+			if (![category, reason].every(validLabel)) return;
 			if (include === true) selected.push(id);
 			rows.set(
 				id,
@@ -109,9 +108,8 @@ function render(
 			);
 		}
 		const lines = [...rows.values()];
-		const estimate = estimateRemainder(shops, selected, unknown);
-		if (estimate) lines.push(estimate);
-		return lines.join("\n");
+		const remaining = estimate === true && estimateRemainder(shops, selected, unknown);
+		return [...lines, remaining].filter(Boolean).join("\n");
 	} catch {
 		return;
 	}

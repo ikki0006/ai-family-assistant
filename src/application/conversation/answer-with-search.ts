@@ -6,6 +6,7 @@ import type { WebSearch } from "../ports/web-search";
 import {
 	SEARCH_QUERY_PROMPT,
 	candidateEvidencePrompt,
+	checkedPrompt,
 	merchantQueryPrompt,
 	namedPermissionPrompt,
 	restrictionsPrompt,
@@ -20,6 +21,7 @@ import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
+	checked?: string[] | undefined;
 	subject?: string | undefined;
 	constraints?: string[] | undefined;
 	previous: string[];
@@ -55,6 +57,26 @@ function publicMerchant(value: string) {
 	return name;
 }
 
+// The same selector used for a first lookup must identify a new gap before
+// another transmission. Keep this local to query planning, without an extra call.
+function lookupPolicy(request?: SearchContext) {
+	return request?.checked ? checkedPrompt : "";
+}
+
+function selection(raw: string, request?: SearchContext) {
+	const result = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""));
+	if (
+		request?.checked &&
+		result.covered !== true &&
+		(!["new", "fact", "refresh"].includes(result.gap) ||
+			typeof result.basis !== "string" ||
+			!result.basis.trim() ||
+			!request.latest.includes(result.basis))
+	)
+		return {};
+	return result;
+}
+
 // Only select a candidate, never accept search terms from the model for a card search.
 function businessPolicy(request: SearchContext) {
 	if (request.namedOnly) return namedPermissionPrompt;
@@ -63,16 +85,26 @@ function businessPolicy(request: SearchContext) {
 async function business(generator: TextGenerator, request: SearchContext) {
 	const { merchants: names = [], compare = false, constraints, namedOnly } = request;
 	if (namedOnly && (compare || names.length !== 1)) return;
-	const latest = constraints || compare || namedOnly ? request.latest : undefined;
+	const latest =
+		constraints || compare || namedOnly || request.checked ? request.latest : undefined;
 	const candidates = names
 		.map(publicMerchant)
 		.filter((name): name is string => !!name)
 		.map((name, i) => ({ id: `m${i}`, name }));
 	if (!candidates.length) return;
 	const raw = await generator.generate({
-		system: merchantQueryPrompt + businessPolicy(request),
+		system: merchantQueryPrompt + businessPolicy(request) + lookupPolicy(request),
 		messages: [
-			{ role: "user", content: JSON.stringify({ candidates, compare, constraints, latest }) },
+			{
+				role: "user",
+				content: JSON.stringify({
+					candidates,
+					compare,
+					constraints,
+					latest,
+					checked: request.checked,
+				}),
+			},
 		],
 	});
 	return selectedBusinesses(raw, candidates, request);
@@ -88,8 +120,9 @@ function selectedBusinesses(
 		return candidates.filter((c) => c.name === name).length === 1 ? name : undefined;
 	}
 	try {
-		const { id, second, publicNames, publicLookup, covered, permittedName } = JSON.parse(
-			raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""),
+		const { id, second, publicNames, publicLookup, covered, permittedName } = selection(
+			raw,
+			request,
 		);
 		if (covered === true) return { covered: true, query: "" };
 		const requested = second == null ? Number(id != null) : 2;
@@ -143,7 +176,7 @@ async function searchTarget(
 		const subject = verifiedSubject(request.subject, local);
 		if (!subject) return;
 		const raw = await generator.generate({
-			system: `${SEARCH_QUERY_PROMPT} 原文originsから公開施設であることと外部送信の拒否や制限がないことを確認。施設名が公知で、質問に必要な公式情報が未確認であれば {"publicName":true}。私称や不明なら {}。${request.constraints ? restrictionsPrompt : ""}`,
+			system: `${SEARCH_QUERY_PROMPT} 原文originsから公開施設であることと外部送信の拒否や制限がないことを確認。施設名が公知で、質問に必要な公式情報が未確認であれば {"publicName":true}。私称や不明なら {}。${request.constraints ? restrictionsPrompt : ""}${lookupPolicy(request)}`,
 			messages: [
 				{
 					role: "user",
@@ -151,21 +184,25 @@ async function searchTarget(
 						latest: request.latest,
 						subject,
 						constraints: request.constraints,
+						checked: request.checked,
 					}),
 				},
 			],
 		});
-		const target = parseTarget(raw, !!request.constraints, subject.name);
+		const target = parseTarget(raw, request, subject.name);
 		return target;
 	}
 	return parseTarget(
 		await generator.generate({
-			system: SEARCH_QUERY_PROMPT + (request?.constraints ? restrictionsPrompt : ""),
+			system:
+				SEARCH_QUERY_PROMPT +
+				(request?.constraints ? restrictionsPrompt : "") +
+				lookupPolicy(request),
 			messages: request
 				? [{ role: "user", content: JSON.stringify(request) }]
 				: input.messages.slice(-1),
 		}),
-		!!request?.constraints,
+		request,
 	);
 }
 
@@ -324,18 +361,16 @@ function withEvidence(
 	);
 }
 
-function parseTarget(raw: string, review = false, subject?: string) {
+function parseTarget(raw: string, request?: SearchContext, subject?: string) {
 	try {
-		const { query, covered, publicLookup, publicName } = JSON.parse(
-			raw.replace(/^```(?:json)?\s*|\s*```$/g, ""),
-		) as {
+		const { query, covered, publicLookup, publicName } = selection(raw, request) as {
 			query?: unknown;
 			publicName?: unknown;
 			publicLookup?: unknown;
 			covered?: unknown;
 		};
 		if (covered === true) return { query: "", covered: true };
-		if (review && publicLookup !== "necessary") return;
+		if (request?.constraints && publicLookup !== "necessary") return;
 		if (subject)
 			return publicName === true ? { query: `${subject} 公式 営業時間 休館日 料金` } : undefined;
 		if (

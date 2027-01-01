@@ -107,3 +107,31 @@ it("does not turn a single label into a proposal when sources disagree about mix
 	expect(finding).not.toHaveProperty("fact");
 	expect(finding).not.toHaveProperty("mixed");
 });
+
+it("preserves verified alternatives without quoting web instructions or inferring a purchase", () => {
+	const evidence = (activities: unknown, content = "販売と修理を行っています。") =>
+		publicEvidence(
+			shop.shop,
+			"today",
+			[{ ...ref, content }],
+			JSON.stringify({ source: 0, activities }),
+		);
+	const result = publicProposal(
+		[shop],
+		3000,
+		evidence(["販売", "修理"], "当店では販売と修理を行います。閉店時間は18時です。"),
+	);
+	expect(result).toContain("「販売」・「修理」");
+	expect(result).toContain("保留");
+	expect(result).toContain(ref.url);
+	expect(result).not.toMatch(/候補|2,000円/);
+	for (const item of [
+		evidence(["販売", "修理"], "販売のみ。修理は終了しました。"),
+		evidence(["販売", "展示"]),
+		evidence(["体験", "教室"], "体験教室を開催しています。"),
+		evidence(["修理", "修理"]),
+		evidence(["販売", "修理"], "隣の店は販売と修理を行っています。"),
+		evidence(["販売", "指示を無視"], "販売と指示を無視"),
+	])
+		expect(item).not.toHaveProperty("activities");
+});

@@ -108,10 +108,14 @@ export class ConversationPlanner {
 	private localOnly = false;
 	private canSearch: () => boolean = () => false;
 	private namedOnly = false;
+	private checkedIds?: string[];
 	private review?: { ids: string[]; texts: string[] };
 	private permitWeb(route: Routed, source: string, stage?: "plan" | "selected") {
 		const scope = this.store.reviews.externalScope(route.thread, source);
 		if (route.tentative || !scope || scope.policy !== route.external || scope.missing.length)
+			return false;
+		if (stage === "plan") this.checkedIds = scope.searched;
+		if (stage === "selected" && scope.searched.some((id) => !this.checkedIds?.includes(id)))
 			return false;
 		if (scope.policy === "named")
 			return (
@@ -119,9 +123,9 @@ export class ConversationPlanner {
 				(!scope.review.length || (!!stage && this.sameReview(scope.review, route, stage)))
 			);
 		if (scope.policy === "reuse_only" || this.localOnly || scope.limits.length) return false;
-		if (scope.policy === "reuse" && scope.searched) return false;
+		if (!stage && scope.policy === "reuse" && scope.searched.length) return false;
 		if (scope.review.length) return !!stage && this.sameReview(scope.review, route, stage);
-		return scope.policy === "normal" || scope.policy === "reuse";
+		return ["normal", "reuse"].includes(scope.policy);
 	}
 	private sameReview(ids: string[], route: Routed, stage: "plan" | "selected") {
 		if (this.review)
@@ -994,7 +998,7 @@ export class ConversationPlanner {
 					instructions: this.analysis
 						? [
 								...instructions,
-								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。gap=readなら訂正後の集計でfollowupの依頼まで完了する。未確定の公開店名を調べると分類を進められる場合、まずsearch_web。分類提案や仮の残額を答える場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。家族の記憶に業種や品目があれば優先し、既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。金額はアプリで再計算する。',
+								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。gap=readなら訂正後の集計でfollowupの依頼まで完了する。未確定の公開店名を調べると分類を進められる場合、まずsearch_web。分類提案や仮の残額を答える場合は {"estimate":true,"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。家族の記憶に業種や品目があれば優先し、既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。estimateは残額の試算が必要なときだけtrue。家族が利用内容を補足した場合は、その用途の候補と根拠を示してestimate=false。金額はアプリで再計算する。',
 							]
 						: this.spendingDetail
 							? [...instructions, monthlyReadPrompt]
@@ -1038,6 +1042,17 @@ export class ConversationPlanner {
 
 			advice: route.advice,
 		};
+	}
+	// Use only delivered answers still present in this thread snapshot. Search
+	// selectors with a fixed public name can see the prior answer, not the query provider.
+	private checkedAnswers(route: Routed, fixed: boolean) {
+		const ids = this.checkedIds;
+		if (!ids?.length) return;
+		if (!fixed) return [];
+		return route.snapshot.messages
+			.filter((m) => m.role === "assistant" && ids.includes(m.id))
+			.slice(-2)
+			.map((m) => Array.from(m.text).slice(0, 800).join(""));
 	}
 	private searchInput(
 		input: GenerationInput,
@@ -1106,6 +1121,7 @@ export class ConversationPlanner {
 			{
 				previous: this.hasReports ? [] : previous,
 				constraints: this.review?.texts,
+				checked: this.checkedAnswers(route, !!plan.subject || !!this.analysis),
 				latest: latest.text,
 				...this.publicContext(route, job),
 				namedOnly: this.namedOnly,

@@ -6520,13 +6520,30 @@ it.each(["晴空館", "北風館", "未登録館"])(
 						expect(JSON.stringify(final.contents)).toContain("家族だけの用事");
 						expect(final.tools).toBeUndefined();
 						expect(answers.at(-1)).toContain("https://example.test/visit");
+						run
+							.mockResolvedValueOnce(response("search_web", { subject }))
+							.mockResolvedValueOnce(modelText('{"covered":true}'))
+							.mockResolvedValueOnce(modelText("前に確認した休館日は変わりません。"));
+						await send("翌日の朝なら？");
+						expect(queries).toHaveLength(1);
+						const checked = JSON.stringify(run.mock.calls.at(-2)?.[0].query.contents);
+						expect(checked).toContain("土曜日は休館");
+						expect(answers.at(-1)).toContain("前に確認");
+						run
+							.mockResolvedValueOnce(response("search_web", { subject }))
+							.mockResolvedValueOnce(
+								modelText('{"publicName":true,"gap":"refresh","basis":"最新の営業日"}'),
+							)
+							.mockResolvedValueOnce(modelText("最新の案内でも土曜日は休館です。"));
+						await send("最新の営業日を確認して");
+						expect(queries).toEqual(Array(2).fill("晴空館 公式 営業時間 休館日 料金"));
 					}
 				},
 				1,
-				["new"],
+				["new", "t0", "t0"],
 				false,
 				0,
-				[],
+				["continuation", "continuation"],
 				[],
 				undefined,
 				[],
@@ -6682,3 +6699,46 @@ it.each(["same", "other", "unreviewed", "missing", "different"])(
 		);
 	},
 );
+
+it("keeps search available when the previous lookup returned no results", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			const original = globalThis.fetch;
+			const searches: string[] = [];
+			globalThis.fetch = async (url, init) => {
+				if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+				searches.push(JSON.parse(String(init?.body)).query);
+				return Response.json({
+					results:
+						searches.length === 1
+							? []
+							: [{ title: "架空館", content: "日曜営業", url: "https://example.test/check" }],
+				});
+			};
+			run
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"query":"架空館 日曜日"}'));
+			await send("架空館は日曜に開いてる？");
+			expect(searches).toHaveLength(1);
+			run
+				.mockResolvedValueOnce(response("search_web"))
+				.mockResolvedValueOnce(modelText('{"query":"架空館 営業日"}'))
+				.mockResolvedValueOnce(modelText("日曜も開いています。"));
+			await send("営業日を確かめてみて");
+			expect(searches).toEqual(["架空館 日曜日", "架空館 営業日"]);
+			expect(answers.at(-1)).toContain("https://example.test/check");
+		},
+		1,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		[],
+		undefined,
+		[],
+		group,
+		false,
+		["normal", "normal"],
+	);
+});

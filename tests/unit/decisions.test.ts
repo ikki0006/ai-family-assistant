@@ -1747,7 +1747,7 @@ it("keeps suggestions local even if an external hint contradicts a family-only r
 });
 
 it("keeps explicit family requests ahead of uncertain feature feedback", async () => {
-	for (const choice of ["remember", "spending", "preferences"]) {
+	for (const choice of ["remember", "spending", "preferences", "tools", "memories"]) {
 		const decide = vi.fn().mockResolvedValue({
 			...result,
 			directed_to_bot: yes,
@@ -1757,5 +1757,17 @@ it("keeps explicit family requests ahead of uncertain feature feedback", async (
 		const route = await routeConversation(input, { decide });
 		expect(route.intent).toBe(choice);
 		expect(route.improvement).toBeUndefined();
+	}
+});
+
+it("clarifies ambiguous feature feedback before an immediate action", async () => {
+	for (const choice of ["once", "forget", "read_link"]) {
+		const decide = vi.fn().mockResolvedValue({
+			...result,
+			directed_to_bot: yes,
+			intent: { choice, confidence: 1 },
+			improvement_request: { noul: 0.7, confidence: 0.8 },
+		});
+		expect(await routeConversation(input, { decide })).toMatchObject({ improvement: "ask" });
 	}
 });

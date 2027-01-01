@@ -724,6 +724,13 @@ function investigationRoute(
 			}
 		: { mode: "read", ...anchor };
 }
+function selectedIntent(intent?: { choice: string; confidence: number }) {
+	if (!intent || !(intent.confidence >= 0.9)) return;
+	return Object.keys(intentCriteria).find(
+		(key): key is NonNullable<Route["intent"]> =>
+			key !== "other" && key !== "investigate" && key === intent.choice,
+	);
+}
 function responseRoute(
 	read: { noul: number; confidence: number },
 	improvement?: { noul: number; confidence: number },
@@ -732,19 +739,16 @@ function responseRoute(
 	if (certain(read)) return { mode: "read" };
 	if (improvement && certain(improvement)) return { mode: "respond", improvement: "consult" };
 	const mixed = improvement && certain(improvement, 0.6, 0.6);
-	if (intent && intent.confidence >= 0.9) {
-		const choice = Object.keys(intentCriteria).find(
-			(key): key is NonNullable<Route["intent"]> =>
-				key !== "other" && key !== "investigate" && key === intent.choice,
-		);
-		if (choice && (!mixed || ["preferences", "remember", "spending", "household"].includes(choice)))
-			return {
-				...(mixed ? { approval: true } : {}),
-				mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
-					? "respond"
-					: "read",
-				intent: choice,
-			};
+	const choice = selectedIntent(intent);
+	// A tentative improvement request cannot authorize a one-off action, deletion or URL fetch.
+	if (choice && !(mixed && ["once", "forget", "read_link"].includes(choice))) {
+		return {
+			...(mixed ? { approval: true } : {}),
+			mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
+				? "respond"
+				: "read",
+			intent: choice,
+		};
 	}
 	if (mixed) return { mode: "respond", improvement: "ask" };
 	return { mode: "respond" };

@@ -199,7 +199,7 @@ pnpm eval:agent --compare "$baseline"
 
 同じ手動ワークフローで `conversation` と [ケースID](../tests/evals/live.ts) を1つ選ぶ。`previous` と `candidate` は空欄にする。A1はタスクと休館、B1は店の調査と分類案、C1は前置き付きの明細要求、D1は単純照会。再発した「手元の情報の見落とし」はC2〜4、「調べずに聞き返した」はB2と検索拒否のP群を対にして検証する。自動改善では既存の反復判定から固定仕様を作り、架空の成功例・反例の追加を求める。評価器の変更と実モデルの起動は自動化しない。
 
-- mainの会話処理を使う。ローカルDBと模擬LINE・模擬検索で受信から回答まで通し、通常のCIは推論も固定する。手動実行時のみNode経由で実モデルを使う。判定・生成を合計した上限は8回。全て生成の単価で見積もり、予算を照会できなければ未判定で止める。
+- mainの会話処理を使う。ローカルDBと模擬LINE・模擬検索で受信から回答まで通し、通常のCIは推論も固定する。手動実行時のみNode経由で実モデルを使う。判定・生成を合計した上限は登録済みの通し評価（FULL-SK01〜32）が32回、部分観測や短い評価は8回。全て生成の単価で見積もり、予算を照会できなければ未判定で止める。
 - C5は月次のカード照会に続き、月とカードと宛名を省いて分類を相談する。対象の集計を再取得し、実際の利用先と費目の候補を提示できたときだけ成功とする。再提出要求、再集計のみ、無断の変更は失敗とする。
 - B4はB1と同じ質問・金額で、架空の店名だけを公知の企業名に置き換えた対照試験。取引も検索結果も架空のままにする。検索段階の `notSelected` は未選択、`noTarget` は検索対象を確定できず、`selected` は選択後に未送信、`sent` は模擬検索に送信、`included` は検索資料を回答入力に採用したことを示す。
 - [採点](../tests/evals/replay.ts)では返信、参照、送信先・検索語、操作、タスク・リスト・通知・対象月の試験データを確認する。提案内容・再提出要求・金額表記は架空のケースに合わせた簡易判定。推論回数と所要時間には話題再開の最初の照会も含む。
@@ -209,7 +209,7 @@ pnpm eval:agent --compare "$baseline"
 ### 認証情報と費用
 
 - 既存のActions変数 `CLOUDFLARE_ACCOUNT_ID` とSecret `CF_IMPROVEMENT_GATEWAY_TOKEN` を使う。予算確認と推論に同じトークンを使う。コード生成側でもアカウントの分析情報を読み取れるため、対象はこのアカウントに限定する。Worker・Buildには追加しない。
-- 推論前に毎回[Cloudflare GraphQL Analytics](https://developers.cloudflare.com/ai-gateway/observability/analytics/)で共有Gatewayの24時間・31日分の費用を取得する。[Terraformの設定](../infra/ai.tf)の2 USD・40 USDから各費用を引き、どちらも評価8回分の見積もりと0.10 USDの余裕がある場合だけ進む。結果が空・不明なら停止。Analyticsはサンプリングと遅延があるため、同時利用を含む厳密な請求上限ではない。
+- 推論前に毎回[Cloudflare GraphQL Analytics](https://developers.cloudflare.com/ai-gateway/observability/analytics/)で共有Gatewayの24時間・31日分の費用を取得する。[Terraformの設定](../infra/ai.tf)の2 USD・40 USDから各費用を引き、どちらも評価の上限回数分の見積もりと0.10 USDの余裕がある場合だけ進む。結果が空・不明なら停止。Analyticsはサンプリングと遅延があるため、同時利用を含む厳密な請求上限ではない。
 - プロンプト評価はmainのみ4回、比較時8回まで。リトライなし。入力はリクエスト全体で20,000バイト以内、見積もりは1バイト1トークンに1,024トークンを加算。Heliumは出力512トークンまで。リポジトリ設定の単価で8回分を見積もると返信なし約0.017 USD、Heliumを使う各評価は約0.283 USD。Gatewayの制限も適用される。
 - ローカルでは信頼済みのmainで同じ2つの環境変数を用意し、`pnpm eval:live --symptom plain` または `pnpm eval:live --symptom silent --candidate <SHA>` を明示的に実行する。候補のコミットは事前にfetchする。通常の `pnpm verify` はモックだけを使う。
 

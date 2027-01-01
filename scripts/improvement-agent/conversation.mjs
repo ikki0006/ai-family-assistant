@@ -167,12 +167,22 @@ export function observe(data, probe, seen, calls) {
 	seen.push(observation);
 }
 
+function trialSettings(id, scenario, probe) {
+	return {
+		testTimeout: scenario ? 480000 : 100000,
+		testNamePattern: scenario
+			? `secretary scenario ${scenario.id}$`
+			: probe
+				? `secretary probe ${id}$`
+				: `conversation trial ${id}$`,
+	};
+}
 export async function trial(id, config, fetcher) {
 	const scenario = scenarioRecorder(id);
 	const probe = await probeFor(id);
 	const seen = [];
 	if (!scenario && !probe && !(await caseIds()).includes(id)) throw Error();
-	const { meter, infer } = liveBudget(config, "conversation", fetcher);
+	const { meter, infer } = liveBudget(config, scenario ? "scenario" : "conversation", fetcher);
 	const decisions = [];
 	let result;
 	function report(url, data) {
@@ -192,6 +202,15 @@ export async function trial(id, config, fetcher) {
 	async function service(request) {
 		try {
 			const data = await request.json();
+			if (
+				scenario &&
+				request.url === "https://eval.invalid/begin" &&
+				!meter.calls &&
+				!meter.reason
+			) {
+				scenario.begin();
+				return new Response(null, { status: 204 });
+			}
 			if (request.url !== "https://eval.invalid/infer") return report(request.url, data);
 			if (result || data.provider !== "google-ai-studio") throw Error();
 			const model = resolveModel(data);
@@ -212,12 +231,7 @@ export async function trial(id, config, fetcher) {
 			config: false,
 			watch: false,
 			silent: true,
-			testTimeout: 100000,
-			testNamePattern: scenario
-				? `secretary scenario ${scenario.id}$`
-				: probe
-					? `secretary probe ${id}$`
-					: `conversation trial ${id}$`,
+			...trialSettings(id, scenario, probe),
 		},
 		{
 			plugins: [
@@ -286,7 +300,7 @@ if (import.meta.main && process.argv[2] === "--scenarios") {
 			? !prefix.reason
 			: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
 	const summary = scenario
-		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: "secretary-v1", sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: "secretary-v2", sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
 		: prefix
 			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
 			: result

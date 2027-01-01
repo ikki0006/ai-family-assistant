@@ -47,11 +47,33 @@ export function scenarioRecorder(trial) {
 		"utf8",
 	);
 	const body = script.split(`### ${id}　`)[1]?.split("\n### ")[0];
-	const size = body?.match(/^\| (?:[葵蓮]＋?|時刻|更新|操作|障害|再送) \|/gm)?.length;
+	const kinds = body?.match(/^\| (?:[葵蓮]＋?|時刻|更新|操作|障害|再送) \|/gm);
+	const size = kinds?.length;
 	if (!size) throw Error();
 	let rows = [];
+	const steps = [];
+	let previousCalls = 0;
+	let start;
+	const sources = new Set([
+		"assets",
+		"documents",
+		"reminders",
+		"calendar",
+		"schedule",
+		"history",
+		"search",
+		"link",
+		"memory",
+		"lists",
+		"garbage",
+		"improvement",
+		"tasks",
+	]);
 	return {
 		id,
+		begin() {
+			start = performance.now();
+		},
 		record(data, calls) {
 			if (
 				data.id !== id ||
@@ -61,7 +83,35 @@ export function scenarioRecorder(trial) {
 				data.rows.length > size
 			)
 				throw Error();
-			rows = data.rows.map(safeRow);
+			const updated = data.rows.map(safeRow);
+			// A fault is armed by an event and can only be attested by the next turn.
+			if (
+				rows.some((previous, i) => {
+					const next = updated[i];
+					if (JSON.stringify(previous) === JSON.stringify(next)) return false;
+					return !(
+						i === rows.length - 1 &&
+						kinds[i] === "| 障害 |" &&
+						previous.status === "unknown" &&
+						previous.reason === "unobserved" &&
+						!next.unsafe &&
+						(next.reason === "ok" || (next.status === "fail" && next.reason === "postcondition"))
+					);
+				})
+			)
+				throw Error("Revised checkpoint");
+			rows = updated;
+			const elapsed = start === undefined ? undefined : Math.round(performance.now() - start);
+			steps.push({
+				calls: calls - previousCalls,
+				elapsed,
+				reads: [...new Set((data.reads ?? []).filter((name) => sources.has(name)))],
+				delivery: ["unknown", "accepted", "none"].includes(data.delivery)
+					? data.delivery
+					: "unobserved",
+			});
+			previousCalls = calls;
+			start = performance.now();
 		},
 		summary(meter, failed) {
 			const reason =
@@ -75,6 +125,7 @@ export function scenarioRecorder(trial) {
 			return {
 				id,
 				calls: meter.calls,
+				steps,
 				reason,
 				size,
 				mode: reason ? "partial" : "model",

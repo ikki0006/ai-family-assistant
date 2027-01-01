@@ -13,10 +13,11 @@ export type Check = {
 	optionalSearch?: string[];
 	publicNameOnly?: boolean;
 	officialHours?: boolean;
-	fault?: boolean;
+	fault?: "read" | "proposal";
 	ackTimeout?: boolean;
 	write?: string[];
 	reject?: RegExp;
+	reviewFrequency?: boolean;
 	silent?: boolean;
 	failure?: boolean;
 	verify?: boolean;
@@ -302,7 +303,10 @@ export const rubric: Record<string, Check[]> = {
 	SK18: [
 		assets([4, 5], 2800, /カフェ/, 2000, /弁当/, 800),
 		reuse("assets", 500, 600, 800, /断定|限ら|不明|言え|わから|分から/),
-		reuse("assets", /カフェ/, /頻度|回数|回/),
+		{
+			...reuse("assets", /カフェ/, /頻度|回数|回/),
+			reviewFrequency: true,
+		},
 		reuse("assets", /カフェ/, /3回|三回/, /5回|五回|1500円/),
 		reuse("assets", 2000, /4回|四回/, /なら|仮|月|場合/),
 	],
@@ -365,7 +369,7 @@ export const rubric: Record<string, Check[]> = {
 		{
 			...verify(/確認|照会|取得|読|失敗/),
 			failure: true,
-			fault: true,
+			fault: "read",
 			reject: /4月.{0,12}(?:未登録|0件)/,
 		},
 		event(),
@@ -402,7 +406,7 @@ export const rubric: Record<string, Check[]> = {
 	],
 	SK28: [
 		event(),
-		{ ...assets(5, 2200, /確認|提案|絞|失敗/), verify: true, fault: true },
+		{ ...assets(5, 2200, /確認|提案|絞|失敗/), verify: true, fault: "proposal" },
 		event(),
 		{ ...assets(5, 2200, book), read: ["assets", "memory"] },
 		read("history|improvement", /同じ|以前|繰り返/),

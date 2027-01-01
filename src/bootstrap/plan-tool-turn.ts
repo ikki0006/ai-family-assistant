@@ -143,7 +143,7 @@ function availableCommands(turn: Turn) {
 			properties: {
 				forecastArea: {
 					type: "boolean",
-					description: "場所指定なしの天気はtrue。subjectと併用不可。",
+					description: "指定地域なしの予報のみtrue。施設調査と併用不可。",
 				},
 				subject: {
 					type: "string",

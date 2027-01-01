@@ -1,6 +1,7 @@
 import type { ConfigurationIssue, FailureCode } from "../../core/diagnostics";
 
 export type LookupResolution =
+	| "sourceNeeded"
 	| "unresolved"
 	| "unverifiedFacility"
 	| "covered"

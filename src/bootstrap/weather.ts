@@ -90,7 +90,7 @@ export async function forecastSource(zone: Zone) {
 	const data = await readWeather(zone);
 	if (!currentForecast(data, Date.now())) throw Error("Outdated forecast");
 	const rows = [
-		...data.rain.map((r) => `${formatJst(r.at)}から6時間の降水確率${r.chance}%`),
+		...data.rain.map((r) => `${formatJst(r.at)}から6時間の降水確率（雨や雪）${r.chance}%`),
 		...data.temperatures
 			.filter((t) => formatJst(t.at).endsWith(" 09:00"))
 			.map((t) => `${formatJst(t.at).slice(0, 10)}の代表地点の予想最高気温${t.c}℃`),

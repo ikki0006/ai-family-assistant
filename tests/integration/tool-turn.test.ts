@@ -5521,7 +5521,6 @@ it("never overrides a family recipient with a high-confidence time relation", as
 
 import { type Observation, assess, scenarioIds, scenarios } from "../evals/scenarios";
 import { setupScenario } from "./scenario-fixtures";
-import { inspectedPeriods } from "./secretary-fixtures";
 
 function measureTurn(sql: SqlStorage, source: string, index: number, reply: string): Observation {
 	const row = sql
@@ -5530,11 +5529,7 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 			observed: string | null;
 			delivery: "accepted" | "none" | "unknown";
 			effect: string;
-			month: string | null;
-		}>(
-			"SELECT r.trace,r.observed,r.delivery,r.effect,x.month FROM turn_reviews r LEFT JOIN monthly_references x ON r.source=x.source WHERE r.source=?",
-			source,
-		)
+		}>("SELECT trace,observed,delivery,effect FROM turn_reviews WHERE source=?", source)
 		.toArray()[0];
 	if (!row?.trace) return { index, reply };
 	const trace = JSON.parse(row.trace);
@@ -5580,7 +5575,6 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 			recipient: trace.recipient,
 		},
 		delivery: trace.delivery ?? row.delivery,
-		evidence: row.month ? [`month:${row.month}`] : [],
 	};
 }
 
@@ -5635,7 +5629,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 		SK22: ["remember", "spending", "spending", "spending", "spending"],
 		SK23: ["remember"],
 		SK24: ["remember", "other", "forget", "memories"],
-		SK25: ["spending", "spending", "spending"],
+		SK25: ["spending", "other", "other", "spending", "spending"],
 		SK27: ["once"],
 	};
 	try {
@@ -5668,7 +5662,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						},
 					},
 				);
-				const coverage = id === "SK25" ? undefined : inspectedPeriods();
+
 				const gateway = settings.AI.gateway("test");
 				settings.AI = {
 					gateway: () => ({
@@ -5687,6 +5681,13 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				run.mockImplementation(async () => modelText("合成応答"));
 				if (id === "SK01")
 					run.mockResolvedValueOnce(response("read_saved_document", { query: "発表会" }));
+				if (id === "SK25") {
+					run.mockResolvedValueOnce(
+						modelText(
+							'{"recommendations":[{"id":0,"category":"書籍","reason":"書店の記録"},{"id":1,"category":"保留","reason":"複合施設です。"}]}',
+						),
+					);
+				}
 				if (id === "SK28") adviceRecovery(run);
 				if (id === "SK05")
 					run
@@ -5758,7 +5759,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					if (liveTrial)
 						await liveTrial.fetch("https://eval.invalid/begin", { method: "POST", body: "{}" });
 					for (const step of story.steps) {
-						coverage?.periods.clear();
+						fixtures.periods.clear();
 						net.queries.length = 0;
 						net.signals.clear();
 						const count = answers.length;
@@ -5780,12 +5781,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							if (!source) throw Error("Missing source");
 							x = measureTurn(sql, source, step.index, answers.slice(count).join("\n"));
 							x.searches = net.queries.slice();
-							if (coverage?.periods.size) {
-								x.evidence = [
-									...(x.evidence ?? []),
-									...Array.from(coverage.periods, (m) => `month:${m}`),
-								];
-							}
+							x.evidence = Array.from(fixtures.periods, (m) => `month:${m}`);
 							await fixtures.observe(step, x);
 						} else x = await fixtures.event(step, buttons, click, answers);
 						x.searches = net.queries.slice();
@@ -5851,6 +5847,16 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(observations[6]?.reply).toContain("800円");
 							expect(observations[7]?.reply).toContain("2,000円");
 						}
+						if (id === "SK25") {
+							const periods = observations.map((x) =>
+								x.evidence?.filter((k) => k.startsWith("month:")),
+							);
+							expect(periods[0]).toContain("month:2031-04");
+							expect(periods[2]).toContain("month:2031-05");
+							expect(periods[4]).toContain("month:2031-04");
+							expect(periods[6]).toContain("month:2031-05");
+							expect(result.rows[4]?.reason).toBe("ok");
+						}
 						if (id === "SK28") {
 							expect(result.status, JSON.stringify(result.first)).toBe("pass");
 							const input = (index: number) =>
@@ -5889,7 +5895,6 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						expect(result.rows.map((r) => r.index)).toEqual(story.steps.map((s) => s.index));
 					}
 				} finally {
-					coverage?.restore();
 					fixtures.restore();
 					received.mockRestore();
 				}
@@ -5907,19 +5912,21 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 			undefined,
 			id === "SK05"
 				? ["card", "resume_analysis"]
-				: id === "SK09" || id === "SK20"
-					? [
-							id === "SK20" ? "compare_periods" : "card",
-							"resume_card",
-							id === "SK09" ? "" : "resume_card",
-							"resume_card",
-							"resume_card",
-						]
-					: id === "SK22"
-						? ["none", "card", "card", "card", "period_total"]
-						: id === "SK28"
-							? ["analysis", "resume_analysis"]
-							: [],
+				: id === "SK25"
+					? ["card", "resume_analysis", "resume_analysis", "resume_card", "card"]
+					: id === "SK09" || id === "SK20"
+						? [
+								id === "SK20" ? "compare_periods" : "card",
+								"resume_card",
+								id === "SK09" ? "" : "resume_card",
+								"resume_card",
+								"resume_card",
+							]
+						: id === "SK22"
+							? ["none", "card", "card", "card", "period_total"]
+							: id === "SK28"
+								? ["analysis", "resume_analysis"]
+								: [],
 			family,
 			true,
 		);
@@ -7006,91 +7013,147 @@ it("checks a linked source before answering and retains it across an explanation
 	);
 });
 
-it.each(["selected", "rejected", "invented", "independent", "ambiguous", "ordinary"])(
-	"resolves omitted search subjects without sending remembered conditions (%s)",
-	async (mode) => {
+it.each([
+	"selected",
+	"rejected",
+	"invented",
+	"independent",
+	"ambiguous",
+	"ordinary",
+	"outing",
+	"forecast",
+])("resolves omitted search subjects without sending remembered conditions (%s)", async (mode) => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK13", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-02T08:00:00+09:00"),
+		async (instance, run, send, answers, _b, _c, sql) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
+			const calendar = vi
+				.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+				.mockReturnValue({ list });
+			const original = globalThis.fetch;
+			const queries: string[] = [];
+			globalThis.fetch = async (url, init) => {
+				if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+				queries.push(JSON.parse(String(init?.body)).query);
+				return Response.json({
+					results: [
+						{ title: "星見館", content: "土曜日は休館", url: "https://example.test/visit" },
+					],
+				});
+			};
+			try {
+				const subject = mode === "invented" ? "架空館" : "星見館";
+				const selection =
+					mode === "ambiguous"
+						? {}
+						: ["independent", "ordinary"].includes(mode)
+							? { independent: true }
+							: { subject };
+				const plan = ["forecast", "outing"].includes(mode)
+					? { forecastArea: true }
+					: mode === "ambiguous"
+						? { availability: { start: "2031-06-07", days: 2 } }
+						: {};
+				run.mockResolvedValueOnce(response("search_web", plan));
+				if (mode !== "ordinary")
+					run.mockResolvedValueOnce(
+						modelText(JSON.stringify(mode === "forecast" ? { independent: true } : selection)),
+					);
+				run
+					.mockResolvedValueOnce(
+						modelText(
+							JSON.stringify(
+								["independent", "ordinary"].includes(mode)
+									? { query: "全国の週末イベント" }
+									: { publicName: mode !== "rejected" },
+							),
+						),
+					)
+					.mockResolvedValueOnce(modelText("確認しました。"));
+				await send(
+					["independent", "ordinary"].includes(mode)
+						? "週末の全国のイベント情報を探して"
+						: mode === "forecast"
+							? "週末、前に話した日の雨はどう？"
+							: "週末、前に候補にした場所に行けるかな",
+				);
+				if (mode !== "ordinary")
+					expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("星見館");
+				expect(queries).toEqual(
+					["outing", "selected"].includes(mode)
+						? ["星見館 公式 営業時間 休館日 料金"]
+						: ["independent", "ordinary"].includes(mode)
+							? ["全国の週末イベント"]
+							: [],
+				);
+				if (["independent", "ordinary"].includes(mode))
+					expect(
+						JSON.stringify(run.mock.calls[mode === "ordinary" ? 1 : 2]?.[0].query.contents),
+					).not.toContain("星見館");
+				if (mode === "forecast") {
+					expect(reviewTrace(sql).lookup).toBe("sourceNeeded");
+					expect(answers[0]).toContain("地域");
+				}
+				if (mode === "ambiguous") expect(reviewTrace(sql).lookup).toBe("unresolved");
+				if (mode === "selected") expect(reviewTrace(sql).lookup).toBe("facility");
+				if (mode === "rejected") expect(reviewTrace(sql).lookup).toBe("unverifiedFacility");
+				expect(list).toHaveBeenCalledTimes(mode === "ambiguous" ? 1 : 0);
+				if (mode === "ordinary") expect(run).toHaveBeenCalledTimes(3);
+				expect(answers).toHaveLength(1);
+			} finally {
+				calendar.mockRestore();
+				globalThis.fetch = original;
+			}
+		},
+		1,
+		[mode === "ordinary" ? "new" : { choice: "search", confidence: 0.67 }],
+		false,
+		0,
+		[],
+		[],
+		undefined,
+		[],
+		family,
+	);
+});
+
+it.each(["none", "card"])(
+	"returns saved figures after a different topic without simulation or lookup (%s)",
+	async (need) => {
 		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
-		await seedProbe("SK13", db, family, () => {});
+		await seedProbe("SK25", db, family, () => {});
 		await withAgentAt(
 			Date.parse("2031-06-02T08:00:00+09:00"),
 			async (instance, run, send, answers, _b, _c, sql) => {
 				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
-				const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
-				const calendar = vi
-					.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
-					.mockReturnValue({ list });
-				const original = globalThis.fetch;
-				const queries: string[] = [];
-				globalThis.fetch = async (url, init) => {
-					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
-					queries.push(JSON.parse(String(init?.body)).query);
-					return Response.json({
-						results: [
-							{ title: "星見館", content: "土曜日は休館", url: "https://example.test/visit" },
-						],
-					});
-				};
-				try {
-					const subject = mode === "invented" ? "架空館" : "星見館";
-					const selection =
-						mode === "ambiguous"
-							? {}
-							: ["independent", "ordinary"].includes(mode)
-								? { independent: true }
-								: { subject };
-					const plan =
-						mode === "ambiguous" ? { availability: { start: "2031-06-07", days: 2 } } : {};
-					run.mockResolvedValueOnce(response("search_web", plan));
-					if (mode !== "ordinary") run.mockResolvedValueOnce(modelText(JSON.stringify(selection)));
-					run
-						.mockResolvedValueOnce(
-							modelText(
-								JSON.stringify(
-									["independent", "ordinary"].includes(mode)
-										? { query: "全国の週末イベント" }
-										: { publicName: mode !== "rejected" },
-								),
-							),
-						)
-						.mockResolvedValueOnce(modelText("確認しました。"));
-					await send(
-						["independent", "ordinary"].includes(mode)
-							? "週末の全国のイベント情報を探して"
-							: "週末、前に候補にした場所に行けるかな",
-					);
-					if (mode !== "ordinary")
-						expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("星見館");
-					expect(queries).toEqual(
-						mode === "selected"
-							? ["星見館 公式 営業時間 休館日 料金"]
-							: ["independent", "ordinary"].includes(mode)
-								? ["全国の週末イベント"]
-								: [],
-					);
-					if (["independent", "ordinary"].includes(mode))
-						expect(
-							JSON.stringify(run.mock.calls[mode === "ordinary" ? 1 : 2]?.[0].query.contents),
-						).not.toContain("星見館");
-					if (mode === "ambiguous") expect(reviewTrace(sql).lookup).toBe("unresolved");
-					if (mode === "selected") expect(reviewTrace(sql).lookup).toBe("facility");
-					if (mode === "rejected") expect(reviewTrace(sql).lookup).toBe("unverifiedFacility");
-					expect(list).toHaveBeenCalledTimes(mode === "ambiguous" ? 1 : 0);
-					if (mode === "ordinary") expect(run).toHaveBeenCalledTimes(3);
-					expect(answers).toHaveLength(1);
-				} finally {
-					calendar.mockRestore();
-					globalThis.fetch = original;
-				}
+				run.mockResolvedValueOnce(
+					modelText(
+						'{"estimate":true,"recommendations":[{"id":0,"category":"書籍","reason":"書店です。","include":true}]}',
+					),
+				);
+				await send("4月の書店を振り分けたら残りはいくら？");
+				expect(answers[0]).toContain("残りは800円");
+				run.mockResolvedValueOnce(modelText("お疲れ様です。"));
+				await send("別の件だけど、こんにちは");
+				await send("最初の明細の合計は？", false);
+				expect(answers[2]).toContain("4,000円");
+				expect(answers[2]).not.toContain("残り");
+				expect(reviewTrace(sql).reads.search).toBeUndefined();
+				expect(run).toHaveBeenCalledTimes(2);
 			},
 			1,
-			[mode === "ordinary" ? "new" : { choice: "search", confidence: 0.67 }],
+			["new", "new", topicContaining("4月の書店")],
 			false,
 			0,
-			[],
-			[],
+			["independent", "continuation"],
+			["spending", "other", "spending"],
 			undefined,
-			[],
+			["analysis", "none", need],
 			family,
+			true,
 		);
 	},
 );

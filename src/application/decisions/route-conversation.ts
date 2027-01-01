@@ -450,15 +450,45 @@ function resumeRead(
 		return {
 			...r,
 			...link,
-			...(a.relation?.choice === "advice" ? { advice: true } : {}),
+			...priorExplanation(input, a, point, chosen),
 			spendingDetail: monthlyIntent(r) && a.relation?.choice !== "continuation",
 		};
 	if (!chosen && (a.thread.choice === "search" || a.thread.confidence >= topicThreshold)) return;
 	const need = resumeNeed(kind);
 	if (!need) return;
-	if (pointsBack(a)) return { ...link, mode: "read", advice: true, need };
+	if (pointsBack(a, need)) return { ...link, mode: "read", advice: true, need };
 	if (chosen && refersToVerifiedRead(input, a, point))
 		return { ...link, mode: "read", advice: true, need, tentative: true };
+}
+// When the family comes back to a proposal, its source and the reason
+// for the proposal are both relevant. An explicit new read takes precedence.
+function priorExplanation(
+	input: RoutingInput,
+	a: Answers,
+	point: RoutingInput["candidates"][number],
+	chosen: boolean,
+) {
+	if (a.relation?.choice === "advice") return { advice: true as const };
+	if (
+		!chosen ||
+		!input.previous ||
+		input.previous === point.id ||
+		point.matchesTarget !== undefined
+	)
+		return;
+	const prior = point.resume;
+	if (!prior || prior.gap || !proposalPurpose(prior.purpose)) return;
+	if (
+		a.relation?.choice === "continuation" &&
+		pointsBack(a, resumeNeed(prior.kind ?? "")) &&
+		compatiblePriorGoal(a)
+	) {
+		// The link is provisional. Only refresh the verified internal source.
+		return { need: "previous_result" as const, tentative: true as const };
+	}
+}
+function proposalPurpose(purpose: string) {
+	return ["analysis", "resume_analysis", "local", "advice"].includes(purpose);
 }
 // Decisions identified both the same task and its source, but the exact
 // form of the request is uncertain. Refresh just that source before answering.
@@ -554,7 +584,7 @@ function canUsePoint(
 		relation.confidence >= (agrees ? 0.6 : 0.8)
 	);
 }
-function pointsBack({ relation, evidence }: Answers) {
+function pointsBack({ relation, evidence }: Answers, need: Route["need"]) {
 	if (
 		!relation ||
 		relation.confidence < 0.6 ||
@@ -565,8 +595,7 @@ function pointsBack({ relation, evidence }: Answers) {
 		return false;
 	return (
 		["advice", "continuation", "spending_detail"].includes(relation.choice) &&
-		(["resume_analysis", "previous_result"].includes(evidence.choice) ||
-			!!inventory(evidence.choice))
+		(evidence.choice === "previous_result" || evidence.choice === need)
 	);
 }
 function refersTo(kind: string, a: Answers, response: Route) {
@@ -922,8 +951,7 @@ function supplement(input: RoutingInput, a: Answers) {
 		point.goal.speaker !== input.recent.at(-1)?.speaker
 	)
 		return;
-	if (["analysis", "resume_analysis", "local"].includes(point.purpose))
-		return "previous_result" as const;
+	if (proposalPurpose(point.purpose)) return "previous_result" as const;
 }
 function compatiblePriorGoal(answers: Answers) {
 	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))

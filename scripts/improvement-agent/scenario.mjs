@@ -95,9 +95,12 @@ export function scenarioRecorder(trial) {
 		begin() {
 			start = performance.now();
 		},
-		record(data, calls) {
+		record(data, calls, decisionEnd = 0) {
 			if (
 				data.id !== id ||
+				!Number.isInteger(decisionEnd) ||
+				decisionEnd < (steps.at(-1)?.decisionEnd ?? 0) ||
+				decisionEnd > calls ||
 				data.calls !== calls ||
 				!Array.isArray(data.rows) ||
 				data.rows.length !== rows.length + 1 ||
@@ -125,6 +128,7 @@ export function scenarioRecorder(trial) {
 			const elapsed = start === undefined ? undefined : Math.round(performance.now() - start);
 			steps.push({
 				...diagnostics(data),
+				decisionEnd,
 				calls: calls - previousCalls,
 				elapsed,
 				reads: [...new Set((data.reads ?? []).filter((name) => sources.has(name)))],

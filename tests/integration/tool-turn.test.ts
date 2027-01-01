@@ -5964,3 +5964,34 @@ it("explains a delivered answer without consuming an unresolved question or expo
 		["answer"],
 	);
 });
+it.each([false, true])(
+	"only explains consecutive answers even when a thread is resumed (interrupted=%s)",
+	async (interrupted) => {
+		await withAgent(
+			async (_instance, run, send, answers) => {
+				run.mockResolvedValueOnce(modelText("先ほどの案では自転車で10分です。"));
+				await send("駅まで自転車はどうかな", true);
+				if (interrupted) {
+					run.mockResolvedValueOnce(modelText("別件の返事です。"));
+					await send("別件の相談だよ", true, undefined, "U" + "e".repeat(32));
+				}
+				run.mockResolvedValueOnce(modelText("徒歩なら20分です。"));
+				await send("駅まで歩くほうも教えて", true);
+				run.mockResolvedValueOnce(modelText("移動の比較を続けます。"));
+				await send("両方の差は？", false);
+				expect(answers.at(-1)).toContain("移動の比較");
+				const request = run.mock.calls.at(-1)?.[0].query;
+				const body = JSON.stringify(request.contents);
+				expect(body).toContain("徒歩なら20分");
+				expect(body.includes("自転車で10分")).toBe(!interrupted);
+				expect(body).not.toContain("別件の返事");
+				expect(request.tools).toBeUndefined();
+			},
+			0.91,
+			interrupted ? ["new", "new", "t1", "t0"] : ["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation", "continuation"],
+		);
+	},
+);

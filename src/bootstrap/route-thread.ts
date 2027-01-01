@@ -1,5 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { precedingExchange } from "../application/conversation/continuation";
+import { deliveredReplies, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -337,6 +337,12 @@ export async function routeThread(
 			job: effective,
 			directed: !passive || route.directed === true,
 			...scopeOf(passive, route),
+			// Thread history omits interruptions from other speakers and other topics.
+			previousReplies: deliveredReplies(
+				route.replyChain ? snapshot.messages : snapshot.messages.slice(-3),
+				route.replyOnly,
+				(request, answer) => threads.replyThread(request, answer) === thread,
+			),
 			notice,
 			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
 			continues,

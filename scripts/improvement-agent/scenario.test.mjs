@@ -24,12 +24,14 @@ test("registered stories only, a stopped run cannot be promoted to a pass", () =
 			},
 			searches: 2,
 		};
-		recorder.record(data, 2);
+		assert.throws(() => recorder.record(data, 2, 3));
+		recorder.record(data, 2, 1);
 		assert.throws(() => recorder.record(data, 2));
 		const result = recorder.summary(meter, false);
 		total += result.size;
 		assert.deepEqual(result.steps[0].reads, ["assets"]);
 		assert.equal(result.steps[0].calls, 2);
+		assert.equal(result.steps[0].decisionEnd, 1);
 		assert.equal(result.steps[0].route, "read");
 		assert.equal(result.steps[0].searches, 2);
 		assert.throws(() =>

@@ -126,9 +126,12 @@ function decisionSummary(answers) {
 				: direct?.noul >= 0.95 && direct.confidence >= 0.9,
 		recipient: ["assistant", "family", "unclear"].includes(direct?.choice)
 			? direct.choice
-			: "score",
-		confidence:
-			confidence >= 0.95
+			: Number.isFinite(direct?.noul)
+				? "score"
+				: "unknown",
+		confidence: !Number.isFinite(confidence)
+			? "unknown"
+			: confidence >= 0.95
 				? "high"
 				: confidence >= 0.9
 					? "read"
@@ -200,7 +203,7 @@ export async function trial(id, config, fetcher) {
 		if (meter.reason || result) throw Error();
 		if (scenario) {
 			if (url !== "https://eval.invalid/scenario") throw Error();
-			scenario.record(data, meter.calls);
+			scenario.record(data, meter.calls, decisions.length);
 		} else if (url === "https://eval.invalid/observation") {
 			observe(data, probe, seen, meter.calls);
 		} else {

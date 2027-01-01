@@ -129,7 +129,7 @@ async function withAgent(
 	needs: string[] = [],
 	groupId = group,
 	throughQueue = false,
-	policies: string[] = [],
+	policies: (string | { choice: string; confidence: number })[] = [],
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -155,6 +155,7 @@ async function withAgent(
 					const choice = request.query.questions?.relation
 						? (relations.shift() ?? "independent")
 						: "independent";
+					const external = policies.shift() ?? "normal";
 					const intent = intents.shift();
 					const need = needs.shift();
 					const topic = threadChoices.shift() ?? "new";
@@ -166,7 +167,8 @@ async function withAgent(
 							...(request.query.questions?.reply_quality && replyQuality
 								? { reply_quality: { choice: replyQuality, confidence: 1 } }
 								: {}),
-							external: { choice: policies.shift() ?? "normal", confidence: 1 },
+							external:
+								typeof external === "string" ? { choice: external, confidence: 1 } : external,
 							...(need ? { evidence: { choice: need, confidence: 1 } } : {}),
 							relation: { choice, confidence: 1 },
 							thread: {
@@ -6382,6 +6384,59 @@ it.each(["accepted", "missing", "recording", "failed", "interrupted"] as const)(
 			0,
 			["correction", "spending_detail"],
 			Array(3).fill("spending"),
+		);
+	},
+);
+
+it.each(["checked", "omitted", "local"] as const)(
+	"offers public investigation after weak signals but verifies before any network request (%s)",
+	async (variant) => {
+		await withAgent(
+			async (instance, run, send, _answers, _b, _c, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				const requests: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					requests.push(String(init?.body));
+					return Response.json({ results: [] });
+				};
+				run.mockResolvedValueOnce(modelText("予定を確認しています。"));
+				await send("次の休みに科学館へ行きたい");
+				expect(sql.exec("SELECT external FROM turn_reviews").one()).toMatchObject({
+					external: variant === "local" ? "local" : "review",
+				});
+				if (variant === "local") run.mockResolvedValueOnce(modelText("手元の情報で確認しました。"));
+				else
+					run
+						.mockResolvedValueOnce(response("search_web"))
+						.mockResolvedValueOnce(
+							modelText(
+								JSON.stringify({
+									query: "科学館 営業時間",
+									...(variant === "checked" ? { publicLookup: "necessary" } : {}),
+								}),
+							),
+						)
+						.mockResolvedValue(modelText("最新情報は未確認です。"));
+				await send("開館時間を調べて");
+				const tools = JSON.stringify(run.mock.calls[1]?.[0].query.tools);
+				expect(tools).toContain("read_family_assets");
+				expect(tools.includes("search_web")).toBe(variant !== "local");
+				expect(requests.length).toBe(Number(variant === "checked"));
+				expect(JSON.stringify(requests)).not.toContain("次の休み");
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			[],
+			undefined,
+			[],
+			group,
+			false,
+			[{ choice: variant === "local" ? "local" : "normal", confidence: 0.7 }, "normal"],
 		);
 	},
 );

@@ -7,6 +7,7 @@ import {
 	SEARCH_QUERY_PROMPT,
 	candidateEvidencePrompt,
 	merchantQueryPrompt,
+	restrictionsPrompt,
 	searchAdvicePrompt,
 } from "../prompts/search";
 import { holidayUrl } from "../reminder/collection-check";
@@ -18,6 +19,7 @@ import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
+	constraints?: string[] | undefined;
 	previous: string[];
 	onSelection?: (requested: number, selected: number) => void;
 	onMiss?: (position: number) => void;
@@ -56,6 +58,8 @@ async function business(
 	names: readonly string[],
 	compare = false,
 	onSelection?: SearchContext["onSelection"],
+	constraints?: string[],
+	latest?: string,
 ) {
 	const candidates = names
 		.map(publicMerchant)
@@ -63,16 +67,19 @@ async function business(
 		.map((name, i) => ({ id: `m${i}`, name }));
 	if (!candidates.length) return;
 	const raw = await generator.generate({
-		system: merchantQueryPrompt,
-		messages: [{ role: "user", content: JSON.stringify({ candidates, compare }) }],
+		system: merchantQueryPrompt + (constraints ? restrictionsPrompt : ""),
+		messages: [
+			{ role: "user", content: JSON.stringify({ candidates, compare, constraints, latest }) },
+		],
 	});
 	try {
-		const { id, second, publicNames } = JSON.parse(
+		const { id, second, publicNames, publicLookup, covered } = JSON.parse(
 			raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""),
 		);
+		if (covered === true) return { covered: true, query: "" };
 		const requested = second == null ? Number(id != null) : 2;
 		onSelection?.(requested, 0);
-		if (publicNames !== true) return;
+		if (publicNames !== true || (constraints && publicLookup !== "necessary")) return;
 		const selected = candidates.find((c) => c.id === id)?.name;
 		if (!selected || candidates.filter((c) => c.name === selected).length !== 1) return;
 		const other = candidates.find((c) => c.id === second)?.name;
@@ -99,14 +106,22 @@ async function searchTarget(
 	{ query: string; covered?: boolean; subject?: string; other?: string | undefined } | undefined
 > {
 	if (request?.monthly)
-		return business(generator, request.merchants ?? [], request.compare, request.onSelection);
+		return business(
+			generator,
+			request.merchants ?? [],
+			request.compare,
+			request.onSelection,
+			request.constraints,
+			request.constraints ? request.latest : undefined,
+		);
 	return parseTarget(
 		await generator.generate({
-			system: SEARCH_QUERY_PROMPT,
+			system: SEARCH_QUERY_PROMPT + (request?.constraints ? restrictionsPrompt : ""),
 			messages: request
 				? [{ role: "user", content: JSON.stringify(request) }]
 				: input.messages.slice(-1),
 		}),
+		!!request?.constraints,
 	);
 }
 
@@ -265,13 +280,17 @@ function withEvidence(
 	);
 }
 
-function parseTarget(raw: string) {
+function parseTarget(raw: string, review = false) {
 	try {
-		const { query, covered } = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as {
+		const { query, covered, publicLookup } = JSON.parse(
+			raw.replace(/^```(?:json)?\s*|\s*```$/g, ""),
+		) as {
 			query?: unknown;
+			publicLookup?: unknown;
 			covered?: unknown;
 		};
 		if (covered === true) return { query: "", covered: true };
+		if (review && publicLookup !== "necessary") return;
 		if (
 			typeof query === "string" &&
 			query.trim() &&

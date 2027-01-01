@@ -349,3 +349,36 @@ it("requires the model to verify publicity during candidate selection", async ()
 	});
 	expect(search).not.toHaveBeenCalled();
 });
+
+it.each(["needed", "ambiguous", "denied", "single", "covered"])(
+	"rechecks ambiguous restrictions in the existing public query selection (%s)",
+	async (mode) => {
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce(
+				JSON.stringify({
+					query: "架空館 営業時間",
+					id: "m0",
+					publicNames: true,
+					...(mode === "needed" || mode === "single" || mode === "covered"
+						? { covered: mode === "covered", publicLookup: "necessary" }
+						: {}),
+				}),
+			)
+			.mockResolvedValue("回答");
+		const search = vi.fn().mockResolvedValue([]);
+		const reserve = vi.fn().mockResolvedValue(true);
+		await answerWithSearch(input, { generate }, { search }, reserve, 0, {
+			latest: "営業時間を知りたい",
+			constraints: [mode === "denied" ? "外部に出さない" : "週末に行きたい"],
+			previous: [],
+			monthly: mode === "single" || mode === "covered",
+			merchants: ["架空館"],
+		});
+		expect(JSON.stringify(generate.mock.calls[0])).toContain("constraints");
+		expect(JSON.stringify(generate.mock.calls[0])).toContain("営業時間を知りたい");
+		expect(search).toHaveBeenCalledTimes(Number(mode === "needed" || mode === "single"));
+		expect(reserve).toHaveBeenCalledTimes(search.mock.calls.length);
+		expect(JSON.stringify(search.mock.calls)).not.toContain("週末");
+	},
+);

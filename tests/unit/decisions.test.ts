@@ -1298,3 +1298,40 @@ it.each([8, 12])("fits twenty long turns and %i unrelated goals in one decision"
 	);
 	expect(route).toMatchObject({ mode: "read", approval: true, external: "unknown" });
 });
+
+it("uses weak signals for a unique read only, never to resolve an explicit ambiguity", async () => {
+	const context = {
+		...input,
+		passive: false,
+		previous: "internal-thread",
+		recent: [
+			message,
+			{ ...message, id: "answer:old", role: "assistant" as const },
+			{ ...message, id: "current", text: "もう少し掘り下げたい" },
+		],
+		candidates: [
+			{
+				id: "internal-thread",
+				messages: [message],
+				resume: { kind: "spending", purpose: "card", month: "2026-05", gap: null, goal: message },
+			},
+		],
+	};
+	const decide = async (choice: string) =>
+		routeConversation(context, {
+			decide: async () => ({
+				...result,
+				thread: { choice, confidence: 0.7 },
+				intent: { choice: "spending", confidence: 0.74 },
+				relation: { choice: "advice", confidence: 0.68 },
+				evidence: { choice: "resume_analysis", confidence: 0.74 },
+			}),
+		});
+	expect(await decide("new")).toMatchObject({
+		tentative: true,
+		thread: "internal-thread",
+		mode: "read",
+		approval: true,
+	});
+	expect((await decide("ambiguous")).thread).toBeUndefined();
+});

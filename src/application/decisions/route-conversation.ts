@@ -190,9 +190,15 @@ function constrain(route: Route, answers: Answers) {
 	// A history hint can prompt a local check. It cannot choose the topic or authorise a search.
 	if (answers.thread.choice === "search") route.refersBack = true;
 	const policy = answers.external;
-	if (route.mode !== "observe" && (policy || route.need === "local"))
-		route.external =
-			route.need === "local" || policy?.choice === "local" ? "local" : externalPolicy(policy);
+	// A source restriction still applies when we did not select a specific read.
+	if (route.mode === "observe") return route;
+	if (
+		route.need === "local" ||
+		policy?.choice === "local" ||
+		evidenceChoice(answers.evidence) === "local"
+	)
+		route.external = "local";
+	else if (policy) route.external = externalPolicy(policy);
 	return route;
 }
 
@@ -681,6 +687,21 @@ function readRequest(response: Route): Route {
 			return { mode: response.mode };
 	}
 }
+// The model selected the assistant but its recipient score alone was weak.
+// Only corroborate with the same speaker, delivered answer, topic and relation.
+// Carry the topic to the read planner, never infer a source or an operation.
+function followsAnswer(input: RoutingInput, { directed_to_bot, relation }: Answers, topic: string) {
+	return (
+		directed_to_bot.choice === "assistant" &&
+		directed_to_bot.confidence > 0 &&
+		!!relation &&
+		relation.confidence >= 0.6 &&
+		["continuation", "advice", "spending_detail"].includes(relation.choice) &&
+		topic === input.previous &&
+		input.candidates.find((c) => c.id === topic)?.matchesTarget !== false &&
+		!!addressedExchange(input)
+	);
+}
 function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {
 		thread,
@@ -690,6 +711,8 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	} = answers;
 	if (input.pending) return { mode: "observe" };
 	const match = matchThread(input, thread);
+	if ("thread" in match && followsAnswer(input, answers, match.thread))
+		return { mode: "read", approval: true, thread: match.thread, directed: true, continued: true };
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= topicThreshold)

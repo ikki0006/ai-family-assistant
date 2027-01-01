@@ -119,3 +119,60 @@ it("keeps weak exceptions local and does not interpret missing policy as authori
 			.external,
 	).toBeUndefined();
 });
+
+it("corroborates a weak assistant choice only for the same person's delivered exchange", async () => {
+	const previous = "internal-thread";
+	const answer = {
+		...message,
+		id: "answer:visit",
+		role: "assistant" as const,
+		text: "入場は午後3時までです。",
+	};
+	const last = { ...message, id: "follow", text: "遅めでも大丈夫かな" };
+	const current = { ...input, previous, recent: [message, answer, last] };
+	const continuation = {
+		...result,
+		directed_to_bot: { choice: "assistant" as const, noul: 0.51, confidence: 0.51 },
+		relation: { choice: "continuation", confidence: 0.71 },
+		intent: { choice: "remember", confidence: 1 },
+	};
+	const route = await routeConversation(current, { decide: async () => continuation });
+	expect(route).toMatchObject({ mode: "read", approval: true, thread: previous });
+	const local = await routeConversation(current, {
+		decide: async () => ({
+			...continuation,
+			external: { choice: "normal", confidence: 1 },
+			evidence: { choice: "local", confidence: 1 },
+		}),
+	});
+	expect(local).toMatchObject({ mode: "read", external: "local" });
+	expect(local.need).toBeUndefined();
+	expect(route.intent).toBeUndefined();
+	expect(route.answered).toBeUndefined();
+	for (const change of [
+		{ directed_to_bot: { choice: "family" as const, noul: 0, confidence: 0.51 } },
+		{ directed_to_bot: { choice: "unclear" as const, noul: 0, confidence: 0.51 } },
+		{ directed_to_bot: { noul: 0.51, confidence: 0.51 } },
+		{ relation: { choice: "independent", confidence: 1 } },
+		{ relation: { choice: "continuation", confidence: 0.59 } },
+		{ thread: { choice: "t0", confidence: 0.79 } },
+		{ thread: { choice: "new", confidence: 1 } },
+	])
+		expect(
+			(await routeConversation(current, { decide: async () => ({ ...continuation, ...change }) }))
+				.mode,
+		).toBe("observe");
+	for (const change of [
+		{ hasQuote: true },
+		{ investigation: true },
+		{ previous: "different" },
+		{ candidates: [{ id: previous, messages: [message, answer], matchesTarget: false }] },
+		{ recent: [message, answer, { ...last, speaker: "another" }] },
+		{ recent: [message, { ...answer, id: "push:notice" }, last] },
+		{ pending: { thread: previous, latest: true, text: "変更しますか？", improvement: false } },
+	])
+		expect(
+			(await routeConversation({ ...current, ...change }, { decide: async () => continuation }))
+				.mode,
+		).toBe("observe");
+});

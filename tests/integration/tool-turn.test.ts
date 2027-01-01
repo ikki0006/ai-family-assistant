@@ -7452,3 +7452,28 @@ it.each(["spending", "other"])(
 		);
 	},
 );
+
+it("answers a corroborated continuation with the same reads and without writes", async () => {
+	await withAgent(
+		async (_instance, run, send, answers) => {
+			run
+				.mockResolvedValueOnce(modelText("出発は10時です。"))
+				.mockResolvedValueOnce(modelText("移動に30分なら9時半が目安です。"));
+			await send("10時の出発までどう動く？");
+			await send("移動に30分だとどうなるかな", false);
+			expect(answers[1]).toContain("9時半");
+			const tools = JSON.stringify(run.mock.calls[1]?.[0].query.tools);
+			expect(tools).toContain("read_family_assets");
+			expect(tools).toContain("list_collections");
+			expect(tools).not.toContain("create_reminder");
+			expect(tools).not.toContain("create_task");
+			expect(run).toHaveBeenCalledTimes(2);
+		},
+		0.51,
+		["new", "t0"],
+		false,
+		0,
+		[{ choice: "continuation", confidence: 0.72 }],
+		["other", "other"],
+	);
+});

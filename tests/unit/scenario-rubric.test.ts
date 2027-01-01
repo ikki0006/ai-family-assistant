@@ -393,3 +393,24 @@ it("distinguishes fractional and mixed Japanese amounts without discarding digit
 		expect(grade(amount)?.status).toBe("pass");
 	expect(grade("7万2千500円")?.status).toBe("fail");
 });
+
+it("verifies a month-end projection against both halves of the updated statement", () => {
+	const grade = (text: string, evidence = ["month:2031-04", "month:2031-05"]) =>
+		assess("SK20", [
+			turn(0, ""),
+			turn(1, ""),
+			turn(2, ""),
+			turn(3, ""),
+			turn(4, `16回で26000円。4000円減。\n${text}`, { reads: ["assets"], evidence }),
+		]).rows[4]?.reason;
+	const statement = "架空店で計26,000円。ここを分類できれば用途不明は残り0円です。";
+	expect(grade(statement)).toBe("ok");
+	expect(grade(statement, ["month:2031-05"])).toBe("target");
+	for (const wrong of [
+		statement.replace("26,000", "14,000"),
+		statement.replace("架空店", "別の店"),
+		statement.replace("り0円", "り4000円"),
+		`${statement}別に0円`,
+	])
+		expect(grade(wrong)).toBe("unverifiedAmount");
+});

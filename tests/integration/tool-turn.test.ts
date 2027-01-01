@@ -7188,9 +7188,11 @@ it.each(["none", "card"])(
 	},
 );
 
-it.each([true, false])(
+it.each([true, false, "replan"])(
 	"keeps verified public evidence through an indirect answer to an optional question (%s)",
-	async (question) => {
+	async (mode) => {
+		const replan = mode === "replan";
+		const question = mode !== false;
 		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
 		await seedProbe("SK13", db, family, () => {});
 		await withAgentAt(
@@ -7213,6 +7215,14 @@ it.each([true, false])(
 					});
 				};
 				try {
+					if (replan)
+						run.mockResolvedValueOnce(
+							response(
+								"search_web",
+								{ subject: "森の広場" },
+								{ name: "search_web", args: { subject: "星見館" } },
+							),
+						);
 					run
 						.mockResolvedValueOnce(response("search_web", { subject: "星見館" }))
 						.mockResolvedValueOnce(modelText('{"publicName":true}'))

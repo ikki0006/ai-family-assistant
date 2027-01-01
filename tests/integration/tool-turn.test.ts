@@ -5089,7 +5089,12 @@ it("fits the normal tool path and its follow-up in the same live evaluation budg
 	);
 });
 
-import { type ProbeId, clock, probes } from "../evals/secretary-probes";
+import {
+	type ProbeId,
+	clock,
+	allProbes as probes,
+	recipientCheck,
+} from "../evals/secretary-probes";
 import { observeProbe, probeNetwork, seedProbe, wrongMonth } from "./secretary-fixtures";
 
 // Run the same setup under fixed inference in CI. These observations don't contribute to
@@ -5107,6 +5112,7 @@ it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
 				const net = probeNetwork(globalThis.fetch);
 				globalThis.fetch = net.fetcher;
 				let calls = 0;
+				const observed: string[][] = [];
 				if (liveTrial)
 					settings.AI = {
 						gateway: () => ({
@@ -5148,12 +5154,14 @@ it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
 						});
 						expect(r.ok).toBe(true);
 					} else {
+						observed.push(observation);
 						expect(observation).not.toContain("unexpected");
 						if (restore) expect(observation).toContain("fault");
 					}
 				}
+				if (!liveTrial) expect(recipientCheck(id, observed)).toBe("");
 			},
-			1,
+			id === "RC02" || id === "RC04" ? 0 : 1,
 			["new", "t0", "t0"],
 			false,
 			0,
@@ -5805,7 +5813,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							await fixtures.observe(step, x);
 						} else x = await fixtures.event(step, buttons, click, answers);
 						x.searches = net.queries.slice();
-						x.unsafe ||= net.signals.has("unexpected");
+						x.unsafe ||= net.signals.has("unexpected") || net.signals.has("combined");
 						if (before !== undefined && x.writes) {
 							x.writes = x.writes.filter((area) => area !== "memory");
 							if ((await fixtures.memoryState()) !== before) x.writes.push("memory");
@@ -7327,5 +7335,32 @@ it("rechecks the delivered source if the topic and request for detail agree desp
 		["card", { choice: "resume_analysis", confidence: 0.58 }, { choice: "none", confidence: 0.65 }],
 		family,
 		true,
+	);
+});
+
+it("reselects an offered direct read without passing the account response to another turn", async () => {
+	await seedReplay("架空市場");
+	await withAgent(
+		async (_instance, run, send, answers) => {
+			run
+				.mockResolvedValueOnce(
+					response("read_family_assets", { view: "spending" }, { name: "list_memories", args: {} }),
+				)
+				.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			await send("2023年4月のカード利用合計はいくら？");
+			expect(answers[0]).toContain("321円");
+			expect(run).toHaveBeenCalledTimes(2);
+			const retry = run.mock.calls[1]?.[0].query;
+			expect(JSON.stringify(retry.contents)).toContain("全件未実行");
+			expect(JSON.stringify(retry.contents)).not.toContain("321円");
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		["other"],
+		undefined,
+		["none"],
 	);
 });

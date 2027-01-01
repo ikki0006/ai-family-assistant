@@ -63,6 +63,51 @@ function clip(text: string, limit: number) {
 	return `${chars.slice(0, limit - tail).join("")}…${chars.slice(-tail).join("")}`;
 }
 
+// A question can be part of an exchange without making the user's next
+// message feedback, a confirmed answer or permission to act.
+export function deliveredPair(input: RoutingInput, speaker: "same" | "other" = "same") {
+	const pair = precedingExchange(input.recent, speaker);
+	if (
+		pair?.reply.id.startsWith("answer:") &&
+		!pair.latest.id.startsWith("postback:") &&
+		!pair.user.id.startsWith("postback:")
+	)
+		return pair;
+}
+// Recipient evidence only. No topic, approval or permission follows from the
+// previous exchange, including when a skipped message separates the two turns.
+export function sharedAnswer(input: RoutingInput) {
+	if (
+		!input.passive ||
+		input.previous ||
+		input.pending ||
+		input.hasQuote ||
+		input.quotedBot ||
+		input.investigation
+	)
+		return;
+	return deliveredPair(input, "other")?.reply.id ?? unansweredReply(input);
+}
+function unansweredReply(input: RoutingInput) {
+	const window = input.recent.slice(-priorTurns - 1);
+	const i = window.map((m) => m.role).lastIndexOf("assistant");
+	if (i < 1 || i >= window.length - 2) return;
+	const pair = deliveredPair({ ...input, recent: window.slice(i - 1, i + 2) });
+	if (!pair) return;
+	if (
+		window
+			.slice(i + 1)
+			.some(
+				(m) =>
+					m.speaker !== pair.user.speaker ||
+					m.id.startsWith("postback:") ||
+					m.occurredAt < pair.reply.occurredAt,
+			)
+	)
+		return;
+	return pair.reply.id;
+}
+
 // One immutable event window. Each body appears once even when also in a topic.
 export function routingContext(
 	input: RoutingInput,
@@ -86,9 +131,12 @@ export function routingContext(
 	const previous = candidates.findIndex((c) => c.id === topic);
 
 	const exchange = topic ? precedingExchange(recent) : undefined;
+	const shared = sharedAnswer(input);
+	const lastAnswer = shared ? refs.get(shared) : undefined;
 	function metadata() {
 		return {
 			assistant: assistantNames,
+			lastAnswer,
 			replyToSelf: exchange
 				? {
 						request: refs.get(exchange.user.id),
@@ -136,6 +184,7 @@ export function routingContext(
 		}));
 		const body = JSON.stringify({
 			...fixed,
+			threads,
 			recent: earlier.map((m, n) => {
 				// Keep the previous answer's reasoning when older turns need clipping.
 				const priorAnswer = n === earlier.length - 1 && m.role === "assistant";
@@ -143,7 +192,6 @@ export function routingContext(
 					m === exchange?.user ? "request" : m === exchange?.reply ? "answer" : undefined;
 				return { n, turn, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
 			}),
-			threads,
 			latest: current,
 			truncated: truncated || undefined,
 		});

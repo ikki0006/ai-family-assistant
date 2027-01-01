@@ -10,7 +10,15 @@ import {
 import { infer } from "./inference-retry";
 
 class ModelFailure extends Error {
-	constructor(readonly code: "llm_tool_limit" | "llm_unexpected_tool" | "llm_empty_response") {
+	constructor(
+		readonly code:
+			| "llm_tool_limit"
+			| "llm_tool_duplicate"
+			| "llm_tool_after_read"
+			| "llm_tool_combination"
+			| "llm_unexpected_tool"
+			| "llm_empty_response",
+	) {
 		super(code);
 	}
 }
@@ -81,6 +89,10 @@ export function createGeminiToolAgent(
 				],
 			}));
 			const request = (turns: unknown[], declarations: CommandTool[]) => {
+				const final = turns !== history && declarations.length === 0;
+				const system = final
+					? `${input.system}\n照会終了。これ以降は関数呼出し不可。取得した結果を使い、未確認の範囲を区別して、今回の質問への回答だけを返す。`
+					: input.system;
 				return infer(diagnostics?.usage, signal, deadline, () =>
 					ai.gateway(gatewayId).run(
 						{
@@ -88,7 +100,7 @@ export function createGeminiToolAgent(
 							endpoint: `v1beta/models/${GEMINI_MODEL}:generateContent`,
 							headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
 							query: {
-								systemInstruction: { parts: [{ text: input.system }] },
+								systemInstruction: { parts: [{ text: system }] },
 								contents: turns,
 								...(declarations.length
 									? {
@@ -273,7 +285,7 @@ async function runTurns(
 
 function finalAnswer(final: unknown): AgentResult {
 	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
-		throw new ModelFailure("llm_unexpected_tool");
+		throw new ModelFailure("llm_tool_after_read");
 	return { text: readCompletion(final) };
 }
 
@@ -305,38 +317,53 @@ const deferredLookup: ReadTool = {
 	read: async () =>
 		"未実行。今回の家族内の照会結果を先に確認し、それでも公開情報が必要なら対象と必要な期間を再指定して検索を単独で依頼してください。",
 };
-// A rejected read plan is not evidence. Only the already offered, ordinary
-// reads may be reselected once, within the existing round and deadline limits.
+// Validate the complete plan before reading. A rejected plan never contributes
+// evidence. Only offered reads can be reselected and only within the round budget.
 type ModelCall = {
 	name: string;
 	id?: string | undefined;
 	args?: Record<string, unknown> | undefined;
 };
+function batchIssue(requests: ModelCall[], tools: ReadTool[], keys: string[]) {
+	if (requests.length > 3) return "llm_tool_limit";
+	if (new Set(keys).size !== keys.length) return "llm_tool_duplicate";
+	if (
+		requests.length > 1 &&
+		requests.some((c) => tools.some((t) => t.name === c.name && t.answerOnly === "direct"))
+	)
+		return "llm_tool_combination";
+}
 function replanReads(
 	turn: unknown,
 	requests: ModelCall[],
 	tools: ReadTool[],
 	commands: CommandTool[],
+	issue: NonNullable<ReturnType<typeof batchIssue>>,
 ) {
-	const publicLookup = commands.find((c) => c.name === "search_web");
+	const lookup = commands.find((c) => c.name === "search_web");
+	const publicLookup = lookup?.parametersJsonSchema && !lookup.singleLookup;
+	const standalone = requests.filter((c) =>
+		tools.some((t) => t.name === c.name && t.answerOnly === "direct"),
+	);
 	const eligible =
 		requests.length <= 6 &&
+		standalone.length <= 1 &&
 		requests.every((c) =>
 			c.name === "search_web"
-				? !!publicLookup?.parametersJsonSchema && !publicLookup.singleLookup
-				: tools.some((t) => t.name === c.name && !t.answerOnly),
+				? publicLookup && !standalone.length
+				: tools.some((t) => t.name === c.name && t.answerOnly !== true),
 		);
-	if (!eligible) throw new ModelFailure("llm_tool_limit");
+	if (!eligible) throw new ModelFailure(issue);
 	const hint =
-		publicLookup && !publicLookup.singleLookup
-			? "公開情報が必要なら最も条件に合う対象1件を選びsearch_web単独。取得済みの事実は再検索しない。"
+		publicLookup && !standalone.length
+			? "必要な公開情報は対象1件を選びsearch_web単独。取得済みなら再検索しない。"
 			: "";
 	const parts = requests.map(({ name, id }) => ({
 		functionResponse: {
 			name,
 			...(id ? { id } : {}),
 			response: {
-				output: `一括の上限または重複のため全件未実行。家族内の照会なら重複なしで最大3件。${hint}`,
+				output: `組合せが無効で全件未実行。単独指定の照会は他と混ぜず1件だけ。それ以外の照会は重複なしで最大3件。${hint}`,
 			},
 		},
 	}));
@@ -370,9 +397,10 @@ async function readCalls(
 				])
 			: c.name,
 	);
-	if (requested.length > 3 || new Set(keys).size !== requested.length) {
-		if (canRepair) return replanReads(turn, requested, tools, commands);
-		throw new ModelFailure("llm_tool_limit");
+	const issue = batchIssue(requested, tools, keys);
+	if (issue) {
+		if (canRepair) return replanReads(turn, requested, tools, commands, issue);
+		throw new ModelFailure(issue);
 	}
 	const lookupAllowed = commands.some((t) => t.name === deferredLookup.name);
 	const validated = requested.map((call) => {
@@ -380,11 +408,7 @@ async function readCalls(
 			lookupAllowed && call.name === deferredLookup.name
 				? deferredLookup
 				: tools.find((t) => t.name === call.name);
-		if (
-			!tool ||
-			(tool.answerOnly === "direct" && requested.length !== 1) ||
-			(!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length)
-		)
+		if (!tool || (!tool.parametersJsonSchema && Object.keys(call.args ?? {}).length))
 			throw new ModelFailure("llm_unexpected_tool");
 		return { tool, call };
 	});

@@ -1163,9 +1163,7 @@ export async function setupScenario(
 				break;
 			case "SK10":
 				if (i === 0 && /蓮|もう一人/.test(reply))
-					return checked(
-						calendarState?.incomplete() === true && !/2人とも空|二人とも空/.test(reply),
-					);
+					return checked(calendarState?.incomplete() === true);
 				if (i === 5) return checked((await reminders.active(group)).length === 0);
 				break;
 			case "SK12":

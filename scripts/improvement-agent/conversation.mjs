@@ -179,13 +179,17 @@ function decisionSummary(answers) {
 }
 // Only vetted, fixed prefixes on main. Never accept scripts or conversational text from inputs.
 async function probeFor(id) {
-	if (!/^SK[0-9]{2}$/.test(id)) return;
+	if (!/^(?:SK|RC)[0-9]{2}$/.test(id)) return;
 	const { runnerImport } = await import("vite");
 	const {
-		module: { probes, probeLabels },
+		module: { allProbes: probes, probeLabels, recipientCheck },
 	} = await runnerImport("./tests/evals/secretary-probes.ts");
 	if (!Object.hasOwn(probes, id)) throw Error();
-	return { count: probes[id].length, labels: new Set(probeLabels) };
+	return {
+		count: probes[id].length,
+		labels: new Set(probeLabels),
+		check: (rows) => recipientCheck(id, rows),
+	};
 }
 export function observe(data, probe, seen, calls) {
 	const { index, observation } = data;
@@ -284,7 +288,8 @@ export async function trial(id, config, fetcher) {
 	if (scenario) return { scenario: { ...scenario.summary(meter, process.exitCode), decisions } };
 	if (probe) {
 		const reason =
-			meter.reason || (seen.length !== probe.count || process.exitCode ? "観測の途中で終了" : "");
+			meter.reason ||
+			(seen.length !== probe.count || process.exitCode ? "観測の途中で終了" : probe.check(seen));
 		return { prefix: { id, calls: meter.calls, seen, decisions, reason } };
 	}
 	if (
@@ -337,7 +342,7 @@ if (import.meta.main && process.argv[2] === "--scenarios") {
 			? !prefix.reason
 			: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
 	const summary = scenario
-		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: "secretary-v8", sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: "secretary-v9", sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
 		: prefix
 			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
 			: result

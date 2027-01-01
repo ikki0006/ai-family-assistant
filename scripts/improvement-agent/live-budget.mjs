@@ -1,7 +1,7 @@
 import { DECISION_MODEL, REVIEW_MODEL, rates, requestModel, usageRow } from "./gateway.mjs";
 
 // Mirror infra/ai.tf. Analytics is sampled and delayed, so keep headroom and
-// reserve the entire run on every check, independently of published usage.
+// also count local usage even when Analytics may already include it.
 const query = `query ($account: string!, $day: Time!, $month: Time!, $now: Time!) {
  viewer { accounts(filter: { accountTag: $account }) {
  day: aiGatewayRequestsAdaptiveGroups(limit: 1, filter: {gateway:"ai-family-assistant", datetime_geq:$day, datetime_leq:$now}) { sum { cost } }
@@ -16,7 +16,7 @@ function spend(rows) {
 	return cost;
 }
 
-async function checkBudget({ accountId, token }, meter, fetcher) {
+async function checkBudget({ accountId, token }, meter, fetcher, reserve) {
 	meter.reason = "CF_IMPROVEMENT_GATEWAY_TOKEN が未設定";
 	if (!token?.trim()) throw Error();
 	meter.reason = "CLOUDFLARE_ACCOUNT_ID の設定不備";
@@ -51,17 +51,19 @@ async function checkBudget({ accountId, token }, meter, fetcher) {
 	meter.reason = "共有Gatewayの利用額を取得できません";
 	const remaining = Math.min(2 - spend(day), 40 - spend(month));
 	meter.reason = "共有予算の不足";
-	if (remaining < meter.reserve + 0.1) throw Error();
+	if (remaining < reserve + 0.1) throw Error();
 }
 
 export const maxCalls = 8;
 const outputLimit = 512;
 const maxBytes = 20000;
 function checkUsage(model, result, limit) {
-	if (model === DECISION_MODEL) return;
 	const row = usageRow(model, "evaluation", result, rates(model));
+	// Decisions may omit token counts. Charge the full input allowance in that case.
+	if (model === DECISION_MODEL && row.estimatedUsd === null) return limit;
 	if (row.estimatedUsd === null || row.estimatedUsd > limit || row.output > outputLimit)
 		throw Error();
+	return row.estimatedUsd;
 }
 
 function checkInput(body, decision, meter) {
@@ -71,13 +73,17 @@ function checkInput(body, decision, meter) {
 		throw Error();
 	}
 }
+function ceiling(model) {
+	const prices = rates(model);
+	return (maxBytes + 1024) * prices.per_token_in + outputLimit * prices.per_token_out;
+}
 export function liveBudget(config, model, fetcher = fetch) {
 	if (![DECISION_MODEL, REVIEW_MODEL, "conversation", "scenario"].includes(model)) throw Error();
 	// For mixed trials reserve the more expensive model for *every* call.
 	const mixed = model === "conversation" || model === "scenario";
 	const limit = model === "scenario" ? 32 : maxCalls;
-	const prices = rates(mixed ? REVIEW_MODEL : model);
-	const perCall = (maxBytes + 1024) * prices.per_token_in + outputLimit * prices.per_token_out;
+	const perCall = ceiling(mixed ? REVIEW_MODEL : model);
+	let spent = 0;
 	const meter = { calls: 0, reserve: perCall * limit, reason: "" };
 	async function infer(requested, body) {
 		if (meter.reason) throw Error();
@@ -93,11 +99,12 @@ export function liveBudget(config, model, fetcher = fetch) {
 		if (decision && body.model !== requested) throw Error();
 		if (!decision) body.generationConfig.maxOutputTokens = outputLimit;
 		checkInput(body, decision, meter);
-		await checkBudget(config, meter, fetcher);
+		const bound = ceiling(requested);
+		await checkBudget(config, meter, fetcher, model === "scenario" ? spent + bound : meter.reserve);
 		meter.reason = "Gatewayの制限・通信失敗または使用量異常";
 		meter.calls++;
 		const result = await requestModel(config, requested, body, decision ? 5000 : 30000, fetcher);
-		checkUsage(requested, result, perCall);
+		spent += checkUsage(requested, result, bound);
 		meter.reason = "";
 		return result;
 	}

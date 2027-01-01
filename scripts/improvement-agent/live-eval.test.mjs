@@ -448,7 +448,7 @@ test("full synthetic scenarios reserve 32 mixed calls and keep shared headroom",
 	}
 	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
 	assert.equal(budget.meter.calls, 32);
-	const low = liveBudget(config, "scenario", async () => analytics(1));
+	const low = liveBudget(config, "scenario", async () => analytics(1.9));
 	await assert.rejects(low.infer(DECISION_MODEL, { model: DECISION_MODEL }));
 	assert.equal(low.meter.calls, 0);
 });
@@ -501,4 +501,22 @@ test("prefix reports contain only fixed observations, in sequence, separate from
 	observe(data, probe, seen, 1);
 	assert.deepEqual(seen, [["reply"]]);
 	assert.throws(() => observe(data, probe, seen, 1));
+});
+
+test("FULL includes unreported calls in both rolling windows and stops before spending the buffer", async () => {
+	for (const cost of [
+		[1.863, 0],
+		[0, 39.863],
+	]) {
+		let sent = 0;
+		const plan = liveBudget(config, "scenario", async (url) => {
+			if (url.endsWith("graphql")) return analytics(...cost);
+			sent++;
+			return decision(true);
+		});
+		await plan.infer(DECISION_MODEL, { model: DECISION_MODEL });
+		await assert.rejects(plan.infer(REVIEW_MODEL, { generationConfig: {} }));
+		assert.equal(sent, 1);
+		assert.equal(plan.meter.reason, "共有予算の不足");
+	}
 });

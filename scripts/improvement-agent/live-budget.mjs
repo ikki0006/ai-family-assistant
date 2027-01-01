@@ -1,6 +1,7 @@
+import budget from "../../infra/ai-budget.json" with { type: "json" };
 import { DECISION_MODEL, REVIEW_MODEL, rates, requestModel, usageRow } from "./gateway.mjs";
 
-// Mirror infra/ai.tf. Analytics is sampled and delayed, so keep headroom and
+// Analytics is sampled and delayed, so keep headroom and
 // also count local usage even when Analytics may already include it.
 const query = `query ($account: string!, $day: Time!, $month: Time!, $now: Time!) {
  viewer { accounts(filter: { accountTag: $account }) {
@@ -49,9 +50,9 @@ async function checkBudget({ accountId, token }, meter, fetcher, reserve) {
 	if (!Array.isArray(accounts) || accounts.length !== 1) throw Error();
 	const [{ day, month }] = accounts;
 	meter.reason = "共有Gatewayの利用額を取得できません";
-	const remaining = Math.min(2 - spend(day), 40 - spend(month));
+	const remaining = Math.min(budget.dayUsd - spend(day), budget.monthUsd - spend(month));
 	meter.reason = "共有予算の不足";
-	if (remaining < reserve + 0.1) throw Error();
+	if (!Number.isFinite(remaining) || remaining < reserve + 0.1) throw Error();
 }
 
 export const maxCalls = 8;

@@ -126,11 +126,26 @@ function topicSummary(answers) {
 	};
 }
 function pickRelation(choice) {
-	return ["advice", "continuation", "spending_detail", "correction", "independent"].includes(choice)
+	return [
+		"advice",
+		"continuation",
+		"spending_detail",
+		"correction",
+		"independent",
+		"unclear",
+	].includes(choice)
 		? choice
 		: "other";
 }
-function decisionSummary(answers) {
+function level(confidence) {
+	if (!Number.isFinite(confidence)) return "unknown";
+	if (confidence >= 0.95) return "high";
+	if (confidence >= 0.9) return "read";
+	if (confidence >= 0.8) return "topic";
+	if (confidence >= 0.6) return "limited";
+	return confidence >= 0.5 ? "low" : "weak";
+}
+export function decisionSummary(answers) {
 	const pick = (key, values) => {
 		const item = answers?.[key];
 		if (!item || !(item.confidence >= 0.9)) return "uncertain";
@@ -152,15 +167,9 @@ function decisionSummary(answers) {
 			: Number.isFinite(direct?.noul)
 				? "score"
 				: "unknown",
-		confidence: !Number.isFinite(confidence)
-			? "unknown"
-			: confidence >= 0.95
-				? "high"
-				: confidence >= 0.9
-					? "read"
-					: confidence >= 0.6
-						? "limited"
-						: "low",
+		confidence: level(confidence),
+		topicLevel: level(answers?.thread?.confidence),
+		linkLevel: level(answers?.relation?.confidence),
 		...topicSummary(answers),
 		external: external(),
 		intent: pick("intent", ["spending", "household", "remember", "help"]),

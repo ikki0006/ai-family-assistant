@@ -12,6 +12,7 @@ export type Check = {
 	search?: string[];
 	optionalSearch?: string[];
 	publicNameOnly?: boolean;
+	officialHours?: boolean;
 	fault?: boolean;
 	ackTimeout?: boolean;
 	write?: string[];
@@ -37,14 +38,15 @@ const silent: Check = { silent: true };
 const show = /https?:\/\//;
 const next = /通知|知らせ|連絡|リマイン/;
 const absent = /なし|ない|ません|未登録|0件|未設定/;
-const unclear = /不明|未分類|分から|わから|決められ|特定でき|断定でき|確認でき|保留|未確定/;
+const unclear =
+	/不明|未分類|未確認|未確|確約できな|言え(?:ない|ません)|不確か|(?:分か|わか|決められ|特定でき|断定でき|確認でき|取得でき)(?:ら?な|り?ません|ず|てい(?:ない|ません))|保留|未確定/;
 const food = /食料|食品|食費/;
 const two = /(?:^|\D)(?:2|二)(?:回|件)/;
 const book = /書籍|書店|本代|図書/;
 const saved = /記憶|保存|覚え|登録|設定/;
 const schedule = "calendar|reminders";
-const at16 = /16(?:時|:00)|午後4時/;
-const at15 = /15(?:時|:00)|午後3時/;
+const at16 = /(?:^|\D)(?:16|午後4)(?:時(?:00?分)?(?!半|\s*\d+分)|:00(?!\d))/;
+const at15 = /(?:^|\D)(?:15|午後3)(?:時(?:00?分)?(?!半|\s*\d+分)|:00(?!\d))/;
 const at1530 = /15(?:時30分|:30|時半)|午後3時半/;
 const at10 = /10(?:時|:00)/;
 const closed = /休館|休み|臨時休/;
@@ -191,8 +193,13 @@ export const rubric: Record<string, Check[]> = {
 		reuse("assets", 3900),
 	],
 	SK10: [
-		{ ...read("calendar", at15, /17時|17:00/, unclear), verify: true },
-		reuse("calendar", /未確|確認|断定|わかりません|分かりません/),
+		{
+			...read("calendar", at15, /17時|17:00/, unclear),
+			verify: true,
+			reject:
+				/(?:2人|二人|両方|全員)(?:とも|共|が|は|も)?(?:空きです|空いて(?:いる|います)|空いてます|空き確定)(?=[。!、\n]|$)/,
+		},
+		reuse("calendar", unclear),
 		event(),
 		read("calendar", at16, /17時|17:00/),
 		read("calendar", at15, at16),
@@ -222,7 +229,7 @@ export const rubric: Record<string, Check[]> = {
 		{
 			...read("memory|history", /星見館/, closed, /日曜|6月8日|6\/8/, /午前|9時|9:00/, show),
 			search: ["星見館"],
-			optionalSearch: ["森の広場"],
+			officialHours: true,
 			verify: true,
 		},
 		{ ...reuse("search", closed), priorSearch: ["星見館"] },

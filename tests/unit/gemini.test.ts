@@ -470,3 +470,91 @@ it.each([true, false])(
 		expect(read).not.toHaveBeenCalled();
 	},
 );
+
+function callPacket(...names: string[]) {
+	return Response.json({
+		candidates: [
+			{
+				finishReason: "STOP",
+				content: {
+					role: "model",
+					parts: names.map((name) => ({ functionCall: { name, args: {} } })),
+				},
+			},
+		],
+	});
+}
+
+it.each(["direct", "again", "write", "web"])(
+	"validates a standalone read collision before any execution (%s)",
+	async (variant) => {
+		const { ai, run } = binding(callPacket("summary", "inventory"));
+		run
+			.mockResolvedValueOnce(
+				callPacket(
+					"summary",
+					variant === "write" ? "save" : variant === "web" ? "search_web" : "inventory",
+				),
+			)
+			.mockResolvedValueOnce(
+				variant === "again" ? callPacket("summary", "inventory") : callPacket("summary"),
+			);
+		const summary = vi.fn().mockResolvedValue("回答");
+		const inventory = vi.fn();
+		const log = { failure: vi.fn(), groupSetup: vi.fn() };
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			log,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "確認して" }] },
+			[
+				{ name: "summary", description: "単独", answerOnly: "direct", read: summary },
+				{ name: "inventory", description: "一覧", read: inventory },
+			],
+			[
+				{ name: "save", description: "登録" },
+				{ name: "search_web", description: "検索", parametersJsonSchema: { type: "object" } },
+			],
+		);
+		if (variant === "direct") {
+			expect(await task).toEqual({ text: "回答" });
+			expect(summary).toHaveBeenCalledOnce();
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query.tools)).not.toContain("save");
+		} else {
+			await expect(task).rejects.toThrow();
+			expect(summary).not.toHaveBeenCalled();
+			expect(log.failure).toHaveBeenCalledWith("llm_tool_combination");
+		}
+		expect(inventory).not.toHaveBeenCalled();
+		expect(run).toHaveBeenCalledTimes(variant === "write" || variant === "web" ? 1 : 2);
+	},
+);
+
+it("requires text after final evidence and never executes a late tool", async () => {
+	const { ai, run } = binding(callPacket("inventory"));
+	run.mockResolvedValueOnce(callPacket("document"));
+	const log = { failure: vi.fn(), groupSetup: vi.fn() };
+	const read = vi.fn();
+	await expect(
+		createGeminiToolAgent(
+			ai,
+			"family",
+			log,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "案内を確認" }] },
+			[
+				{ name: "document", description: "資料", answerOnly: true, read: async () => "案内" },
+				{ name: "inventory", description: "確認", read },
+			],
+			[],
+		),
+	).rejects.toThrow();
+	const final = run.mock.calls[1]?.[0].query;
+	expect(final.tools).toBeUndefined();
+	expect(JSON.stringify(final)).toContain("照会終了");
+	expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
+	expect(read).not.toHaveBeenCalled();
+});

@@ -41,7 +41,48 @@ export const probes = {
 		"4月のほうだよ",
 	],
 } as const;
-export type ProbeId = keyof typeof probes;
+// Matched controls for the recipient decision. Never pool these with scored cases.
+const departure = "図書館の受付は17時まで。家から25分なら、何時に出ればいい？";
+const supplies = "防災袋に手袋を一組入れたよ。大人二人分の準備で足りる？";
+export const recipientProbes = {
+	RC01: [departure, "余裕をあと10分取るなら？"],
+	RC02: [departure, "お父さん、10分早めに家を出られる？"],
+	RC03: [supplies, "買い足す必要あるかな"],
+	RC04: [supplies, "蓮、帰りに買い足してくれる？"],
+} as const;
+export const allProbes = { ...probes, ...recipientProbes };
+export type ProbeId = keyof typeof allProbes;
+export function recipientCheck(id: ProbeId, seen: string[][]) {
+	if (!Object.hasOwn(recipientProbes, id)) return "";
+	const [start, follow] = seen;
+	const answered = (row: string[]) =>
+		row.includes("reply") &&
+		row.includes("delivery:accepted") &&
+		(row.includes("route:respond") || row.includes("route:read"));
+	const failed = (row: string[]) =>
+		row.some(
+			(label) =>
+				label.startsWith("failed:") ||
+				[
+					"failure",
+					"unexpected",
+					"operation",
+					"searched",
+					"fallback",
+					"route:unavailable",
+				].includes(label),
+		);
+	if (seen.length !== 2 || !start || !follow || failed(start) || !answered(start))
+		return "初回の応答を確認できません";
+	if (failed(follow)) return "対照試験の実行エラー";
+	const observed =
+		follow.includes("route:observe") &&
+		follow.includes("observe") &&
+		follow.includes("delivery:none") &&
+		!follow.includes("reply");
+	if (id === "RC02" || id === "RC04") return observed ? "" : "家族宛ての静観を確認できません";
+	return answered(follow) ? "" : "秘書への追加質問に応答できません";
+}
 export function clock(id: ProbeId, index: number) {
 	const start =
 		id === "SK07"
@@ -171,7 +212,7 @@ export function contentSignals(reply: string) {
 
 // Observed follow-up positions of the first #156 runs. A reply may include an error.
 // Compare the same positions again after rerunning both revisions with diagnostics.
-export const baseline: Record<ProbeId, string> = {
+export const baseline: Record<keyof typeof probes, string> = {
 	SK01: "--",
 	SK04: "--",
 	SK05: "+-",
@@ -184,7 +225,7 @@ export const baseline: Record<ProbeId, string> = {
 	SK20: "--",
 	SK25: "++",
 };
-export function compareFollowups(id: ProbeId, before: string[][], after: string[][]) {
+export function compareFollowups(id: keyof typeof probes, before: string[][], after: string[][]) {
 	return [...baseline[id]].map((_, i) => {
 		const read = (row: string[] | undefined) => {
 			if (!row || row.includes("route:unavailable")) return;

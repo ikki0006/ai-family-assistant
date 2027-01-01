@@ -59,3 +59,48 @@ it("treats a question from another family member as a shared read without inheri
 		}).questions.directed_to_bot.type,
 	).toBe("noul");
 });
+
+it("uses a delivered answer across a skipped message for recipient choice only", async () => {
+	const first = { ...message, text: "持ち物は足りてる？" };
+	const reply = {
+		...message,
+		id: "answer:bag",
+		role: "assistant" as const,
+		text: "手袋は一組です。",
+	};
+	const skipped = { ...message, id: "second", text: "予備もあるよ" };
+	const last = { ...message, id: "third", text: "買い足す必要あるかな" };
+	const recent = [first, reply, skipped, last];
+	const setup = { ...input, recent };
+	const request = decisionRequest(setup);
+	expect(request.questions.directed_to_bot.type).toBe("choice");
+	const context = JSON.parse(request.input);
+	expect(context.lastAnswer).toBe(1);
+	expect(context.replyToSelf).toBeUndefined();
+	for (const [choice, confidence, mode] of [
+		["assistant", 0.95, "read"],
+		["family", 1, "observe"],
+		["unclear", 1, "observe"],
+		["assistant", 0.59, "observe"],
+	] as const) {
+		const route = await routeConversation(setup, {
+			decide: async () => ({
+				...result,
+				directed_to_bot: { choice, confidence, noul: 1 },
+				intent: { choice: "remember", confidence: 1 },
+			}),
+		});
+		expect(route.mode).toBe(mode);
+		expect(route.answered).toBeUndefined();
+		expect(route.intent).toBeUndefined();
+	}
+	for (const between of [
+		{ ...skipped, speaker: "other" },
+		{ ...skipped, speaker: "unknown" },
+		{ ...skipped, id: "postback:1" },
+	]) {
+		const unlinked = decisionRequest({ ...input, recent: [first, reply, between, last] });
+		expect(JSON.parse(unlinked.input).lastAnswer).toBeUndefined();
+		expect(unlinked.questions.directed_to_bot.type).toBe("noul");
+	}
+});

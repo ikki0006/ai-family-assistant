@@ -25,7 +25,7 @@ export function calendarAccessTool(
 	return {
 		name: "check_family_calendar",
 		description:
-			"Googleカレンダーの予定を見られるか、連携済みか、接続できるかを聞かれたら単独で必ず呼ぶ。予定の内容は表示しない。",
+			"Googleカレンダー連携・接続状態の確認だけに単独で使う。個々の予定や空きはread_family_calendar。",
 		answerOnly: "direct",
 		async read() {
 			onRead();

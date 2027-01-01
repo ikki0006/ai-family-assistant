@@ -7764,3 +7764,51 @@ it("carries the delivered facts and a protected choice into a hypothetical follo
 		["spending", "other", "other"],
 	);
 });
+
+it("recalculates a changed monthly capacity on the same thread and keeps the registered plan unchanged", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(clock("SK17", 0));
+		await withAgent(
+			async (_, run, send, answers) => {
+				await seedProbe("SK17", db, family, () => {});
+				const before = await assetPanel(db, family).planning();
+				run
+					.mockResolvedValueOnce(response("read_family_assets", { view: "plan" }))
+					.mockResolvedValueOnce(response("read_family_assets", { view: "capacity" }));
+				await send("今の積立配分の見込みを確認して");
+				expect(answers[0]).toContain("270,000円");
+				vi.setSystemTime(clock("SK17", 1));
+				await send("毎月の余力が32,000円ならどうなる？", false);
+				const followup = run.mock.calls[1]?.[0].query;
+				expect(JSON.stringify(followup.tools)).toContain("capacity");
+				expect(JSON.stringify(followup.tools)).not.toContain("create_task");
+				expect(answers[1]).toContain("192,000円");
+				expect(answers[1]).toContain("18,000円不足");
+				expect(answers[1]).toContain("3,000円");
+				// A delta alone cannot be passed to the absolute-capacity calculator.
+				vi.setSystemTime(clock("SK17", 2));
+				run.mockResolvedValueOnce(modelText("直前の仮定から3,000円減らすと、月29,000円です。"));
+				await send("そこから毎月3,000円減らした場合は？", false);
+				const delta = run.mock.calls[2]?.[0].query;
+				expect(JSON.stringify(delta.tools)).toContain("差額は不可");
+				expect(JSON.stringify(delta.contents)).toContain("32,000円");
+				expect(answers[2]).toContain("月29,000円");
+				expect(await assetPanel(db, family).planning()).toEqual(before);
+			},
+			0.85,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation"],
+			["other", "other", "other"],
+			undefined,
+			["none", { choice: "consult", confidence: 0.61 }],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+});

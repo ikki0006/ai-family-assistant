@@ -437,7 +437,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			throw Error("Missing answer plan");
 		}
 		// Limited explanations cannot replace the user's outstanding decision.
-		const preserveQuestion = !!routed.replyOnly && !!question;
+		const preserveQuestion = !!routed.replyOnly;
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;

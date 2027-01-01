@@ -329,7 +329,10 @@ export class ConversationPlanner {
 	async prepareAnswer(job: GenerationJob, input: Routed) {
 		const latest = input.snapshot.messages.at(-1);
 		if (input.generalOnly && latest && !input.clarification) {
-			return this.generalReply(latest, input.intent === "once", input.previousReplies);
+			const replies = this.questions.hasActive(latest.speaker, Date.now())
+				? input.previousReplies.slice(-1)
+				: input.previousReplies;
+			return this.generalReply(latest, input.intent === "once", replies);
 		}
 		return this.prepareRequest(job, this.resolveGoal(input, job));
 	}

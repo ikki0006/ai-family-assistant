@@ -5999,3 +5999,36 @@ it.each([false, true])(
 		);
 	},
 );
+it("preserves each person's decision and only explains the last answer with multiple pending questions", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(
+				modelText('{"text":"色はどちら？","question":true,"choices":["赤","青"]}'),
+			);
+			await send("色を決めたい", true, undefined, `U${"e".repeat(32)}`);
+			run.mockResolvedValueOnce(modelText("自転車は10分です。"));
+			await send("駅までは？", true);
+			run.mockResolvedValueOnce(
+				modelText(
+					'{"text":"徒歩は20分です。どちら？","question":true,"choices":["徒歩","自転車"]}',
+				),
+			);
+			await send("徒歩なら？", true);
+			const pending = () => sql.exec("SELECT id FROM pending_questions ORDER BY id").toArray();
+			const before = pending();
+			expect(before).toHaveLength(2);
+			run.mockResolvedValueOnce(modelText("徒歩は20分です。"));
+			await send("その時間を教えて", false);
+			expect(answers.at(-1)).toBe("徒歩は20分です。");
+			const body = JSON.stringify(run.mock.calls[3]?.[0].query.contents);
+			expect(body).toContain("徒歩は20分");
+			expect(body).not.toContain("自転車は10分");
+			expect(pending()).toEqual(before);
+		},
+		0.91,
+		["new", "new", topicContaining("自転車は10分"), topicContaining("徒歩は20分")],
+		false,
+		0,
+		["continuation", "continuation", "continuation"],
+	);
+});

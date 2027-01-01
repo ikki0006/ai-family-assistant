@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, expect, it } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import migration from "../../migrations/0005_long_term_memories.sql?raw";
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import listMigration from "../../migrations/0008_family_lists.sql?raw";
@@ -9,6 +9,7 @@ import {
 	RETENTION_MS,
 	SessionConversationStore,
 } from "../../src/infrastructure/memory/session-conversation-store";
+import { TurnReviews } from "../../src/infrastructure/memory/turn-reviews";
 import { createLongTermMemory } from "../../src/infrastructure/persistence/d1/long-term-memory";
 const bindings = env as unknown as {
 	DB: D1Database;
@@ -416,4 +417,34 @@ it("retains an explicit source independently and corrects an existing key even w
 	expect(rows.find((r) => r.key === explicit.key)?.sourceIds).toEqual(["manual"]);
 	await repo.removeSources("g", ["manual"]);
 	expect((await repo.list("g", now + 4)).some((r) => r.key === explicit.key)).toBe(false);
+});
+
+it("still checks repeated issues on queue failure, releases the lease and reports the outage", async () => {
+	await runInDurableObject(actor(), async (instance, state) => {
+		const tick = Math.ceil(now / 3600000) * 3600000;
+		const store = new SessionConversationStore(state.storage.sql, instance.sessions);
+		await store.append(message("q", tick - 1200000), "q", tick);
+		const check = vi.spyOn(TurnReviews.prototype, "repeatedIssues").mockReturnValue([]);
+		try {
+			Object.defineProperty(instance, "env", {
+				configurable: true,
+				value: {
+					DB: bindings.DB,
+					LINE_ALLOWED_GROUP_ID: `C${"1".repeat(32)}`,
+					GH_IMPROVEMENT_TOKEN: "fake",
+					CF_VERSION_METADATA: { id: "test" },
+					JOBS_QUEUE: {
+						send: async () => {
+							throw new Error("queue unavailable");
+						},
+					},
+				},
+			});
+			await expect(instance.scheduleMemory(tick)).rejects.toThrow("queue unavailable");
+			expect(check).toHaveBeenCalledWith(tick, "test");
+			expect(store.claimMemory(tick)).not.toBeNull();
+		} finally {
+			check.mockRestore();
+		}
+	});
 });

@@ -120,7 +120,11 @@ async function withAgent(
 		sql: SqlStorage,
 	) => Promise<void>,
 	directed: number | "proposal" = 1,
-	threadChoices: (string | ((input: string) => string))[] = [],
+	threadChoices: (
+		| string
+		| { choice: string; confidence: number }
+		| ((input: string) => string)
+	)[] = [],
 	propose = false,
 	improvement: number | number[] = 0,
 	relations: (string | { choice: string; confidence: number })[] = [],
@@ -173,10 +177,13 @@ async function withAgent(
 								? { evidence: typeof need === "string" ? { choice: need, confidence: 1 } : need }
 								: {}),
 							relation: typeof choice === "string" ? { choice, confidence: 1 } : choice,
-							thread: {
-								choice: typeof topic === "string" ? topic : topic(request.query.input),
-								confidence: 1,
-							},
+							thread:
+								typeof topic === "object"
+									? topic
+									: {
+											choice: typeof topic === "string" ? topic : topic(request.query.input),
+											confidence: 1,
+										},
 							directed_to_bot:
 								request.query.questions?.directed_to_bot?.type === "choice"
 									? { choice: directed ? "assistant" : "family", confidence: confidence || 1 }
@@ -5556,6 +5563,7 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		stop: trace.stop,
 		diagnostics: {
 			web: trace.web,
+			lookup: trace.lookup,
 			miss: trace.miss,
 			assessment: trace.ungrounded
 				? "unsupported"
@@ -6997,3 +7005,92 @@ it("checks a linked source before answering and retains it across an explanation
 		["card", { choice: "none", confidence: 0.54 }, "", { choice: "card", confidence: 0.68 }],
 	);
 });
+
+it.each(["selected", "rejected", "invented", "independent", "ambiguous", "ordinary"])(
+	"resolves omitted search subjects without sending remembered conditions (%s)",
+	async (mode) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK13", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (instance, run, send, answers, _b, _c, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
+				const calendar = vi
+					.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+					.mockReturnValue({ list });
+				const original = globalThis.fetch;
+				const queries: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					queries.push(JSON.parse(String(init?.body)).query);
+					return Response.json({
+						results: [
+							{ title: "星見館", content: "土曜日は休館", url: "https://example.test/visit" },
+						],
+					});
+				};
+				try {
+					const subject = mode === "invented" ? "架空館" : "星見館";
+					const selection =
+						mode === "ambiguous"
+							? {}
+							: ["independent", "ordinary"].includes(mode)
+								? { independent: true }
+								: { subject };
+					const plan =
+						mode === "ambiguous" ? { availability: { start: "2031-06-07", days: 2 } } : {};
+					run.mockResolvedValueOnce(response("search_web", plan));
+					if (mode !== "ordinary") run.mockResolvedValueOnce(modelText(JSON.stringify(selection)));
+					run
+						.mockResolvedValueOnce(
+							modelText(
+								JSON.stringify(
+									["independent", "ordinary"].includes(mode)
+										? { query: "全国の週末イベント" }
+										: { publicName: mode !== "rejected" },
+								),
+							),
+						)
+						.mockResolvedValueOnce(modelText("確認しました。"));
+					await send(
+						["independent", "ordinary"].includes(mode)
+							? "週末の全国のイベント情報を探して"
+							: "週末、前に候補にした場所に行けるかな",
+					);
+					if (mode !== "ordinary")
+						expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("星見館");
+					expect(queries).toEqual(
+						mode === "selected"
+							? ["星見館 公式 営業時間 休館日 料金"]
+							: ["independent", "ordinary"].includes(mode)
+								? ["全国の週末イベント"]
+								: [],
+					);
+					if (["independent", "ordinary"].includes(mode))
+						expect(
+							JSON.stringify(run.mock.calls[mode === "ordinary" ? 1 : 2]?.[0].query.contents),
+						).not.toContain("星見館");
+					if (mode === "ambiguous") expect(reviewTrace(sql).lookup).toBe("unresolved");
+					if (mode === "selected") expect(reviewTrace(sql).lookup).toBe("facility");
+					if (mode === "rejected") expect(reviewTrace(sql).lookup).toBe("unverifiedFacility");
+					expect(list).toHaveBeenCalledTimes(mode === "ambiguous" ? 1 : 0);
+					if (mode === "ordinary") expect(run).toHaveBeenCalledTimes(3);
+					expect(answers).toHaveLength(1);
+				} finally {
+					calendar.mockRestore();
+					globalThis.fetch = original;
+				}
+			},
+			1,
+			[mode === "ordinary" ? "new" : { choice: "search", confidence: 0.67 }],
+			false,
+			0,
+			[],
+			[],
+			undefined,
+			[],
+			family,
+		);
+	},
+);

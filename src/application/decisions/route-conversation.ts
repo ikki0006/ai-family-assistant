@@ -39,6 +39,7 @@ export type Route = {
 	improvement?: "ask" | "consult" | "withdraw" | "investigate";
 	intent?: Exclude<keyof typeof intentCriteria, "other" | "investigate">;
 	lookup?: boolean;
+	refersBack?: true;
 	declineButton?: string;
 	approval?: boolean;
 	photo?: string;
@@ -197,6 +198,8 @@ function finishDecision(input: RoutingInput, request: DecisionRequest, answers: 
 	return route;
 }
 function constrain(route: Route, answers: Answers) {
+	// A history hint can prompt a local check. It cannot choose the topic or authorise a search.
+	if (answers.thread.choice === "search") route.refersBack = true;
 	const policy = answers.external;
 	if (route.mode !== "observe" && (policy || route.need === "local"))
 		route.external =
@@ -407,10 +410,8 @@ function resumeAfterFailure(
 	if (a.intent && a.intent.choice !== "other" && a.intent.confidence >= 0.9) return;
 	if (
 		!["continuation", "correction"].includes(a.relation.choice) ||
-		!(
-			a.relation.confidence >= 0.6 ||
-			(a.thread.confidence >= 0.9 && a.relation.confidence >= 0.5)
-		) ||
+		!(a.relation.confidence >= 0.6 || a.thread.confidence >= 0.9) ||
+		(a.needs_history && certain(a.needs_history, 0.7, 0.7)) ||
 		(a.evidence && a.evidence.choice !== "none" && a.evidence.confidence >= 0.9)
 	)
 		return;

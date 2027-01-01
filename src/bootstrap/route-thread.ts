@@ -385,6 +385,7 @@ export async function routeThread(
 			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
 			continues,
 			resuming: !!route.thread || !!route.lookup,
+			refersBack: !!(route.refersBack || route.lookup),
 			clarification: route.clarification,
 			asksTarget: route.asksTarget,
 			declineButton: route.declineButton,

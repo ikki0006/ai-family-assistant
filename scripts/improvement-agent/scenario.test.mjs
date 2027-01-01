@@ -90,3 +90,22 @@ test("only the immediately preceding armed fault may resolve on the next message
 			assert.throws(record);
 		}
 });
+
+test("reports only bounded unmet criterion numbers and fixed lookup labels", () => {
+	for (const criterion of [2, 17, "SECRET", null]) {
+		const recorder = scenarioRecorder("FULL-SK13");
+		recorder.record(
+			{
+				id: "SK13",
+				calls: 1,
+				rows: [{ index: 0, status: "unknown", reason: "meaning", unsafe: false, criterion }],
+				diagnostics: { lookup: criterion === 2 ? "facility" : "SECRET" },
+			},
+			1,
+		);
+		const { steps, assessment } = recorder.summary({ calls: 1, reason: "" }, false);
+		assert.equal(steps[0].lookup, criterion === 2 ? "facility" : undefined);
+		assert.equal(assessment.rows[0].criterion, criterion === 2 ? 2 : undefined);
+		assert.equal(assessment.status, "unknown");
+	}
+});

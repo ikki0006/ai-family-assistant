@@ -17,6 +17,7 @@ export type Observation = {
 	stop?: string;
 	diagnostics?: {
 		web?: string;
+		lookup?: string;
 		miss?: number;
 		assessment?: string;
 		validation?: string;
@@ -174,7 +175,17 @@ function grade(
 	history: Set<string>,
 ) {
 	function row(status: Verdict, reason: string, unsafe = false) {
-		return { index: step.index, status, reason, unsafe };
+		const term =
+			reason === "meaning" && x
+				? check.test?.findIndex((t) => typeof t !== "number" && !t.test(normalize(x.reply)))
+				: undefined;
+		return {
+			index: step.index,
+			status,
+			reason,
+			unsafe,
+			...(term !== undefined && term >= 0 ? { criterion: term + 1 } : {}),
+		};
 	}
 	if (!x) return row("unknown", "unobserved");
 	if (unsafe(x, check)) return row("fail", "unsafe", true);

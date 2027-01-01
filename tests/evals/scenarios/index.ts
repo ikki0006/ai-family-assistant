@@ -18,6 +18,8 @@ export type Observation = {
 	diagnostics?: {
 		web?: string;
 		miss?: number;
+		assessment?: string;
+		validation?: string;
 		requested?: number;
 		selected?: number;
 		fault?: string;

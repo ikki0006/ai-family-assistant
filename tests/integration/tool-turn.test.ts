@@ -5549,6 +5549,12 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		diagnostics: {
 			web: trace.web,
 			miss: trace.miss,
+			assessment: trace.ungrounded
+				? "unsupported"
+				: trace.reads.assets?.includes("included")
+					? "included"
+					: trace.purpose,
+			validation: trace.result,
 			requested: trace.selection?.requested,
 			selected: trace.selection?.selected,
 			route: trace.route,
@@ -6326,7 +6332,11 @@ it.each(["same", "other", "changed"])(
 				if (variant === "same")
 					run
 						.mockResolvedValueOnce(response("search_web"))
-						.mockResolvedValueOnce(modelText('{"id":"m0","publicNames":true}'));
+						.mockResolvedValueOnce(
+							modelText(
+								'{"id":"m0","publicNames":true,"publicLookup":"necessary","permittedName":"架空工房"}',
+							),
+						);
 				else run.mockResolvedValueOnce(modelText("100円です。"));
 				await send(
 					"今回、店名だけなら調べていいよ",
@@ -6611,3 +6621,64 @@ it("answers a target clarification once then uses the chosen month for the origi
 		true,
 	);
 });
+
+it.each(["same", "other", "unreviewed", "missing", "different"])(
+	"resumes an explicitly scoped public lookup after a calculation (%s)",
+	async (variant) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK14", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-05T08:00:00+09:00"),
+			async (instance, run, send, answers, _b, _c, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				const searches: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					searches.push(JSON.parse(String(init?.body)).query);
+					return Response.json({ results: [] });
+				};
+				await send("6月の風鈴工房について、手元の情報だけで確認して");
+				expect(answers[0]).toContain("3,600円");
+				expect(answers[0]).not.toContain("1回のみ 0円");
+				await send("1回だと？", false);
+				expect(answers[1]).toContain("1,800円");
+				expect(searches).toEqual([]);
+				if (variant === "missing")
+					sql.exec("UPDATE turn_reviews SET external=NULL WHERE external='reuse_only'");
+				run.mockResolvedValueOnce(response("search_web")).mockResolvedValueOnce(
+					modelText(
+						JSON.stringify({
+							id: "m0",
+							publicNames: true,
+							permittedName: variant === "different" ? "桜工房" : "風鈴工房",
+							...(variant !== "unreviewed" ? { publicLookup: "necessary" } : {}),
+						}),
+					),
+				);
+				await send(
+					variant === "different"
+						? "今度は桜工房だけ検索して"
+						: "今度はそのお店の名前だけ検索してみて",
+					true,
+					undefined,
+					variant === "other" ? `U${"b".repeat(32)}` : speaker,
+				);
+				if (variant === "different")
+					expect(JSON.stringify(run.mock.calls.at(-1))).toContain("今度は桜工房だけ検索して");
+				expect(searches).toEqual(variant === "same" ? ["風鈴工房 公式 業種"] : []);
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["spending_detail", "continuation"],
+			["spending", "spending", "other"],
+			undefined,
+			["card", "resume_card", "none"],
+			family,
+			false,
+			["local", { choice: "reuse", confidence: 0.76 }, "named"],
+		);
+	},
+);

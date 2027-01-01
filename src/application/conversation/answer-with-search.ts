@@ -7,6 +7,7 @@ import {
 	SEARCH_QUERY_PROMPT,
 	candidateEvidencePrompt,
 	merchantQueryPrompt,
+	namedPermissionPrompt,
 	restrictionsPrompt,
 	searchAdvicePrompt,
 } from "../prompts/search";
@@ -31,6 +32,7 @@ type SearchContext = {
 	monthly?: boolean;
 	merchants?: readonly string[];
 	compare?: boolean;
+	namedOnly?: boolean;
 };
 
 function publicMerchant(value: string) {
@@ -54,44 +56,50 @@ function publicMerchant(value: string) {
 }
 
 // Only select a candidate, never accept search terms from the model for a card search.
-async function business(
-	generator: TextGenerator,
-	names: readonly string[],
-	compare = false,
-	onSelection?: SearchContext["onSelection"],
-	constraints?: string[],
-	latest?: string,
-) {
+function businessPolicy(request: SearchContext) {
+	if (request.namedOnly) return namedPermissionPrompt;
+	return request.constraints ? restrictionsPrompt : "";
+}
+async function business(generator: TextGenerator, request: SearchContext) {
+	const { merchants: names = [], compare = false, constraints, namedOnly } = request;
+	if (namedOnly && (compare || names.length !== 1)) return;
+	const latest = constraints || compare || namedOnly ? request.latest : undefined;
 	const candidates = names
 		.map(publicMerchant)
 		.filter((name): name is string => !!name)
 		.map((name, i) => ({ id: `m${i}`, name }));
 	if (!candidates.length) return;
 	const raw = await generator.generate({
-		system: merchantQueryPrompt + (constraints ? restrictionsPrompt : ""),
+		system: merchantQueryPrompt + businessPolicy(request),
 		messages: [
 			{ role: "user", content: JSON.stringify({ candidates, compare, constraints, latest }) },
 		],
 	});
+	return selectedBusinesses(raw, candidates, request);
+}
+function selectedBusinesses(
+	raw: string,
+	candidates: { id: string; name: string }[],
+	request: SearchContext,
+) {
+	const { compare, onSelection, namedOnly, constraints } = request;
+	function unique(id: unknown) {
+		const name = candidates.find((c) => c.id === id)?.name;
+		return candidates.filter((c) => c.name === name).length === 1 ? name : undefined;
+	}
 	try {
-		const { id, second, publicNames, publicLookup, covered } = JSON.parse(
+		const { id, second, publicNames, publicLookup, covered, permittedName } = JSON.parse(
 			raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""),
 		);
 		if (covered === true) return { covered: true, query: "" };
 		const requested = second == null ? Number(id != null) : 2;
 		onSelection?.(requested, 0);
-		if (publicNames !== true || (constraints && publicLookup !== "necessary")) return;
-		const selected = candidates.find((c) => c.id === id)?.name;
-		if (!selected || candidates.filter((c) => c.name === selected).length !== 1) return;
-		const other = candidates.find((c) => c.id === second)?.name;
-		if (
-			second != null &&
-			(!compare ||
-				!other ||
-				other === selected ||
-				candidates.filter((c) => c.name === other).length !== 1)
-		)
+		if (publicNames !== true || ((constraints || namedOnly) && publicLookup !== "necessary"))
 			return;
+		const selected = unique(id);
+		if (!selected || (namedOnly && permittedName !== selected)) return;
+		const other = unique(second);
+		if (second != null && (!compare || !other || other === selected)) return;
 		onSelection?.(requested, other ? 2 : 1);
 		return { subject: selected, query: `${selected} 公式 業種`, other };
 	} catch {
@@ -130,15 +138,7 @@ async function searchTarget(
 ): Promise<
 	{ query: string; covered?: boolean; subject?: string; other?: string | undefined } | undefined
 > {
-	if (request?.monthly)
-		return business(
-			generator,
-			request.merchants ?? [],
-			request.compare,
-			request.onSelection,
-			request.constraints,
-			request.constraints || request.compare ? request.latest : undefined,
-		);
+	if (request?.monthly) return business(generator, request);
 	if (request?.subject) {
 		const subject = verifiedSubject(request.subject, local);
 		if (!subject) return;

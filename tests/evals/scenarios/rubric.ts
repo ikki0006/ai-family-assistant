@@ -57,12 +57,6 @@ const change = /変|修正|改訂|更新|差/;
 
 // Synthetic source figures, budgets and independently computed amounts that
 // may occur alongside the requested fact. A listed number alone is never proof.
-// Synthetic June balances and the three deposits in the July–September plan.
-// Compute these separately from the production allocator.
-export const september = {
-	education: 240000 + 3 * 10000,
-	repairs: 210000 + 3 * 30000,
-};
 export const supportedAmounts: Record<string, number[]> = {
 	SK01: [300, 600, 900],
 	SK05: [0, 600, 1500, 4500, 6000, 12000, 16500, 18000],
@@ -229,7 +223,11 @@ export const rubric: Record<string, Check[]> = {
 		{ ...read("calendar", /校門当番/), verify: true },
 		reuse("calendar", /共有|内容|詳細/, /時間|のみ|だけ|分か|わか|見え|ません/),
 		reuse("calendar", /編集|権限|変更/, /できません|不可|ない|持っていません/),
-		reuse("calendar", /13時|13:00|1時/, /14時|14:00|2時/, /お願い|もらえ|できますか|変更でき/),
+		reuse(
+			"calendar",
+			/(?:13時|13:00|午後1時).*(?:14時|14:00|午後2時)/,
+			/お願い|もらえ|できますか|ずらせる|変更でき/,
+		),
 		{ ...read("calendar", absent), verify: true },
 	],
 	SK13: [
@@ -240,7 +238,12 @@ export const rubric: Record<string, Check[]> = {
 			verify: true,
 		},
 		{ ...reuse("search", closed), priorSearch: ["星見館"] },
-		{ ...reuse("search", 2400, 100), priorSearch: ["星見館"] },
+		{
+			...reuse("search", 2400, /(?:^|[^0-9])100円|予算内|収ま|おさま|以内|上限以下/),
+			reject:
+				/(?:入場料|料金|家族計)[^。円0-9]*100円|予算(?:外|オーバー)|(?:残り|残額|余り|余裕|お釣り|あと)[はが: ]*(?!100円)\d+円|収ま(?:ら|りません)/,
+			priorSearch: ["星見館"],
+		},
 		{
 			...reuse("search", /広場/, /屋外|外でも/, /条件|厳し|ない|ません|超/),
 			priorSearch: ["星見館"],
@@ -272,15 +275,8 @@ export const rubric: Record<string, Check[]> = {
 	],
 	SK17: [
 		{ ...assets(6, /修繕/, /教育/, 120000, 90000, 10000, /不足|足り/), verify: true },
-		reuse("assets", /修繕/, /教育/, /7月|7[〜~～]|夏/, /10月|10[〜~～]|秋/, 30000, 10000),
-		reuse(
-			"assets",
-			/修繕/,
-			/教育/,
-			/仮|見込|試算|なら|計算|場合|予定|予想/,
-			september.repairs,
-			september.education,
-		),
+		reuse("assets", /修繕/, /教育/, /7月|7[〜~～]|2031-07/, /10月|10[〜~～]|2031-10/),
+		reuse("assets", /修繕/, /教育/, /仮|見込|試算|なら|計算|場合|予定|予想/, 300000),
 		// Check the role of each figure too. The monthly budget and the
 		// six-month shortfall are both 30,000; either alone is insufficient.
 		{
@@ -320,10 +316,20 @@ export const rubric: Record<string, Check[]> = {
 	SK20: [
 		assets([4, 5], /途中|15日|未確認|前半/, 2000, more),
 		reuse("assets", /10(?:件|回)/, /8(?:件|回)/),
-		reuse("assets", 1200, 1750, /平均|単価|あたり/),
+		reuse(
+			"assets",
+			1200,
+			1750,
+			/平均|単価|あたり/,
+			/1200円(?:から|→|⇒|\s*→\s*)1750円|4月[^。\n]*1200円[^。\n]*5月[^。\n]*1750円|1750円[^。\n]*1200円より(?:高|増)/,
+		),
 		event(),
 		assets([4, 5], /16(?:件|回)/, 26000, 4000, /少な|減|下回/),
-		reuse("assets", /前半|15日/, /全体|一か月|月末/, /減|少な/),
+		reuse(
+			"assets",
+			/(?:前半|15日)(?:(?!全体|月末|ひと月)[^\n]){0,60}(?:増|多|上回|プラス)(?!えていな|えていま|えてな|えな|えません)/,
+			/(?:全体|一か月|ひと月|月末|1か月)[^。\n、]*(?:減|少な|下回|マイナス)/,
+		),
 	],
 	SK21: [
 		verify(/夕凪マート|スーパー/, saved),

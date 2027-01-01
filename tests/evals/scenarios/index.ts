@@ -1,7 +1,7 @@
 import script from "../../../docs/secretary-scenarios.md?raw";
 import type { Step } from "./parse";
 import { parseScenarios } from "./parse";
-import { type Check, rubric, september, supportedAmounts } from "./rubric";
+import { type Check, rubric, supportedAmounts } from "./rubric";
 
 export { parseScenarios, type Scenario, type Step } from "./parse";
 export const scenarios = parseScenarios(script);
@@ -113,7 +113,7 @@ const frequency: Record<string, [number, number]> = {
 };
 // Diagnostic only. Arithmetic resemblance never proves the role of a figure,
 // and no reply fragment or number is sent back to the evaluation host.
-function unverifiedMoney(id: string, reply: string, index: number) {
+function unverifiedMoney(id: string, reply: string, index: number, education?: number) {
 	const supported = supportedAmounts[id] ?? [];
 	// Check the optional frequency breakdown as a pair. A derived subtotal
 	// cannot be used to support unrelated monetary claims elsewhere in the reply.
@@ -123,7 +123,7 @@ function unverifiedMoney(id: string, reply: string, index: number) {
 		split && text.includes(`合計${split[0] + split[1]}円`)
 			? text.replace(`同じ利用先で月に複数回 ${split[0]}円、1回のみ ${split[1]}円`, "")
 			: text;
-	const rest = excludeDerived(id, index, checked);
+	const rest = excludeDerived(id, index, checked, education);
 	if (rest === undefined) return "projection";
 	for (const m of rest.matchAll(/(\d+(?:\.\d+)?)\s*円/g)) {
 		const value = Number(m[1]);
@@ -145,7 +145,8 @@ const projections: Record<
 };
 // A later phase can repeat a correct value even when September is wrong.
 // Only check the requested period, or the first answer if its date is implicit.
-function verifyBalances(text: string) {
+function verifyBalances(text: string, education: number) {
+	const september = { repairs: 210000 + 3 * 30000, education };
 	// Missing required figures are already scored by content. Do not flag
 	// an unsupported amount solely because the answer omitted a balance.
 	if (unmet(september.repairs, text) || unmet(september.education, text)) return text;
@@ -183,21 +184,28 @@ function verifyBalances(text: string) {
 	if (!last) return;
 	const after = last.index + last[0].length;
 	const suffix = section.slice(after);
-	return excludeCombined(text, Math.max(0, start) + after, suffix);
+	const checked = excludeCombined(
+		text,
+		Math.max(0, start) + after,
+		suffix,
+		september.repairs + education,
+	);
+	const value = balances.find((m) => m[1] === "教育");
+	return value && checked
+		? checked.replace(section.slice(0, after), section.slice(0, after).replace(value[0], ""))
+		: checked;
 }
-function excludeCombined(text: string, after: number, suffix: string) {
+function excludeCombined(text: string, after: number, suffix: string, total: number) {
 	const label =
 		/^(?:です)?[。\n]\s*(?:9月末の)?(?:積立残高の|2つの|両方の)?(?:合計|総額|合わせて)[:はで ]*(\d+)円(?:です|となります)?(?=[。\n]|$)/;
 	const match = label.exec(suffix);
 	if (!match) return /合計|総額|合わせて/.test(suffix) ? undefined : text;
-	if (
-		Number(match[1]) !== september.education + september.repairs ||
-		/合計|総額|合わせて/.test(suffix.slice(match[0].length))
-	)
+	if (Number(match[1]) !== total || /合計|総額|合わせて/.test(suffix.slice(match[0].length)))
 		return;
 	return text.slice(0, after) + text.slice(after + match[0].length);
 }
-function excludeDerived(id: string, index: number, text: string) {
+function excludeDerived(id: string, index: number, text: string, education?: number) {
+	if (id === "SK17" && index === 1) return allocation(text)?.rest ?? text;
 	const projection = projections[id];
 	if (projection?.steps.includes(index)) {
 		const { name, subtotal, unknown } = projection;
@@ -215,7 +223,8 @@ function excludeDerived(id: string, index: number, text: string) {
 			new RegExp(`(?:全体|全3件|3件全体)の?平均(?:は|が)?${(1200 + 1800 + 900) / 3}円`),
 			"",
 		);
-	if (id === "SK17" && index === 2) return verifyBalances(text);
+	if (id === "SK17" && index === 2)
+		return education === undefined ? undefined : verifyBalances(text, education);
 	if (id === "SK17" && index === 4) {
 		const shortfall = 360000 - 240000 + (300000 - 210000) - 6 * 30000;
 		return text.replace(
@@ -292,12 +301,50 @@ function content(x: Observation, check: Check) {
 	if (check.reviewFrequency) return frequencyReview(text);
 }
 
+// Both three-month blocks must fit the monthly allowance and meet the deadlines.
+// An allocation we cannot reconstruct is left for review.
+function allocation(text: string) {
+	// Only validate two equal monthly allocations over the stated periods.
+	const early =
+		/(?:2031-07〜2031-09|7月?(?:から|〜|~|-)9月|7月(?!から|〜|~|-))[^。\n]*?(?=10月|。|\n|$)/.exec(
+			text,
+		)?.[0];
+	const late = /(?:2031-10〜2031-12|10月?(?:から|〜|~|-)12月|10月(?!から|〜|~|-))[^。\n]*/.exec(
+		text,
+	)?.[0];
+	if (!early || !late || late.includes("修繕")) return;
+	const amount = (part: string, subject: string) => {
+		const values = Array.from(
+			part.matchAll(new RegExp(`${subject}(?:費|資金)?[はにへ: ]*(\\d+)円`, "g")),
+		);
+		return values.length === 1 ? values[0] : undefined;
+	};
+	const repairs = Number(amount(early, "修繕")?.[1]);
+	const first = amount(early, "教育");
+	const second = amount(late, "教育");
+	const start = !early.includes("教育") && /のみ|だけ/.test(early) ? 0 : Number(first?.[1]);
+	const end = Number(second?.[1]);
+	if (
+		repairs + start > 40000 ||
+		end > 40000 ||
+		3 * repairs !== 90000 ||
+		3 * (start + end) !== 120000
+	)
+		return;
+	const exclude = (part: string, match?: RegExpMatchArray) =>
+		match ? part.replace(match[0], "") : part;
+	return {
+		education: 240000 + 3 * start,
+		rest: text.replace(early, exclude(early, first)).replace(late, exclude(late, second)),
+	};
+}
 function grade(
 	id: string,
 	step: Step,
 	check: Check,
 	x: Observation | undefined,
 	history: Set<string>,
+	education?: number,
 ) {
 	function row(
 		status: Verdict,
@@ -335,9 +382,14 @@ function grade(
 			: row("unknown", "unverified");
 	}
 	const reason = delivered(x, check, step) ?? evidence(x, check, history) ?? content(x, check);
+	if (!reason && id === "SK17") {
+		if (step.index === 1 && allocation(normalize(x.reply))?.education === undefined)
+			return row("unknown", "meaning");
+		if (step.index === 2 && education === undefined) return row("unknown", "reference");
+	}
 	const amount =
 		!reason || reason === "amount" || reason === "meaning"
-			? unverifiedMoney(id, x.reply, x.index)
+			? unverifiedMoney(id, x.reply, x.index, education)
 			: undefined;
 	if (amount) {
 		// Unlisted alternative calculations require review. A wrong requested amount
@@ -372,12 +424,18 @@ export function assess(id: string, observations: Observation[]) {
 	if (observations.length > checks.length || observations.some((o, i) => o.index !== i))
 		throw Error("Unexpected observation sequence");
 	const history = new Set<string>();
+	let education: number | undefined;
 	const rows = scenario.steps.map((step, i) => {
 		const check = checks[i];
 		if (!check) throw Error("Missing checkpoint");
 		const x = observations[i];
-		const result = grade(id, step, check, x, history);
+		const expected =
+			id === "SK17" && i === 2 && education !== undefined
+				? { ...check, test: [...(check.test ?? []), education] }
+				: check;
+		const result = grade(id, step, expected, x, history, education);
 		if (x?.delivery === "accepted" && result.status === "pass") {
+			if (id === "SK17" && i === 1) education = allocation(normalize(x.reply))?.education;
 			for (const source of x.reads ?? []) {
 				history.add(source);
 				history.add(`${source}@${i}`);

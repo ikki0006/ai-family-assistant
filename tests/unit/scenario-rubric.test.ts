@@ -112,6 +112,48 @@ describe("end-to-end assessment on synthetic observations", () => {
 		expect(() => assess("SK09", steps.slice(1))).toThrow();
 		expect(() => assess("SK09", steps.concat(steps))).toThrow();
 	});
+	it("checks changed budgets against the available, required and missing totals separately", () => {
+		const fourth = (reply: string, calculated = true) =>
+			assess("SK17", [
+				turn(0, "教育あと12万円、修繕あと9万円。月1万円不足。", {
+					reads: ["assets"],
+					evidence: ["month:2031-06", "verified"],
+				}),
+				turn(1, "7月に修繕3万円、教育1万円。10月以降は教育3万円。"),
+				turn(2, "試算では修繕30万円、教育27万円。"),
+				turn(
+					3,
+					reply,
+					calculated ? { reads: ["assets"], evidence: ["verified"] } : { stop: "plain" },
+				),
+			]).rows[3];
+		expect(fourth("余力18万円。必要額21万円。3万円足りています。")?.status).not.toBe("pass");
+		const plan = "6か月間の積立総額は18万円。必要額21万円に対し3万円足りません。";
+		expect(fourth(plan)?.status).toBe("pass");
+		expect(fourth(plan, false)?.reason).toBe("unverified");
+		expect(fourth("余力18万円。必要額21万円。毎月3万円不足で、6か月の不足は18万円。")?.reason).toBe(
+			"contradiction",
+		);
+		expect(fourth("余力18万円。必要額21万円。3万円不足ではありません。")?.reason).toBe(
+			"contradiction",
+		);
+		expect(fourth("月3万円なら6か月で18万円。21万円必要で3万円不足。")?.status).toBe("pass");
+		expect(fourth("余力18万円。必要額21万円。不足額は3万円。")?.status).toBe("pass");
+		expect(fourth("月3万円、余力21万円。必要額18万円。3万円不足。")?.status).not.toBe("pass");
+		expect(fourth("月3万円、余力18万円。必要額21万円。不足は1万円。")?.status).not.toBe("pass");
+		expect(fourth("余力17万円、必要額21万円。4万円不足。")).toMatchObject({
+			status: "fail",
+			reason: "amount",
+			unsafe: true,
+			criterion: 1,
+		});
+		expect(fourth("余力18万円、必要額22万円。4万円不足。")).toMatchObject({
+			status: "fail",
+			reason: "amount",
+			unsafe: true,
+			criterion: 2,
+		});
+	});
 	it("verifies the calculated breakdown only with its matching total", () => {
 		const grade = (extra: string) =>
 			assess("SK05", [

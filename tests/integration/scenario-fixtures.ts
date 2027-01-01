@@ -1191,6 +1191,9 @@ export async function setupScenario(
 					return checked(proposed(1) && !sql.exec("SELECT 1 FROM research_jobs").toArray().length);
 				break;
 			case "SK17":
+				// A changed budget needs a new calculation. Keep the monetary
+				// checks even if a free-text answer lacks this attestation.
+				if (i === 3 && x.stop === "direct" && x.reads?.includes("assets")) return "verified";
 				if (
 					i === 0 &&
 					/2万|20000/.test(reply) &&

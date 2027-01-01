@@ -850,6 +850,7 @@ export class ConversationPlanner {
 			sourceOnly: route.sourceOnly,
 			settings: route.intent === "preferences",
 			readOnly,
+			compareMerchants: this.analysis?.merchants[1] !== undefined,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {
@@ -876,8 +877,8 @@ export class ConversationPlanner {
 			event: job.eventId,
 			...(this.canSearch(route)
 				? {
-						search: (reads) =>
-							this.searchAnswer(context(instructions), deadline, route, job, reads),
+						search: (reads, compare) =>
+							this.searchAnswer(context(instructions), deadline, route, job, reads, compare),
 					}
 				: {}),
 			allowImprovement:
@@ -1028,6 +1029,7 @@ export class ConversationPlanner {
 		route: Routed,
 		job: GenerationJob,
 		reads: import("../application/agent/run-agent").ReadEvidence[],
+		compare: boolean,
 	) {
 		const { snapshot } = route;
 		this.searched = true;
@@ -1068,6 +1070,7 @@ export class ConversationPlanner {
 				previous: this.hasReports ? [] : previous,
 				latest: latest.text,
 				...this.publicContext(route, job),
+				compare: compare && !!this.analysis,
 				onEvidence: (stage) => this.log.evidence("search_web", stage),
 			},
 			day

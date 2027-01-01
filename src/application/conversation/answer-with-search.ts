@@ -25,20 +25,22 @@ type SearchContext = {
 	advice?: boolean;
 	monthly?: boolean;
 	merchants?: readonly string[];
+	compare?: boolean;
 };
 
 function publicMerchant(value: string) {
 	const name = value.normalize("NFKC").trim();
-	if (name.replace(/\D/gu, "").length > 3) return;
+	if (name.replace(/\D/gu, "").length > 3 || /\d/.test(name.replace(/[0-9]{1,3}号店$/u, "")))
+		return;
 	if (
 		!/^[\p{L}\p{M}0-9 ー・&'’.-]{2,45}$/u.test(name) ||
-		/丁目|番地|口座|カード|残高|振込|送金|利用者|自宅|電話|会員|私的|メモ|[0-9]{4}|[0-9](?:円|月|日|年|番)|[0-9][- .][0-9]/u.test(
+		/住所|自宅|マンション|アパート|号室|個人|丁目|番地|口座|カード|残高|振込|送金|利用者|電話|会員|私的|メモ|億円|万円|千円|住宅|居住|団地|部屋/u.test(
 			name,
 		)
 	)
 		return;
 	if (
-		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|商店|ホテル|交通|鉄道|電鉄|パーク|館|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
+		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|商店|ホテル|交通|鉄道|電鉄|パーク|館|ビル$|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
 			name,
 		)
 	)
@@ -47,7 +49,7 @@ function publicMerchant(value: string) {
 }
 
 // Only select a candidate, never accept search terms from the model for a card search.
-async function business(generator: TextGenerator, names: readonly string[]) {
+async function business(generator: TextGenerator, names: readonly string[], compare = false) {
 	const candidates = names
 		.map(publicMerchant)
 		.filter((name): name is string => !!name)
@@ -55,12 +57,22 @@ async function business(generator: TextGenerator, names: readonly string[]) {
 	if (!candidates.length) return;
 	const raw = await generator.generate({
 		system: merchantQueryPrompt,
-		messages: [{ role: "user", content: JSON.stringify({ candidates }) }],
+		messages: [{ role: "user", content: JSON.stringify({ candidates, compare }) }],
 	});
 	try {
-		const { id } = JSON.parse(raw.trim());
-		const selected = candidates.find((c) => c.id === id);
-		if (selected) return { subject: selected.name, query: `${selected.name} 公式 業種` };
+		const { id, second } = JSON.parse(raw.trim());
+		const selected = candidates.find((c) => c.id === id)?.name;
+		if (!selected || candidates.filter((c) => c.name === selected).length !== 1) return;
+		const other = candidates.find((c) => c.id === second)?.name;
+		if (
+			second != null &&
+			(!compare ||
+				!other ||
+				other === selected ||
+				candidates.filter((c) => c.name === other).length !== 1)
+		)
+			return;
+		return { subject: selected, query: `${selected} 公式 業種`, other };
 	} catch {
 		return;
 	}
@@ -70,8 +82,8 @@ async function searchTarget(
 	generator: TextGenerator,
 	input: GenerationInput,
 	request?: SearchContext,
-): Promise<{ query: string; subject?: string } | undefined> {
-	if (request?.monthly) return business(generator, request.merchants ?? []);
+): Promise<{ query: string; subject?: string; other?: string | undefined } | undefined> {
+	if (request?.monthly) return business(generator, request.merchants ?? [], request.compare);
 	return parseTarget(
 		await generator.generate({
 			system: SEARCH_QUERY_PROMPT,
@@ -84,7 +96,7 @@ async function searchTarget(
 
 // Keep local results outside SearchContext. The query generator serializes that object.
 type InternalEvidence = {
-	assess?: (evidence: PublicEvidence) => string;
+	assess?: (...evidence: PublicEvidence[]) => string;
 	reads: readonly { name: string; output: string }[];
 	included(): void;
 };
@@ -136,42 +148,54 @@ export async function answerWithSearch(
 			text: "検索語を絞れませんでした。個人情報を含めずに、調べたい場所や条件を教えてください。",
 		};
 	}
-	if (!(await reserve()))
-		return unavailable("今月の検索回数の上限に達しました。最新情報を確認できません。");
-	let timing = `検索時点: ${new Date(now).toISOString().slice(0, 10)}`;
-	let results: Awaited<ReturnType<WebSearch["search"]>>;
-	try {
-		if ("reader" in target) {
-			const page = await target.reader.read(CALENDAR_URL);
-			timing = officialTime(page, timing);
-			results = [{ title: request?.previous[0] ?? "収集日程", ...page }];
-		} else results = await search.search(target.query);
-	} catch {
-		request?.onEvidence?.("failed");
-		return unavailable("検索に失敗しました。最新情報は未確認です。");
+	const timing = `検索時点: ${new Date(now).toISOString().slice(0, 10)}`;
+	async function retrieve(query: string) {
+		try {
+			if (!(await reserve()))
+				return { unavailable: "今月の検索回数の上限に達しました。最新情報を確認できません。" };
+			if (official) {
+				const page = await official.read(CALENDAR_URL);
+				request?.onEvidence?.("returned");
+				return {
+					results: [{ title: request?.previous[0] ?? "収集日程", ...page }],
+					at: officialTime(page, timing),
+				};
+			}
+			const results = await search.search(query);
+			request?.onEvidence?.("returned");
+			if (results.length) return { results, at: timing };
+			return { unavailable: "検索しましたが、参考になる情報が見つかりませんでした。" };
+		} catch {
+			request?.onEvidence?.("failed");
+			return { unavailable: "検索に失敗しました。最新情報は未確認です。" };
+		}
 	}
-	request?.onEvidence?.("returned");
-	if (!results.length) return unavailable("検索しましたが、参考になる情報が見つかりませんでした。");
-	const subject = local?.assess ? target.subject : undefined;
-	const evidence = withEvidence(context, results, now, internal, subject);
+	if (local?.assess && target.subject) {
+		const findings = await checkBusinesses(
+			[target.subject, target.other],
+			retrieve,
+			context,
+			now,
+			generator,
+			request?.onEvidence,
+		);
+		return { choices: [], text: local.assess(...findings) };
+	}
+	const response = await retrieve("query" in target ? target.query : "");
+	if (!response.results) return unavailable(response.unavailable);
+	const evidence = withEvidence(context, response.results, now, internal);
 	if (!evidence) return unavailable("検索資料が収まりませんでした。");
 	const answer = await generator.generate(evidence.input);
 	request?.onEvidence?.("included");
-	return renderResult(answer, subject, timing, evidence.sources, local);
+	return renderResult(answer, response.at, evidence.sources, local);
 }
 
 function renderResult(
 	answer: string,
-	subject: string | undefined,
 	timing: string,
 	rows: SearchResult[],
 	local?: InternalEvidence,
 ): ConversationReply {
-	if (subject && local?.assess)
-		return {
-			choices: [],
-			text: local.assess(publicEvidence(subject, timing, rows, answer)),
-		};
 	local?.included();
 	const sources = rows
 		.slice(0, 3)
@@ -242,4 +266,41 @@ function officialTime(page: { url: string; checked?: number | undefined }, fallb
 	return page.checked
 		? `公式資料の確認時点（日本時間） ${formatJst(page.checked)}`
 		: "公式資料は未確認です。";
+}
+
+type Retrieval = { results: SearchResult[]; at: string } | { unavailable: string };
+async function checkBusinesses(
+	names: (string | undefined)[],
+	retrieve: (q: string) => Promise<Retrieval>,
+	context: GenerationInput,
+	now: number,
+	generator: TextGenerator,
+	onEvidence: SearchContext["onEvidence"],
+) {
+	const findings: PublicEvidence[] = [];
+	for (const name of names) {
+		if (!name) continue;
+		const response = await retrieve(`${name} 公式 業種`);
+		if ("unavailable" in response) {
+			findings.push({ subject: name, unavailable: `${name}：${response.unavailable}` });
+			continue;
+		}
+		const packet = withEvidence(context, response.results, now, undefined, name);
+		if (!packet) {
+			findings.push({ subject: name, unavailable: `${name}の検索資料が収まりませんでした。` });
+			continue;
+		}
+		const raw = await generator.generate(packet.input).catch(() => "");
+		if (!raw) {
+			onEvidence?.("failed");
+			findings.push({
+				subject: name,
+				unavailable: `${name}の検索資料を解析できませんでした。業種は保留です。`,
+			});
+			continue;
+		}
+		onEvidence?.("included");
+		findings.push(publicEvidence(name, response.at, packet.sources, raw));
+	}
+	return findings;
 }

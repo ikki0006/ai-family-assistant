@@ -3,7 +3,7 @@ import type { SearchResult } from "../ports/web-search";
 // Only use the sources that fit the final model request. The subject comes from
 // the selected public candidate, never from generated answer text.
 export type PublicEvidence =
-	| { unavailable: string }
+	| { unavailable: string; subject?: string }
 	| { subject: string; at: string; url: string | undefined; fact?: string };
 
 export function publicEvidence(
@@ -31,7 +31,8 @@ export function publicEvidence(
 			typeof fact !== "string" ||
 			!fact.trim() ||
 			fact.length > 60 ||
-			!row.content.includes(fact)
+			!row.content.includes(fact) ||
+			/複合|テナント|ではな|でない|ではありませ|閉店|閉業/.test(row.content)
 		)
 			return fallback;
 		return { subject, at, url: row.url, fact };

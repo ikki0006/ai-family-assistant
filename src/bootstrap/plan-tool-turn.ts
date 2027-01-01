@@ -43,6 +43,7 @@ async function settingsPlan(
 	return proposeSettings(await briefingSettings(turn.db, turn.group).load(), turn.latest.id, patch);
 }
 interface Turn extends AgentTurn {
+	compareMerchants?: boolean;
 	settings?: boolean;
 	onRegistration?: NonNullable<
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
@@ -108,7 +109,28 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 
 function availableCommands(turn: Turn) {
 	if (turn.readOnly)
-		return turn.search ? [{ name: "search_web", description: lineTools.search_web }] : [];
+		return turn.search
+			? [
+					{
+						name: "search_web",
+						description: lineTools.search_web,
+						...(turn.compareMerchants
+							? {
+									parametersJsonSchema: {
+										type: "object",
+										properties: {
+											compare: {
+												type: "boolean",
+												description:
+													"未分類の2店の業種を比較して提案する必要があるときだけtrue。単独の質問ならfalse。",
+											},
+										},
+									},
+								}
+							: {}),
+					},
+				]
+			: [];
 	return lineCommands(
 		Boolean(turn.search),
 		Boolean(turn.calendar && !turn.passiveSuggestion),

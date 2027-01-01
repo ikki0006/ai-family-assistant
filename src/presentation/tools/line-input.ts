@@ -154,9 +154,13 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 		return { kind: "schedule" as const, command: scheduleCommand(name as WriteName, args, event) };
 	if (name === "manage_collection")
 		return { kind: "collection" as const, action: collection.parse(args) };
+	if (name === "search_web")
+		return {
+			kind: name,
+			compare: z.strictObject({ compare: z.boolean().optional() }).parse(args).compare === true,
+		} as const;
 	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };
 	z.strictObject({}).parse(args);
-	if (name === "search_web" || name === "inspect_code" || name === "propose_improvement")
-		return { kind: name } as const;
+	if (name === "inspect_code" || name === "propose_improvement") return { kind: name } as const;
 	throw new Error("Unknown action");
 }

@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0075](0075-public-comparison.md) | answer-with-search spending-advice | 未分類の比較を明示した調査だけ検証済み公開店名を1件ずつ2件まで。毎回枠と出典を確認する。 |
 | [0074](0074-full-scenarios.md) | live-budget scenario | 手動の通し評価のみ32推論。共有予算を毎回照合し、途中打ち切りを成功に含めない。 |
 | [0071](0071-recipient-scope.md) | route-conversation route-thread conversation-planner | 宛先の三択と応答範囲を保ち、限定継続では単一の取得元だけを読む。 |
 | [0072](0072-delivered-order.md) | reply-targets delivered-order review-month | 送達した順番を保ち、現在の対象・期間を再照合する。 |
@@ -149,6 +150,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0069](0069-family-rules.md) | 家族が承認した休止期間と費目を記憶に結ぶ | 採用 |
 | [0068](0068-reply-targets.md) | 配信した回答を読み取り対象に結ぶ | 採用 |
 | [0074](0074-full-scenarios.md) | 実モデルでの通し評価の上限 | 採用 |
+| [0075](0075-public-comparison.md) | 公開店名の比較範囲 | 採用 |
 
 ## 新規ADRの基準
 

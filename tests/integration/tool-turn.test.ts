@@ -5914,6 +5914,10 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 								"ok",
 								"ok",
 							]);
+							expect(observations[3]?.reads).toContain("assets");
+							expect(observations[3]?.reply).toContain("余力180,000円");
+							expect(observations[3]?.reply).toContain("必要額は210,000円");
+							expect(observations[3]?.reply).toContain("総額で30,000円不足");
 							expect(observations[3]?.reply).toContain("5,000円");
 							expect(observations.flatMap((x) => x.writes ?? [])).toEqual([]);
 						}

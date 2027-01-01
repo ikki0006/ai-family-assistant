@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0080](0080-candidate-evaluation.md) | candidate run-harness conversation live-eval | マージ前の実モデル評価はmainから手動で行い、候補のアプリだけを隔離する。 |
 | [0079](0079-release-source-index.md) | source-repository build-worker | 配備版のソース一覧とコミットをビルド時に固定し、許可した本文だけ取得する。 |
 | [0078](0078-conversation-evidence.md) | answer-with-search turn-reviews scenario-rubric | 家族内の参照を維持する。検索拒否は発言に結び、根拠は送達・取得元・対象を照合する。 |
 | [0077](0077-conversation-reads.md) | route-conversation routing-context continuation route-thread conversation-planner run-agent gemini-decisions | 返信には共通の家族向け参照ツールを渡す。前の取得元は根拠の照合に使う。変更と外部送信は別に検証する。 |
@@ -29,7 +30,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0060](0060-secretary.md) | workflow jobs proactive briefings | 完了条件付きのおしごとは承認した範囲で最大3回補足する。自発提案への反応と実行承認を分離する。 |
 | [0059](0059-conditional-read.md) | workflow jobs research | 承認済みの候補から途中の結果に応じて1種類まで参照する。 |
 | [0058](0058-family-tools.md) | mcp workflow lists documents | リストと資料を家族MCPに公開し、対象の版を共有処理で再検証する。 |
-| [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。候補から対象の文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
+| [0057](0057-live-evaluation.md) | live-eval live-budget | 実モデル評価はmainから手動起動する。プロンプト比較は文字列だけを取り込み、共有予算内で架空の会話と模擬ツールを使う。 |
 | [0056](0056-assistant-review.md) | turn-reviews review-requests reminder-reviews | 振り返りは元発言と同時に消す。単発通知の未対応は既存の声かけで確認し、実行結果不明時は再実行しない。再確認後の登録にはLINEの承認を求める。 |
 | [0055](0055-family-assets.md) | assets | 家族の口座はWebとMCPで共有。LINEの入力は0062参照。送信済み返信の扱いは0067参照。 |
 | [0063](0063-public-checks.md) | public-checks refresh weather garbage | 登録した公開情報だけを期限付きで更新。定時配信と分離し、版・有効期限・設定を再検査する。 |
@@ -157,6 +158,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0077](0077-conversation-reads.md) | 会話に答える判断と家族内の参照を分ける | 採用 |
 | [0078](0078-conversation-evidence.md) | 相談の根拠と外部検索の制限を分けて記録する | 採用 |
 | [0079](0079-release-source-index.md) | 調査対象を配備版のソース一覧に固定する | 採用 |
+| [0080](0080-candidate-evaluation.md) | 候補の会話処理を本番配備前に検査する | 採用 |
 
 ## 新規ADRの基準
 

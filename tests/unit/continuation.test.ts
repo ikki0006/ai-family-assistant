@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { clarification, precedingExchange } from "../../src/application/conversation/continuation";
+import {
+	clarification,
+	deliveredReplies,
+	precedingExchange,
+} from "../../src/application/conversation/continuation";
 
 const user = {
 	role: "user" as const,
@@ -36,3 +40,23 @@ it.each(["ママ、家を出る１５分前に通知して", "ありがとう", 
 		expect(clarification(text, reply.text, "independent")).toBeUndefined();
 	},
 );
+
+it("carries only linked assistant answers up to the previous reply, across no speaker or topic boundary", () => {
+	const older = { ...reply, id: "answer:a", text: "先の案" };
+	const recent = { ...reply, id: "answer:b", text: "次の案" };
+	const sequence = [user, older, { ...user, id: "again", occurredAt: 1000 }, recent, latest];
+	expect(deliveredReplies(sequence, recent.id, () => true)).toEqual(["先の案", "次の案"]);
+	expect(deliveredReplies(sequence, recent.id, (_, id) => id === recent.id)).toEqual(["次の案"]);
+	expect(deliveredReplies(sequence, older.id, () => true)).toEqual([]);
+	expect(deliveredReplies(sequence, undefined, () => true)).toEqual([]);
+	expect(
+		deliveredReplies([{ ...user, speaker: "other" }, ...sequence.slice(1)], recent.id, () => true),
+	).toEqual(["次の案"]);
+	expect(
+		deliveredReplies(
+			[user, older, { ...user, id: "postback:approve" }, recent, latest],
+			recent.id,
+			() => true,
+		),
+	).toEqual([]);
+});

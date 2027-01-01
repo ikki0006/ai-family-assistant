@@ -5383,6 +5383,12 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		reads,
 		writes,
 		stop: trace.stop,
+		diagnostics: {
+			route: trace.route,
+			topic: trace.topic,
+			failure: trace.failure,
+			recipient: trace.recipient,
+		},
 		delivery: trace.delivery ?? row.delivery,
 		evidence: row.month ? [`month:${row.month}`] : [],
 	};
@@ -5601,7 +5607,16 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							const rows = assess(id, observations).rows.slice(0, observations.length);
 							const r = await liveTrial.fetch("https://eval.invalid/scenario", {
 								method: "POST",
-								body: JSON.stringify({ id, rows, calls, reads: x.reads, delivery: x.delivery }),
+								body: JSON.stringify({
+									id,
+									rows,
+									calls,
+									reads: x.reads,
+									delivery: x.delivery,
+									stop: x.stop,
+									diagnostics: x.diagnostics,
+									searches: x.searches?.length,
+								}),
 							});
 							if (!r.ok) break;
 						}

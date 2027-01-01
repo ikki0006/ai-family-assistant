@@ -39,6 +39,27 @@ function safeRow(row, i) {
 
 // Only the fixed fixture identifier selects a transcript. No caller-provided
 // text, response, tool parameters or unknown label can reach the report.
+function diagnostics(data) {
+	const tags = data.diagnostics ?? {};
+	const safe = (value, allowed) => (allowed.includes(value) ? value : undefined);
+	return {
+		stop: safe(data.stop, [
+			"observe",
+			"plain",
+			"direct",
+			"search",
+			"operation",
+			"clarify",
+			"failure",
+			"pending",
+		]),
+		route: safe(tags.route, ["unavailable", "observe", "read", "respond", "suggest"]),
+		topic: safe(tags.topic, ["new", "matched", "quoted"]),
+		recipient: safe(tags.recipient, ["direct", "continuation", "passive"]),
+		failure: safe(tags.failure, ["routing", "read", "answer", "operation", "delivery"]),
+		searches: safe(data.searches, [0, 1, 2]),
+	};
+}
 export function scenarioRecorder(trial) {
 	const id = /^FULL-(SK(?:0[1-9]|[12][0-9]|3[0-2]))$/.exec(trial)?.[1];
 	if (!id) return;
@@ -103,6 +124,7 @@ export function scenarioRecorder(trial) {
 			rows = updated;
 			const elapsed = start === undefined ? undefined : Math.round(performance.now() - start);
 			steps.push({
+				...diagnostics(data),
 				calls: calls - previousCalls,
 				elapsed,
 				reads: [...new Set((data.reads ?? []).filter((name) => sources.has(name)))],

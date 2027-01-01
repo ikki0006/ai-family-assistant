@@ -18,3 +18,27 @@ export function clarification(request: string, prior: string, kind: string) {
 	const target = kind === "departure" ? "出発時刻" : "予定の開始時刻";
 	return `${delay ?? "事前"}の通知ですね。${target}は何時にしますか？`;
 }
+
+// Keep only consecutive, delivered answers in this same speaker's exchange.
+// A weakly directed reply cannot use tools or retrieve additional history.
+export function deliveredReplies(
+	messages: ConversationMessage[],
+	anchor: string | undefined,
+	linked: (request: string, reply: string) => boolean,
+) {
+	if (!anchor) return [];
+	const answers: string[] = [];
+	for (let end = messages.length; end >= 3 && answers.length < 3; end -= 2) {
+		const pair = precedingExchange(messages.slice(end - 3, end));
+		if (
+			!pair ||
+			(!answers.length && pair.reply.id !== anchor) ||
+			!pair.reply.id.startsWith("answer:") ||
+			pair.user.id.startsWith("postback:") ||
+			!linked(pair.user.id, pair.reply.id)
+		)
+			break;
+		answers.unshift(pair.reply.text.slice(0, 1200));
+	}
+	return answers;
+}

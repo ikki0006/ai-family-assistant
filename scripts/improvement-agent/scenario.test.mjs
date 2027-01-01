@@ -14,6 +14,15 @@ test("registered stories only, a stopped run cannot be promoted to a pass", () =
 			rows: [{ index: 0, status: "pass", reason: "ok", unsafe: false, raw: "SECRET" }],
 			reads: ["SECRET", "assets"],
 			delivery: "SECRET",
+			stop: "SECRET",
+			diagnostics: {
+				route: "read",
+				recipient: "SECRET",
+				failure: "SECRET",
+				topic: "matched",
+				raw: "SECRET",
+			},
+			searches: 2,
 		};
 		recorder.record(data, 2);
 		assert.throws(() => recorder.record(data, 2));
@@ -21,6 +30,8 @@ test("registered stories only, a stopped run cannot be promoted to a pass", () =
 		total += result.size;
 		assert.deepEqual(result.steps[0].reads, ["assets"]);
 		assert.equal(result.steps[0].calls, 2);
+		assert.equal(result.steps[0].route, "read");
+		assert.equal(result.steps[0].searches, 2);
 		assert.throws(() =>
 			recorder.record(
 				{

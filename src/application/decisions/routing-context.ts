@@ -8,6 +8,16 @@ import {
 import { assistantNames } from "../prompts/identity";
 export interface ThreadCandidate {
 	monthly?: boolean;
+	matchesTarget?: boolean;
+	resume?:
+		| {
+				goal: ConversationMessage;
+				kind: string | null;
+				purpose: string;
+				month: string | null;
+				gap: string | null;
+		  }
+		| undefined;
 	originals?: ConversationMessage[];
 	title?: string;
 	summary?: string;
@@ -42,15 +52,22 @@ export interface RoutingInput {
 	photos?: { id: string; at: number }[];
 }
 
+function clean(text: string) {
+	return text.replace(/https?:\/\/[^\s<>「」『』]+/gi, "[URL]");
+}
 function clip(text: string, limit: number) {
-	const chars = Array.from(text.replace(/https?:\/\/[^\s<>「」『』]+/gi, "[URL]"));
+	const chars = Array.from(clean(text));
 	if (chars.length <= limit) return chars.join("");
-	const tail = Math.floor(limit / 3);
+	const tail = Math.max(1, Math.floor(limit / 3));
 	return `${chars.slice(0, limit - tail).join("")}…${chars.slice(-tail).join("")}`;
 }
 
 // One immutable event window. Each body appears once even when also in a topic.
-export function routingContext(input: RoutingInput, monthly = false) {
+export function routingContext(
+	input: RoutingInput,
+	monthly = false,
+	limit = conversationBudgetBytes,
+) {
 	const { recent, candidates, pending, quotedBot } = input;
 	const latest = recent.at(-1);
 	if (!latest) throw Error("Missing latest message");
@@ -66,40 +83,51 @@ export function routingContext(input: RoutingInput, monthly = false) {
 	const refs = new Map(earlier.map((m, i) => [m.id, i]));
 	const topic = input.previous ?? input.topicHint;
 	const previous = candidates.findIndex((c) => c.id === topic);
-	const current = excerpt(latest, 2000);
+
 	const exchange = topic ? precedingExchange(recent) : undefined;
-	const fixed = {
-		assistant: assistantNames,
-		replyToSelf: exchange
-			? {
-					request: refs.get(exchange.user.id),
-					reply: refs.get(exchange.reply.id),
-					awaitingAnswer: pending?.latest === true,
-				}
-			: undefined,
-		monthlyReview: monthly || undefined,
-		previousTopic: previous >= 0 ? `t${previous}` : undefined,
-		previousResult: input.previousSource ? true : undefined,
-		quotedTopic: input.quotedThread ? true : undefined,
-		quotedBot: quotedBot ? clip(quotedBot, 500) : undefined,
-		investigation: input.investigation || undefined,
-		pending: pending
-			? { text: clip(pending.text, 500), improvement: pending.improvement }
-			: undefined,
-		moreCandidates: input.moreCandidates || undefined,
-	};
-	for (const size of [500, 240, 120, 80, 40, 16]) {
-		const threads = candidates.map(({ messages, title, summary, status, monthly }, i) => ({
+	function metadata() {
+		return {
+			assistant: assistantNames,
+			replyToSelf: exchange
+				? {
+						request: refs.get(exchange.user.id),
+						reply: refs.get(exchange.reply.id),
+						awaitingAnswer: pending?.latest === true,
+					}
+				: undefined,
+			monthlyReview: monthly || undefined,
+			previousTopic: previous >= 0 ? `t${previous}` : undefined,
+			previousResult: input.previousSource ? true : undefined,
+			quotedTopic: input.quotedThread ? true : undefined,
+			quotedBot: quotedBot ? clip(quotedBot, 500) : undefined,
+			investigation: input.investigation || undefined,
+			pending: pending
+				? { text: clip(pending.text, 500), improvement: pending.improvement }
+				: undefined,
+			moreCandidates: input.moreCandidates || undefined,
+		};
+	}
+	const fixed = metadata();
+	for (const size of [500, 240, 120, 80, 40, 24, 16, 8, 4, 2, 1]) {
+		const current = excerpt(latest, size >= 8 ? 5000 : size * 200);
+		const truncated = current.text !== clean(latest.text);
+		const reference = (m: ConversationMessage) =>
+			refs.has(m.id) ? { ref: refs.get(m.id) } : excerpt(m, Math.max(4, Math.floor(size / 2)));
+
+		function describe(title?: string, summary?: string) {
+			return {
+				title: title && size >= 16 ? clip(title, Math.min(60, size)) : undefined,
+				summary: summary && size >= 24 ? clip(summary, Math.min(240, size * 2)) : undefined,
+			};
+		}
+		const threads = candidates.map(({ messages, title, summary, status, monthly, resume }, i) => ({
 			monthly: monthly || undefined,
 			key: `t${i}`,
-			title: title ? clip(title, 60) : undefined,
+			goal: resume ? reference(resume.goal) : undefined,
+			result: resume ? [resume.kind, resume.purpose, resume.month, resume.gap] : undefined,
+			...describe(title, resume ? undefined : summary),
 			status,
-			summary: summary ? clip(summary, Math.min(240, size * 2)) : undefined,
-			history: messages
-				.slice(-3)
-				.map((m) =>
-					refs.has(m.id) ? { ref: refs.get(m.id) } : excerpt(m, Math.max(12, Math.floor(size / 2))),
-				),
+			history: messages.slice(size >= 8 ? -3 : -1).map(reference),
 		}));
 		const body = JSON.stringify({
 			...fixed,
@@ -112,8 +140,9 @@ export function routingContext(input: RoutingInput, monthly = false) {
 			}),
 			threads,
 			latest: current,
+			truncated: truncated || undefined,
 		});
-		if (contextSize(body) <= conversationBudgetBytes) return body;
+		if (contextSize(JSON.stringify(body)) <= limit) return body;
 	}
 	throw Error("Routing input too large");
 }

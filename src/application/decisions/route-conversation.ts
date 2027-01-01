@@ -1,4 +1,5 @@
 import { inventory } from "../agent/verified-reply";
+import { contextSize } from "../conversation/build-context";
 import { clarification, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
@@ -17,6 +18,8 @@ import { type RoutingInput, routingContext } from "./routing-context";
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
+	separate?: true;
+	correction?: true;
 	external?: keyof typeof externalQuestion.criteria | "unknown";
 	directed?: true;
 	spendingDetail?: boolean;
@@ -87,37 +90,41 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		criteria[`p${i}`] = `画像を再確認 ${new Date(photo.at).toISOString()}`;
 	});
 	candidates.forEach((_, i) => {
-		criteria[`t${i}`] = `threadsのt${i}の続き`;
+		const topic = candidates[i];
+		const result = topic?.resume;
+		const purpose = result
+			? [result.purpose, result.month, result.gap].filter(Boolean).join(" ")
+			: "";
+		criteria[`t${i}`] = `threadsのt${i}の続き ${purpose}`.trim();
 	});
 	criteria.ambiguous = "複数の相談が同程度に当てはまり、対象を一つに絞れない";
-	return {
-		input: routingContext(input, monthlyContext(input)),
-		questions: {
-			evidence: evidenceQuestion,
-			external: externalQuestion,
-			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
-			...(input.declinable
-				? { relation: suggestionRelation }
-				: pending || previous
-					? { relation: relationQuestion }
-					: {}),
-			directed_to_bot:
-				input.passive && addressedExchange(input)
-					? replyRecipient
-					: { type: "noul", instructions: routingQuestions.directed_to_bot },
-			should_participate: { type: "noul", instructions: routingQuestions.should_participate },
-			improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
-			should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
-			intent: {
-				type: "choice",
-				instructions: routingQuestions.intent,
-				criteria: intentCriteria,
-			},
-			schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
-			needs_history: { type: "noul", instructions: routingQuestions.needs_history },
-			thread: { type: "choice", instructions: routingQuestions.thread, criteria },
+	const questions: DecisionRequest["questions"] = {
+		evidence: evidenceQuestion,
+		external: externalQuestion,
+		...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
+		...(input.declinable
+			? { relation: suggestionRelation }
+			: pending || previous
+				? { relation: relationQuestion }
+				: {}),
+		directed_to_bot:
+			input.passive && addressedExchange(input)
+				? replyRecipient
+				: { type: "noul", instructions: routingQuestions.directed_to_bot },
+		should_participate: { type: "noul", instructions: routingQuestions.should_participate },
+		improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
+		should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
+		intent: {
+			type: "choice",
+			instructions: routingQuestions.intent,
+			criteria: intentCriteria,
 		},
+		schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
+		needs_history: { type: "noul", instructions: routingQuestions.needs_history },
+		thread: { type: "choice", instructions: routingQuestions.thread, criteria },
 	};
+	const limit = 19900 - contextSize(JSON.stringify(questions));
+	return { questions, input: routingContext(input, monthlyContext(input), limit) };
 }
 function certain(value: { noul: number; confidence: number }, minimum = 0.95, confidence = 0.9) {
 	return value.noul >= minimum && value.confidence >= confidence;
@@ -148,9 +155,43 @@ export async function routeConversation(
 	if (!engine) return fallbackRoute(input.passive || !!input.pending);
 	const request = decisionRequest(input);
 	const answers = await engine.decide(request);
+	return finishDecision(input, request, answers);
+}
+function finishDecision(input: RoutingInput, request: DecisionRequest, answers: Answers): Route {
+	if (JSON.parse(request.input).truncated)
+		return {
+			mode: input.passive && !certain(answers.directed_to_bot) ? "observe" : "read",
+			approval: true,
+			external: "unknown",
+		};
 	if (input.declinable && answers.relation?.choice === "dismiss_suggestion")
 		return declineSuggestion(input, answers);
-	return constrain(reviewedRoute(input, answers, !!request.questions.reply_quality), answers);
+	const relation = answers.relation;
+	const correction =
+		relation?.choice === "correction" && relation.confidence >= 0.9 && !input.pending;
+	const resolved = correction
+		? { ...answers, relation: { choice: "continuation", confidence: relation.confidence } }
+		: answers;
+	const route = constrain(
+		reviewedRoute(input, resolved, !!request.questions.reply_quality),
+		answers,
+	);
+	if (
+		route.mode === "read" &&
+		correction &&
+		route.thread &&
+		route.thread === input.previous &&
+		!input.hasQuote
+	)
+		route.correction = true;
+	if (
+		route.thread &&
+		!route.continued &&
+		relation?.choice === "independent" &&
+		relation.confidence >= 0.9
+	)
+		route.separate = true;
+	return route;
 }
 function constrain(route: Route, answers: Answers) {
 	const policy = answers.external;
@@ -265,9 +306,64 @@ function consultation(route: Route): Route {
 	return { ...route, mode: "read" };
 }
 
+// A verified read in a different topic can supply the object of the
+// request. It cannot change its recipient, execute an action or accept a pending choice.
+function resumeRequest(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
+	if (input.hasQuote || input.pending || response.improvement || response.mode !== "read") return;
+	const latest = input.recent.at(-1);
+	const kind = response.intent ?? inventory(evidenceChoice(answers.evidence) ?? "");
+	if (!kind || !latest || latest.speaker === "unknown") return;
+	const topics = input.candidates.filter(
+		(c) =>
+			c.resume?.kind === kind &&
+			c.resume.goal.speaker === latest.speaker &&
+			c.matchesTarget !== false,
+	);
+	const match = matchThread(input, answers.thread);
+	const chosen = "thread" in match ? topics.find((c) => c.id === match.thread) : undefined;
+	const point = chosen ?? (topics.length === 1 && !input.moreCandidates ? topics[0] : undefined);
+	if (!point || !canUsePoint(input, answers, point, !!chosen)) return;
+	return {
+		...response,
+		thread: point.id,
+		continued: true,
+		approval: true,
+		...(answers.relation?.choice === "advice" ? { advice: true } : {}),
+		...(monthlyIntent(response) ? { spendingDetail: true } : {}),
+	};
+}
+function canUsePoint(
+	input: RoutingInput,
+	answers: Answers,
+	point: RoutingInput["candidates"][number],
+	chosen: boolean,
+) {
+	const { thread, relation } = answers;
+	if (relation?.choice === "independent" && relation.confidence >= 0.9) return false;
+	if (!chosen && thread.confidence >= 0.8 && thread.choice !== "new") return false;
+	if (point.id === input.previous)
+		return (
+			point.resume?.gap === "read" &&
+			(point.matchesTarget === true || (chosen && !point.resume.month))
+		);
+	if (chosen) return true;
+	if (
+		thread.choice === "ambiguous" ||
+		thread.choice === "search" ||
+		(thread.choice === "new" && thread.confidence >= 0.8)
+	)
+		return false;
+	return (
+		!!relation &&
+		["continuation", "advice", "spending_detail"].includes(relation.choice) &&
+		relation.confidence >= 0.8
+	);
+}
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
 	if (input.investigation && !input.passive)
 		return investigationRoute(input, response, answers.intent, answers.relation);
+	const intent = resumeRequest(input, answers, response);
+	if (intent) return intent;
 	const linked = relatedTopic(input, answers, response);
 	if (linked && linked.mode !== "observe") return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };

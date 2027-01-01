@@ -1247,3 +1247,54 @@ it("keeps the recipient question for the same speaker's pending exchange without
 		expect((await routeConversation(context, { decide })).mode).toBe("observe");
 	}
 });
+
+it.each([8, 12])("fits twenty long turns and %i unrelated goals in one decision", async (count) => {
+	const long = "あ".repeat(320);
+	const recent = Array.from({ length: 21 }, (_, i) => ({
+		...message,
+		text: long,
+		id: String(i),
+		occurredAt: i,
+	}));
+	const candidates = Array.from({ length: count }, (_, i) => ({
+		id: `x${i}`,
+		title: long,
+		monthly: true,
+		summary: long,
+		status: "active",
+		resume: {
+			goal: { ...message, text: long },
+			kind: "spending",
+			purpose: "resume_analysis",
+			month: "2024-06",
+			gap: "read",
+		},
+		messages: Array.from({ length: 3 }, (_, j) => ({ ...message, text: long, id: `h${i}${j}` })),
+	}));
+	const context = {
+		...input,
+		recent,
+		candidates,
+		previous: "x0",
+		pending: { thread: "x0", text: long, improvement: false },
+	};
+	const req = decisionRequest(context);
+	const data = JSON.parse(req.input);
+	expect(new TextEncoder().encode(JSON.stringify(req)).length).toBeLessThan(19900);
+	expect(data.recent).toHaveLength(20);
+	expect(data.threads).toHaveLength(count);
+	expect(data.latest.text).toBe(long);
+	expect(data.threads[0].result).toContain("read");
+	const latest = { ...message, text: long.repeat(15) };
+	const route = await routeConversation(
+		{ ...context, recent: [...recent.slice(0, -1), latest] },
+		{
+			decide: async () => ({
+				...result,
+				directed_to_bot: yes,
+				external: { choice: "normal", confidence: 1 },
+			}),
+		},
+	);
+	expect(route).toMatchObject({ mode: "read", approval: true, external: "unknown" });
+});

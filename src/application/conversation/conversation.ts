@@ -23,6 +23,14 @@ export interface MemoryReference {
 }
 export interface ConversationSnapshot {
 	threadSummary?: string;
+	continuation?: {
+		goal: string;
+		basis?: string | null;
+		request: string;
+		purpose: string;
+		gap: string | null;
+		month: string | null;
+	};
 	revision: number;
 	epoch: number;
 	messages: ConversationMessage[];

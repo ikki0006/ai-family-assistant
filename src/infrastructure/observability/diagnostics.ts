@@ -75,6 +75,7 @@ export function conversationLog(receivedAt?: number) {
 		ungrounded: undefined as true | undefined,
 		topic: "new" as "new" | "matched" | "quoted",
 		purpose: "conversation",
+		web: undefined as "offered" | "absent" | undefined,
 		miss: undefined as number | undefined,
 		selection: undefined as { requested: number; selected: number } | undefined,
 		stop: "pending" as

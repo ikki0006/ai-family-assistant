@@ -9,6 +9,7 @@ import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
+import { reviewMonth } from "./assets";
 import type { Bindings } from "./create-app";
 
 import { isBareUrl, messageUrls } from "../application/conversation/message-url";
@@ -287,7 +288,14 @@ export async function routeThread(
 			...originalCandidates(unassigned, () => crypto.randomUUID()),
 			...ranked.slice(rankedTopics.length),
 		];
-		const candidates = all.slice(0, 8);
+		const when = reviewMonth(latest.text, { at: latest.occurredAt });
+		const candidates = all
+			.slice(0, 8)
+			.map((topic): RoutingInput["candidates"][number] =>
+				when && "resume" in topic && topic.resume?.month
+					? { ...topic, matchesTarget: topic.resume.month === when }
+					: topic,
+			);
 		return {
 			passive,
 			photos,
@@ -351,12 +359,18 @@ export async function routeThread(
 		recordRoute(store, route, effective, input, snapshot, log, env.CF_VERSION_METADATA?.id);
 		if (route.mode === "observe") return observeOnly(store, route, latest.id, thread);
 
-		const history = await store.threadHistory(thread, latest.occurredAt);
-		const summary = threads.summaryBefore(thread, latest.occurredAt);
+		const { resume, history, context } = await selectedContext(
+			store,
+			route,
+			thread,
+			latest.occurredAt,
+			effective.quotedMessageId,
+		);
 		if (!route.photo) threads.assign(latest.id, thread, route.originals);
 		const requireApproval = proposal || threads.needsApproval(thread);
 		return {
 			thread,
+			resume,
 			mode: route.mode,
 			job: effective,
 			notice,
@@ -376,7 +390,7 @@ export async function routeThread(
 			photo: route.photo,
 			snapshot: {
 				...snapshot,
-				...(summary ? { threadSummary: summary } : {}),
+				...context,
 				messages: combine(history, route, current),
 			},
 		};
@@ -427,6 +441,7 @@ function recordRoute(
 			release,
 			proof && route.replyGap !== "topic" ? route.replyGap : undefined,
 			route.external,
+			route.correction,
 		);
 		if (address !== "passive" && route.mode !== "observe" && !route.clarification) {
 			const offered =
@@ -488,4 +503,39 @@ function verifiedReply(
 	const pair = precedingExchange(snapshot.messages);
 	if (pair && store.threads.replyThread(pair.user.id, pair.reply.id) === thread)
 		return pair.reply.id;
+}
+
+async function selectedContext(
+	store: SessionConversationStore,
+	route: Route,
+	thread: string,
+	before: number,
+	quote?: string,
+) {
+	const resume =
+		route.thread && !route.separate && route.mode !== "suggest"
+			? store.reviews.resume(thread, before, quote)
+			: undefined;
+	const summary = store.threads.summaryBefore(thread, before);
+	const history = await store.threadHistory(thread, before, undefined, resume);
+	return {
+		resume,
+		history,
+		context: {
+			...(resume
+				? {
+						continuation: {
+							goal: resume.goal,
+							basis: resume.basis,
+							request: resume.source,
+							purpose: resume.purpose,
+							gap: resume.gap,
+							month: resume.month,
+						},
+					}
+				: summary
+					? { threadSummary: summary }
+					: {}),
+		},
+	};
 }

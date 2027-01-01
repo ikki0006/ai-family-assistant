@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0079](0079-release-source-index.md) | source-repository build-worker | 配備版のソース一覧とコミットをビルド時に固定し、許可した本文だけ取得する。 |
 | [0078](0078-conversation-evidence.md) | answer-with-search turn-reviews scenario-rubric | 家族内の参照を維持する。検索拒否は発言に結び、根拠は送達・取得元・対象を照合する。 |
 | [0077](0077-conversation-reads.md) | route-conversation routing-context continuation route-thread conversation-planner run-agent gemini-decisions | 返信には共通の家族向け参照ツールを渡す。前の取得元は根拠の照合に使う。変更と外部送信は別に検証する。 |
 | [0075](0075-public-comparison.md) | answer-with-search spending-advice | 未分類の比較を明示した調査だけ検証済み公開店名を1件ずつ2件まで。毎回枠と出典を確認する。 |
@@ -155,6 +156,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0076](0076-delivered-explanations.md) | 連続する回答の説明範囲 | 0077で置換 |
 | [0077](0077-conversation-reads.md) | 会話に答える判断と家族内の参照を分ける | 採用 |
 | [0078](0078-conversation-evidence.md) | 相談の根拠と外部検索の制限を分けて記録する | 採用 |
+| [0079](0079-release-source-index.md) | 調査対象を配備版のソース一覧に固定する | 採用 |
 
 ## 新規ADRの基準
 

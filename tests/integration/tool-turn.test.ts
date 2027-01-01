@@ -6579,3 +6579,35 @@ it.each(["correction", "new read", "same month"] as const)(
 		);
 	},
 );
+
+it("answers a target clarification once then uses the chosen month for the original request", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-02T08:00:00+09:00"),
+		async (_, run, send, answers, _b, _c, sql) => {
+			await send("未分類を確認したい");
+			expect(answers[0]).toContain("どの相談");
+			run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			await send("4月", false);
+			expect(answers[1]).toContain("4,000");
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+			run.mockResolvedValueOnce(
+				modelText('{"recommendations":[{"id":0,"category":"書籍","reason":"書店です。"}]}'),
+			);
+			await send("さっきの分を用途別にしたい", false);
+			expect(answers[2]).toContain("書籍");
+			expect(answers[2]).toContain("3,200円");
+		},
+		1,
+		["ambiguous", "ambiguous", "t0"],
+		false,
+		0,
+		["unclear", "advice"],
+		["other", "other", "other"],
+		undefined,
+		["none", "none", "resume_analysis"],
+		family,
+		true,
+	);
+});

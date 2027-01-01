@@ -40,6 +40,7 @@ export interface RoutingInput {
 		improvement: boolean;
 		thread: string;
 		latest?: boolean;
+		target?: boolean;
 		explained?: boolean;
 	};
 	previous?: string;
@@ -102,7 +103,11 @@ export function routingContext(
 			quotedBot: quotedBot ? clip(quotedBot, 500) : undefined,
 			investigation: input.investigation || undefined,
 			pending: pending
-				? { text: clip(pending.text, 500), improvement: pending.improvement }
+				? {
+						text: clip(pending.text, 500),
+						improvement: pending.improvement,
+						target: pending.target,
+					}
 				: undefined,
 			moreCandidates: input.moreCandidates || undefined,
 		};

@@ -201,6 +201,9 @@ function references(
 						improvement: !!question.improvement,
 						thread,
 						latest: sameQuestion(store, job, pair?.reply.id),
+						target:
+							store.reviews.resume(thread, snapshot.messages.at(-1)?.occurredAt ?? Date.now())
+								?.purpose === "target",
 						explained: explainedQuestion(store, snapshot, job, thread, pair?.reply.id),
 					},
 				}
@@ -411,7 +414,9 @@ function observeOnly(
 
 function traceRoute(log: ConversationLog, input: RoutingInput, route: DecisionRoute) {
 	log.trace.topic = input.quotedThread ? "quoted" : route.thread ? "matched" : "new";
-	log.trace.purpose = route.need ?? route.intent ?? (route.advice ? "advice" : route.mode);
+	log.trace.purpose = route.asksTarget
+		? "target"
+		: (route.need ?? route.intent ?? (route.advice ? "advice" : route.mode));
 	if (route.mode === "observe") log.trace.stop = "observe";
 }
 function recordRoute(

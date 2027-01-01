@@ -40,20 +40,47 @@ async function boundedText(response: Response, limit: number): Promise<string> {
 	}
 }
 
-export function createSourceRepository(fetcher: typeof fetch = fetch): SourceRepository {
+type SourceIndex = { revision: string; paths: string[] };
+declare const __SOURCE_INDEX__: SourceIndex;
+const bundled = typeof __SOURCE_INDEX__ === "undefined" ? undefined : __SOURCE_INDEX__;
+function manifest(revision: string, candidates: string[]) {
+	const paths = candidates.filter(permitted);
+	if (
+		!SHA.test(revision) ||
+		!paths.length ||
+		paths.length > 1000 ||
+		new Set(paths).size !== paths.length
+	)
+		throw Error("Invalid source index");
+	return { revision, paths };
+}
+function matchesIndex(index: SourceIndex | undefined, revision: string, paths: string[]) {
+	return (
+		!index || (index.revision === revision && paths.every((path) => index.paths.includes(path)))
+	);
+}
+export function createSourceRepository(
+	fetcher: typeof fetch = fetch,
+	index: SourceIndex | undefined = bundled,
+): SourceRepository {
 	async function get(path: string, raw: boolean, limit: number) {
 		const signal = AbortSignal.timeout(8000);
 		const request = () =>
-			fetcher(`${ROOT}/${path}`, {
-				method: "GET",
-				redirect: "manual",
-				headers: {
-					Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
-					"User-Agent": "ai-family-assistant",
-					"X-GitHub-Api-Version": "2022-11-28",
+			fetcher(
+				index
+					? `https://raw.githubusercontent.com/ikki0006/ai-family-assistant/${index.revision}/${path}`
+					: `${ROOT}/${path}`,
+				{
+					method: "GET",
+					redirect: "manual",
+					headers: {
+						Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+						"User-Agent": "ai-family-assistant",
+						"X-GitHub-Api-Version": "2022-11-28",
+					},
+					signal,
 				},
-				signal,
-			});
+			);
 		let response = await request();
 		if (
 			[502, 503, 504].includes(response.status) &&
@@ -67,6 +94,8 @@ export function createSourceRepository(fetcher: typeof fetch = fetch): SourceRep
 	}
 	return {
 		async manifest() {
+			// Only the unbundled development server needs to discover main at runtime.
+			if (index) return manifest(index.revision, index.paths);
 			const commit = JSON.parse(await get("git/ref/heads/main", false, 4096)).object;
 			if (commit?.type !== "commit" || typeof commit.sha !== "string" || !SHA.test(commit.sha))
 				throw new Error("Invalid repository revision");
@@ -81,16 +110,15 @@ export function createSourceRepository(fetcher: typeof fetch = fetch): SourceRep
 						Number.isSafeInteger(entry.size) &&
 						entry.size > 0 &&
 						entry.size <= fileLimit &&
-						typeof entry.path === "string" &&
-						permitted(entry.path),
+						typeof entry.path === "string",
 				)
 				.map((entry: { path: string }) => entry.path);
-			if (!paths.length || paths.length > 1000) throw new Error("Repository tree too large");
-			return { revision: commit.sha, paths };
+			return manifest(commit.sha, paths);
 		},
 		async read(revision, paths) {
 			if (
 				!SHA.test(revision) ||
+				!matchesIndex(index, revision, paths) ||
 				paths.length < 1 ||
 				paths.length > 4 ||
 				new Set(paths).size !== paths.length ||
@@ -100,7 +128,11 @@ export function createSourceRepository(fetcher: typeof fetch = fetch): SourceRep
 			const files = [];
 			let size = 0;
 			for (const path of paths) {
-				const content = await get(`contents/${path}?ref=${revision}`, true, fileLimit);
+				const content = await get(
+					index ? path : `contents/${path}?ref=${revision}`,
+					true,
+					fileLimit,
+				);
 				if (!content.trim()) throw new SourceReadError("unavailable");
 				if (size + content.length > fileLimit) break;
 				size += content.length;

@@ -11,7 +11,7 @@
 	"scripts": {
 		"preinstall": "node scripts/require-pnpm.mjs",
 		"dev": "pnpm web:build && wrangler dev",
-		"build": "pnpm web:build && wrangler deploy --dry-run --outdir dist",
+		"build": "pnpm web:build && node scripts/build-worker.mjs",
 		"deploy": "node scripts/deploy.mjs",
 		"preview": "wrangler dev --no-bundle dist/index.js",
 		"check:lint": "biome lint . --error-on-warnings && pnpm check:complexity",

@@ -1565,3 +1565,55 @@ it("keeps another selected request separate from a question about the active tar
 			expect(route.tentative).toBeUndefined();
 		}
 });
+
+it("uses the latest verified purpose only for a compatible supplement", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "spending",
+		priorMonthly: true,
+		recent: [
+			message,
+			{ ...message, id: "answer:old", role: "assistant" as const },
+			{ ...message, id: "now", text: "その分を補足するね" },
+		],
+		candidates: [
+			{
+				id: "internal-thread",
+				messages: [message],
+				resume: {
+					kind: "spending",
+					purpose: "resume_analysis",
+					gap: null,
+					month: "2026-04",
+					goal: message,
+				},
+			},
+		],
+	};
+	const resolve = (mode: string) =>
+		routeConversation(
+			{
+				...context,
+				...(mode === "quote" ? { hasQuote: true, quotedThread: "internal-thread" } : {}),
+			},
+			{
+				decide: async () => ({
+					...result,
+					directed_to_bot: yes,
+					schedule_read: mode === "schedule" || mode === "quote" ? yes : no,
+					needs_history: mode === "history" ? yes : no,
+					relation: { choice: mode === "separate" ? "independent" : "continuation", confidence: 1 },
+					intent: { choice: mode === "read" ? "spending" : "other", confidence: 1 },
+					evidence: { choice: "none", confidence: 1 },
+				}),
+			},
+		);
+	expect(await resolve("supplement")).toMatchObject({
+		need: "previous_result",
+		mode: "read",
+		approval: true,
+	});
+	for (const mode of ["quote", "history", "read", "schedule", "separate"])
+		expect((await resolve(mode)).need, mode).not.toBe("previous_result");
+});

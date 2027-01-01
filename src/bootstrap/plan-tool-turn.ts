@@ -1,6 +1,5 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
 import { proposeSettings } from "../application/proactive/preferences";
-import { lineTools } from "../application/tools/registry";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
@@ -49,6 +48,7 @@ interface Turn extends AgentTurn {
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
 	>;
 	allowImprovement?: boolean;
+	localOnly?: boolean;
 	passiveSuggestion?: boolean;
 	log: ConversationLog;
 	ai: Pick<Ai, "gateway">;
@@ -108,41 +108,29 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 }
 
 function availableCommands(turn: Turn) {
-	if (turn.readOnly)
-		return turn.search
-			? [
-					{
-						name: "search_web",
-						description: lineTools.search_web,
-						...(turn.compareMerchants
-							? {
-									parametersJsonSchema: {
-										type: "object",
-										properties: {
-											compare: {
-												type: "boolean",
-												description:
-													"未分類の2店の業種を比較して提案する必要があるときだけtrue。単独の質問ならfalse。",
-											},
-										},
-									},
-								}
-							: {}),
-					},
-				]
-			: [];
-	return lineCommands(
-		Boolean(turn.search),
-		Boolean(turn.calendar && !turn.passiveSuggestion),
-	).filter((tool) => {
-		if (
-			turn.passiveSuggestion &&
-			["plan_job", "schedule_research", "stop_research"].includes(tool.name)
-		)
+	const search = !turn.localOnly && Boolean(turn.search);
+	const calendar = !turn.readOnly && !turn.passiveSuggestion && Boolean(turn.calendar);
+	const commands = lineCommands(search, calendar).filter(({ name }) => {
+		if (name === "inspect_code") return !turn.passiveSuggestion && !turn.localOnly;
+		if (turn.readOnly) return name === "search_web";
+		if (turn.passiveSuggestion && ["plan_job", "schedule_research", "stop_research"].includes(name))
 			return false;
-		if (tool.name === "remember") return turn.allowRemember;
-		if (tool.name === "inspect_code" || tool.name === "propose_improvement")
-			return turn.allowImprovement ?? !turn.requireApproval;
+		if (name === "remember") return turn.allowRemember;
+		if (name === "propose_improvement")
+			return !turn.localOnly && (turn.allowImprovement ?? !turn.requireApproval);
 		return true;
 	});
+	const web = commands.find((tool) => tool.name === "search_web");
+	if (web && turn.compareMerchants)
+		web.parametersJsonSchema = {
+			type: "object",
+			properties: {
+				compare: {
+					type: "boolean",
+					description:
+						"未分類の2店の業種を比較して提案する必要があるときだけtrue。単独の質問ならfalse。",
+				},
+			},
+		};
+	return commands;
 }

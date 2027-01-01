@@ -436,8 +436,12 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (routed.mode === "suggest") return;
 			throw Error("Missing answer plan");
 		}
-		// Limited explanations cannot replace the user's outstanding decision.
-		const preserveQuestion = !!routed.replyOnly;
+		// Reading for a follow-up does not consume or replace an outstanding decision.
+		const preserveQuestion =
+			job.passive === true &&
+			routed.mode === "read" &&
+			!job.followupId &&
+			this.questions.hasActive(prepared.owner, Date.now());
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;

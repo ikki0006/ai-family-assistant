@@ -1,9 +1,5 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import {
-	deliveredReplies,
-	linkedAnswers,
-	precedingExchange,
-} from "../application/conversation/continuation";
+import { linkedAnswers, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -356,13 +352,6 @@ export async function routeThread(
 			thread,
 			mode: route.mode,
 			job: effective,
-			directed: !passive || route.directed === true,
-			...scopeOf(
-				passive,
-				route,
-				snapshot,
-				(request, answer) => threads.replyThread(request, answer) === thread,
-			),
 			notice,
 			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
 			continues,
@@ -386,24 +375,6 @@ export async function routeThread(
 	});
 }
 
-function scopeOf(
-	passive: boolean,
-	route: DecisionRoute,
-	snapshot: ConversationSnapshot,
-	linked: (request: string, answer: string) => boolean,
-) {
-	return {
-		sourceOnly: route.sourceOnly === "spending" ? "read_family_assets" : route.sourceOnly,
-		replyOnly: route.replyOnly,
-		// Thread history omits interruptions from other speakers and other topics.
-		previousReplies: deliveredReplies(
-			route.replyChain ? snapshot.messages : snapshot.messages.slice(-3),
-			route.replyOnly,
-			linked,
-		),
-		generalOnly: passive && !route.directed && route.mode !== "suggest",
-	};
-}
 function observeOnly(
 	store: SessionConversationStore,
 	route: DecisionRoute,

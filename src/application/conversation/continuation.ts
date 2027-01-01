@@ -20,7 +20,7 @@ export function clarification(request: string, prior: string, kind: string) {
 }
 
 // Keep only consecutive, delivered answers in this same speaker's exchange.
-// A weakly directed reply cannot use tools or retrieve additional history.
+// Used to link an unanswered question across explanations.
 export function linkedAnswers(
 	messages: ConversationMessage[],
 	anchor: string | undefined,
@@ -41,14 +41,4 @@ export function linkedAnswers(
 		answers.unshift(pair.reply);
 	}
 	return answers;
-}
-
-export function deliveredReplies(
-	messages: ConversationMessage[],
-	anchor: string | undefined,
-	linked: (request: string, reply: string) => boolean,
-) {
-	return linkedAnswers(messages.slice(-7), anchor, linked).map((reply) =>
-		reply.text.slice(0, 1200),
-	);
 }

@@ -11,14 +11,12 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
-| [0076](0076-delivered-explanations.md) | route-conversation continuation route-thread | 本人への説明は宛先と継続がともに確かで同じ話題なら直近3回答まで。操作権限なし。 |
+| [0077](0077-conversation-reads.md) | route-conversation routing-context continuation route-thread conversation-planner run-agent gemini-decisions | 返信には共通の家族向け参照ツールを渡す。前の取得元は根拠の照合に使う。変更と外部送信は別に検証する。 |
 | [0075](0075-public-comparison.md) | answer-with-search spending-advice | 未分類の比較を明示した調査だけ検証済み公開店名を1件ずつ2件まで。毎回枠と出典を確認する。 |
 | [0074](0074-full-scenarios.md) | live-budget scenario | 手動の通し評価のみ32推論。共有予算を毎回照合し、途中打ち切りを成功に含めない。 |
-| [0071](0071-recipient-scope.md) | route-conversation route-thread conversation-planner | 宛先の三択と応答範囲を保ち、限定継続では単一の取得元だけを読む。 |
 | [0072](0072-delivered-order.md) | reply-targets delivered-order review-month | 送達した順番を保ち、現在の対象・期間を再照合する。 |
 | [0073](0073-card-references.md) | spending assets line-finance | 家族内のカードIDと月ごとに照合し、複数枚の取り違えを防ぐ。 |
 | [0067](0067-sent-replies.md) | sent-replies family-conversation-agent | 家族LINEへ送った返信・まとめは本文を履歴に残す。最新の金額・予定は再照会し、以前の発言を承認に使わない。 |
-| [0070](0070-verified-followup.md) | route-conversation routing-context gemini-decisions | 本人に配信した単一の参照先と宛先・目的が一致した場合、読み取りだけを続ける。 |
 | [0069](0069-family-rules.md) | memory-rules memory-rule period spending | 休止期間と費目の設定は明示依頼と本人承認後に長期記憶に結ぶ。推定では適用せず、根拠削除で外す。 |
 | [0068](0068-reply-targets.md) | reply-targets route-thread | 送達済みの回答と検証済みの参照先を結ぶ。続きでは最新の値を照会し、操作を再実行しない。 |
 | [0066](0066-automatic-improvements.md) | automatic-improvement investigation turn-reviews | 自動改善は許可した家族の反復した対応漏れに限定し、固定仕様でDraft PRまで。自由記述は個別承認を維持する。 |
@@ -147,12 +145,14 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0064](0064-inference-retry.md) | 家族LINEの推論の再試行 | 採用 |
 | [0066](0066-automatic-improvements.md) | 固定仕様による対応漏れの自動改善 | 採用 |
 | [0067](0067-sent-replies.md) | 家族LINEに送信した回答を会話履歴に残す | 採用 |
-| [0070](0070-verified-followup.md) | 本人への回答に続く読み取り | 採用 |
+| [0070](0070-verified-followup.md) | 本人への回答に続く読み取り | 0077で置換 |
+| [0071](0071-recipient-scope.md) | 宛先による応答範囲 | 0077で置換 |
 | [0069](0069-family-rules.md) | 家族が承認した休止期間と費目を記憶に結ぶ | 採用 |
 | [0068](0068-reply-targets.md) | 配信した回答を読み取り対象に結ぶ | 採用 |
 | [0074](0074-full-scenarios.md) | 実モデルでの通し評価の上限 | 採用 |
 | [0075](0075-public-comparison.md) | 公開店名の比較範囲 | 採用 |
-| [0076](0076-delivered-explanations.md) | 連続する回答の説明範囲 | 採用 |
+| [0076](0076-delivered-explanations.md) | 連続する回答の説明範囲 | 0077で置換 |
+| [0077](0077-conversation-reads.md) | 会話に答える判断と家族内の参照を分ける | 採用 |
 
 ## 新規ADRの基準
 

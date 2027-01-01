@@ -31,6 +31,7 @@ import { createFamilyLists } from "../../src/infrastructure/persistence/d1/famil
 import { createFamilyTasks } from "../../src/infrastructure/persistence/d1/family-tasks";
 import { createLongTermMemory } from "../../src/infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../../src/infrastructure/persistence/d1/reminders";
+import { lineCommands, settingCommand } from "../../src/presentation/tools/line-input";
 import { modelText } from "./gemini-fixtures";
 const { DB: db, CONVERSATIONS: ns } = env as unknown as {
 	DB: D1Database;
@@ -483,6 +484,21 @@ it("delegates search and source review without exposing dispatch or taking model
 		planToolTurn({ ...turn, requireApproval: true, allowImprovement: false }),
 	).rejects.toThrow();
 	expect(consult).toHaveBeenCalledTimes(2);
+	const read = { ...turn, readOnly: true, allowImprovement: false };
+	run.mockResolvedValueOnce(response("inspect_code"));
+	await planToolTurn(read);
+	expect(consult).toHaveBeenLastCalledWith(false);
+	for (const [name, flags] of [
+		["propose_improvement", {}],
+		["inspect_code", { localOnly: true }],
+		["inspect_code", { passiveSuggestion: true }],
+		["search_web", { localOnly: true }],
+	] as const) {
+		run.mockResolvedValueOnce(response(name));
+		await expect(planToolTurn({ ...read, ...flags })).rejects.toThrow();
+	}
+	expect(consult).toHaveBeenCalledTimes(3);
+	expect(search).toHaveBeenCalledOnce();
 	run.mockResolvedValueOnce(response("approve_improvement"));
 	await expect(planToolTurn(turn)).rejects.toThrow();
 });
@@ -584,6 +600,25 @@ it("waits for confirmation before handing an ambiguous request to the tool agent
 		expect(await repo.list(group)).toHaveLength(before + 1);
 	}, "proposal");
 });
+function expectReadTools(tools: { functionDeclarations: { name: string }[] }[]) {
+	const names = tools.flatMap((t) => t.functionDeclarations.map((d) => d.name));
+	expect(names).toEqual(
+		expect.arrayContaining([
+			"read_family_assets",
+			"list_tasks",
+			"list_reminders",
+			"list_collections",
+			"list_memories",
+			"get_garbage_schedule",
+			"search_conversations",
+			"read_saved_document",
+			"inspect_code",
+		]),
+	);
+	for (const { name } of [...lineCommands(true, true), settingCommand]) {
+		if (name !== "search_web" && name !== "inspect_code") expect(names).not.toContain(name);
+	}
+}
 it("does not execute tools when family chat is unrelated or the user declines", async () => {
 	await withAgent(async (_, run, send, answers) => {
 		await send("帰りにパン買ってきて", false);
@@ -595,7 +630,8 @@ it("does not execute tools when family chat is unrelated or the user declines", 
 		await send("パンの通知はやめておくね", false);
 		expect(answers.at(-1)).toContain("操作はしません");
 		expect(buttons[0]).toEqual([]);
-		expect(run.mock.calls[0]?.[0].query.tools).toBeUndefined();
+		expectReadTools(run.mock.calls[0]?.[0].query.tools);
+		expect(run).toHaveBeenCalledOnce();
 	}, 0.7);
 });
 it("keeps the preceding thread for explicit references and history corrections even when Decisions would choose new", async () => {
@@ -628,10 +664,11 @@ it("keeps only the last delivered explanation when the recipient is uncertain", 
 			const request = JSON.stringify(run.mock.calls[2]?.[0].query.contents);
 			expect(request).toContain("上映会は14時");
 			expect(request).not.toContain("先々週");
+			expectReadTools(run.mock.calls[2]?.[0].query.tools);
 			expect(answers.at(-1)).toBe("14時です");
 		},
 		0.7,
-		["new", "t0", "t0"],
+		["new", "new", topicContaining("上映会は14時")],
 	);
 });
 
@@ -2197,9 +2234,15 @@ it("resolves family amounts after a single direct tool call and keeps them out o
 	await withAgent(async (_, run, send, answers) => {
 		run.mockResolvedValueOnce(response("read_family_assets", { view: "summary" }));
 		await send("今の貯金はどれくらいかな", false);
-		expect(JSON.stringify(run.mock.calls)).not.toContain("read_family_assets");
-		expect(JSON.stringify(answers)).not.toContain("8,765,432");
+		expectReadTools(run.mock.calls[0]?.[0].query.tools);
+		expect(JSON.stringify(run.mock.calls)).not.toMatch(/8,765,432|8765432|架空口座/);
+		expect(answers[0]).toContain("8,765,432円");
 	}, 0.8);
+	await withAgent(async (_, run, send, answers) => {
+		await send("今の貯金はどれくらいかな", false);
+		expect(run).not.toHaveBeenCalled();
+		expect(answers).toEqual([]);
+	}, 0.59);
 	await withAgent(async (_, run, send, answers) => {
 		run.mockResolvedValueOnce(response("read_family_assets", { view: "summary" }));
 		await send("家族のお金、どれくらいあるかな", false);
@@ -4199,6 +4242,54 @@ it("checks local-only advice without offering Web, even with another family turn
 		["none", "none", "local"],
 	);
 });
+it("keeps the search restriction on a delivered answer with multiple sources", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (instance, run, send, answers, _buttons, _click, sql) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "test";
+			run
+				.mockResolvedValueOnce(response("list_tasks"))
+				.mockResolvedValueOnce(modelText("架空専門店は衣料費の候補です。"));
+			await send("2023年4月の支出を手元だけで分析して。タスクも見て");
+			const targets = sql
+				.exec("SELECT kind FROM reply_targets WHERE local_only=1 ORDER BY kind")
+				.toArray();
+			expect(targets).toEqual([{ kind: "list_tasks" }, { kind: "spending" }]);
+			run.mockResolvedValueOnce(modelText("架空専門店は保留します。"));
+			await send("それ、まだわからないのはどれ？", false);
+			expect(answers[1]).toContain("架空専門店");
+			const tools = JSON.stringify(run.mock.calls[2]?.[0].query.tools);
+			expect(tools).toContain("list_tasks");
+			expect(tools).not.toMatch(/search_web|inspect_code|propose_improvement/);
+		},
+		0.81,
+		["new", "t0"],
+		false,
+		0,
+		["advice"],
+		["spending", "other"],
+		undefined,
+		["local", "resume_analysis"],
+	);
+});
+it("blocks a conflicting link read when the request excludes external access", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "test";
+			await send("外部には送らないで https://example.com/info", false);
+			expect(answers[0]).toContain("リンク先を開いていません");
+			expect(run).not.toHaveBeenCalled();
+		},
+		0.8,
+		["new"],
+		false,
+		0,
+		[],
+		["read_link"],
+		undefined,
+		["local"],
+	);
+});
 it("does not default a lost analysis to last month or convert missing records to zero", async () => {
 	await withAgent(
 		async (_, run, send, answers) => {
@@ -5308,6 +5399,22 @@ it("counts a generation failure even when the error notice arrives", async () =>
 });
 
 it("isolates intermediate recipient scores from tools, searches and personal context", async () => {
+	// A possible continuation below the reply threshold cannot use the previous answer.
+	await withAgent(
+		async (instance, run, send, answers) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			run.mockResolvedValueOnce(modelText("送った説明"));
+			await send("未送達の原文");
+			await send("どれくらい余裕がいる？", false);
+			expect(answers).toEqual(["送った説明"]);
+			expect(run).toHaveBeenCalledOnce();
+			expect(run.mock.calls[1]).toBeUndefined();
+		},
+		0.59,
+		["new", "t0"],
+	);
+});
+it("offers the same read tools and public search at the reply boundary", async () => {
 	await withAgent(
 		async (instance, run, send, answers) => {
 			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
@@ -5317,12 +5424,56 @@ it("isolates intermediate recipient scores from tools, searches and personal con
 			await send("未送達の原文");
 			await send("どれくらい余裕がいる？", false);
 			expect(answers).toHaveLength(2);
-			expect(run.mock.calls[1]?.[0].query.tools).toBeUndefined();
-			expect(JSON.stringify(run.mock.calls[1]?.[0])).not.toContain("未送達の原文");
+			const offered = run.mock.calls[1]?.[0].query.tools;
+			expectReadTools(offered);
+			expect(JSON.stringify(offered)).toContain("search_web");
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("送った説明");
 		},
 		0.6,
 		["new", "t0"],
 	);
+});
+it("checks tasks and reminders together even when the previous reply read only tasks", async () => {
+	await withAgent(
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			run
+				.mockResolvedValueOnce(response("list_tasks"))
+				.mockResolvedValueOnce(modelText("持ち物を確認しました。"));
+			await send("明日のタスクを見せて");
+			run
+				.mockResolvedValueOnce(response("list_tasks"))
+				.mockResolvedValueOnce(response("list_reminders"))
+				.mockResolvedValueOnce(modelText("準備と通知を照合しました。"));
+			await send("それ、通知も入ってる？", false);
+			expectReadTools(run.mock.calls[2]?.[0].query.tools);
+			expect(JSON.stringify(run.mock.calls[4]?.[0].query.contents)).toMatch(
+				/list_tasks.*list_reminders/,
+			);
+			expect(answers.at(-1)).toContain("照合");
+			expect(reviewTrace(sql).reads.tasks).toContain("included");
+		},
+		0.91,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["other", "other"],
+		undefined,
+		["list_tasks", "previous_result"],
+	);
+});
+it("rejects a fabricated mutation on a read-only reply even after a family lookup", async () => {
+	const before = await createReminderRepository(db).list(group);
+	await withAgent(async (_, run, send, answers, buttons) => {
+		run
+			.mockResolvedValueOnce(response("list_tasks"))
+			.mockResolvedValueOnce(response("create_reminder", entry));
+		await send("明日の準備についてどうしよう", false);
+		expectReadTools(run.mock.calls[0]?.[0].query.tools);
+		expect(answers[0]).not.toContain("登録しました");
+		expect(buttons[0]).toEqual([]);
+		expect(await createReminderRepository(db).list(group)).toEqual(before);
+	}, 0.8);
 });
 it("never overrides a family recipient with a high-confidence time relation", async () => {
 	await withAgent(
@@ -5704,13 +5855,15 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 					received.mockRestore();
 				}
 			},
-			id === "SK09" ? 0.92 : 1,
+			id === "SK05" ? 0.8 : id === "SK09" ? 0.92 : 1,
 			id === "SK28" ? recoveryTopics() : ["new", ...Array(story.steps.length).fill("t0")],
 			false,
 			0,
 			id === "SK28"
 				? ["independent", "advice", "continuation", "independent", "independent"]
-				: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
+				: id === "SK05"
+					? ["advice"]
+					: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
 			intents[id] ?? [],
 			undefined,
 			id === "SK05"
@@ -5805,9 +5958,32 @@ it("does not expand a narrow previous read to a different month", async () => {
 	await withAgent(
 		async (_, run, send, answers) => {
 			await send("2023年4月のカード利用額を見せて");
-			await send("5月はどう？", false);
-			expect(answers[1]).toContain("メンション");
+			await send("その月の利用先は？", false);
+			expect(answers[1]).toContain("2023-04");
+			expect(answers[1]).toContain("架空専門店");
 			expect(run).not.toHaveBeenCalled();
+		},
+		0.91,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["spending", "other"],
+		undefined,
+		["card", "resume_card"],
+	);
+});
+it("reads an explicitly changed month without asking for a mention", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年4月のカード利用額を見せて");
+			run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			await send("2023年5月はどう？", false);
+			expect(answers[1]).toContain("2023-05");
+			expect(answers[1]).not.toContain("架空専門店");
+			expectReadTools(run.mock.calls[0]?.[0].query.tools);
+			expect(run).toHaveBeenCalledOnce();
 		},
 		0.91,
 		["new", "t0"],
@@ -5934,6 +6110,31 @@ it.each([true, false])(
 	},
 );
 
+it("shows new choices on an explicit read while another question is open", async () => {
+	await withAgent(
+		async (_, run, send, _answers, buttons, _click, sql) => {
+			run.mockResolvedValueOnce(
+				modelText('{"text":"好きな色は？","question":true,"choices":["赤","青"]}'),
+			);
+			await send("色を決めたい");
+			expect(buttons[0]).toHaveLength(2);
+			run.mockResolvedValueOnce(
+				modelText('{"text":"いつの予定？","question":true,"choices":["今日","明日"]}'),
+			);
+			await send("別件で予定を確認して", true);
+			expect(buttons[1]).toHaveLength(2);
+			expect(buttons[1]).not.toEqual(buttons[0]);
+			expect(sql.exec("SELECT text FROM pending_questions").one().text).toContain("いつの予定");
+		},
+		1,
+		["new", "new"],
+		false,
+		0,
+		[],
+		["other", "schedule"],
+	);
+});
+// ADR-0077 protects the outstanding choice and denies mutation tools. Read tools stay available.
 it("explains a delivered answer without consuming an unresolved question or exposing tools", async () => {
 	await withAgent(
 		async (_, run, send, answers, _buttons, _click, sql) => {
@@ -5955,18 +6156,21 @@ it("explains a delivered answer without consuming an unresolved question or expo
 			await send("歩く方はどのくらいだっけ", false);
 			const request = run.mock.calls[1]?.[0].query;
 			expect(JSON.stringify(request.contents)).toContain("自転車なら10分");
-			expect(request.tools).toBeUndefined();
+			expectReadTools(request.tools);
+			expect(request.tools).toBeDefined();
 			expect(answers.at(-1)).toContain("20分");
 			expect(pending()).toEqual(original);
 			run.mockResolvedValueOnce(modelText("歩くのは20分です。"));
 			await send("その時間には待つ分も入る？", false);
 			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("徒歩なら20分です");
-			expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+			expectReadTools(run.mock.calls[2]?.[0].query.tools);
+			expect(answers.at(-1)).toContain("歩くのは20分");
 			expect(pending()).toEqual(original);
 			run.mockResolvedValueOnce(modelText("徒歩の目安が20分です。"));
 			await send("どの移動の目安だった？", false);
 			expect(JSON.stringify(run.mock.calls[3]?.[0].query.contents)).toContain("歩くのは20分です");
-			expect(run.mock.calls[3]?.[0].query.tools).toBeUndefined();
+			expectReadTools(run.mock.calls[3]?.[0].query.tools);
+			expect(answers.at(-1)).toContain("徒歩の目安");
 			expect(pending()).toEqual(original);
 		},
 		0.8,
@@ -5995,9 +6199,10 @@ it.each([false, true])(
 				const request = run.mock.calls.at(-1)?.[0].query;
 				const body = JSON.stringify(request.contents);
 				expect(body).toContain("徒歩なら20分");
-				expect(body.includes("自転車で10分")).toBe(!interrupted);
+				expect(body).toContain("自転車で10分");
 				expect(body).not.toContain("別件の返事");
-				expect(request.tools).toBeUndefined();
+				expectReadTools(request.tools);
+				expect(request.tools).toBeDefined();
 			},
 			0.91,
 			interrupted
@@ -6032,7 +6237,8 @@ it("preserves each person's decision and only explains the last answer with mult
 			expect(answers.at(-1)).toBe("徒歩は20分です。");
 			const body = JSON.stringify(run.mock.calls[3]?.[0].query.contents);
 			expect(body).toContain("徒歩は20分");
-			expect(body).not.toContain("自転車は10分");
+			expect(body).toContain("自転車は10分");
+			expect(body).not.toContain("色はどちら");
 			expect(pending()).toEqual(before);
 		},
 		0.91,

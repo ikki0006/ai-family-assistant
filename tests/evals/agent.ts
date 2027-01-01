@@ -42,10 +42,16 @@ function route(directed: number, confidence: number, passive = true, read = fals
 const routing: Scenario[] = [
 	{
 		id: "route.uncertain",
-		expected: "宛先が曖昧なら確認を挟み、低信頼の話題を結合しない",
+		expected: "返信の下限では読み取りに限り、低信頼の話題を結合せず確認を引き継がない",
 		async check() {
 			const r = await route(0.6, 0.79);
-			return r.mode === "respond" && r.approval === true && r.thread === undefined;
+			return (
+				r.mode === "read" &&
+				r.approval === true &&
+				r.thread === undefined &&
+				!r.answered &&
+				!r.continued
+			);
 		},
 	},
 	{

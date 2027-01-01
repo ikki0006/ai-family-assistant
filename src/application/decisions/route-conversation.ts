@@ -16,9 +16,6 @@ import { type RoutingInput, routingContext } from "./routing-context";
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
-	sourceOnly?: string;
-	replyOnly?: string;
-	replyChain?: true;
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -41,7 +38,7 @@ export type Route = {
 };
 
 // A question can be part of an exchange without making the user's next
-// message feedback, a confirmed answer or permission to read a new source.
+// message feedback, a confirmed answer or permission to act.
 function deliveredPair(input: RoutingInput) {
 	const pair = precedingExchange(input.recent);
 	if (
@@ -197,40 +194,16 @@ function evidenceChoice(evidence: Answers["evidence"]) {
 	);
 }
 
-// An explicit recipient decision always wins over a topic match, including a pending topic.
-// Only the same speaker's single verified previous source can authorize a narrower read.
-function recipient(input: RoutingInput, answers: Answers, response: Route) {
-	if (!input.passive) return "direct";
-	const direct = answers.directed_to_bot;
-	if (direct.choice === "family" || direct.choice === "unclear") return "observe";
-	if (certain(direct)) return "direct";
-	if (certain(direct, 0.9) && input.previousSource) {
-		const previous = verifiedContinuation(input, answers, response);
-		if (previous) return { ...previous, sourceOnly: input.previousSource };
-	}
-	return certain(direct, 0.6, 0.6) ? "limited" : "passive";
-}
-
+// Recipient decides whether to answer. Once accepted, evidence and topic resolution
+// are shared. A conversational reply alone never grants authority to make changes.
 function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): Route {
-	const response = responseRoute(
-		answers.schedule_read,
-		answers.improvement_request,
-		answers.intent,
-	);
-	const access = recipient(input, answers, response);
-	if (typeof access === "object") return access;
-	if (access === "observe") return { mode: "observe", ...observedTopic(input, answers.thread) };
-	if (access === "limited" || access === "passive")
-		return indirectRoute(input, answers, response, access);
-	let route = resolveRequest(input, answers, response);
-	if (input.passive && certain(answers.should_participate)) {
-		const { improvement: _ignored, ...proposal } = route;
-		route = { ...proposal, approval: true };
-	}
-	if (input.passive) route.directed = true;
-	const need = evidenceChoice(answers.evidence);
-	if (need) route.need = need;
-	if (need === "consult" || need === "previous_result") route = consultation(route);
+	const direct = answers.directed_to_bot;
+	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
+		return { mode: "observe", ...observedTopic(input, answers.thread) };
+	if (input.passive && !certain(direct, 0.6, 0.6)) return passiveRoute(input, answers);
+	const readOnly = input.passive && !certain(direct);
+	if (readOnly && input.pending && !addressedExchange(input)) return { mode: "observe" };
+	const route = acceptedRoute(input, answers, readOnly);
 	const gap = answers.reply_quality;
 	if (
 		review &&
@@ -244,6 +217,26 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	return route;
 }
 
+function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean): Route {
+	const response = responseRoute(
+		answers.schedule_read,
+		answers.improvement_request,
+		answers.intent,
+	);
+	const { pending: _question, ...unanswered } = input;
+	let route = readOnly
+		? resolveRequest(unanswered, answers, readRequest(response))
+		: resolveRequest(input, answers, response);
+	if (input.passive && certain(answers.should_participate)) {
+		const { improvement: _ignored, ...proposal } = route;
+		route = { ...proposal, approval: true };
+	}
+	const need = evidenceChoice(answers.evidence);
+	if (need) route.need = need;
+	if (need === "consult" || need === "previous_result") route = consultation(route);
+	if (readOnly) return { ...route, mode: "read", approval: true, directed: true };
+	return input.passive ? { ...route, directed: true } : route;
+}
 function consultation(route: Route): Route {
 	// Intent and evidence are independent. Do not offer a mutation or accept
 	// pending approval when the same decision described a hypothetical question.
@@ -276,71 +269,36 @@ function observedTopic(input: RoutingInput, thread: Answers["thread"]) {
 	const match = matchThread(input, thread);
 	return "thread" in match ? { thread: match.thread } : {};
 }
-function indirectRoute(
-	input: RoutingInput,
-	answers: Answers,
-	response: Route,
-	access: "limited" | "passive",
-): Route {
+// Keep only non-mutating shortcuts. A one-off reminder hint is also used to
+// correct false success claims, but cannot issue a command in read mode.
+function readRequest(response: Route): Route {
+	switch (response.intent) {
+		case "spending":
+		case "household":
+		case "memories":
+		case "tools":
+		case "schedule_tools":
+		case "leave_home":
+		case "read_link":
+		case "once":
+			return response;
+		default:
+			return { mode: response.mode };
+	}
+}
+function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {
 		thread,
 		should_participate: suggest,
 		should_propose_job: propose,
 		schedule_read: read,
 	} = answers;
-	// Same-speaker replies below the read threshold can only use what the
-	// assistant already said. No new source, search, command or approval.
-	if (
-		access === "limited" &&
-		answers.directed_to_bot.choice === "assistant" &&
-		input.previous &&
-		thread.choice !== "new" &&
-		replyMatches(input, answers)
-	) {
-		const pair = addressedExchange(input);
-		if (pair)
-			return {
-				mode: "respond",
-				approval: true,
-				thread: input.previous,
-				replyOnly: pair.reply.id,
-				...(explainsChain(input, answers) ? { replyChain: true as const } : {}),
-			};
-	}
 	if (input.pending) return { mode: "observe" };
-	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
-		return verifyRecipient(input, answers.directed_to_bot);
 	const match = matchThread(input, thread);
-	if (access === "limited")
-		return { ...ambiguousResponse(response), approval: true, ...observedTopic(input, thread) };
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
 	return { mode: "observe", ...match };
-}
-
-function explainsChain(input: RoutingInput, answers: Answers) {
-	return (
-		!input.pending &&
-		certain(answers.directed_to_bot, 0.9) &&
-		answers.relation?.choice === "continuation" &&
-		answers.relation.confidence >= 0.9 &&
-		observedTopic(input, answers.thread).thread === input.previous
-	);
-}
-function replyMatches(input: RoutingInput, answers: Answers) {
-	// An independent question in the very same exchange can still refer to
-	// a plain explanation. Never widen that exception to an earlier data read.
-	if (!conflictingTopic(input, answers)) return true;
-	return (
-		!input.previousSource &&
-		!input.priorMonthly &&
-		!certain(answers.schedule_read) &&
-		observedTopic(input, answers.thread).thread === input.previous
-	);
-}
-function ambiguousResponse(response: Route): Route {
-	return response.mode === "read" || response.intent === "once" ? response : { mode: "respond" };
 }
 function investigationRoute(
 	input: RoutingInput,
@@ -476,19 +434,6 @@ function monthlyContext(input: RoutingInput) {
 	const exchange = precedingExchange(input.recent);
 	return !!exchange && !!input.priorMonthly;
 }
-function verifyRecipient(input: RoutingInput, direct: Answers["directed_to_bot"]): Route {
-	if (
-		(monthlyContext(input) ||
-			(direct.choice === "assistant" && input.previous && reviewable(input))) &&
-		certain(direct, 0.6, 0.6)
-	)
-		return {
-			mode: "respond",
-			approval: true,
-			clarification: "私への依頼なら、メンションしてもう一度送ってください。",
-		};
-	return { mode: "observe" };
-}
 // Use the same link for advice, a more detailed read and an ordinary continuation.
 // Relation identifies what the user is doing. Source validation remains in the planner.
 function continuedRead(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
@@ -601,20 +546,6 @@ function compatiblePriorGoal(answers: Answers) {
 		["other", "spending"].includes(answers.intent.choice)
 	);
 }
-function canReadPrevious(
-	input: RoutingInput,
-	direct: { noul: number; confidence: number },
-	need: string,
-) {
-	if (!input.passive || certain(direct)) return true;
-	// The categorical recipient question is only used on verified same-speaker replies.
-	// A second high-confidence decision must match the single source we actually delivered.
-	if (!input.previousSource || !certain(direct, 0.9)) return false;
-	return (
-		input.previousSource === "spending" ||
-		(need === "previous_result" && !!inventory(input.previousSource))
-	);
-}
 function conflictingTopic(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
@@ -637,7 +568,6 @@ function verifiedContinuation(
 	if (response.intent && input.previousSource && response.intent !== input.previousSource) return;
 	const need = previousNeed(input, answers.evidence) ?? repeatedRead(input, answers);
 	if (!need || conflictingTopic(input, answers)) return;
-	if (!canReadPrevious(input, answers.directed_to_bot, need)) return;
 	return {
 		...response,
 		mode: "read",
@@ -754,12 +684,6 @@ function quotedNotice(
 		approval: true,
 		clarification: "引用した通知の件ですか？ それとも別の話題ですか？",
 	};
-}
-function requiresRecipient(response: Route) {
-	return (
-		["preferences", "leave_home", "read_link"].includes(response.intent ?? "") ||
-		monthlyIntent(response)
-	);
 }
 function monthlyIntent(response: Route) {
 	return response.intent === "spending" || response.intent === "household";

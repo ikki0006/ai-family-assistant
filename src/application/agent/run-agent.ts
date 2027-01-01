@@ -66,7 +66,6 @@ function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolic
 export interface AgentTurn extends ReplyPolicy {
 	references?: Parameters<typeof lineInventory>[3];
 	readOnly?: boolean;
-	sourceOnly?: string | undefined;
 	calendar?:
 		| ((intent: import("../ports/calendar-accounts").CalendarIntent) => Promise<TurnPlan>)
 		| undefined;
@@ -102,8 +101,7 @@ export async function runAgent(
 	};
 	const inventory = lineInventory(ctx, latest.text, turn.readOnly, turn.references);
 	const evidence: ReadEvidence[] = [];
-	const offered = [...inventory.reads, ...(turn.historyTools ?? [])];
-	const tools = turn.sourceOnly ? offered.filter((t) => t.name === turn.sourceOnly) : offered;
+	const tools = [...inventory.reads, ...(turn.historyTools ?? [])];
 	const result = await select(
 		input,
 		tools.map((tool) => keepEvidence(tool, evidence, turn)),

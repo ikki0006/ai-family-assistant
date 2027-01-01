@@ -7501,6 +7501,7 @@ it.each([0.73, 0.96])(
 				await send("じゃ、カードを使った日ごとに見ると？", false);
 				expect(answers[2]).toContain("72,000円");
 				expect(answers[2]).toContain("70,000円");
+				expect(answers[2]).toMatch(/利用日.*引落.*断定/);
 				expect(reviewTrace(sql).reads.assets).toContain("direct");
 				await send("で、元の家計の余力を確認して", false);
 				expect(answers[3]).toContain("60,000円");
@@ -7574,4 +7575,38 @@ it("plans changed assumptions instead of showing only the current household repo
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+it.each([
+	{ args: { query: "遠足", space: "" }, status: "未照会" },
+	{ args: { query: "遠足" }, status: "未照会" },
+	{ args: { query: "帽子" }, status: "該当なし" },
+])("keeps other evidence on an optional document search miss $args", async ({ args, status }) => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			savedFixture(sql, "遠足", "無関係な資料の中身");
+			run.mockResolvedValueOnce(modelText("二人なら、帽子はもう一つ必要です。"));
+			await send("遠足に行く二人に帽子一つで足りる？");
+			run
+				.mockResolvedValueOnce(
+					response("read_saved_document", args, { name: "list_collections", args: {} }),
+				)
+				.mockResolvedValueOnce(modelText("手持ちの帽子がもう一つあれば買わずに済みます。"));
+			await send("帽子をどう補えばいいかな", false);
+			expect(answers.at(-1)).toContain("手持ち");
+			const final = run.mock.calls.at(-1)?.[0].query;
+			expect(final.tools).toBeUndefined();
+			expect(JSON.stringify(final.contents)).not.toContain("無関係な資料の中身");
+			expect(JSON.stringify(final.contents)).toContain(status);
+			const trace = reviewTrace(sql);
+			expect(trace.reads.documents).toEqual(["selected"]);
+			expect(trace.reads.lists).toContain("included");
+		},
+		0.75,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["other", "other"],
+	);
 });

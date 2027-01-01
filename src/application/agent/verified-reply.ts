@@ -85,7 +85,8 @@ async function recoverInventory(
 
 function checkReply(raw: string, results: ReadEvidence[]) {
 	const cited = replyReference(raw);
-	if (cited && (cited.missing || !results.some((r) => r.name === cited.name))) return unconfirmed;
+	if (cited && (cited.missing || !results.some((r) => !r.unavailable && r.name === cited.name)))
+		return unconfirmed;
 	return reply(raw);
 }
 

@@ -442,10 +442,14 @@ async function readCalls(
 			},
 		})),
 	);
-	for (const { tool } of active) {
+	const names = validated.flatMap(({ tool }, index) => {
+		if (tool === deferredLookup) return [];
 		diagnostics?.tool?.(tool.name);
+		if (tool.isEvidence?.(parts[index]?.functionResponse.response.output ?? "") === false)
+			return [];
 		if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
-	}
+		return [tool.name];
+	});
 	return {
 		directReply:
 			validated[0]?.tool.answerOnly === "direct"
@@ -453,7 +457,7 @@ async function readCalls(
 				: undefined,
 		answerOnly: validated.some(({ tool }) => tool.answerOnly),
 		turns: [turn, { role: "user", parts }],
-		names: active.map(({ tool }) => tool.name),
+		names,
 		deferred: active.length !== validated.length,
 	};
 }

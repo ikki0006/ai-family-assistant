@@ -246,7 +246,7 @@ function cardSummary(
 	const top = shops.filter((item) => item.yen > 0).slice(0, 3);
 	return [
 		`${Number(current.month.slice(5))}月の${current.source}（${current.complete ? "確認済み" : "取込分のみ"}）`,
-		"利用日ベースです。家計収支には加算しません。",
+		"利用日ベースです。口座引落しと月がずれることがあり、家計収支には加算しません。",
 		statementCoverage(uses),
 		`利用${uses}回、合計${yen(total)}${shops.some((r) => r.refund) ? "（返金を反映）" : ""}`,
 		...byCard(cards.filter((c) => c.active)),
@@ -386,6 +386,11 @@ function monthlyBank(last: Data["household"][number] | undefined) {
 		bankSummary(last) || (last?.consumption != null ? `消費支出 ${yen(last.consumption)}` : "")
 	);
 }
+function withBankContext(summary: string, bank: string, revisiting: boolean) {
+	return summary && bank && revisiting
+		? `${summary}\n利用日と引落日は異なることがあり、口座との差額だけでは原因を断定できません。`
+		: summary;
+}
 function monthlyAnswer(
 	data: Awaited<ReturnType<AssetPanel["monthlyReview"]>>,
 	view: "household" | "spending",
@@ -400,15 +405,15 @@ function monthlyAnswer(
 	const month = cards.current.month;
 	const current = month === shiftMonth(data.funds.month, -1);
 	const label = current ? `先月（${month}）` : month;
-	const card = cardSummary(cards, detail);
+	const last = data.household.find((r) => r.month === month);
+	const bank = monthlyBank(last);
+	const card = withBankContext(cardSummary(cards, detail), bank, context?.resolvedMonth === month);
 	const report = (found: boolean) =>
 		observe?.(limitedBreakdown(cards) ? "limited" : availability(found), { month, view });
 	if (context?.factsOnly && view === "spending") {
 		report(!!card);
 		return [label, card || "この月のカード明細は未登録です。"].join("\n\n");
 	}
-	const last = data.household.find((r) => r.month === month);
-	const bank = monthlyBank(last);
 	const hasData = Boolean(card || bank || (last?.result && view === "household"));
 	report(hasData);
 	if (view === "household") {

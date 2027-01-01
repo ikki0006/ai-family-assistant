@@ -116,7 +116,8 @@ export const evidenceQuestion = {
 	instructions:
 		"latestで求める成果。情報源と期間を引き継ぎ訂正だけを置き換える。登録や実行はnone。",
 	criteria: {
-		analysis: "支出の原因・分類や節約策の相談。教えた店の現在の費目と候補の確認も含む。金額だけならcard",
+		analysis:
+			"登録カード支出の原因・分類や節約策の相談。教えた店の現在の費目と候補の確認も含む。金額だけならcard",
 		resume_analysis: "既存の分類・対策相談を進める。取得失敗後に対象を補うだけでも再開",
 		local: "登録カード支出の分析だがWebや外部検索は使わないとの指定",
 		period_total:

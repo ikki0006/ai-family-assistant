@@ -1033,7 +1033,8 @@ export class ConversationPlanner {
 			this.topic &&
 			snapshot.messages
 				.slice(0, -1)
-				.findLast((m) => m.role === "user" && this.store.threads.anchor(m.id) === this.topic);
+				.reverse()
+				.find((m) => m.role === "user" && this.store.threads.anchor(m.id) === this.topic);
 		for (const fact of relevantMemories(
 			facts,
 			terms,

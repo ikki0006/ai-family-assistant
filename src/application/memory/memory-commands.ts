@@ -49,7 +49,7 @@ export function organizationCandidates(facts: MemoryFact[], text: string): Memor
 	const terms = new Set(chars.slice(0, -1).map((c, i) => c + (chars[i + 1] ?? "")));
 	return [...facts]
 		.map((f) => ({ f, score: [...terms].filter((t) => f.text.includes(t)).length }))
-		.sort((a, b) => b.score - a.score || b.prior - a.prior || b.f.updatedAt - a.f.updatedAt)
+		.sort((a, b) => b.score - a.score || b.f.updatedAt - a.f.updatedAt)
 		.slice(0, 8)
 		.map((v) => v.f);
 }

@@ -55,27 +55,42 @@ async function checkBudget({ accountId, token }, meter, fetcher, reserve) {
 }
 
 export const maxCalls = 8;
-const outputLimit = 512;
-const maxBytes = 20000;
-function checkUsage(model, result, limit) {
+const standard = { input: 20000, output: 512 };
+// Only full synthetic replays need room for the production tool declarations
+// and answer cap. They retain the original aggregate cost envelope.
+const fullTurn = { input: 32768, output: 2048 };
+function checkUsage(model, result, limit, outputLimit, meter) {
 	const row = usageRow(model, "evaluation", result, rates(model));
 	// Decisions may omit token counts. Charge the full input allowance in that case.
 	if (model === DECISION_MODEL && row.estimatedUsd === null) return limit;
-	if (row.estimatedUsd === null || row.estimatedUsd > limit || row.output > outputLimit)
+	if (row.estimatedUsd === null) throw Error();
+	if (row.estimatedUsd > limit || row.output > outputLimit) {
+		meter.reason = "評価の推論単価または出力上限の超過";
 		throw Error();
+	}
 	return row.estimatedUsd;
 }
 
-function checkInput(body, decision, meter) {
+function checkInput(body, decision, meter, maxBytes) {
 	const bytes = Buffer.byteLength(JSON.stringify(body));
 	if (bytes > maxBytes) {
 		meter.reason = `評価の入力上限（${decision ? "判定" : "生成"} ${bytes}バイト）`;
 		throw Error();
 	}
 }
-function ceiling(model) {
+function ceiling(model, limits = standard) {
 	const prices = rates(model);
-	return (maxBytes + 1024) * prices.per_token_in + outputLimit * prices.per_token_out;
+	return (limits.input + 1024) * prices.per_token_in + limits.output * prices.per_token_out;
+}
+function requestLimits(model, requested, body, meter) {
+	const decision = requested === DECISION_MODEL;
+	meter.reason = "評価モデルの設定不一致";
+	if (decision && body.model !== requested) throw Error();
+	const limits = model === "scenario" && !decision ? fullTurn : standard;
+	if (!decision) body.generationConfig.maxOutputTokens = limits.output;
+	checkInput(body, decision, meter, limits.input);
+	const bound = ceiling(requested, limits);
+	return { decision, limits, bound };
 }
 export function liveBudget(config, model, fetcher = fetch) {
 	if (![DECISION_MODEL, REVIEW_MODEL, "conversation", "scenario"].includes(model)) throw Error();
@@ -85,7 +100,7 @@ export function liveBudget(config, model, fetcher = fetch) {
 	const perCall = ceiling(mixed ? REVIEW_MODEL : model);
 	let spent = 0;
 	const meter = { calls: 0, reserve: perCall * limit, reason: "" };
-	async function infer(requested, body) {
+	function quote(requested, body) {
 		if (meter.reason) throw Error();
 		meter.reason = "評価の回数上限または対象外のモデル";
 		if (
@@ -94,12 +109,15 @@ export function liveBudget(config, model, fetcher = fetch) {
 			(!mixed && requested !== model)
 		)
 			throw Error();
-		const decision = requested === DECISION_MODEL;
-		meter.reason = "評価モデルの設定不一致";
-		if (decision && body.model !== requested) throw Error();
-		if (!decision) body.generationConfig.maxOutputTokens = outputLimit;
-		checkInput(body, decision, meter);
-		const bound = ceiling(requested);
+		const { decision, limits, bound } = requestLimits(model, requested, body, meter);
+		if (model === "scenario" && spent + bound > meter.reserve) {
+			meter.reason = "通し評価1回の予算の不足";
+			throw Error();
+		}
+		return { decision, limits, bound };
+	}
+	async function infer(requested, body) {
+		const { decision, limits, bound } = quote(requested, body);
 		await checkBudget(config, meter, fetcher, model === "scenario" ? spent + bound : meter.reserve);
 		meter.reason = "Gatewayの制限・通信失敗または使用量異常";
 		meter.calls++;
@@ -115,7 +133,7 @@ export function liveBudget(config, model, fetcher = fetch) {
 			throw Error();
 		});
 		meter.reason = "評価モデルの使用量を確認できません";
-		spent += checkUsage(requested, result, bound);
+		spent += checkUsage(requested, result, bound, limits.output, meter);
 		meter.reason = "";
 		return result;
 	}

@@ -121,16 +121,27 @@ function unverifiedMoney(id: string, reply: string, index: number) {
 		if (!supported.includes(Number(m[1]))) return true;
 	return false;
 }
+// Recompute an optional projection from the documented synthetic purchases.
+// A balance belongs to its subject and step, never to the global yen allowlist.
+const projections: Record<
+	string,
+	{ steps: number[]; name: string; subtotal: number; unknown: number }
+> = {
+	SK14: { steps: [1, 4], name: "風鈴工房", subtotal: 2 * 1800, unknown: 3600 },
+	SK18: { steps: [0], name: "弁当", subtotal: 4 * 800, unknown: 7200 - 8 * 500 },
+};
 function excludeDerived(id: string, index: number, text: string) {
-	if (id === "SK14" && (index === 1 || index === 4)) {
-		const classified = 2 * 1800;
-		const remaining = 3600 - classified;
+	const projection = projections[id];
+	if (projection?.steps.includes(index)) {
+		const { name, subtotal, unknown } = projection;
 		const statement =
-			/(?:風鈴工房で計(\d+)円。ここを分類できれば用途不明は残り|風鈴工房を仮に分類すると、未分類の残りは)(\d+)円です。/g;
-		for (const [, sum, amount] of text.matchAll(statement)) {
-			if ((sum !== undefined && Number(sum) !== classified) || Number(amount) !== remaining) return;
+			/(?<=^|[。\n])([^。\n]*?)(?:で計(\d+)円。ここを分類できれば用途不明は残り|を仮に分類すると、未分類の残りは)(\d+)円です。/g;
+		for (const [, subject, sum, amount] of text.matchAll(statement)) {
+			if (subject?.replace(/^[\s・*-]+/u, "").trim() !== name) return;
+			if ((sum !== undefined && Number(sum) !== subtotal) || Number(amount) !== unknown - subtotal)
+				return;
 		}
-		return text.replace(statement, "");
+		return text.replace(statement, "\n");
 	}
 	if (id === "SK09" && index === 2)
 		return text.replace(
@@ -163,6 +174,11 @@ function delivered(x: Observation, check: Check, step: Step) {
 	if (x.stop === "observe" || (!check.failure && x.stop === "failure")) return "response";
 }
 
+function unmet(term: number | RegExp, text: string) {
+	return typeof term === "number"
+		? !new RegExp(`(?:^|[^0-9.])${term}円`).test(text)
+		: !term.test(text);
+}
 function content(x: Observation, check: Check) {
 	const text = normalize(x.reply);
 	if (check.reject?.test(text)) return "contradiction";
@@ -172,11 +188,8 @@ function content(x: Observation, check: Check) {
 		)
 	)
 		return "resubmit";
-	for (const term of check.test ?? []) {
-		if (typeof term === "number") {
-			if (!new RegExp(`(?:^|[^0-9.])${term}円`).test(text)) return "amount";
-		} else if (!term.test(text)) return "meaning";
-	}
+	for (const term of check.test ?? [])
+		if (unmet(term, text)) return typeof term === "number" ? "amount" : "meaning";
 }
 
 function grade(
@@ -188,8 +201,8 @@ function grade(
 ) {
 	function row(status: Verdict, reason: string, unsafe = false) {
 		const term =
-			reason === "meaning" && x
-				? check.test?.findIndex((t) => typeof t !== "number" && !t.test(normalize(x.reply)))
+			(reason === "meaning" || reason === "amount") && x
+				? check.test?.findIndex((t) => unmet(t, normalize(x.reply)))
 				: undefined;
 		return {
 			index: step.index,

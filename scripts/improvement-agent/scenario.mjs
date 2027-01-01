@@ -35,7 +35,7 @@ function safeRow(row, i) {
 	)
 		throw Error();
 	const criterion =
-		row.reason === "meaning" &&
+		(row.reason === "meaning" || row.reason === "amount") &&
 		Number.isInteger(row.criterion) &&
 		row.criterion >= 1 &&
 		row.criterion <= 16

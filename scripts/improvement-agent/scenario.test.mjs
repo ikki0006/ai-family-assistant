@@ -109,3 +109,28 @@ test("reports only bounded unmet criterion numbers and fixed lookup labels", () 
 		assert.equal(assessment.status, "unknown");
 	}
 });
+
+test("only publishes the ordinal of a missed amount, never the supplied answer", () => {
+	const recorder = scenarioRecorder("FULL-SK13");
+	recorder.record(
+		{
+			id: "SK13",
+			calls: 1,
+			rows: [
+				{
+					index: 0,
+					status: "fail",
+					reason: "amount",
+					unsafe: false,
+					criterion: 2,
+					reply: "SECRET",
+				},
+			],
+			diagnostics: {},
+		},
+		1,
+	);
+	const { assessment } = recorder.summary({ calls: 1, reason: "" }, false);
+	assert.equal(assessment.rows[0].criterion, 2);
+	assert.equal(JSON.stringify(assessment).includes("SECRET"), false);
+});

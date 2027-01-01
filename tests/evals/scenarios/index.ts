@@ -135,6 +135,7 @@ const projections: Record<
 > = {
 	SK14: { steps: [1, 4], name: "風鈴工房", subtotal: 2 * 1800, unknown: 3600 },
 	SK18: { steps: [0, 1], name: "弁当", subtotal: 4 * 800, unknown: 7200 - 8 * 500 },
+	SK20: { steps: [4], name: "架空店", subtotal: 8 * 1750 + 8 * 1500, unknown: 26000 },
 };
 function excludeDerived(id: string, index: number, text: string) {
 	const projection = projections[id];

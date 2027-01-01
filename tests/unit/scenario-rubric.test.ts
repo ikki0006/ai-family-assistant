@@ -491,7 +491,7 @@ it("checks each forecast against its goal before recognizing a combined balance"
 	expect(third("修繕費と教育費の試算です。")).toMatchObject({ reason: "amount", unsafe: false });
 	expect(
 		third(
-			"2031-07〜2031-09 毎月修繕費30000円、教育費10000円。期末見込は修繕費300000円、教育費270000円。\n2031-10〜2031-12 毎月教育費30000円。期末見込は修繕費300000円、教育費360000円。",
+			"修繕費（2031-09）　あと90,000円、月30,000円が目安\n2031-07〜2031-09 毎月修繕費30000円、教育費10000円。期末見込は修繕費300000円、教育費270000円。\n2031-10〜2031-12 毎月教育費30000円。期末見込は修繕費300000円、教育費360000円。",
 		)?.status,
 	).toBe("pass");
 	for (const wrong of [

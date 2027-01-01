@@ -151,7 +151,11 @@ function verifyBalances(text: string) {
 	if (unmet(september.repairs, text) || unmet(september.education, text)) return text;
 
 	const dates = [...text.matchAll(/(?<!\d)(?:2031-(\d\d)|(\d{1,2})月)/g)];
-	const start = dates.find((d) => Number(d[1] ?? d[2]) === 9)?.index ?? -1;
+	// A due date in a goal heading describes the current gap, not a projection.
+	const start =
+		dates.find(
+			(d) => Number(d[1] ?? d[2]) === 9 && !/^\)\s*あと/.test(text.slice(d.index + d[0].length)),
+		)?.index ?? -1;
 	const end =
 		dates.find((d) => d.index > start && Number(d[1] ?? d[2]) !== 9)?.index ?? text.length;
 	const section = text.slice(Math.max(0, start), end);

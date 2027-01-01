@@ -257,6 +257,9 @@ function cardSummary(
 				(r) =>
 					`・${r.shop} ${yen(Math.abs(r.delta))}${r.delta > 0 ? "増" : "減"}（${r.previous}回→${r.current}回、平均${yen(r.oldUnit)}→${yen(r.unit)}）`,
 			),
+		differences.length
+			? "平均は1回あたりの利用額です。購入品や個数が分からないため、商品の値上がりとは断定できません。"
+			: "",
 		previous === null ? "" : `前月差 ${total > previous ? "+" : ""}${yen(total - previous)}`,
 		...purposes
 			.slice(0, 3)

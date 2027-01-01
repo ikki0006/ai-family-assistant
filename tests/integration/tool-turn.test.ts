@@ -5936,7 +5936,12 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							);
 							expect(observations[0]?.reply).toContain("2,000円増");
 						}
-						if (id === "SK18") expect(observations[0]?.reply).toContain("800円増");
+						if (id === "SK18") {
+							expect(observations[0]?.reply).toContain("800円増");
+							expect(observations[0]?.reply).toContain("平均600円→800円");
+							expect(observations[0]?.reply).toContain("1回あたりの利用額");
+							expect(observations[0]?.reply).toContain("購入品や個数");
+						}
 						expect(result.rows).toHaveLength(story.steps.length);
 						expect(result.rows.map((r) => r.index)).toEqual(story.steps.map((s) => s.index));
 					}

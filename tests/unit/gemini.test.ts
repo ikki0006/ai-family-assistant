@@ -558,3 +558,53 @@ it("requires text after final evidence and never executes a late tool", async ()
 	expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
 	expect(read).not.toHaveBeenCalled();
 });
+
+it.each(["text", "repeat", "write"])(
+	"can restate one closed batch as data without reopening tools (%s)",
+	async (variant) => {
+		const final =
+			variant === "repeat"
+				? callPacket("inventory")
+				: Response.json({
+						candidates: [{ finishReason: "STOP", content: { parts: [{ text: "回答" }] } }],
+					});
+		const { ai, run } = binding(final);
+		run
+			.mockResolvedValueOnce(callPacket("document"))
+			.mockResolvedValueOnce(callPacket(variant === "write" ? "save" : "inventory"));
+		const read = vi.fn().mockResolvedValue('{"text":"資料の本文"}');
+		const inventory = vi.fn();
+		const log = { failure: vi.fn(), groupSetup: vi.fn() };
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			log,
+			10000,
+		)(
+			{
+				system: "計画",
+				answerSystem: "回答専用",
+				messages: [{ role: "user", content: "確認して" }],
+			},
+			[
+				{ name: "document", description: "資料", answerOnly: true, read },
+				{ name: "inventory", description: "一覧", read: inventory },
+			],
+			[{ name: "save", description: "保存" }],
+		);
+		if (variant === "text") await expect(task).resolves.toEqual({ text: "回答" });
+		else {
+			await expect(task).rejects.toThrow();
+			expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
+		}
+		expect(read).toHaveBeenCalledOnce();
+		expect(inventory).not.toHaveBeenCalled();
+		expect(run).toHaveBeenCalledTimes(variant === "write" ? 2 : 3);
+		if (variant === "write") return;
+		const query = run.mock.calls[2]?.[0].query;
+		expect(query.tools).toBeUndefined();
+		expect(JSON.stringify(query)).toContain("回答専用");
+		expect(query.contents.at(-1).parts[0].text).toContain('{"text":"資料の本文"}');
+		expect(JSON.stringify(query.contents)).not.toMatch(/functionCall|inventory|save/);
+	},
+);

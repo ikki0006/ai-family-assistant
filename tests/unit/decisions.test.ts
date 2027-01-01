@@ -811,12 +811,14 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 	expect(context.recent.map((m: { turn?: string }) => m.turn)).toEqual(["request", "answer"]);
 	expect(context.recent[context.replyToSelf.reply].speaker).toBe("bot");
 	expect(context.recent[context.replyToSelf.request].speaker).toBe(context.latest.speaker);
-	const other = JSON.parse(
-		decisionRequest({
-			...current,
-			recent: [...current.recent.slice(0, 2), { ...message, id: "other", speaker: "other" }],
-		}).input,
-	);
+	const shared = decisionRequest({
+		...current,
+		recent: [...current.recent.slice(0, 2), { ...message, id: "other", speaker: "other" }],
+	});
+	// An existing topic does not make another speaker's reply personal.
+	expect(shared.questions.directed_to_bot.type).toBe("choice");
+	const other = JSON.parse(shared.input);
+	expect(other.recent[other.lastAnswer].speaker).toBe("bot");
 	expect(other.replyToSelf).toBeUndefined();
 	expect(other.recent.every((m: { turn?: string }) => !m.turn)).toBe(true);
 	for (const direct of [
@@ -836,12 +838,6 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 		{ evidence: { choice: "resume_analysis", confidence: 0.7 } },
 	])
 		expect((await reply(conflict)).continued).toBeUndefined();
-	expect(
-		decisionRequest({
-			...current,
-			recent: [message, current.recent[1] ?? message, { ...message, speaker: "other" }],
-		}).questions.directed_to_bot.type,
-	).toBe("noul");
 	await expect(reply({ directed_to_bot: { choice: "invalid", confidence: 1 } })).rejects.toThrow();
 });
 

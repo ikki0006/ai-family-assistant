@@ -135,7 +135,7 @@ export function createGeminiToolAgent(
 					),
 				);
 			};
-			return await runTurns(request, history, tools, commands, diagnostics);
+			return await runTurns(request, history, tools, commands, !!input.answerSystem, diagnostics);
 		} catch (error) {
 			if (error instanceof AiUsageLimitError) throw error;
 			diagnostics?.failure(failureCode(error, signal.aborted));
@@ -244,6 +244,7 @@ async function runTurns(
 	history: unknown[],
 	tools: ReadTool[],
 	commands: CommandTool[],
+	canRestate: boolean,
 	diagnostics?: Diagnostics,
 ): Promise<AgentResult> {
 	let turns = history;
@@ -251,6 +252,7 @@ async function runTurns(
 	let allowed = commands.filter((t) => !t.afterRead);
 	const seen = new Set<string>();
 	let repaired = false;
+	let closed: { text: string }[] | undefined;
 	const inputs: string[] = [];
 	function completed(result: AgentResult) {
 		for (const name of inputs) diagnostics?.evidence?.(name, "included");
@@ -276,16 +278,47 @@ async function runTurns(
 		repaired ||= "replan" in next;
 		inputs.push(...next.names);
 		turns = [...turns, ...next.turns];
-		if (next.answerOnly) break;
+		if (next.answerOnly) {
+			closed = next.parts.map(({ functionResponse: { name, response } }) => ({
+				text: `照会結果（${name}）\n${response.output}`,
+			}));
+			break;
+		}
 		allowed = followupCommands(commands, next.names, round, next.deferred);
 		available = remainingReads(tools, seen);
 	}
-	return completed(finalAnswer(await readResponse(await request(turns, []), diagnostics)));
+	const raw = await readResponse(await request(turns, []), diagnostics);
+	// One closed read batch leaves room to restate the evidence once within
+	// the same inference and time budget. Never execute or replay a late call.
+	const retry = canRestate && turns.length === history.length + 2;
+	return completed(
+		await finalAnswer(raw, tools, retry ? closed : undefined, async (data) =>
+			readResponse(await request([...history, data], []), diagnostics),
+		),
+	);
 }
 
-function finalAnswer(final: unknown): AgentResult {
-	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
+function lateCalls(raw: unknown) {
+	return (
+		calls
+			.parse(raw)
+			.candidates[0]?.content.parts.flatMap((part) =>
+				part.functionCall ? [part.functionCall.name] : [],
+			) ?? []
+	);
+}
+async function finalAnswer(
+	raw: unknown,
+	tools: ReadTool[],
+	results: { text: string }[] | undefined,
+	generate: (data: unknown) => Promise<unknown>,
+): Promise<AgentResult> {
+	const calls = lateCalls(raw);
+	if (!calls.length) return { text: readCompletion(raw) };
+	if (!results || !calls.every((name) => tools.some((t) => t.name === name)))
 		throw new ModelFailure("llm_tool_after_read");
+	const final = await generate({ role: "user", parts: results });
+	if (lateCalls(final).length) throw new ModelFailure("llm_tool_after_read");
 	return { text: readCompletion(final) };
 }
 
@@ -369,6 +402,7 @@ function replanReads(
 	}));
 	return {
 		replan: true,
+		parts,
 		turns: [turn, { role: "user", parts }],
 		names: [],
 		deferred: true,
@@ -456,6 +490,7 @@ async function readCalls(
 				? parts[0]?.functionResponse.response.output
 				: undefined,
 		answerOnly: validated.some(({ tool }) => tool.answerOnly),
+		parts,
 		turns: [turn, { role: "user", parts }],
 		names,
 		deferred: active.length !== validated.length,

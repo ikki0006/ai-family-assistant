@@ -26,6 +26,6 @@ export function secretaryPrompt(now: number, memory = true): string {
 export function answerPrompt(now: number): string {
 	return [
 		common(now, true),
-		'照会結果を根拠に今回の依頼に答える。操作や送信は行えない。可否の相談と文案作成はその場で回答し、未確認の条件を明示。内部IDは出さない。0件・未登録・取得不能時は {"text":"本文","source":"照会したツール名"}。',
+		'照会結果だけで回答。操作・送信不可。未確認と不足を分け、手元で解決できれば優先。情報が食い違えば採用した出典と理由を明記。可否の相談と文案作成はその場で回答し、未確認の条件を明示。内部IDは出さない。0件・未登録・取得不能時は {"text":"本文","source":"照会したツール名"}。',
 	].join("\n");
 }

@@ -77,16 +77,13 @@ export function deliveredPair(input: RoutingInput, speaker: "same" | "other" = "
 // Recipient evidence only. No topic, approval or permission follows from the
 // previous exchange, including when a skipped message separates the two turns.
 export function sharedAnswer(input: RoutingInput) {
-	if (
-		!input.passive ||
-		input.previous ||
-		input.pending ||
-		input.hasQuote ||
-		input.quotedBot ||
-		input.investigation
-	)
+	if (!input.passive || input.pending || input.hasQuote || input.quotedBot || input.investigation)
 		return;
-	return deliveredPair(input, "other")?.reply.id ?? unansweredReply(input);
+	// The speaker may have an older topic of their own. The immediate
+	// exchange remains shared and never counts as an answer to that speaker.
+	return (
+		deliveredPair(input, "other")?.reply.id ?? (input.previous ? undefined : unansweredReply(input))
+	);
 }
 function unansweredReply(input: RoutingInput) {
 	const window = input.recent.slice(-priorTurns - 1);

@@ -37,6 +37,22 @@ it("treats a question from another family member as a shared read without inheri
 	);
 	expect(independent).toMatchObject({ mode: "respond", intent: "once" });
 	expect(independent.answered).toBeUndefined();
+	const returning = { ...other, previous: "internal-thread" };
+	const shared = decisionRequest(returning);
+	expect(shared.questions.directed_to_bot.type).toBe("choice");
+	expect(JSON.parse(shared.input).lastAnswer).toBeDefined();
+	expect(JSON.parse(shared.input).replyToSelf).toBeUndefined();
+	const followup = await routeConversation(returning, {
+		decide: async () => ({
+			...result,
+			directed_to_bot: { choice: "assistant", noul: 1, confidence: 1 },
+			relation: { choice: "continuation", confidence: 1 },
+			intent: { choice: "remember", confidence: 1 },
+		}),
+	});
+	expect(followup.mode).toBe("read");
+	expect(followup.intent).toBeUndefined();
+	expect(followup.answered).toBeUndefined();
 	const request = decisionRequest(other);
 	expect(request.questions.directed_to_bot.type).toBe("choice");
 	expect(JSON.parse(request.input).replyToSelf).toBeUndefined();

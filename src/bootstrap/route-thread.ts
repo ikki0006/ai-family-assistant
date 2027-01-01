@@ -336,11 +336,10 @@ export async function routeThread(
 			mode: route.mode,
 			job: effective,
 			directed: !passive || route.directed === true,
-			...scopeOf(passive, route),
-			// Thread history omits interruptions from other speakers and other topics.
-			previousReplies: deliveredReplies(
-				route.replyChain ? snapshot.messages : snapshot.messages.slice(-3),
-				route.replyOnly,
+			...scopeOf(
+				passive,
+				route,
+				snapshot,
 				(request, answer) => threads.replyThread(request, answer) === thread,
 			),
 			notice,
@@ -366,10 +365,21 @@ export async function routeThread(
 	});
 }
 
-function scopeOf(passive: boolean, route: DecisionRoute) {
+function scopeOf(
+	passive: boolean,
+	route: DecisionRoute,
+	snapshot: ConversationSnapshot,
+	linked: (request: string, answer: string) => boolean,
+) {
 	return {
 		sourceOnly: route.sourceOnly === "spending" ? "read_family_assets" : route.sourceOnly,
 		replyOnly: route.replyOnly,
+		// Thread history omits interruptions from other speakers and other topics.
+		previousReplies: deliveredReplies(
+			route.replyChain ? snapshot.messages : snapshot.messages.slice(-3),
+			route.replyOnly,
+			linked,
+		),
 		generalOnly: passive && !route.directed && route.mode !== "suggest",
 	};
 }

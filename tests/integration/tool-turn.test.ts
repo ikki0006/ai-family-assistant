@@ -5396,17 +5396,19 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 
 // Fixture Decisions select a topic by its observed history. A notice may
 // reorder the candidates or start a separate topic before the user resumes.
-function recoveryTopics() {
-	const previous = (input: string) => JSON.parse(input).previousTopic ?? "new";
-	const original = (input: string) => {
+function topicContaining(text: string) {
+	return (input: string) => {
 		const { threads, recent } = JSON.parse(input);
 		return (
 			threads.find((t: { history: { ref: number }[] }) =>
-				t.history.some((m) => recent[m.ref]?.text.includes("緑野文庫")),
+				t.history.some((m) => recent[m.ref]?.text.includes(text)),
 			)?.key ?? "new"
 		);
 	};
-	return ["new", previous, previous, "new", original];
+}
+function recoveryTopics() {
+	const previous = (input: string) => JSON.parse(input).previousTopic ?? "new";
+	return ["new", previous, previous, "new", topicContaining("緑野文庫")];
 }
 function adviceRecovery(run: ReturnType<typeof vi.fn>) {
 	run
@@ -5973,7 +5975,7 @@ it.each([false, true])(
 				await send("駅まで自転車はどうかな", true);
 				if (interrupted) {
 					run.mockResolvedValueOnce(modelText("別件の返事です。"));
-					await send("別件の相談だよ", true, undefined, "U" + "e".repeat(32));
+					await send("別件の相談だよ", true, undefined, `U${"e".repeat(32)}`);
 				}
 				run.mockResolvedValueOnce(modelText("徒歩なら20分です。"));
 				await send("駅まで歩くほうも教えて", true);
@@ -5988,7 +5990,9 @@ it.each([false, true])(
 				expect(request.tools).toBeUndefined();
 			},
 			0.91,
-			interrupted ? ["new", "new", "t1", "t0"] : ["new", "t0", "t0"],
+			interrupted
+				? ["new", "new", topicContaining("自転車で10分"), topicContaining("徒歩なら20分")]
+				: ["new", "t0", "t0"],
 			false,
 			0,
 			["continuation", "continuation", "continuation"],

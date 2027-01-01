@@ -162,12 +162,12 @@ function availableCommands(turn: Turn) {
 			properties: {
 				forecastArea: {
 					type: "boolean",
-					description: "指定地域なしの予報のみtrue。施設調査と併用不可。",
+					description: "地域指定なしの予報だけtrue。地名指定の天気はsubjectも省略。",
 				},
 				subject: {
 					type: "string",
 					description:
-						"依頼や記憶の候補から優先する公開施設・行事名1件。記憶との照合は自動。個人名・住所・私称禁止。",
+						"公開施設・行事名1件だけ。地域や調査内容、個人名・住所・私称は禁止。",
 				},
 				availability: {
 					type: "object",

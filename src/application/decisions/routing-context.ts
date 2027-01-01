@@ -27,6 +27,8 @@ export interface RoutingInput {
 	declinable?: { thread: string; button: string } | undefined;
 	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
 	previous?: string;
+	// Candidate context only. Never used to authorize a continuation or an action.
+	topicHint?: string;
 	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
 	previousSource?: string;
 	priorMonthly?: boolean;
@@ -56,9 +58,10 @@ export function routingContext(input: RoutingInput, monthly = false) {
 		};
 	}
 	const refs = new Map(earlier.map((m, i) => [m.id, i]));
-	const previous = candidates.findIndex((c) => c.id === input.previous);
+	const topic = input.previous ?? input.topicHint;
+	const previous = candidates.findIndex((c) => c.id === topic);
 	const current = excerpt(latest, 2000);
-	const exchange = input.previous ? precedingExchange(recent) : undefined;
+	const exchange = topic ? precedingExchange(recent) : undefined;
 	const fixed = {
 		assistant: assistantNames,
 		replyToSelf: exchange

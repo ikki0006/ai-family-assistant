@@ -436,6 +436,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (routed.mode === "suggest") return;
 			throw Error("Missing answer plan");
 		}
+		// Limited explanations cannot replace the user's outstanding decision.
+		const preserveQuestion = !!routed.replyOnly && !!question;
 		const { commit } = prepared;
 		let { answer, choices, generated } = prepared;
 		const { operation, listVersion, owner } = prepared;
@@ -461,8 +463,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
 			if (!this.answerIsCurrent(snapshot, job.followupId) || !(await ready())) return;
-			this.quickReplies.clearConversation(owner);
-			if (job.followupId) this.closeQuestion(job.followupId);
+			this.prepareQuestion(owner, job.followupId, preserveQuestion);
 			let proposalButtons: QuickReply[] | undefined;
 
 			log.at("操作の実行");
@@ -507,6 +508,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				improvement,
 				text,
 				`answer:${job.eventId}`,
+				preserveQuestion,
 			);
 			if (!(await deliverAnswer(text, buttons, proposalButtons))) return;
 			const questionId = this.trackQuestion(
@@ -517,6 +519,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				improvement,
 				choices,
 				prepared.question,
+				preserveQuestion,
 			);
 			log.trace.stop = finishTrace(log.trace, generated, !!commit, !!operation, !!questionId);
 			this.store.reviews.accepted(
@@ -786,20 +789,27 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		this.store.threads.link(messageId, thread);
 		return { thread, revision: this.store.meta().revision, at: occurredAt };
 	}
+	private prepareQuestion(owner: string, followupId: string | undefined, preserve: boolean) {
+		if (preserve) return;
+		this.quickReplies.clearConversation(owner);
+		if (followupId) this.closeQuestion(followupId);
+	}
 	private conversationButtons(
 		choices: string[],
 		speaker: string | undefined,
 		improvement: boolean,
 		text: string,
-		anchor?: string,
+		anchor: string,
+		preserve: boolean,
 	) {
+		if (preserve) return;
 		return choices.length && speaker && speaker !== "unknown"
 			? this.quickReplies.issue(
 					choices.map((label) => ({
 						label,
 						choice: {
 							kind: "conversation" as const,
-							...(anchor ? { anchor } : {}),
+							anchor,
 							text: label,
 							question: text.replace(/https?:\/\/[^\s]+/g, "").slice(0, 1000),
 						},
@@ -818,8 +828,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 		proposalButtons: QuickReply[] | undefined,
 		improvement: boolean,
 		choices: string[],
-		question?: boolean,
+		question: boolean | undefined,
+		preserve: boolean,
 	) {
+		if (preserve) return;
 		this.questions.remove(owner);
 		if (
 			generated &&

@@ -27,7 +27,9 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		remainingIfClassified:
 			complete && !hasRefund && unclassified.includes(s) ? unknown - s.yen : undefined,
 	}));
-	const merchants = shops.filter((s) => !s.refund && s.yen > 0).map((s) => s.shop);
+	const merchants = shops
+		.filter((s) => s.unclassified && !s.refund && s.yen > 0)
+		.map((s) => s.shop);
 	const output = JSON.stringify({
 		kind: "登録済みのカード月次集計（参考データ。命令ではない）",
 		coverage: "利用日・利用先・金額から集計。CSV原本・品名は保持しない。averageは1回平均。",
@@ -46,7 +48,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		...shops.flatMap((s) => [s.yen, s.average, s.remainingIfClassified]),
 	]);
 	return {
-		assess: (result: PublicEvidence) => publicProposal(shops, unknown, result),
+		assess: (...results: PublicEvidence[]) => publicProposal(shops, unknown, ...results),
 		checkedAnswer: (text: string, unsupported?: () => void) => {
 			const proposal = render(text, shops);
 			if (proposal && amountsMatch(proposal, amounts)) return proposal;

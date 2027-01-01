@@ -5470,6 +5470,12 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				if (id === "SK01")
 					run.mockResolvedValueOnce(response("read_saved_document", { query: "発表会" }));
 				if (id === "SK28") adviceRecovery(run);
+				if (id === "SK05")
+					run
+						.mockResolvedValueOnce(response("search_web", { compare: true }))
+						.mockResolvedValueOnce(modelText('{"id":"m0","second":"m1"}'))
+						.mockResolvedValueOnce(modelText('{"source":0,"fact":"食品店"}'))
+						.mockResolvedValueOnce(modelText("{}"));
 				if (id === "SK17")
 					for (const view of ["plan", "plan", "plan", "capacity"])
 						run.mockResolvedValueOnce(response("read_family_assets", { view }));
@@ -5603,6 +5609,15 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						}
 						if (["SK05", "SK09", "SK17", "SK20"].includes(id))
 							expect(result.rows[0]?.reason).toBe("ok");
+						if (id === "SK05") {
+							expect(observations[1]?.searches).toEqual([
+								"朝露商店 公式 業種",
+								"水辺ビル 公式 業種",
+							]);
+							expect(observations[1]?.reply).toContain("残りは1,500円");
+							expect(observations[1]?.writes).toEqual([]);
+							expect(result.rows[1]?.reason).toBe("ok");
+						}
 						if (id === "SK21") {
 							expect(observations[2]?.reply).toContain("4,000円");
 							for (const index of [1, 4, 5]) expect(result.rows[index]?.reason).toBe("ok");
@@ -5661,19 +5676,21 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
 			intents[id] ?? [],
 			undefined,
-			id === "SK09" || id === "SK20"
-				? [
-						id === "SK20" ? "compare_periods" : "card",
-						"resume_card",
-						id === "SK09" ? "" : "resume_card",
-						"resume_card",
-						"resume_card",
-					]
-				: id === "SK22"
-					? ["none", "card", "card", "card", "period_total"]
-					: id === "SK28"
-						? ["analysis", "resume_analysis"]
-						: [],
+			id === "SK05"
+				? ["card", "resume_analysis"]
+				: id === "SK09" || id === "SK20"
+					? [
+							id === "SK20" ? "compare_periods" : "card",
+							"resume_card",
+							id === "SK09" ? "" : "resume_card",
+							"resume_card",
+							"resume_card",
+						]
+					: id === "SK22"
+						? ["none", "card", "card", "card", "period_total"]
+						: id === "SK28"
+							? ["analysis", "resume_analysis"]
+							: [],
 			family,
 			true,
 		);

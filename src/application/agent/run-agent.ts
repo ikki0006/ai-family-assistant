@@ -37,7 +37,8 @@ export type Selection =
 			family?: boolean | undefined;
 			rule?: import("../ports/memory-rule").RuleRequest | undefined;
 	  }
-	| { kind: "search_web" | "inspect_code" | "propose_improvement" };
+	| { kind: "search_web"; compare?: boolean }
+	| { kind: "inspect_code" | "propose_improvement" };
 export interface TurnPlan {
 	answer?: string;
 	choices?: string[];
@@ -77,7 +78,7 @@ export interface AgentTurn extends ReplyPolicy {
 	requireApproval?: boolean;
 	allowRemember?: boolean;
 
-	search?: (evidence: ReadEvidence[]) => Promise<ConversationReply>;
+	search?: (evidence: ReadEvidence[], compare: boolean) => Promise<ConversationReply>;
 	consult: (propose: boolean) => Promise<SourceConsultation>;
 	proposeRule?: (rule: import("../ports/memory-rule").RuleRequest) => Promise<TurnPlan>;
 	remember: (text: string) => Promise<string | null>;
@@ -141,7 +142,7 @@ export async function runAgent(
 			return rememberPlan(turn, selected);
 		}
 		case "search_web": {
-			return searchPlan(turn, evidence, tools);
+			return searchPlan(turn, evidence, tools, selected.compare === true);
 		}
 		default:
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
@@ -182,11 +183,12 @@ async function searchPlan(
 	turn: AgentTurn,
 	evidence: ReadEvidence[],
 	tools: ReadTool[],
+	compare: boolean,
 ): Promise<TurnPlan> {
 	const reads = await completeSearchReads(turn, evidence, tools);
 	if (!reads)
 		return { answer: "必要な登録情報を確認できなかったため、検索結果との照合は未完了です。" };
-	const reply = await turn.search?.(reads);
+	const reply = await turn.search?.(reads, compare);
 	return {
 		answer: reply?.text ?? "検索は現在利用できません。",
 		choices: reply?.choices ?? [],

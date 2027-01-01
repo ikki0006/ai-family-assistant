@@ -127,28 +127,34 @@ it("rejects personal identifiers before reserving quota or contacting search", a
 	expect(reserve).not.toHaveBeenCalled();
 });
 
-it.each(["架空店 876円", "架空店 2024年2月", "家族の私的なメモ", "カード番号", "別の施設"])(
-	"does not disclose non-candidate terms in a financial follow-up (%s)",
-	async (query) => {
-		const search = vi.fn();
-		const reserve = vi.fn();
-		const generate = vi
-			.fn()
-			.mockResolvedValueOnce(JSON.stringify({ query }))
-			.mockResolvedValueOnce("手元での候補を示します。");
-		const answer = await answerWithSearch(input, { generate }, { search }, reserve, 0, {
-			latest: "どこから手を付けよう",
-			previous: [],
-			monthly: true,
-			merchants: ["架空店"],
-			priorAnswer: "・架空店　876円（1回）\n・カード番号　12円（1回）",
-		});
-		expect(search).not.toHaveBeenCalled();
-		expect(reserve).not.toHaveBeenCalled();
-		expect(answer.text).toContain("手元での候補");
-		expect(answer.text).not.toContain("参考URL");
-	},
-);
+it.each([
+	"架空店 450 円",
+	"架空店 3万円",
+	"架空ビル 1 月",
+	"架空店 876円",
+	"架空店 2024年2月",
+	"家族の私的なメモ",
+	"カード番号",
+	"別の施設",
+])("does not disclose non-candidate terms in a financial follow-up (%s)", async (query) => {
+	const search = vi.fn();
+	const reserve = vi.fn();
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce(JSON.stringify({ query }))
+		.mockResolvedValueOnce("手元での候補を示します。");
+	const answer = await answerWithSearch(input, { generate }, { search }, reserve, 0, {
+		latest: "どこから手を付けよう",
+		previous: [],
+		monthly: true,
+		merchants: ["架空店"],
+		priorAnswer: "・架空店　876円（1回）\n・カード番号　12円（1回）",
+	});
+	expect(search).not.toHaveBeenCalled();
+	expect(reserve).not.toHaveBeenCalled();
+	expect(answer.text).toContain("手元での候補");
+	expect(answer.text).not.toContain("参考URL");
+});
 it("gives a tentative recommendation without claiming a source when advice search fails", async () => {
 	const generate = vi
 		.fn()
@@ -230,4 +236,71 @@ it("only considers eligible business names, never transaction IDs or private lab
 	});
 	expect(search).toHaveBeenCalledWith("架空2号店 公式 業種");
 	expect(JSON.stringify(generate.mock.calls[0])).not.toMatch(/会員|架空町|メモ/);
+});
+
+it.each([
+	"both",
+	"quota",
+	"failed",
+	"reserveError",
+	"analysisError",
+	"duplicate",
+	"unapproved",
+	"private",
+	"ambiguous",
+])("validates each merchant before an independent comparison (%s)", async (variant) => {
+	const second = variant === "duplicate" ? "m0" : "m1";
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce(JSON.stringify({ id: "m0", second }))
+		.mockResolvedValue('{"source":0,"fact":"食品店"}');
+	const search = vi.fn(async (query: string) => {
+		if (variant === "failed" && query.startsWith("架空ビル")) throw Error("down");
+		return [{ title: query.split(" ")[0] ?? "", url: "https://example.test", content: "食品店" }];
+	});
+	const reserve = vi
+		.fn()
+		.mockResolvedValueOnce(true)
+		.mockResolvedValue(variant !== "quota");
+	if (variant === "reserveError") reserve.mockRejectedValueOnce(Error("busy"));
+	if (variant === "analysisError")
+		generate
+			.mockResolvedValueOnce('{"source":0,"fact":"食品店"}')
+			.mockRejectedValueOnce(Error("busy"));
+	const assess = vi.fn().mockReturnValue("verified");
+	const other =
+		variant === "private" ? "会員1234ビル" : variant === "ambiguous" ? "架空商店" : "架空ビル";
+	await answerWithSearch(
+		input,
+		{ generate },
+		{ search },
+		reserve,
+		0,
+		{
+			latest: "比較",
+			previous: [],
+			monthly: true,
+			merchants: ["架空商店", other],
+			compare: variant !== "unapproved",
+		},
+		undefined,
+		{ reads: [], included: vi.fn(), assess },
+	);
+	if (["both", "quota", "failed", "reserveError", "analysisError"].includes(variant)) {
+		expect(reserve).toHaveBeenCalledTimes(2);
+		expect(search.mock.calls.flat()).toEqual(
+			variant === "quota" || variant === "reserveError"
+				? ["架空商店 公式 業種"]
+				: ["架空商店 公式 業種", "架空ビル 公式 業種"],
+		);
+		expect(assess.mock.calls[0]?.[0]).toMatchObject({ subject: "架空商店", fact: "食品店" });
+		expect(assess.mock.calls[0]?.[1]).toMatchObject(
+			variant === "both"
+				? { subject: "架空ビル", fact: "食品店" }
+				: { unavailable: expect.any(String) },
+		);
+	} else {
+		expect(search).not.toHaveBeenCalled();
+		expect(reserve).not.toHaveBeenCalled();
+	}
 });

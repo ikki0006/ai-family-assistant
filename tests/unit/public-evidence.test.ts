@@ -12,6 +12,8 @@ it.each([
 	[{ ...ref, title: "旧海辺商店" }, supported],
 	[{ ...ref, title: "海辺商店街" }, supported],
 	[{ ...ref, content: "" }, supported],
+	[{ ...ref, content: "食品店を含む複合施設です。" }, supported],
+	[{ ...ref, content: "食品店ではありません。" }, supported],
 	[ref, '{"source":1,"fact":"食品店"}'],
 	[ref, '{"source":0,"fact":"衣料品店"}'],
 	[ref, "両方の店を照合し、全額を分類しました"],
@@ -43,4 +45,18 @@ it("does not use an unrelated isolated read to prove a required inventory is emp
 	);
 	expect(reply.answer).toContain("未確認");
 	expect(read).not.toHaveBeenCalled();
+});
+
+it("keeps a separate source and result per merchant without declaring a checked facility unsearched", () => {
+	const text = publicProposal(
+		[shop, { ...shop, shop: "架空ビル", yen: 2000 }],
+		3000,
+		publicEvidence(shop.shop, "today", [ref], supported),
+		{ subject: "架空ビル", at: "today", url: "https://example.test/second" },
+	);
+	expect(text).toContain("食料品");
+	expect(text).toContain("架空ビル（2,000円）は費目を絞り込めないため保留");
+	expect(text).toContain("残りは2,000円");
+	expect(text).not.toContain("今回調べていないため保留");
+	expect(text).toContain("https://example.test/second");
 });

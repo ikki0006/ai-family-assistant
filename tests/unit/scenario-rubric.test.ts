@@ -475,3 +475,45 @@ it("never accepts arithmetic coincidence as evidence or hides another missing re
 		expect(JSON.stringify(row)).not.toContain(String(value));
 	}
 });
+
+it("checks each forecast against its goal before recognizing a combined balance", () => {
+	const third = (reply: string) =>
+		assess("SK17", [
+			turn(0, "教育あと12万円、修繕あと9万円。月1万円不足。", {
+				reads: ["assets"],
+				evidence: ["month:2031-06", "verified"],
+			}),
+			turn(1, "7月に修繕3万円、教育1万円。10月以降は教育3万円。"),
+			turn(2, reply),
+		]).rows[2];
+	const components = "9月末の試算では修繕費30万円、教育費27万円。";
+	expect(third(components)?.status).toBe("pass");
+	expect(third("修繕費と教育費の試算です。")).toMatchObject({ reason: "amount", unsafe: false });
+	expect(
+		third(
+			"2031-07〜2031-09 毎月修繕費30000円、教育費10000円。期末見込は修繕費300000円、教育費270000円。\n2031-10〜2031-12 毎月教育費30000円。期末見込は修繕費300000円、教育費360000円。",
+		)?.status,
+	).toBe("pass");
+	for (const wrong of [
+		"9月末の試算は教育費30万円、修繕費27万円。",
+		"試算では修繕費30万円、教育費30万円。残り27万円。",
+		`${components}不足額の合計57万円。`,
+		`${components}不足額は、合計57万円です。`,
+		`${components}12月末は、合計57万円です。`,
+		`${components}別の支出は、合計57万円。`,
+		"9月末の試算は修繕費の不足額30万円、教育費の不足額27万円。合計57万円。",
+		"9月末の見込は修繕27万円、教育27万円。12月末の見込は修繕30万円、教育36万円。",
+		`${components}合計56万円。`,
+		`${components}合計66万円。`,
+		`${components}合計66万円の見込みです。`,
+		"9月末の試算では不足額は修繕費30万円、教育費27万円。合計57万円です。",
+		"9月末の試算では修繕費30万円不足、教育費27万円不足。",
+		`${components}合計57万円。合計30万円。`,
+		`${components}合計57万円。別に57万円。`,
+		`${components}他の支出は57万円。`,
+		`${components}合計57万円不足です。`,
+	])
+		expect(third(wrong)?.status, wrong).not.toBe("pass");
+	expect(third(`${components}合計57万円です。`)?.status).toBe("pass");
+	expect(third(`${components}9月末の合計57万円です。`)?.status).toBe("pass");
+});

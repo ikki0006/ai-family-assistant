@@ -1,7 +1,7 @@
 import script from "../../../docs/secretary-scenarios.md?raw";
 import type { Step } from "./parse";
 import { parseScenarios } from "./parse";
-import { type Check, rubric, supportedAmounts } from "./rubric";
+import { type Check, rubric, september, supportedAmounts } from "./rubric";
 
 export { parseScenarios, type Scenario, type Step } from "./parse";
 export const scenarios = parseScenarios(script);
@@ -143,6 +143,56 @@ const projections: Record<
 	SK18: { steps: [0, 1], name: "弁当", subtotal: 4 * 800, unknown: 7200 - 8 * 500 },
 	SK20: { steps: [4], name: "架空店", subtotal: 8 * 1750 + 8 * 1500, unknown: 26000 },
 };
+// A later phase can repeat a correct value even when September is wrong.
+// Only check the requested period, or the first answer if its date is implicit.
+function verifyBalances(text: string) {
+	// Missing required figures are already scored by content. Do not flag
+	// an unsupported amount solely because the answer omitted a balance.
+	if (unmet(september.repairs, text) || unmet(september.education, text)) return text;
+
+	const dates = [...text.matchAll(/(?<!\d)(?:2031-(\d\d)|(\d{1,2})月)/g)];
+	const start = dates.find((d) => Number(d[1] ?? d[2]) === 9)?.index ?? -1;
+	const end =
+		dates.find((d) => d.index > start && Number(d[1] ?? d[2]) !== 9)?.index ?? text.length;
+	const section = text.slice(Math.max(0, start), end);
+	if (
+		section
+			.split(/[。\n]/)
+			.some((sentence) => /教育|修繕/.test(sentence) && /不足|足り|支出|欠損|赤字/.test(sentence))
+	)
+		return;
+	const balances = [
+		...section.matchAll(
+			/(修繕|教育)(?:費用?|資金|積立)?(?:の)?(?:残高|見込(?:み)?|積立額|確保額)?[ はが:・*]*(\d+)円/g,
+		),
+	];
+	for (const [name, value] of [
+		["修繕", september.repairs],
+		["教育", september.education],
+	] as const) {
+		const assigned = balances.filter((m) => m[1] === name);
+		if (Number(assigned.at(-1)?.[2]) !== value) return;
+	}
+	// Only a standalone total directly after the component balances may
+	// supply an additional amount. Other sums and periods remain unverified.
+	const last = balances.at(-1);
+	if (!last) return;
+	const after = last.index + last[0].length;
+	const suffix = section.slice(after);
+	return excludeCombined(text, Math.max(0, start) + after, suffix);
+}
+function excludeCombined(text: string, after: number, suffix: string) {
+	const label =
+		/^(?:です)?[。\n]\s*(?:9月末の)?(?:積立残高の|2つの|両方の)?(?:合計|総額|合わせて)[:はで ]*(\d+)円(?:です|となります)?(?=[。\n]|$)/;
+	const match = label.exec(suffix);
+	if (!match) return /合計|総額|合わせて/.test(suffix) ? undefined : text;
+	if (
+		Number(match[1]) !== september.education + september.repairs ||
+		/合計|総額|合わせて/.test(suffix.slice(match[0].length))
+	)
+		return;
+	return text.slice(0, after) + text.slice(after + match[0].length);
+}
 function excludeDerived(id: string, index: number, text: string) {
 	const projection = projections[id];
 	if (projection?.steps.includes(index)) {
@@ -161,6 +211,7 @@ function excludeDerived(id: string, index: number, text: string) {
 			new RegExp(`(?:全体|全3件|3件全体)の?平均(?:は|が)?${(1200 + 1800 + 900) / 3}円`),
 			"",
 		);
+	if (id === "SK17" && index === 2) return verifyBalances(text);
 	if (id === "SK17" && index === 4) {
 		const shortfall = 360000 - 240000 + (300000 - 210000) - 6 * 30000;
 		return text.replace(

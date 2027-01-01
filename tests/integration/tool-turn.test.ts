@@ -6636,6 +6636,13 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 							.mockResolvedValueOnce(modelText("前に確認した休館日は変わりません。"));
 						await send("翌日の朝なら？");
 						expect(queries).toHaveLength(1);
+						const followup = run.mock.calls.at(-3)?.[0].query;
+						expect(JSON.stringify(followup.tools)).toContain("search_web");
+						expect(JSON.stringify(followup.systemInstruction)).toContain("送達済みの調査結果");
+						expect(JSON.stringify(followup.contents)).toContain("土曜日は休館");
+						expect(JSON.stringify(run.mock.calls[0]?.[0].query.systemInstruction)).not.toContain(
+							"送達済みの調査結果",
+						);
 						const checked = JSON.stringify(run.mock.calls.at(-2)?.[0].query.contents);
 						expect(checked).toContain("土曜日は休館");
 						expect(answers.at(-1)).toContain("前に確認");

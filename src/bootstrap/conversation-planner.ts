@@ -911,6 +911,13 @@ export class ConversationPlanner {
 			planning.push(
 				"発言中の名前が指定月のカード利用先と一致。家族の利用記録を求めていればread_family_assetsのspendingを単独で照会。別の用件ならそちらを優先。",
 			);
+		// Check the same delivery ledger before planning and before sending.
+		// Unsuccessful searches and undelivered replies cannot supply evidence.
+		const web = this.webEnabled(route);
+		if (web && this.checkedAnswers(route, true)?.length)
+			planning.push(
+				"この相談には送達済みの調査結果がある。まずその回答で今回の条件を検討し、説明できれば根拠を添えて直接答える。候補の変更や再調査を勝手に仮定しない。別の対象・不足する事実・更新が必要なら検索できる。",
+			);
 		const planningInput = context(planning, titles);
 		// Structured analysis must retain its output schema.
 		if (!this.analysis) planningInput.answerSystem = answerPrompt(Date.now());
@@ -957,7 +964,7 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			localOnly: this.blockExternalTools(),
-			...(this.webEnabled(route)
+			...(web
 				? {
 						relatedFacts: this.searchFacts(route, job),
 						search: (reads, plan) => {

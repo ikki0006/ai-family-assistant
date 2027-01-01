@@ -1452,3 +1452,66 @@ it("repeats the failed local work only for the selected topic, speaker and verif
 			).need,
 		).not.toBe("resume_analysis");
 });
+
+it.each(["list_tasks", "spending"])(
+	"keeps a corroborated same-speaker exchange as read-only context for %s",
+	async (kind) => {
+		const context = {
+			...input,
+			previous: "internal-thread",
+			recent: [
+				message,
+				{ ...message, id: "answer:task", role: "assistant" as const },
+				{ ...message, id: "next", text: "もとの記録ってどこまで残ってる？" },
+			],
+			candidates: [
+				{
+					id: "internal-thread",
+					messages: [message],
+					resume: { kind, purpose: "read", month: null, gap: null, goal: message },
+				},
+			],
+		};
+		const choice = {
+			...result,
+			directed_to_bot: yes,
+			thread: { choice: "t0", confidence: 0.71 },
+			relation: { choice: "continuation", confidence: 0.72 },
+			intent: { choice: "other", confidence: 0.72 },
+			evidence: { choice: "none", confidence: 0.68 },
+		};
+		const route = await routeConversation(context, { decide: async () => choice });
+		expect(route).toMatchObject({
+			mode: "read",
+			approval: true,
+			tentative: true,
+			thread: context.previous,
+		});
+		expect(route.intent).toBeUndefined();
+		for (const change of [
+			{ relation: { choice: "independent", confidence: 0.78 } },
+			{ thread: { choice: "new", confidence: 0.7 } },
+			{ thread: { choice: "ambiguous", confidence: 1 } },
+			{ evidence: { choice: "list_reminders", confidence: 1 } },
+		]) {
+			expect(
+				(await routeConversation(context, { decide: async () => ({ ...choice, ...change }) }))
+					.tentative,
+			).toBeUndefined();
+		}
+		expect(
+			(
+				await routeConversation(
+					{
+						...context,
+						recent: [
+							...context.recent.slice(0, -1),
+							{ ...message, id: "next", speaker: "different" },
+						],
+					},
+					{ decide: async () => choice },
+				)
+			).thread,
+		).toBeUndefined();
+	},
+);

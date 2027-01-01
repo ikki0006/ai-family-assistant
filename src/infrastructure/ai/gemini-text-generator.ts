@@ -235,14 +235,14 @@ async function runTurns(
 		if (!available.length && !allowed.length) return completed({ text: readCompletion(raw) });
 		const command = selectedCommand(raw, allowed);
 		if (command) return command;
-		const next = await readCalls(raw, available, seen, diagnostics);
+		const next = await readCalls(raw, available, allowed, seen, diagnostics);
 		if (!next) return completed({ text: readCompletion(raw) });
 		if (next === "repeat") break;
 		if (next.directReply !== undefined) return { text: next.directReply };
 		inputs.push(...next.names);
 		turns = [...turns, ...next.turns];
 		if (next.answerOnly) break;
-		allowed = followupCommands(commands, next.names, round);
+		allowed = followupCommands(commands, next.names, round, next.deferred);
 		available = remainingReads(tools, seen);
 	}
 	return completed(finalAnswer(await readResponse(await request(turns, []), diagnostics)));
@@ -258,17 +258,34 @@ function remainingReads(tools: ReadTool[], seen: Set<string>) {
 	return tools.filter((t) => t.parametersJsonSchema || !seen.has(t.name));
 }
 
-function followupCommands(commands: CommandTool[], reads: string[], round: number) {
+function followupCommands(
+	commands: CommandTool[],
+	reads: string[],
+	round: number,
+	deferred: boolean,
+) {
+	const firstInventory = round === 0 && !deferred;
 	return commands.filter(
 		(t) =>
 			t.name === "search_web" ||
-			(round === 0 && reads.length === 1 && t.afterRead && t.afterRead === reads[0]),
+			(firstInventory && reads.length === 1 && t.afterRead && t.afterRead === reads[0]),
 	);
 }
 
+// A parallel search cannot use evidence from its own batch. Return an
+// explicit deferral in the original tool-call order. Only a later standalone
+// request can enter the application's normal authorization and search path.
+const deferredLookup: ReadTool = {
+	name: "search_web",
+	description: "",
+	parametersJsonSchema: {},
+	read: async () =>
+		"未実行。今回の家族内の照会結果を先に確認し、それでも公開情報が必要なら対象と必要な期間を再指定して検索を単独で依頼してください。",
+};
 async function readCalls(
 	raw: unknown,
 	tools: ReadTool[],
+	commands: CommandTool[],
 	seen: Set<string>,
 	diagnostics?: Diagnostics,
 ) {
@@ -286,8 +303,12 @@ async function readCalls(
 	);
 	if (requested.length > 3 || new Set(keys).size !== requested.length)
 		throw new ModelFailure("llm_tool_limit");
+	const lookupAllowed = commands.some((t) => t.name === deferredLookup.name);
 	const validated = requested.map((call) => {
-		const tool = tools.find((t) => t.name === call.name);
+		const tool =
+			lookupAllowed && call.name === deferredLookup.name
+				? deferredLookup
+				: tools.find((t) => t.name === call.name);
 		if (
 			!tool ||
 			(tool.answerOnly && requested.length !== 1) ||
@@ -300,7 +321,8 @@ async function readCalls(
 	// read-only round with a final answer, without replaying the same reads.
 	if (keys.every((key) => seen.has(key))) return "repeat";
 	for (const key of keys) seen.add(key);
-	for (const { tool } of validated) diagnostics?.evidence?.(tool.name, "selected");
+	const active = validated.filter(({ tool }) => tool !== deferredLookup);
+	for (const { tool } of active) diagnostics?.evidence?.(tool.name, "selected");
 	const parts = await Promise.all(
 		validated.map(async ({ tool, call }) => ({
 			functionResponse: {
@@ -318,7 +340,7 @@ async function readCalls(
 			},
 		})),
 	);
-	for (const { tool } of validated) {
+	for (const { tool } of active) {
 		diagnostics?.tool?.(tool.name);
 		if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
 	}
@@ -329,6 +351,7 @@ async function readCalls(
 				: undefined,
 		answerOnly: validated.some(({ tool }) => tool.answerOnly),
 		turns: [turn, { role: "user", parts }],
-		names: requested.map((c) => c.name),
+		names: active.map(({ tool }) => tool.name),
+		deferred: active.length !== validated.length,
 	};
 }

@@ -5560,6 +5560,7 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 			route: trace.route,
 			topic: trace.topic,
 			failure: trace.failure,
+			cause: trace.cause,
 			recipient: trace.recipient,
 		},
 		delivery: trace.delivery ?? row.delivery,
@@ -6451,9 +6452,11 @@ it.each(["checked", "omitted", "local"] as const)(
 	},
 );
 
-it.each(["晴空館", "北風館", "未登録館"])(
+it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 	"combines saved candidates with a calendar-only constraint and verifies the public name %s",
-	async (subject) => {
+	async (variant) => {
+		const parallel = variant === "parallel";
+		const subject = parallel ? "晴空館" : variant;
 		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
 		await createLongTermMemory(db).apply(
 			family,
@@ -6505,16 +6508,36 @@ it.each(["晴空館", "北風館", "未登録館"])(
 							],
 						});
 					};
-					run.mockResolvedValueOnce(
-						response("search_web", { subject, availability: { start: "2031-06-07", days: 2 } }),
-					);
+					const plan = { subject, availability: { start: "2031-06-07", days: 2 } };
+					if (parallel)
+						run.mockResolvedValueOnce(
+							Response.json({
+								candidates: [
+									{
+										finishReason: "STOP",
+										content: {
+											role: "model",
+											parts: [
+												{ functionCall: { name: "list_memories", args: {} } },
+												{ functionCall: { name: "search_web", args: plan } },
+											],
+										},
+									},
+								],
+							}),
+						);
+					run.mockResolvedValueOnce(response("search_web", plan));
 					if (subject === "晴空館") run.mockResolvedValueOnce(modelText('{"publicName":true}'));
 					run.mockResolvedValueOnce(modelText("土曜日は休館なので日曜にしましょう。"));
 					await send("前に挙げた場所へ今週末行けるかな");
 					expect(list).toHaveBeenCalledOnce();
 					expect(queries).toEqual(subject === "晴空館" ? ["晴空館 公式 営業時間 休館日 料金"] : []);
 					if (subject === "晴空館") {
-						const selection = JSON.stringify(run.mock.calls[1]?.[0].query.contents);
+						if (parallel)
+							expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain(
+								"必要な期間を再指定",
+							);
+						const selection = JSON.stringify(run.mock.calls.at(-2)?.[0].query.contents);
 						expect(selection).not.toMatch(/家族だけの用事|2031-06-07|北風館/);
 						const final = run.mock.calls.at(-1)?.[0].query;
 						expect(JSON.stringify(final.contents)).toContain("家族だけの用事");

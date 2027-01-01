@@ -57,6 +57,17 @@ function diagnostics(data) {
 		topic: safe(tags.topic, ["new", "matched", "quoted"]),
 		recipient: safe(tags.recipient, ["direct", "continuation", "passive"]),
 		failure: safe(tags.failure, ["routing", "read", "answer", "operation", "delivery"]),
+		cause: safe(tags.cause, [
+			"llm_invalid_response",
+			"llm_empty_response",
+			"llm_generation_failed",
+			"llm_timeout",
+			"llm_tool_limit",
+			"llm_unexpected_tool",
+			"llm_api_failed",
+			"llm_rate_or_budget_limited",
+			"conversation_tool_invalid",
+		]),
 		web: safe(tags.web, ["offered", "absent"]),
 		assessment: safe(tags.assessment, [
 			"unsupported",

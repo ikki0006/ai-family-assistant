@@ -16,6 +16,7 @@ import {
 import { type RoutingInput, routingContext } from "./routing-context";
 
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
+const topicThreshold = 0.8;
 export type Route = {
 	mode: ConversationMode;
 	separate?: true;
@@ -426,7 +427,10 @@ function resumeRead(
 			...(a.relation?.choice === "advice" ? { advice: true } : {}),
 			spendingDetail: monthlyIntent(r),
 		};
-	if (!pointsBack(a) || (!chosen && (a.thread.choice === "search" || a.thread.confidence >= 0.8)))
+	if (
+		!pointsBack(a) ||
+		(!chosen && (a.thread.choice === "search" || a.thread.confidence >= topicThreshold))
+	)
 		return;
 	const need = resumeNeed(kind);
 	if (need) return { ...link, mode: "read", advice: true, need };
@@ -467,7 +471,7 @@ function canUsePoint(
 ) {
 	const { thread, relation } = answers;
 	if (relation?.choice === "independent" && relation.confidence >= 0.9) return false;
-	if (!chosen && thread.confidence >= 0.8 && thread.choice !== "new") return false;
+	if (!chosen && thread.confidence >= topicThreshold && thread.choice !== "new") return false;
 	if (point.id === input.previous) {
 		if (point.resume?.gap === "read")
 			return point.matchesTarget === true || (chosen && !point.resume.month);
@@ -477,7 +481,7 @@ function canUsePoint(
 	if (
 		thread.choice === "ambiguous" ||
 		thread.choice === "search" ||
-		(thread.choice === "new" && thread.confidence >= 0.8)
+		(thread.choice === "new" && thread.confidence >= topicThreshold)
 	)
 		return false;
 	return (
@@ -512,6 +516,41 @@ function refersTo(kind: string, a: Answers, response: Route) {
 		a.relation?.choice === "spending_detail"
 	);
 }
+// A provisional link only carries context for a read. The two model choices
+// must agree with the same speaker's immediately preceding delivered answer.
+function provisionalRead(input: RoutingInput, a: Answers, r: Route): Route | undefined {
+	const point = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
+	const pair = addressedExchange(input);
+	if (
+		!pair ||
+		input.pending ||
+		point?.id !== input.previous ||
+		point?.resume?.goal.speaker !== pair.latest.speaker ||
+		point.matchesTarget === false
+	)
+		return;
+	if (r.intent || r.improvement || certain(a.schedule_read) || !weakLink(a)) return;
+	return (
+		resumeAfterFailure(a, r, point) ?? {
+			mode: "read",
+			approval: true,
+			thread: point.id,
+			continued: true,
+			tentative: true,
+		}
+	);
+}
+function weakLink(a: Answers) {
+	if (
+		!(a.thread.confidence >= 0.6 && a.thread.confidence < topicThreshold) ||
+		!a.relation ||
+		!(a.relation.confidence >= 0.6)
+	)
+		return false;
+	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
+	if (a.evidence && a.evidence.confidence >= 0.9) return false;
+	return ["advice", "spending_detail", "continuation", "correction"].includes(a.relation.choice);
+}
 function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
 	if (input.investigation && !input.passive)
 		return investigationRoute(input, response, answers.intent, answers.relation);
@@ -527,7 +566,12 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 			asksTarget: true,
 			clarification: "進めていた相談の続きですか？ 今回の用件だけ教えてください。",
 		};
-	return { ...response, ...matchThread(input, answers.thread, answers.needs_history) };
+	return (
+		provisionalRead(input, answers, response) ?? {
+			...response,
+			...matchThread(input, answers.thread, answers.needs_history),
+		}
+	);
 }
 
 function observedTopic(input: RoutingInput, thread: Answers["thread"]) {
@@ -562,7 +606,8 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const match = matchThread(input, thread);
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
-	if (thread.choice === "new" && thread.confidence >= 0.8) return { mode: "observe", start: true };
+	if (thread.choice === "new" && thread.confidence >= topicThreshold)
+		return { mode: "observe", start: true };
 	return { mode: "observe", ...match };
 }
 function investigationRoute(
@@ -614,7 +659,7 @@ function matchThread(
 	missing?: { noul: number; confidence: number },
 ) {
 	const lookup = missing && certain(missing, 0.7, 0.7) ? { lookup: true } : {};
-	if (thread.confidence < 0.8) return lookup;
+	if (thread.confidence < topicThreshold) return lookup;
 	if (thread.choice === "search") return { lookup: true };
 	const photo = input.photos?.find((_, i) => thread.choice === `p${i}`);
 	if (photo) return { photo: photo.id };

@@ -76,18 +76,44 @@ function calendarFixture(id: string) {
 	if (!list.length && id !== "SK03") return;
 	let partial = id === "SK10";
 	let incomplete = false;
-	const mock = vi.spyOn(calendar, "sharedCalendar").mockReturnValue({
-		async list(from, until) {
-			if (partial) incomplete = true;
-			return {
-				events: list.filter(
-					(e) => e.start >= from && e.start < until && !(partial && e.title.startsWith("蓮・")),
-				),
-				truncated: partial,
-				...(partial ? { unavailable: ["蓮"] } : {}),
-			};
-		},
-	});
+	// Match the production adapter: only proactive callers request occurrence
+	// identifiers, and owner labels always refer to the current speaker.
+	const mock = vi
+		.spyOn(calendar, "sharedCalendar")
+		.mockImplementation((_env, _group, speaker, _guard, identify) => ({
+			async list(from, until) {
+				if (partial) incomplete = true;
+				return {
+					events: await Promise.all(
+						list.flatMap((event, index) => {
+							if (
+								event.start < from ||
+								event.start >= until ||
+								(partial && event.title.startsWith("蓮・"))
+							)
+								return [];
+							const name = Object.entries(speakers).find(([, actor]) => actor === speaker)?.[0];
+							const title =
+								name && event.title.startsWith(`${name}・`)
+									? event.title.replace(name, "質問者本人")
+									: event.title;
+							const visible = !event.allDay && !/(?:^|・)(?:予定あり|非公開)$/.test(title);
+							return identify && visible
+								? [
+										identify(`synthetic-${index}`).then((occurrence) => ({
+											...event,
+											title,
+											occurrence,
+										})),
+									]
+								: [Promise.resolve({ ...event, title })];
+						}),
+					),
+					truncated: partial,
+					...(partial ? { unavailable: [speaker === speakers.蓮 ? "質問者本人" : "蓮"] } : {}),
+				};
+			},
+		}));
 	return {
 		incomplete: () => incomplete,
 		recover: () => {

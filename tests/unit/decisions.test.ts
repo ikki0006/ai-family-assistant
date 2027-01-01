@@ -1335,3 +1335,57 @@ it("uses weak signals for a unique read only, never to resolve an explicit ambig
 	});
 	expect((await decide("ambiguous")).thread).toBeUndefined();
 });
+
+it("uses agreement between the selected topic, source and request when only the relation is weak", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "spending",
+		priorMonthly: true,
+		candidates: [
+			{
+				id: "internal-thread",
+				messages: [message],
+				resume: {
+					kind: "spending",
+					goal: message,
+					purpose: "analysis",
+					month: "2026-04",
+					gap: null,
+				},
+			},
+		],
+		recent: [
+			message,
+			{ ...message, id: "answer:earlier", role: "assistant" as const, text: "先ほどの内訳です" },
+			{ ...message, id: "latest", text: "元の集計も見たい" },
+		],
+	};
+	const route = (choice: string, evidence?: string) =>
+		routeConversation(context, {
+			decide: async () => ({
+				...result,
+				...(evidence ? { evidence: { choice: evidence, confidence: 1 } } : {}),
+				directed_to_bot: yes,
+				thread: { choice, confidence: 0.97 },
+				intent: { choice: "spending", confidence: 0.99 },
+				relation: { choice: "spending_detail", confidence: 0.72 },
+			}),
+		});
+	expect(await route("t0")).toMatchObject({
+		mode: "read",
+		thread: "internal-thread",
+		approval: true,
+		spendingDetail: true,
+	});
+	expect(await route("t0", "card")).toMatchObject({
+		mode: "read",
+		need: "card",
+		thread: "internal-thread",
+		spendingDetail: true,
+	});
+	for (const evidence of ["list_tasks", "none"])
+		expect((await route("t0", evidence)).clarification).toBeTruthy();
+	for (const choice of ["ambiguous", "new", "search"])
+		expect((await route(choice)).thread).toBeUndefined();
+});

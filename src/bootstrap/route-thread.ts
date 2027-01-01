@@ -382,6 +382,7 @@ export async function routeThread(
 			improvement: route.improvement,
 			intent: route.intent,
 			need: route.need,
+			correction: route.correction,
 			external: route.external,
 			tentative: route.tentative,
 			spendingDetail: route.spendingDetail === true,

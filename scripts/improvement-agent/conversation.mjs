@@ -111,6 +111,23 @@ function resolveModel(data) {
 	return model;
 }
 // Only emit predefined labels for synthetic decisions. Never print text or arbitrary choices.
+function topicSummary(answers) {
+	const thread = answers?.thread?.choice;
+	const relation = answers?.relation?.choice;
+	return {
+		topic: ["new", "search", "ambiguous"].includes(thread)
+			? thread
+			: /^t[0-9]{1,2}$/.test(thread)
+				? "candidate"
+				: "other",
+		link: pickRelation(relation),
+	};
+}
+function pickRelation(choice) {
+	return ["advice", "continuation", "spending_detail", "correction", "independent"].includes(choice)
+		? choice
+		: "other";
+}
 function decisionSummary(answers) {
 	const pick = (key, values) => {
 		const item = answers?.[key];
@@ -142,6 +159,7 @@ function decisionSummary(answers) {
 					: confidence >= 0.6
 						? "limited"
 						: "low",
+		...topicSummary(answers),
 		external: external(),
 		intent: pick("intent", ["spending", "household", "remember", "help"]),
 		relation: pick("relation", ["advice", "continuation", "spending_detail", "independent"]),

@@ -375,6 +375,21 @@ function confirmedExchange(input: RoutingInput, a: Answers, id: string, kind: st
 		a.thread.choice !== "search"
 	);
 }
+// Topic and requested source can agree even when the exact follow-up
+// (detail vs explanation) is unclear. Bind only a read, never an operation.
+function matchingRead(input: RoutingInput, a: Answers, chosen: boolean) {
+	if (!deliveredPair(input) || !input.previousSource || !a.relation) return false;
+	if (!["spending_detail", "continuation"].includes(a.relation.choice)) return false;
+	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
+	if (a.evidence && a.evidence.confidence >= 0.9 && !sameRead(input, a.evidence)) return false;
+	return chosen && a.intent?.choice === input.previousSource && a.intent.confidence >= 0.9;
+}
+function sameRead(input: RoutingInput, evidence: NonNullable<Answers["evidence"]>) {
+	if (previousNeed(input, evidence)) return true;
+	return input.previousSource === "spending"
+		? ["card", "analysis", "local"].includes(evidence.choice)
+		: input.previousSource === evidence.choice;
+}
 function canUsePoint(
 	input: RoutingInput,
 	answers: Answers,
@@ -384,11 +399,11 @@ function canUsePoint(
 	const { thread, relation } = answers;
 	if (relation?.choice === "independent" && relation.confidence >= 0.9) return false;
 	if (!chosen && thread.confidence >= 0.8 && thread.choice !== "new") return false;
-	if (point.id === input.previous)
-		return (
-			point.resume?.gap === "read" &&
-			(point.matchesTarget === true || (chosen && !point.resume.month))
-		);
+	if (point.id === input.previous) {
+		if (point.resume?.gap === "read")
+			return point.matchesTarget === true || (chosen && !point.resume.month);
+		return matchingRead(input, answers, chosen);
+	}
 	if (chosen) return true;
 	if (
 		thread.choice === "ambiguous" ||

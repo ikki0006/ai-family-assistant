@@ -6527,3 +6527,55 @@ it.each(["晴空館", "北風館", "未登録館"])(
 		}
 	},
 );
+
+it.each(["correction", "new read", "same month"] as const)(
+	"checks the latest goal before resuming a failed read (%s)",
+	async (mode) => {
+		const correct = mode === "correction";
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK25", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (_, run, send, answers, _b, _c, sql) => {
+				await send("2031年4月の明細を確認して");
+				expect(answers[0]).toContain("4,000");
+				const restore = wrongMonth();
+				try {
+					await send("これ、どう分類する？", false);
+				} finally {
+					expect(restore()).toBe(true);
+				}
+				expect(
+					sql
+						.exec(
+							"SELECT gap,month FROM reply_context c LEFT JOIN monthly_references r ON c.goal=r.source WHERE gap='read'",
+						)
+						.toArray(),
+				).toMatchObject([{ gap: "read", month: "2031-04" }]);
+				run.mockResolvedValueOnce(
+					modelText(
+						'{"recommendations":[{"id":0,"category":"書籍","reason":"記録に書店とあります。"},{"id":1,"category":"保留","reason":"複合施設です。"}]}',
+					),
+				);
+				await send(correct ? "2031年4月だよ" : "2031年4月の明細を見せて", false);
+				if (!correct) {
+					expect(answers[2]).toContain("4,000");
+					expect(run).not.toHaveBeenCalled();
+					return;
+				}
+				expect(answers[2]).toContain("書籍");
+				expect(answers[2]).toContain("800円");
+				expect(JSON.stringify(run.mock.calls.at(-1))).toContain("どう分類する");
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", correct ? "correction" : "continuation"],
+			["spending", "spending", "spending"],
+			undefined,
+			mode === "new read" ? ["none", "none", "card"] : [],
+			family,
+		);
+	},
+);

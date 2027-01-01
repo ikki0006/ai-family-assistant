@@ -7,27 +7,7 @@ import {
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import { createDecisionEngine } from "../../src/infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../../src/infrastructure/ai/gemini-text-generator";
-const message = {
-	id: "line-id",
-	speaker: "private-user",
-	role: "user" as const,
-	text: "公園は？",
-	occurredAt: 123,
-	day: "2026-01-01",
-};
-const input = {
-	passive: true,
-	recent: [message],
-	candidates: [{ id: "internal-thread", messages: [message] }],
-};
-const yes = { noul: 0.99, confidence: 0.99 };
-const no = { noul: 0.01, confidence: 0.99 };
-const result = {
-	directed_to_bot: no,
-	should_participate: no,
-	schedule_read: no,
-	thread: { choice: "t0", confidence: 0.91 },
-};
+import { exchange, input, message, no, result, yes } from "./decision-fixtures";
 function binding() {
 	const run = vi.fn();
 	return { run, ai: { gateway: () => ({ run }) } as unknown as Ai };
@@ -1304,11 +1284,7 @@ it("uses weak signals for a unique read only, never to resolve an explicit ambig
 		...input,
 		passive: false,
 		previous: "internal-thread",
-		recent: [
-			message,
-			{ ...message, id: "answer:old", role: "assistant" as const },
-			{ ...message, id: "current", text: "もう少し掘り下げたい" },
-		],
+		recent: exchange({ id: "answer:old" }, { id: "current", text: "もう少し掘り下げたい" }),
 		candidates: [
 			{
 				id: "internal-thread",
@@ -1355,11 +1331,10 @@ it("uses agreement between the selected topic, source and request when only the 
 				},
 			},
 		],
-		recent: [
-			message,
-			{ ...message, id: "answer:earlier", role: "assistant" as const, text: "先ほどの内訳です" },
-			{ ...message, id: "latest", text: "元の集計も見たい" },
-		],
+		recent: exchange(
+			{ id: "answer:earlier", text: "先ほどの内訳です" },
+			{ id: "latest", text: "元の集計も見たい" },
+		),
 	};
 	const route = (choice: string, evidence?: string) =>
 		routeConversation(context, {
@@ -1403,11 +1378,10 @@ it("repeats the failed local work only for the selected topic, speaker and verif
 				resume: { kind: "spending", purpose: "read", month: "2026-03", goal: message, gap: "read" },
 			},
 		],
-		recent: [
-			message,
-			{ ...message, role: "assistant" as const, id: "answer:failed", text: "照会できませんでした" },
-			{ ...message, id: "condition", text: "3月の方だよ" },
-		],
+		recent: exchange(
+			{ id: "answer:failed", text: "照会できませんでした" },
+			{ id: "condition", text: "3月の方だよ" },
+		),
 	};
 	const answers = {
 		...result,
@@ -1483,11 +1457,10 @@ it.each(["list_tasks", "spending"])(
 		const context = {
 			...input,
 			previous: "internal-thread",
-			recent: [
-				message,
-				{ ...message, id: "answer:task", role: "assistant" as const },
-				{ ...message, id: "next", text: "もとの記録ってどこまで残ってる？" },
-			],
+			recent: exchange(
+				{ id: "answer:task" },
+				{ id: "next", text: "もとの記録ってどこまで残ってる？" },
+			),
 			candidates: [
 				{
 					id: "internal-thread",
@@ -1552,11 +1525,7 @@ it("keeps another selected request separate from a question about the active tar
 			target: true,
 			improvement: false,
 		},
-		recent: [
-			message,
-			{ ...message, id: "answer:which", role: "assistant" as const },
-			{ ...message, id: "latest", text: "旅行の方を続けよう" },
-		],
+		recent: exchange({ id: "answer:which" }, { id: "latest", text: "旅行の方を続けよう" }),
 		candidates: [...input.candidates, { id: "trip", messages: [message] }],
 	};
 	for (const choice of ["t1", "new"])
@@ -1584,11 +1553,7 @@ it("uses the latest verified purpose only for a compatible supplement", async ()
 		previous: "internal-thread",
 		previousSource: "spending",
 		priorMonthly: true,
-		recent: [
-			message,
-			{ ...message, id: "answer:old", role: "assistant" as const },
-			{ ...message, id: "now", text: "その分を補足するね" },
-		],
+		recent: exchange({ id: "answer:old" }, { id: "now", text: "その分を補足するね" }),
 		candidates: [
 			{
 				id: "internal-thread",
@@ -1636,11 +1601,10 @@ it("carries the basis of a delivered proposal across a different conversation on
 			{
 				...input,
 				previous: "different",
-				recent: [
-					message,
-					{ ...message, id: "answer:other", role: "assistant" as const },
-					{ ...message, id: "latest", text: "さっきの案で一部を残した理由は？" },
-				],
+				recent: exchange(
+					{ id: "answer:other" },
+					{ id: "latest", text: "さっきの案で一部を残した理由は？" },
+				),
 				candidates: [
 					{
 						id: "internal-thread",
@@ -1702,11 +1666,7 @@ it("only bridges a weak follow-up on the owner's latest delivered question witho
 		...input,
 		previous: pending.thread,
 		pending,
-		recent: [
-			message,
-			{ ...message, id: "answer:source", role: "assistant" as const },
-			{ ...message, id: "now", text: "さっきの理由は？" },
-		],
+		recent: exchange({ id: "answer:source" }, { id: "now", text: "さっきの理由は？" }),
 		candidates: [
 			{
 				id: pending.thread,

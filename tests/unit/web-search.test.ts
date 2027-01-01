@@ -410,3 +410,54 @@ it.each(["covered", "missing", "wrong", "new", "refresh", "fact"])(
 		expect(reserve).toHaveBeenCalledTimes(search.mock.calls.length);
 	},
 );
+
+it("checks claims of a new public candidate against attributed answers without blocking new facts", async () => {
+	const search = vi
+		.fn()
+		.mockResolvedValue([
+			{ title: "海辺館", content: "午前中は休館", url: "https://example.test/hall" },
+		]);
+	const reserve = vi.fn().mockResolvedValue(true);
+	const checked: string[] = [];
+	for (const [subject, gap, expected] of [
+		[" 海辺館 ", "", 1],
+		["海辺館", "new", 1],
+		["高原館", "new", 2],
+		["海辺館", "fact", 3],
+		["海辺館", "refresh", 4],
+	] as const) {
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce(JSON.stringify({ publicName: true, basis: "確認", gap }))
+			.mockResolvedValue("午前中は休館です。");
+		const local = {
+			reads: [
+				{
+					name: "list_memories",
+					output: JSON.stringify({ facts: [{ text: "海辺館と高原館が候補" }] }),
+				},
+			],
+			included: vi.fn(),
+		};
+		const reply = await answerWithSearch(
+			input,
+			{ generate },
+			{ search },
+			reserve,
+			0,
+			{ previous: [], latest: "確認して", checked: checked.length ? checked : undefined, subject },
+			undefined,
+			local,
+		);
+		expect(search).toHaveBeenCalledTimes(expected);
+		expect(reserve).toHaveBeenCalledTimes(expected);
+		if (!checked.length) {
+			expect(reply.text).toContain("調査対象：海辺館\n");
+			checked.push(`本文の引用\n調査対象：高原館\n参考URL:\n${reply.text}`);
+		}
+		if (subject === "海辺館" && gap === "new") {
+			expect(reply.text).toBe("午前中は休館です。");
+			expect(JSON.stringify(generate.mock.calls.at(-1))).toContain("previousAnswers");
+		}
+	}
+});

@@ -312,6 +312,13 @@ export async function routeThread(
 	}
 	if (route.unavailable) log.trace.failure = "routing";
 	route = acknowledgeResend(store, input, route, log);
+	// A signed choice can narrow the original request. It never cancels its restriction.
+	if (
+		latest.id.startsWith("postback:") &&
+		input.quotedThread &&
+		route.thread === input.quotedThread
+	)
+		route.external ??= "normal";
 	if (
 		!route.continued &&
 		!job.quotedMessageId &&
@@ -361,6 +368,7 @@ export async function routeThread(
 			improvement: route.improvement,
 			intent: route.intent,
 			need: route.need,
+			external: route.external,
 			spendingDetail: route.spendingDetail === true,
 			advice: route.advice === true,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
@@ -418,6 +426,7 @@ function recordRoute(
 			job.quotedMessageId,
 			release,
 			proof && route.replyGap !== "topic" ? route.replyGap : undefined,
+			route.external,
 		);
 		if (address !== "passive" && route.mode !== "observe" && !route.clarification) {
 			const offered =

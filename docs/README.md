@@ -4,7 +4,8 @@
 
 | 知りたいこと | 参照先 |
 | --- | --- |
-| 採点後の会話再設計、制約、実装順と合格条件 | [家族秘書の会話設計](secretary-design.md)・[Ph1〜7の実行計画](secretary-design.md#phases) |
+| 目的・根拠・未解決事項を引き継ぐ会話の再設計案 | [実モデル11試行の分析と新しい実行計画](secretary-continuity.md)・[Ph1〜6](secretary-continuity.md#phases) |
+| 前回の設計と移行の経緯 | [家族秘書の会話設計](secretary-design.md)・[Ph1〜7の実行計画](secretary-design.md#phases) |
 | 秘書として何ができれば合格か | [連続会話の32シナリオと採点方法](secretary-scenarios.md) |
 | 口座MCP・内訳・月次推移 | [家族の資産管理](family-assets.md) |
 | 朝夕の予定と自発提案、LINEでの反応 | [家族への声かけ](proactive.md) |

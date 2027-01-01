@@ -140,10 +140,15 @@ async function checkSeason(
 	);
 }
 
-export async function currentCollectionReply(env: Bindings, group: string, date: string) {
+export async function currentCollectionReply(
+	env: Bindings,
+	group: string,
+	date: string,
+	allowed?: () => boolean,
+) {
 	const db = env.DB;
 	if (!db || !(await briefingSettings(db, group).load()).locationVersion) return;
-	const reference = await holidayReference(env, group, date);
+	const reference = await holidayReference(env, group, date, allowed);
 	const schedule = await collectionStore(db, group, date).load();
 	const result = schedule && collectionOn(schedule, new Date(date));
 	if (!result || result.unconfirmed)
@@ -157,7 +162,12 @@ export async function currentCollectionReply(env: Bindings, group: string, date:
 		choices: [],
 	};
 }
-export async function holidayReference(env: Bindings, group: string, date: string) {
+export async function holidayReference(
+	env: Bindings,
+	group: string,
+	date: string,
+	allowed = () => true,
+) {
 	const now = Date.now();
 	const op = collectionOpportunity(now, null, true);
 	if (!env.DB || !op || !covers(reviewWindow(Number(op.scope)), date)) return;
@@ -165,7 +175,10 @@ export async function holidayReference(env: Bindings, group: string, date: strin
 	const store = publicChecks(env.DB, group, "collection");
 	const initial = await store.load().catch(() => null);
 	if ((!initial || area.suffix) && !(await area.load().catch(() => null))) return;
-	await checkCollection(env, group, now, "request");
+	if (allowed())
+		await checkCollection(env, group, now, "request", async (year, scope) =>
+			allowed() ? nerimaClosure(year, scope) : undefined,
+		);
 	const state = await store.load();
 	if (!(await area.current())) return;
 	const record = evidence(state, op.scope + area.suffix, Date.now());

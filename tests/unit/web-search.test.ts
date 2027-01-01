@@ -226,7 +226,10 @@ it("keeps a quote and private evidence ahead of oversized history on empty resul
 });
 
 it("only considers eligible business names, never transaction IDs or private labels", async () => {
-	const generate = vi.fn().mockResolvedValueOnce('{"id":"m0"}').mockResolvedValueOnce("参考");
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"publicNames":true,"id":"m0"}')
+		.mockResolvedValueOnce("参考");
 	const search = vi.fn().mockResolvedValue([]);
 	await answerWithSearch(input, { generate }, { search }, async () => true, 0, {
 		latest: "分析",
@@ -252,7 +255,7 @@ it.each([
 	const second = variant === "duplicate" ? "m0" : "m1";
 	const generate = vi
 		.fn()
-		.mockResolvedValueOnce(JSON.stringify({ id: "m0", second }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "m0", second, publicNames: true }))
 		.mockResolvedValue('{"source":0,"fact":"食品店"}');
 	const search = vi.fn(async (query: string) => {
 		if (variant === "failed" && query.startsWith("架空ビル")) throw Error("down");
@@ -303,4 +306,46 @@ it.each([
 		expect(search).not.toHaveBeenCalled();
 		expect(reserve).not.toHaveBeenCalled();
 	}
+});
+
+it.each(["私称の店", "秘密の店", "個人宅商店"])(
+	"does not disclose a private name that contains a business suffix %s",
+	async (name) => {
+		const search = vi.fn();
+		const generate = vi.fn().mockResolvedValue('{"publicNames":true,"id":"m0"}');
+		await answerWithSearch(input, { generate }, { search }, async () => true, 0, {
+			monthly: true,
+			merchants: [name],
+			previous: [],
+			latest: "確認",
+		});
+		expect(search).not.toHaveBeenCalled();
+		expect(JSON.stringify(generate.mock.calls)).not.toContain(name);
+	},
+);
+it("reuses adequate evidence without spending a reservation or asking for a query", async () => {
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce('{"covered":true}')
+		.mockResolvedValueOnce("100円の余裕です。");
+	const search = vi.fn();
+	const reserve = vi.fn();
+	const reply = await answerWithSearch(input, { generate }, { search }, reserve, 0, {
+		previous: ["総額2,400円"],
+		latest: "予算を2,500円に変えたら？",
+	});
+	expect(reply.text).toContain("100円");
+	expect(search).not.toHaveBeenCalled();
+	expect(reserve).not.toHaveBeenCalled();
+});
+it("requires the model to verify publicity during candidate selection", async () => {
+	const search = vi.fn();
+	const generate = vi.fn().mockResolvedValue('{"id":"m0"}');
+	await answerWithSearch(input, { generate }, { search }, async () => true, 0, {
+		monthly: true,
+		merchants: ["家族の店"],
+		previous: [],
+		latest: "調べて",
+	});
+	expect(search).not.toHaveBeenCalled();
 });

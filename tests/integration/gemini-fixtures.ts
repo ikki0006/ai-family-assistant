@@ -19,6 +19,7 @@ export function decision(
 	const no = { noul: 0, confidence: 1 };
 	return Response.json({
 		answers: {
+			external: { choice: "normal", confidence: 1 },
 			directed_to_bot: intent ? { noul: 1, confidence: 1 } : no,
 			...(intent ? { intent: { choice: intent, confidence: 1 } } : {}),
 			improvement_request: { noul: Number(improvement), confidence: 1 },

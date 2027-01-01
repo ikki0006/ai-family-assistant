@@ -104,6 +104,40 @@ export class ConversationPlanner {
 			);
 	}
 	private localOnly = false;
+	private canSearch: () => boolean = () => false;
+	private namedOnly = false;
+	private permitWeb(route: Routed, source: string) {
+		const scope = this.store.reviews.externalScope(route.thread, source);
+		if (!scope || scope.policy !== route.external || scope.missing.length) return false;
+		if (scope.policy === "named") return this.permitNamed(route, scope.limits);
+		if (this.localOnly || scope.limits.length) return false;
+		return scope.policy === "normal" || (scope.policy === "reuse" && !scope.searched);
+	}
+	private permitNamed(route: Routed, limits: string[]) {
+		const { messages } = route.snapshot;
+		const owner = messages.at(-1)?.speaker;
+		const origin = this.monthly?.origin;
+		if (
+			!owner ||
+			owner === "unknown" ||
+			!origin ||
+			this.analysis?.merchants.length !== 1 ||
+			route.job.quotedMessageId
+		)
+			return false;
+		const name = this.analysis.merchants[0];
+		const request = messages.find((m) => m.id === origin);
+		if (!name || !request?.text.normalize("NFKC").includes(name.normalize("NFKC"))) return false;
+		return [origin, ...limits].every((id) =>
+			messages.some((m) => m.id === id && m.speaker === owner),
+		);
+	}
+	private blockExternalTools() {
+		return this.localOnly && !this.namedOnly;
+	}
+	private webEnabled() {
+		return !!this.env.TAVILY_API_KEY?.trim() && this.canSearch();
+	}
 	private usedHistory = false;
 	private searched = false;
 	private notice: string | undefined;
@@ -314,7 +348,10 @@ export class ConversationPlanner {
 	}
 	private bindSources(job: GenerationJob, route: Routed) {
 		this.directed = route.mode !== "suggest";
-		this.localOnly ||= route.need === "local";
+		this.localOnly ||= route.need === "local" || route.external === "local";
+		const latest = route.snapshot.messages.at(-1);
+		this.namedOnly = route.external === "named";
+		this.canSearch = () => !!latest && this.permitWeb(route, latest.id);
 		this.monthly = this.resolveMonthly(route, job);
 		const origin = this.monthly?.origin;
 		this.observedAt = origin
@@ -372,7 +409,7 @@ export class ConversationPlanner {
 		if (!this.notice) return;
 		const topic = this.store.threads.anchor(latest);
 		const day = topic && this.store.threads.collectionDay(topic, this.notice, Date.now());
-		if (day) return currentCollectionReply(this.env, group, day);
+		if (day) return currentCollectionReply(this.env, group, day, this.canSearch);
 	}
 	private async prepareReply(job: GenerationJob, route: Routed) {
 		this.notice = route.notice;
@@ -542,9 +579,9 @@ export class ConversationPlanner {
 		quote: string | undefined,
 		snapshot: ConversationSnapshot,
 	) {
-		if (this.localOnly)
+		if (!this.canSearch())
 			return {
-				text: "外部検索を使わない指定があるため、リンク先を開いていません。",
+				text: "外部送信の条件がそろわないため、リンク先を開いていません。",
 				choices: [],
 				question: false,
 			};
@@ -556,7 +593,7 @@ export class ConversationPlanner {
 				: undefined,
 			this.generator(30_000),
 			async () => {
-				if (!(await this.reserve())) return false;
+				if (!(await this.reserve()) || !this.canSearch()) return false;
 				this.log.tool("read_link");
 				return true;
 			},
@@ -826,8 +863,8 @@ export class ConversationPlanner {
 			input: planningInput,
 			group: job.groupId,
 			event: job.eventId,
-			localOnly: this.localOnly,
-			...(this.env.TAVILY_API_KEY?.trim()
+			localOnly: this.blockExternalTools(),
+			...(this.webEnabled()
 				? {
 						search: (reads, compare) =>
 							this.searchAnswer(context(instructions), deadline, route, job, reads, compare),
@@ -988,19 +1025,24 @@ export class ConversationPlanner {
 			generate: (request: typeof input) =>
 				this.generator(Math.max(1, deadline - Date.now())).generate(request),
 		};
-		const local = day ? await holidayReference(this.env, job.groupId, day) : undefined;
+		const local = day
+			? await holidayReference(this.env, job.groupId, day, this.canSearch)
+			: undefined;
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
 		return answerWithSearch(
 			this.searchInput(input, reads),
 			generator,
 			{
-				search: (query) => {
+				search: async (query) => {
+					if (this.namedOnly && !(await this.analysis?.current())) throw Error("Selection changed");
+					if (!this.canSearch()) throw Error("External restriction");
 					this.log.tool("search_web");
 					return createTavilyWebSearch(key).search(query);
 				},
 			},
 			async () => {
+				if (!this.canSearch()) return false;
 				if (local) return true;
 				const reserved = await this.reserve();
 				if (!reserved) this.log.unavailable("search");
@@ -1012,11 +1054,18 @@ export class ConversationPlanner {
 				latest: latest.text,
 				...this.publicContext(route, job),
 				compare: compare && !!this.analysis,
+				onMiss: (position) => {
+					this.log.trace.miss = position;
+				},
+				onSelection: (requested, selected) => {
+					this.log.trace.selection = { requested, selected };
+				},
 				onEvidence: (stage) => this.log.evidence("search_web", stage),
 			},
 			day
 				? {
 						read: async (url) => {
+							if (!this.canSearch()) throw Error("External restriction");
 							this.log.tool("search_web");
 							return local ?? createTavilyPageReader(key).read(url);
 						},

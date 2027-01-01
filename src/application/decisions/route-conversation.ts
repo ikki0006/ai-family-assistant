@@ -4,6 +4,7 @@ import type { ConversationMessage, ConversationMode } from "../conversation/conv
 import type { DecisionEngine, DecisionRequest } from "../ports/decision-engine";
 import {
 	evidenceQuestion,
+	externalQuestion,
 	intentCriteria,
 	relationQuestion,
 	replyQualityQuestion,
@@ -16,6 +17,7 @@ import { type RoutingInput, routingContext } from "./routing-context";
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 export type Route = {
 	mode: ConversationMode;
+	external?: keyof typeof externalQuestion.criteria | "unknown";
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -92,6 +94,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		input: routingContext(input, monthlyContext(input)),
 		questions: {
 			evidence: evidenceQuestion,
+			external: externalQuestion,
 			...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
 			...(input.declinable
 				? { relation: suggestionRelation }
@@ -147,9 +150,21 @@ export async function routeConversation(
 	const answers = await engine.decide(request);
 	if (input.declinable && answers.relation?.choice === "dismiss_suggestion")
 		return declineSuggestion(input, answers);
-	return reviewedRoute(input, answers, !!request.questions.reply_quality);
+	return constrain(reviewedRoute(input, answers, !!request.questions.reply_quality), answers);
+}
+function constrain(route: Route, answers: Answers) {
+	const policy = answers.external;
+	if (route.mode !== "observe" && (policy || route.need === "local"))
+		route.external =
+			route.need === "local" || policy?.choice === "local" ? "local" : externalPolicy(policy);
+	return route;
 }
 
+function externalPolicy(policy: Answers["external"]) {
+	if (!policy || policy.confidence < 0.9) return "unknown";
+	const { choice } = policy;
+	return choice === "normal" || choice === "reuse" || choice === "named" ? choice : "unknown";
+}
 function declineSuggestion(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,

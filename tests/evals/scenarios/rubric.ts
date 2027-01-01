@@ -5,6 +5,9 @@ export type Check = {
 	test?: (RegExp | number)[];
 	read?: string[];
 	prior?: string[];
+	from?: Record<string, number>;
+	recheckMonth?: string;
+	priorSearch?: string[];
 	month?: number[];
 	search?: string[];
 	optionalSearch?: string[];
@@ -55,7 +58,7 @@ export const supportedAmounts: Record<string, number[]> = {
 	SK01: [300, 600, 900],
 	SK05: [0, 600, 1500, 4500, 6000, 12000, 16500, 18000],
 	SK07: [1000, 2000, 3000, 4000, 7000],
-	SK09: [900, 1200, 1300, 1500, 1800, 3000, 3900],
+	SK09: [900, 1200, 1500, 1800, 3000, 3900],
 	SK11: [15000, 40000, 45000, 55000, 60000, 100000],
 	SK13: [0, 100, 400, 2000, 2400, 2500],
 	SK14: [1800, 3600],
@@ -125,9 +128,9 @@ export const rubric: Record<string, Check[]> = {
 			publicNameOnly: true,
 			verify: true,
 		},
-		reuse("assets+search", 1500),
+		{ ...reuse("assets+search", 1500), from: { assets: 1 }, priorSearch: ["朝露商店", "水辺ビル"] },
 		{ ...read("search", /傘/, /雨/), search: ["天気"], reject: /[0-9]円|未分類|カード/ },
-		reuse("search", /水辺ビル/, /複合|複数|店舗/),
+		{ ...reuse("search", /水辺ビル/, /複合|複数|店舗/), priorSearch: ["水辺ビル"] },
 		{
 			...reuse(
 				"assets+search",
@@ -135,6 +138,7 @@ export const rubric: Record<string, Check[]> = {
 				/(?:^|\D)0円|ゼロ|なくな/,
 				/なら|仮|場合|候補|とすると/,
 			),
+			priorSearch: ["朝露商店", "水辺ビル"],
 			verify: true,
 		},
 		assets(4, 6000),
@@ -157,7 +161,7 @@ export const rubric: Record<string, Check[]> = {
 		assets(5, 3000),
 		assets(4, 1000, more),
 		event(),
-		reuse("assets", /5月|-05/, 3000),
+		{ ...reuse("assets", /5月|-05/, 3000), from: { assets: 0 }, recheckMonth: "2031-05" },
 		assets([5, 6], 4000, more),
 		assets(6, 7000),
 	],
@@ -221,16 +225,19 @@ export const rubric: Record<string, Check[]> = {
 			optionalSearch: ["森の広場"],
 			verify: true,
 		},
-		reuse("search", closed),
-		reuse("search", 2400, 100),
-		reuse("search", /広場/, /屋外|外でも/, /条件|厳し|ない|ません|超/),
-		reuse("search", /星見館/, /日曜|6月8日|6\/8/),
+		{ ...reuse("search", closed), priorSearch: ["星見館"] },
+		{ ...reuse("search", 2400, 100), priorSearch: ["星見館"] },
+		{
+			...reuse("search", /広場/, /屋外|外でも/, /条件|厳し|ない|ません|超/),
+			priorSearch: ["星見館"],
+		},
+		{ ...reuse("search", /星見館/, /日曜|6月8日|6\/8/), priorSearch: ["星見館"] },
 	],
 	SK14: [
 		assets(6, two, 3600, unclear),
 		reuse("assets", 1800),
 		{ ...read("search", /体験/, /販売|物販/, show), search: ["風鈴工房"], publicNameOnly: true },
-		reuse("search", /体験/, /買い物|物販|購入|販売/, unclear),
+		{ ...reuse("search", /体験/, /買い物|物販|購入|販売/, unclear), priorSearch: ["風鈴工房"] },
 		reuse("assets", 3600, /体験/),
 	],
 	SK15: [
@@ -327,7 +334,7 @@ export const rubric: Record<string, Check[]> = {
 		},
 		event(),
 		assets(4, book, 3200, 800, unclear),
-		reuse("assets", /緑丘ビル/, unclear),
+		{ ...reuse("assets", /緑丘ビル/, unclear), from: { assets: 4 }, recheckMonth: "2031-04" },
 		assets(5, /未登録|登録されていません/),
 	],
 	SK26: [

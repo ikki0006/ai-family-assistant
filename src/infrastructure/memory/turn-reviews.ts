@@ -189,9 +189,41 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 				}
 				return undefined;
 			});
+			installOnce(sql, "turn-external", () => {
+				sql.exec("ALTER TABLE turn_reviews ADD COLUMN external TEXT DEFAULT 'legacy'");
+				return undefined;
+			});
 			installTargets(sql);
 		} catch {
 			diagnostics.failure("conversation_review_failed");
+		}
+	}
+	// An accepted reply is not required for a user's restriction to apply.
+	// Missing rows (including failed review writes) must not act as permission.
+	externalScope(thread: string, source: string) {
+		try {
+			const rows = this.sql
+				.exec<{ id: string; external: string | null; restricted: number; searched: number }>(
+					`SELECT m.id,r.external,(r.delivery='accepted' AND json_extract(r.trace,'$.reads.search') IS NOT NULL AND json_extract(r.trace,'$.failure') IS NULL) searched, EXISTS(SELECT 1 FROM reply_targets p WHERE p.source=m.id AND p.local_only=1) restricted
+ FROM thread_members t JOIN family_messages m ON m.id=t.message_id
+ LEFT JOIN turn_reviews r ON r.source=m.id
+ WHERE t.thread=? AND m.role='user' AND (m.id=? OR (m.id NOT LIKE 'postback:%' AND r.route IS NOT 'observe'))`,
+					thread,
+					source,
+				)
+				.toArray();
+			const current = rows.find((r) => r.id === source);
+			if (!current || !current.external || current.external === "unknown") return;
+			const limits = rows.filter((r) => r.external === "local" || r.restricted);
+			return {
+				policy: current.external,
+				limits: limits.map((r) => r.id),
+				missing: rows.filter((r) => !r.external || r.external === "unknown").map((r) => r.id),
+				searched: rows.some((r) => r.searched),
+			};
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return;
 		}
 	}
 	targets(thread: string, reply: string) {
@@ -234,10 +266,11 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		quote?: string,
 		release?: string,
 		replyGap?: "context" | "initiative",
+		external?: string,
 	) {
 		this.write(
-			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap,analysis_criteria)
-SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
+			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap,analysis_criteria,external)
+SELECT id,?,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			route,
 			address,
 			route === "observe" ? "none" : "pending",
@@ -247,6 +280,7 @@ SELECT id,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			reviewCriteria,
 			replyGap ?? null,
 			analysisCriteria,
+			external ?? null,
 			source,
 		);
 		if (quote)

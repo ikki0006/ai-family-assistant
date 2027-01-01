@@ -101,6 +101,17 @@ export const suggestionRelation = {
 	},
 };
 
+export const externalQuestion = {
+	type: "choice",
+	instructions:
+		"latestで本人が指定した外部検索の制約。引用や過去の意向を今回の許可にしない。家族内の照会は常に別。",
+	criteria: {
+		normal: "指定なし。調査・提案に必要なら公開情報を補える。新しい事実の照会もこちら",
+		local: "外部送信を拒否、家の記録だけに限定",
+		reuse: "提示済みの条件だけの計算・説明。新しい公開情報が不要と明らかな場合のみ",
+		named: "本人が今回だけ、その公開店名だけの検索を明示的に許可",
+	},
+} as const;
 export const evidenceQuestion = {
 	type: "choice",
 	instructions:

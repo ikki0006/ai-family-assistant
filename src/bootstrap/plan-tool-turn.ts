@@ -143,18 +143,15 @@ function availableCommands(turn: Turn) {
 			properties: {
 				forecastArea: {
 					type: "boolean",
-					description:
-						"場所指定のない雨・傘・天気の相談は、地域を聞く前にtrueで登録地域を照会。別の行き先や施設名の指定とは併用しない。",
+					description: "場所指定なしの天気はtrue。subjectと併用不可。",
 				},
 				subject: {
 					type: "string",
-					description:
-						"家族で覚えた行き先の公式情報を確かめるとき、list_memoriesで確認した公開施設名1件。個人名・住所・私称は禁止。",
+					description: "公式情報用。list_memoriesで確認した公開施設名1件。個人名・住所・私称禁止。",
 				},
 				availability: {
 					type: "object",
-					description:
-						"予定に合わせた候補選びでは、同時に空き時間を確認する日本時間の期間。外部検索には使用しない。",
+					description: "空き時間の照会期間（日本時間）。外部送信なし。",
 					properties: {
 						start: { type: "string", description: "YYYY-MM-DD" },
 						days: { type: "integer", minimum: 1, maximum: 31 },

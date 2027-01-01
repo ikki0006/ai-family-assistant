@@ -48,8 +48,8 @@ export type Route = {
 
 // A question can be part of an exchange without making the user's next
 // message feedback, a confirmed answer or permission to act.
-function deliveredPair(input: RoutingInput) {
-	const pair = precedingExchange(input.recent);
+function deliveredPair(input: RoutingInput, speaker: "same" | "other" = "same") {
+	const pair = precedingExchange(input.recent, speaker);
 	if (
 		pair?.reply.id.startsWith("answer:") &&
 		!pair.latest.id.startsWith("postback:") &&
@@ -72,6 +72,19 @@ function addressedExchange(input: RoutingInput) {
 	)
 		return;
 	return deliveredPair(input);
+}
+// A different family member can ask about a delivered group answer.
+// Only the recipient question is shared. No pending action, confirmation
+// or same-speaker reference is inherited by the reader.
+function sharedReply(input: RoutingInput) {
+	return (
+		!input.previous &&
+		!input.pending &&
+		!input.hasQuote &&
+		!input.quotedBot &&
+		!input.investigation &&
+		!!deliveredPair(input, "other")
+	);
 }
 function reviewable(input: RoutingInput) {
 	if (
@@ -112,7 +125,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 				? { relation: relationQuestion }
 				: {}),
 		directed_to_bot:
-			input.passive && addressedExchange(input)
+			input.passive && (addressedExchange(input) || sharedReply(input))
 				? replyRecipient
 				: { type: "noul", instructions: routingQuestions.directed_to_bot },
 		should_participate: { type: "noul", instructions: routingQuestions.should_participate },
@@ -269,7 +282,8 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
 		return { mode: "observe", ...observedTopic(input, answers.thread) };
 	if (input.passive && !certain(direct, 0.6, 0.6)) return passiveRoute(input, answers);
-	const readOnly = input.passive && !certain(direct);
+	const independent = answers.thread.choice === "new" && answers.thread.confidence >= 0.9;
+	const readOnly = input.passive && (!certain(direct) || (!independent && sharedReply(input)));
 	if (readOnly && input.pending && !addressedExchange(input)) return { mode: "observe" };
 	const route = acceptedRoute(input, answers, readOnly);
 	const gap = answers.reply_quality;

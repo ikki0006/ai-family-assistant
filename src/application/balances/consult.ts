@@ -7,9 +7,17 @@ import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { AssetPanel, CardReview } from "../ports/assets";
 import { money } from "./line-input";
 import { adjacentMonths, checkedRead } from "./review-month";
-import { type ReviewContext, targetMonth } from "./review-month";
+import { type ReviewContext, reviewMonth, targetMonth } from "./review-month";
 
-export const questions = ["household", "spending", "capacity", "plan", "expense", "extra"] as const;
+export const questions = [
+	"allocation",
+	"household",
+	"spending",
+	"capacity",
+	"plan",
+	"expense",
+	"extra",
+] as const;
 type Data = Awaited<ReturnType<AssetPanel["review"]>>;
 type Funds = Data["funds"];
 const yen = (value: number | string | bigint) => `${BigInt(value).toLocaleString("ja-JP")}円`;
@@ -317,6 +325,21 @@ async function capacity(panel: AssetPanel, latest: string) {
 		? `余力を月${yen(amount)}と仮定した試算です。設定は変更していません。\n${result}`
 		: "積立の残高・期限と配分を確認してから試算します。";
 }
+// Fund records hold the latest confirmed allocation, not a monthly ledger.
+async function allocation(panel: AssetPanel, latest: string, context?: ReviewContext) {
+	const target = reviewMonth(latest, context && { at: context.at });
+	if (target === null) return "確認したい年月を一つ教えてください。";
+	const rows = await panel.allocations();
+	const named = rows.filter((r) => latest.normalize("NFKC").includes(r.name.normalize("NFKC")));
+	const relevant = named.length ? named : rows;
+	const selected = relevant.filter((r) => !target || r.confirmed === target);
+	if (!selected.length)
+		return `${target ?? "現在"}の確保額を確認できません。目的ごとに最後に確認した配分だけを保存しています。`;
+	return [
+		...selected.slice(0, 10).map((r) => `${r.confirmed} 確認分　${r.name}に${yen(r.held)}を確保`),
+		"預金のうち目的別に割り当てた金額です。配分の変更だけでは預金や純資産の増減は分かりません。",
+	].join("\n");
+}
 export async function consult(
 	panel: AssetPanel,
 	view: (typeof questions)[number],
@@ -327,6 +350,7 @@ export async function consult(
 	) => void,
 	context?: ReviewContext,
 ) {
+	if (view === "allocation") return allocation(panel, latest, context);
 	if (view === "capacity") return capacity(panel, latest);
 	if (view !== "household" && view !== "spending")
 		return simulate(await panel.planning(), view, latest.normalize("NFKC"));

@@ -266,3 +266,93 @@ it.each(["empty", "arguments", "ordinary", "mixed", "change", "limit"])(
 		expect(run).toHaveBeenCalledTimes(1);
 	},
 );
+
+it.each([true, false])(
+	"combines final-only evidence with preselected family reads without enabling another tool call (first=%s)",
+	async (first) => {
+		const names = ["document", "inventory"];
+		if (!first) names.reverse();
+		const { ai, run } = binding(
+			Response.json({
+				candidates: [
+					{ finishReason: "STOP", content: { role: "model", parts: [{ text: "比較結果" }] } },
+				],
+			}),
+		);
+		run.mockResolvedValueOnce(
+			Response.json({
+				candidates: [
+					{
+						finishReason: "STOP",
+						content: {
+							role: "model",
+							parts: names.map((name) => ({ functionCall: { name, args: {} } })),
+						},
+					},
+				],
+			}),
+		);
+		const result = await createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "準備できた？" }] },
+			[
+				{ name: "document", description: "案内", answerOnly: true, read: async () => "必要品" },
+				{ name: "inventory", description: "確認", read: async () => "準備済み" },
+			],
+			[
+				{ name: "save", description: "登録" },
+				{ name: "search_web", description: "検索" },
+			],
+		);
+		expect(result).toEqual({ text: "比較結果" });
+		const request = run.mock.calls[1]?.[0].query;
+		expect(request.tools).toBeUndefined();
+		expect(JSON.stringify(request.contents)).toContain("必要品");
+		expect(JSON.stringify(request.contents)).toContain("準備済み");
+		expect(run).toHaveBeenCalledTimes(2);
+	},
+);
+
+it("keeps one final-only guard per source even with distinct arguments", async () => {
+	const { ai } = binding(
+		Response.json({
+			candidates: [
+				{
+					finishReason: "STOP",
+					content: {
+						role: "model",
+						parts: ["a", "b"].map((query) => ({
+							functionCall: { name: "document", args: { query } },
+						})),
+					},
+				},
+			],
+		}),
+	);
+	const read = vi.fn();
+	await expect(
+		createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "資料を比較" }] },
+			[
+				{
+					name: "document",
+					description: "資料",
+					answerOnly: true,
+					parametersJsonSchema: { type: "object" },
+					read,
+				},
+			],
+			[],
+		),
+	).rejects.toThrow();
+	expect(read).not.toHaveBeenCalled();
+});

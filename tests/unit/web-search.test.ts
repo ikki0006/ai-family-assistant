@@ -461,3 +461,61 @@ it("checks claims of a new public candidate against attributed answers without b
 		}
 	}
 });
+
+it.each([
+	"explicit",
+	"unstated",
+	"private",
+	"denied",
+	"prohibit",
+	"external",
+	"rejected",
+	"blind",
+] as const)(
+	"checks an event name against the actual request and restrictions (%s)",
+	async (variant) => {
+		const subject = "風景展";
+		const latest =
+			variant === "unstated"
+				? "展示の開場は？"
+				: variant === "denied"
+					? "風景展は検索禁止"
+					: variant === "prohibit"
+						? "風景展は外部検索しないで"
+						: variant === "external"
+							? "風景展を外部検索して"
+							: "風景展の開場は？";
+		const facts = variant === "private" ? [{ text: "風景展は秘密の私称" }] : [];
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce(variant === "rejected" ? "{}" : '{"publicName":true}')
+			.mockResolvedValue("10時です");
+		const search = vi.fn().mockResolvedValue([
+			{ title: "案内", url: "https://example.test/empty", content: "  " },
+			{ title: "現行の公式要項", url: "https://example.test/terms", content: "10時開場" },
+		]);
+		const reserve = vi.fn().mockResolvedValue(true);
+		const reply = await answerWithSearch(
+			input,
+			{ generate },
+			{ search },
+			reserve,
+			0,
+			{ latest, previous: [], subject },
+			undefined,
+			{
+				reads:
+					variant === "blind" ? [] : [{ name: "list_memories", output: JSON.stringify({ facts }) }],
+				included: vi.fn(),
+			},
+		);
+		const allowed = variant === "explicit" || variant === "external";
+		expect(search).toHaveBeenCalledTimes(Number(allowed));
+		expect(reserve).toHaveBeenCalledTimes(search.mock.calls.length);
+		if (allowed) {
+			expect(search).toHaveBeenCalledWith("風景展 公式 営業時間 休館日 料金");
+			expect(reply.text).toContain("https://example.test/terms");
+			expect(reply.text).not.toContain("/empty");
+		}
+	},
+);

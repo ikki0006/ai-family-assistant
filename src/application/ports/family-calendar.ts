@@ -9,5 +9,5 @@ export interface FamilyCalendar {
 	list(
 		start: string,
 		endExclusive: string,
-	): Promise<{ events: CalendarEvent[]; truncated: boolean }>;
+	): Promise<{ events: CalendarEvent[]; truncated: boolean; unavailable?: string[] }>;
 }

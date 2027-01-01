@@ -1,5 +1,5 @@
 export interface ReadTool {
-	// Read in isolation, then allow a single text response with no further tools.
+	// After this batch of family reads, allow a single text response with no further tools.
 	// "direct" returns trusted application text without sending it to the model.
 	answerOnly?: true | "direct";
 	name: string;

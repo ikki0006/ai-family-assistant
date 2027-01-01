@@ -1,4 +1,4 @@
-import { fundView } from "../../domain/assets/funds";
+import { fundView, progress } from "../../domain/assets/funds";
 import { householdView } from "../../domain/assets/household";
 import { planReview, spendingReview } from "../../domain/assets/review";
 import { shiftMonth, spendingView, validSpending } from "../../domain/assets/spending";
@@ -67,6 +67,16 @@ async function cardReview(
 }
 export function familyAssets(store: AssetStore, clock = Date.now): AssetPanel {
 	return {
+		async allocations() {
+			const { goals } = await store.funds();
+			return goals
+				.filter((g) => !g.closed)
+				.map((g) => ({
+					name: g.name,
+					confirmed: g.confirmed,
+					held: progress(g, g.confirmed).held,
+				}));
+		},
 		async spendingPeriod(months) {
 			const first = months[0];
 			const last = months.at(-1);

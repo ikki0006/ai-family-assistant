@@ -17,8 +17,11 @@ export function combinedCalendar(
 			const events: CalendarEvent[] = [];
 			let truncated = false;
 			if (results.every((r) => r.status === "rejected")) throw Error("Calendar unavailable");
-			for (const r of results) {
+			const unavailable = new Set<string>();
+			for (const [i, r] of results.entries()) {
 				if (r.status === "rejected") {
+					const label = calendars[i]?.label;
+					if (label) unavailable.add(label);
 					truncated = true;
 					continue;
 				}
@@ -26,7 +29,11 @@ export function combinedCalendar(
 				truncated ||= r.value.truncated;
 			}
 			events.sort((a, b) => a.start.localeCompare(b.start));
-			return { events: events.slice(0, 40), truncated: truncated || events.length > 40 };
+			return {
+				events: events.slice(0, 40),
+				truncated: truncated || events.length > 40,
+				...(unavailable.size ? { unavailable: [...unavailable] } : {}),
+			};
 		},
 	};
 }

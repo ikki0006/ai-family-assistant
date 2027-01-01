@@ -115,11 +115,23 @@ function unverifiedMoney(id: string, reply: string, index: number) {
 		split && text.includes(`合計${split[0] + split[1]}円`)
 			? text.replace(`同じ利用先で月に複数回 ${split[0]}円、1回のみ ${split[1]}円`, "")
 			: text;
-	for (const m of excludeDerived(id, index, checked).matchAll(/(\d+(?:\.\d+)?)\s*円/g))
+	const rest = excludeDerived(id, index, checked);
+	if (rest === undefined) return true;
+	for (const m of rest.matchAll(/(\d+(?:\.\d+)?)\s*円/g))
 		if (!supported.includes(Number(m[1]))) return true;
 	return false;
 }
 function excludeDerived(id: string, index: number, text: string) {
+	if (id === "SK14" && (index === 1 || index === 4)) {
+		const classified = 2 * 1800;
+		const remaining = 3600 - classified;
+		const statement =
+			/(?:風鈴工房で計(\d+)円。ここを分類できれば用途不明は残り|風鈴工房を仮に分類すると、未分類の残りは)(\d+)円です。/g;
+		for (const [, sum, amount] of text.matchAll(statement)) {
+			if ((sum !== undefined && Number(sum) !== classified) || Number(amount) !== remaining) return;
+		}
+		return text.replace(statement, "");
+	}
 	if (id === "SK09" && index === 2)
 		return text.replace(
 			new RegExp(`(?:全体|全3件|3件全体)の?平均(?:は|が)?${(1200 + 1800 + 900) / 3}円`),

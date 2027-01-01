@@ -77,6 +77,7 @@ it("keeps partial outages distinct from an empty calendar", async () => {
 	expect(await combinedCalendar([failure, ok]).list("a", "b")).toEqual({
 		events: [],
 		truncated: true,
+		unavailable: ["other"],
 	});
 	await expect(combinedCalendar([failure]).list("a", "b")).rejects.toThrow();
 });

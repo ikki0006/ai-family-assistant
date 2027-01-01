@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
 	clarification,
-	deliveredReplies,
+	linkedAnswers,
 	precedingExchange,
 } from "../../src/application/conversation/continuation";
 
@@ -40,6 +40,10 @@ it.each(["ママ、家を出る１５分前に通知して", "ありがとう", 
 		expect(clarification(text, reply.text, "independent")).toBeUndefined();
 	},
 );
+
+function deliveredReplies(...args: Parameters<typeof linkedAnswers>) {
+	return linkedAnswers(...args).map((answer) => answer.text);
+}
 
 it("carries only linked assistant answers up to the previous reply, across no speaker or topic boundary", () => {
 	const older = { ...reply, id: "answer:a", text: "先の案" };

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [0077](0077-conversation-reads.md)
 
 ## Context
 

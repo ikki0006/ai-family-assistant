@@ -68,7 +68,8 @@ it("distinguishes direct and ambiguous requests and rejects untrusted thread IDs
 	expect(await routeConversation(input, { decide })).toEqual({ mode: "respond", directed: true });
 	decide.mockResolvedValue({ ...result, directed_to_bot: { noul: 0.94, confidence: 1 } });
 	expect(await routeConversation(input, { decide })).toEqual({
-		mode: "respond",
+		mode: "read",
+		directed: true,
 		approval: true,
 		thread: "internal-thread",
 	});
@@ -100,11 +101,9 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 	for (const directed_to_bot of [no, { noul: 0.8, confidence: 1 }, yes]) {
 		decide.mockResolvedValue({ ...answers, directed_to_bot });
 		const { intent: finance, ...route } = await routeConversation(input, { decide });
-		if (directed_to_bot !== yes) expect(route).toEqual({ mode: "observe" });
+		if (directed_to_bot === no) expect(route.mode).toBe("observe");
 		decide.mockResolvedValue({ ...result, directed_to_bot, schedule_read: yes });
-		if (directed_to_bot === yes) {
-			expect(route).toEqual(await routeConversation(input, { decide }));
-		}
+		expect(route).toEqual(await routeConversation(input, { decide }));
 		expect(finance).toBe(route.mode === "read" ? "spending" : undefined);
 	}
 	for (const override of [
@@ -457,9 +456,14 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 	};
 	decide.mockResolvedValueOnce({ ...answers, directed_to_bot: { noul: 0.8, confidence: 1 } });
 	const ambiguous = await routeConversation(current, { decide });
-	expect(ambiguous.clarification).toContain("メンション");
-	expect(ambiguous.intent).toBeUndefined();
-	expect(ambiguous.spendingDetail).toBeUndefined();
+	expect(ambiguous.thread).toBe(current.previous);
+	expect(ambiguous.clarification).toBeUndefined();
+	expect(ambiguous).toMatchObject({
+		mode: "read",
+		approval: true,
+		intent: "spending",
+		spendingDetail: true,
+	});
 	decide.mockResolvedValueOnce({ ...answers, relation: { choice: "history", confidence: 1 } });
 	expect(await routeConversation(current, { decide })).toMatchObject({
 		mode: "read",
@@ -838,7 +842,7 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 	for (const direct of [
 		{ choice: "family", confidence: 1 },
 		{ choice: "unclear", confidence: 1 },
-		{ ...recipient, confidence: 0.94 },
+		{ ...recipient, confidence: 0.59 },
 	]) {
 		const held = await reply({ directed_to_bot: direct });
 		expect(held.directed).toBeUndefined();
@@ -899,7 +903,8 @@ it("requires a single matching source, recipient and goal for continuing a read"
 	};
 	decide.mockResolvedValueOnce(followup);
 	expect(await routeConversation(context, { decide })).toMatchObject({
-		sourceOnly: "list_tasks",
+		mode: "read",
+		approval: true,
 		need: "previous_result",
 	});
 	for (const change of [
@@ -908,10 +913,10 @@ it("requires a single matching source, recipient and goal for continuing a read"
 		{ needs_history: yes },
 		{ thread: { choice: "new", confidence: 1 } },
 		{ evidence: { choice: "card", confidence: 0.98 } },
-		{ directed_to_bot: { choice: "assistant", noul: 0.7, confidence: 0.7 } },
+		{ directed_to_bot: { choice: "assistant", noul: 0.59, confidence: 0.59 } },
 	]) {
 		decide.mockResolvedValueOnce({ ...followup, ...change });
-		expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
+		expect((await routeConversation(context, { decide })).need).not.toBe("previous_result");
 	}
 	const sameList = {
 		...selected,
@@ -920,14 +925,18 @@ it("requires a single matching source, recipient and goal for continuing a read"
 	};
 	decide.mockResolvedValueOnce(sameList);
 	expect(await routeConversation(context, { decide })).toMatchObject({
-		sourceOnly: "list_tasks",
+		need: "list_tasks",
 		mode: "read",
 	});
 	decide.mockResolvedValueOnce({
 		...sameList,
 		evidence: { choice: "list_reminders", confidence: 0.99 },
 	});
-	expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		need: "list_reminders",
+		mode: "read",
+		approval: true,
+	});
 	for (const change of [
 		{ directed_to_bot: { noul: 0.89, confidence: 0.89 } },
 		{ evidence: { choice: "previous_result", confidence: 0.89 } },
@@ -937,16 +946,46 @@ it("requires a single matching source, recipient and goal for continuing a read"
 		{ thread: { choice: "ambiguous", confidence: 1 } },
 	]) {
 		decide.mockResolvedValueOnce({ ...selected, ...change });
-		expect((await routeConversation(context, { decide })).directed).toBeUndefined();
+		const resolved = await routeConversation(context, { decide });
+		expect(resolved).toMatchObject({ mode: "read", approval: true });
+		expect(resolved.intent).not.toBe("remember");
+		if (change.thread) expect(resolved.clarification).toBeTruthy();
 	}
 	for (const change of [
 		{ previousSource: "" },
 		{ hasQuote: true },
 		{ previousSource: "unrecognized" },
 	]) {
-		expect(
-			(await routeConversation({ ...context, ...change }, { decide })).directed,
-		).toBeUndefined();
+		const resolved = await routeConversation({ ...context, ...change }, { decide });
+		expect(resolved).toMatchObject({ mode: "read", approval: true });
+		if (change.hasQuote) expect(resolved.continued).toBeUndefined();
+	}
+});
+
+it("cannot use an intermediate recipient decision to act or accept an improvement", async () => {
+	for (const choice of [
+		"preferences",
+		"remember",
+		"forget",
+		"finish",
+		"draft",
+		"investigate",
+		"other",
+	]) {
+		const decide = vi.fn().mockResolvedValue({
+			...result,
+			directed_to_bot: { noul: 0.7, confidence: 1 },
+			intent: { choice, confidence: 1 },
+			improvement_request: choice === "other" ? yes : no,
+		});
+		const route = await routeConversation(input, { decide });
+		expect(route).toEqual({
+			mode: "read",
+			approval: true,
+			directed: true,
+			thread: "internal-thread",
+		});
+		expect(decide).toHaveBeenCalledOnce();
 	}
 });
 
@@ -1023,6 +1062,27 @@ it("does not clear an unanswered question on a family message", async () => {
 });
 
 it("uses only the delivered reply for a possible follow-up below the threshold for reading records", async () => {
+	const current = {
+		...input,
+		previous: "internal-thread",
+		recent: [
+			message,
+			{ ...message, role: "assistant" as const, id: "answer:prior", text: "前の候補です" },
+			{ ...message, id: "next" },
+		],
+	};
+	const decide = vi.fn().mockResolvedValue({
+		...result,
+		directed_to_bot: { choice: "assistant", noul: 0.59, confidence: 0.59 },
+		evidence: { choice: "previous_result", confidence: 1 },
+	});
+	expect(JSON.parse(decisionRequest(current).input).replyToSelf).toBeDefined();
+	expect(await routeConversation(current, { decide })).toEqual({
+		mode: "observe",
+		thread: current.previous,
+	});
+});
+it("keeps the same read access for a follow-up and a separate request", async () => {
 	const context = {
 		...input,
 		previous: "internal-thread",
@@ -1039,17 +1099,18 @@ it("uses only the delivered reply for a possible follow-up below the threshold f
 			intent: { choice, confidence: 0.99 },
 		});
 		expect(await routeConversation(context, { decide })).toEqual({
-			mode: "respond",
+			mode: "read",
+			directed: true,
 			approval: true,
 			thread: context.previous,
-			replyOnly: "answer:prior",
+			...(choice === "spending" ? { intent: choice } : {}),
 		});
 		decide.mockResolvedValueOnce({
 			...result,
 			directed_to_bot: { choice: "assistant", noul: 0.81, confidence: 0.81 },
 			thread: { choice: "new", confidence: 1 },
 		});
-		expect((await routeConversation(context, { decide })).replyOnly).toBeUndefined();
+		expect((await routeConversation(context, { decide })).thread).toBeUndefined();
 	}
 });
 it("cannot promote a simulation to an action on a conflicting intent", async () => {
@@ -1088,9 +1149,17 @@ it("asks for direction when a likely assistant request conflicts with its previo
 		intent: { choice: "household", confidence: 1 },
 	});
 	const route = await routeConversation(context, { decide });
-	expect(route.clarification).toBeTruthy();
-	expect(route.replyOnly).toBeUndefined();
-	expect(route.directed).toBeUndefined();
+	expect(route.clarification).toBeUndefined();
+	expect(route.thread).toBeUndefined();
+	expect(route).toMatchObject({ mode: "read", approval: true, intent: "household" });
+	decide.mockResolvedValueOnce({
+		...result,
+		directed_to_bot: { choice: "assistant", noul: 0.91, confidence: 0.91 },
+		thread: { choice: "ambiguous", confidence: 1 },
+	});
+	const ambiguous = await routeConversation(context, { decide });
+	expect(ambiguous.clarification).toBeTruthy();
+	expect(ambiguous.thread).toBeUndefined();
 });
 
 it("accepts a verified repeated read when the answer format is uncertain but the intent and relation agree", async () => {
@@ -1114,7 +1183,7 @@ it("accepts a verified repeated read when the answer format is uncertain but the
 	};
 	const decide = vi.fn().mockResolvedValue(agree);
 	expect(await routeConversation(context, { decide })).toMatchObject({
-		sourceOnly: "spending",
+		directed: true,
 		need: "resume_card",
 		mode: "read",
 		approval: true,
@@ -1127,7 +1196,7 @@ it("accepts a verified repeated read when the answer format is uncertain but the
 		{ directed_to_bot: { choice: "family", noul: 0, confidence: 1 } },
 	]) {
 		decide.mockResolvedValueOnce({ ...agree, ...change });
-		expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
+		expect((await routeConversation(context, { decide })).need).not.toBe("resume_card");
 	}
 });
 
@@ -1158,10 +1227,11 @@ it("keeps the recipient question for the same speaker's pending exchange without
 		intent: { choice: "once", confidence: 1 },
 	});
 	expect(await routeConversation(context, { decide })).toEqual({
-		mode: "respond",
+		mode: "read",
+		directed: true,
 		thread: previous,
 		approval: true,
-		replyOnly: "answer:last",
+		intent: "once",
 	});
 	for (const diff of [{ latest: false }, { improvement: true }, { thread: "other" }]) {
 		const other = { ...context, pending: { ...context.pending, ...diff } };

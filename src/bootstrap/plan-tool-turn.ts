@@ -141,6 +141,11 @@ function availableCommands(turn: Turn) {
 			type: "object",
 			additionalProperties: false,
 			properties: {
+				forecastArea: {
+					type: "boolean",
+					description:
+						"場所指定のない雨・傘・天気の相談は、地域を聞く前にtrueで登録地域を照会。別の行き先や施設名の指定とは併用しない。",
+				},
 				subject: {
 					type: "string",
 					description:

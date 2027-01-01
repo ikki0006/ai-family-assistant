@@ -386,6 +386,7 @@ export async function routeThread(
 			continues,
 			resuming: !!route.thread || !!route.lookup,
 			clarification: route.clarification,
+			asksTarget: route.asksTarget,
 			declineButton: route.declineButton,
 			improvement: route.improvement,
 			intent: route.intent,

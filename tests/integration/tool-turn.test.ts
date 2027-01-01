@@ -6779,3 +6779,122 @@ it("keeps search available when the previous lookup returned no results", async 
 		["normal", "normal"],
 	);
 });
+
+it.each(["configured", "missing", "unsafe", "changed", "during", "offline"])(
+	"uses a registered forecast area without exposing household location fields (%s)",
+	async (variant) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const settings = briefingSettings(db, family);
+		if (variant !== "missing")
+			expect(
+				await settings.save({
+					...defaults,
+					weather: "chiba",
+					district: "架空三丁目",
+					station: "架空町駅",
+				}),
+			).toBe(true);
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (instance, run, send, answers) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				const queries: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url).includes("api.line.me")) return original(url, init);
+					queries.push(String(url));
+					if (variant === "offline") return new Response(null, { status: 503 });
+					if (variant === "during")
+						await settings.save({ ...(await settings.load()), weather: "off" });
+					return Response.json([
+						{
+							reportDatetime: "2031-06-02T05:00:00+09:00",
+							timeSeries: [
+								{
+									timeDefines: ["2031-06-03T06:00:00+09:00"],
+									areas: [{ area: { code: "120010" }, pops: ["80"] }],
+								},
+								{
+									timeDefines: ["2031-06-03T00:00:00+09:00", "2031-06-03T09:00:00+09:00"],
+									areas: [{ area: { code: "45212" }, temps: ["12", "22"] }],
+								},
+							],
+						},
+					]);
+				};
+				run
+					.mockResolvedValueOnce(response("search_web", { forecastArea: true }))
+					.mockImplementationOnce(async () => {
+						if (variant === "changed")
+							expect(await settings.save({ ...(await settings.load()), weather: "off" })).toBe(
+								true,
+							);
+						return modelText(
+							JSON.stringify({ query: variant === "unsafe" ? "個人名 住所" : "forecast" }),
+						);
+					})
+					.mockResolvedValue(modelText("雨の予報なので傘を。"));
+				await send("明日の朝は雨具を持っていこうか");
+				expect(JSON.stringify(run.mock.calls)).not.toMatch(/架空三丁目|架空町駅/);
+				if (variant === "configured") {
+					expect(answers[0]).toContain("傘");
+					expect(queries).toEqual([
+						"https://www.jma.go.jp/bosai/forecast/data/forecast/120000.json",
+					]);
+					expect(answers[0]).toContain("千葉県北西部");
+					expect(JSON.stringify(run.mock.calls)).toContain("80%");
+					expect(JSON.stringify(run.mock.calls)).toContain("予想最高気温22℃");
+					expect(JSON.stringify(run.mock.calls)).not.toContain("12℃");
+					expect(JSON.stringify(run.mock.calls)).not.toContain("千葉県北西部");
+				} else if (variant === "offline" || variant === "during") {
+					expect(queries).toEqual([
+						"https://www.jma.go.jp/bosai/forecast/data/forecast/120000.json",
+					]);
+					expect(answers[0]).toContain(variant === "offline" ? "失敗" : "設定が変わり");
+				} else expect(queries).toEqual([]);
+				if (variant === "missing") expect(answers[0]).toContain("地域");
+				if (variant !== "configured") expect(answers[0]).not.toContain("千葉県北西部");
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			[],
+			undefined,
+			[],
+			family,
+		);
+	},
+);
+
+it("accepts a mentioned target after a clarification without a question mark", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-02T08:00:00+09:00"),
+		async (_, run, send, answers, _buttons, _click, sql) => {
+			await send("4月の利用状況は？");
+			run.mockResolvedValueOnce(modelText("期間を変更しますか？"));
+			await send("少し範囲を変えたい");
+			expect(answers[1]).toContain("期間");
+			await send("そうだね", false);
+			expect(answers[2]).toContain("明細の再送は不要です。");
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(1);
+			run.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+			await send("4月");
+			expect(answers[3]).toContain("4,000");
+			expect(sql.exec("SELECT * FROM pending_questions").toArray()).toHaveLength(0);
+		},
+		1,
+		["new", "t0", "t0", "ambiguous"],
+		false,
+		0,
+		["continuation", "unclear", "unclear"],
+		["spending", "other", "other", "other"],
+		undefined,
+		[],
+		family,
+		true,
+	);
+});

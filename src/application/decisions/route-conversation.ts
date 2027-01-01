@@ -406,9 +406,12 @@ function resumeAfterFailure(
 	if (!point.matchesTarget || point.resume?.gap !== "read" || r.intent || !a.relation) return;
 	if (a.intent && a.intent.choice !== "other" && a.intent.confidence >= 0.9) return;
 	if (
-		a.relation.choice !== "continuation" ||
-		a.relation.confidence < 0.6 ||
-		(a.evidence && a.evidence.confidence >= 0.9)
+		!["continuation", "correction"].includes(a.relation.choice) ||
+		!(
+			a.relation.confidence >= 0.6 ||
+			(a.thread.confidence >= 0.9 && a.relation.confidence >= 0.5)
+		) ||
+		(a.evidence && a.evidence.choice !== "none" && a.evidence.confidence >= 0.9)
 	)
 		return;
 	const need = resumeNeed(point.resume.kind ?? "");
@@ -500,16 +503,17 @@ function canUsePoint(
 		return matchingRead(input, answers, chosen);
 	}
 	if (chosen) return true;
-	if (
-		thread.choice === "ambiguous" ||
-		thread.choice === "search" ||
-		(thread.choice === "new" && thread.confidence >= topicThreshold)
-	)
+	if (["ambiguous", "search"].includes(thread.choice) || thread.confidence >= topicThreshold)
 		return false;
+	// A unique previous source and an explicit read can corroborate a topic
+	// after an interruption. No action or external permission is inherited.
+	const agrees =
+		thread.confidence >= 0.6 &&
+		input.candidates.find((_, i) => thread.choice === `t${i}`) === point;
 	return (
 		!!relation &&
 		["continuation", "advice", "spending_detail"].includes(relation.choice) &&
-		relation.confidence >= 0.8
+		relation.confidence >= (agrees ? 0.6 : 0.8)
 	);
 }
 function pointsBack({ relation, evidence }: Answers) {
@@ -582,12 +586,7 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 	if (linked && linked.mode !== "observe") return linked;
 	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
 	if (linked?.mode === "observe" && input.pending)
-		return {
-			mode: "respond",
-			approval: true,
-			asksTarget: true,
-			clarification: "進めていた相談の続きですか？ 今回の用件だけ教えてください。",
-		};
+		return clarifyTopic("進めていた相談の続きですか？ 今回の用件だけ教えてください。");
 	return (
 		provisionalRead(input, answers, response) ?? {
 			...response,
@@ -822,11 +821,7 @@ function linkedAsset(
 	if (linked && monthlyIntent(response)) {
 		if (input.pending && !input.pending.improvement) {
 			if (linked.mode === "observe")
-				return {
-					mode: "respond",
-					approval: true,
-					clarification: "どの月の家計やカード利用を確認しましょうか？",
-				};
+				return clarifyTopic("どの月の家計やカード利用を確認しましょうか？");
 			return { ...linked, ...response };
 		}
 	}
@@ -928,20 +923,20 @@ function resolveFollowup(
 		response.mode === "respond"
 	)
 		return {
-			mode: "respond",
-			approval: true,
+			...clarifyTopic("支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。"),
 			thread: input.pending.thread,
-			clarification: "支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。",
 		};
 	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
-		return { mode: "respond", approval: true, clarification: "どの月の支出を確認しましょうか？" };
+		return clarifyTopic("どの月の支出を確認しましょうか？");
 }
-function clarifyTopic(): Route {
+function clarifyTopic(
+	clarification = "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",
+): Route {
 	return {
 		mode: "respond",
 		approval: true,
 		asksTarget: true,
-		clarification: "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",
+		clarification,
 	};
 }
 function topicConflict(

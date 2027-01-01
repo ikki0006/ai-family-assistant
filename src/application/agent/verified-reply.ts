@@ -3,6 +3,7 @@ import type { GenerationInput } from "../conversation/conversation";
 import { parseReplyChoices, replyReference } from "../conversation/reply-choices";
 import type { ReadTool } from "../ports/read-tools";
 export type SearchPlan = {
+	forecastArea?: boolean | undefined;
 	subject?: string | undefined;
 	availability?: { start: string; days: number } | undefined;
 };

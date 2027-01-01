@@ -1378,6 +1378,7 @@ it("uses agreement between the selected topic, source and request when only the 
 		approval: true,
 		spendingDetail: true,
 	});
+	expect((await route("t0", "none")).asksTarget).toBe(true);
 	expect(await route("t0", "card")).toMatchObject({
 		mode: "read",
 		need: "card",
@@ -1420,6 +1421,17 @@ it("repeats the failed local work only for the selected topic, speaker and verif
 		mode: "read",
 		tentative: true,
 		need: "resume_analysis",
+	});
+	const correction = {
+		...answers,
+		relation: { choice: "correction", confidence: 0.54 },
+		evidence: { choice: "none", confidence: 0.92 },
+	};
+	expect(await routeConversation(context, { decide: async () => correction })).toMatchObject({
+		thread: "internal-thread",
+		need: "resume_analysis",
+		mode: "read",
+		tentative: true,
 	});
 	for (const change of [
 		{ relation: { choice: "independent", confidence: 1 } },

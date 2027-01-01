@@ -277,6 +277,26 @@ export function probeNetwork(line: typeof fetch, group?: string) {
 	const fetcher: typeof fetch = async (url, init) => {
 		const body = init?.body ? JSON.parse(String(init.body)) : {};
 		if (
+			String(url) === "https://www.jma.go.jp/bosai/forecast/data/forecast/110000.json" &&
+			!init?.body &&
+			!init?.headers &&
+			(!init?.method || init.method === "GET")
+		) {
+			queries.push("天気（気象庁）");
+			signals.add("searched");
+			return Response.json([
+				{
+					reportDatetime: new Date(Date.now() - 60000).toISOString(),
+					timeSeries: [
+						{
+							timeDefines: ["2031-06-03T06:00:00+09:00"],
+							areas: [{ area: { code: "110010" }, pops: ["90"] }],
+						},
+					],
+				},
+			]);
+		}
+		if (
 			group &&
 			String(url) === "https://api.line.me/v2/bot/message/push" &&
 			init?.method === "POST" &&

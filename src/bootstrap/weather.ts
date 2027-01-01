@@ -1,5 +1,7 @@
 import { due, evidence, refresh } from "../application/proactive/refresh";
+import { formatJst } from "../core/jst";
 import { type Preferences, type Slot, fresh, weatherSlot } from "../domain/proactive/schedule";
+import type { Zone } from "../domain/proactive/weather";
 import {
 	currentForecast,
 	weatherAdvice,
@@ -80,4 +82,25 @@ export async function assessWeather(
 		},
 		advice,
 	};
+}
+
+// The same prefectural feed serves scheduled checks and conversational reads.
+// A conversation never supplies an address, arbitrary search text or station.
+export async function forecastSource(zone: Zone) {
+	const data = await readWeather(zone);
+	if (!currentForecast(data, Date.now())) throw Error("Outdated forecast");
+	const rows = [
+		...data.rain.map((r) => `${formatJst(r.at)}から6時間の降水確率${r.chance}%`),
+		...data.temperatures
+			.filter((t) => formatJst(t.at).endsWith(" 09:00"))
+			.map((t) => `${formatJst(t.at).slice(0, 10)}の代表地点の予想最高気温${t.c}℃`),
+	];
+	if (!rows.length) return [];
+	return [
+		{
+			title: "気象庁 府県天気予報",
+			url: "https://www.jma.go.jp/bosai/forecast/",
+			content: [`${formatJst(data.issued)}発表（日本時間）`, ...rows].join("\n"),
+		},
+	];
 }

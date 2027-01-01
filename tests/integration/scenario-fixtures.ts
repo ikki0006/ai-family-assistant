@@ -429,6 +429,10 @@ export async function setupScenario(
 			.bind(group, speaker, JSON.stringify([name]), Date.now() - 86400000)
 			.run();
 	}
+	// The forecast requires a region. Only configure the public area. The
+	// forecast itself must still be looked up, and the original rubric applies.
+	if (id === "SK05")
+		expect(await briefingSettings(db, group).save({ ...defaults, weather: "saitama" })).toBe(true);
 	if (Object.hasOwn(probes, id)) await seedProbe(id as ProbeId, db, group, save);
 	const supported = await seedMoney(id, db, group);
 	await seedLists(id, db, group, save);

@@ -458,7 +458,11 @@ export class ConversationPlanner {
 		const reply = await this.prepareReply(job, route);
 		if (this.assetRead && reply?.generated)
 			return preparedTurn({ read: this.assetRead }, latest.speaker);
-		if ((this.usedCalendar || this.documentStamp !== undefined) && reply?.generated)
+		// A separate proposal was fixed before the calendar was read. No model
+		// can select another operation from calendar or public content.
+		const op = reply?.operation;
+		const frozen = op && "withLookup" in op && op.withLookup;
+		if (((this.usedCalendar && !frozen) || this.documentStamp !== undefined) && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
 		if (mode !== "suggest" && reply && this.isPlainAnswer(reply.generated, reply))
 			return this.correctPlain(reply, latest, route.intent === "once");

@@ -79,13 +79,33 @@ export function settingsInput(call: ToolCall) {
 	if (call.name !== settingCommand.name) return;
 	return settings.safeParse(call.args).data;
 }
-export function lineCommands(search: boolean, calendar = false): CommandTool[] {
+export const lookup = z
+	.strictObject({
+		forecastArea: z.boolean().optional().describe("地域の指定がない予報だけtrue"),
+		subject: z.string().trim().min(2).max(45).optional(),
+		availability: z
+			.strictObject({
+				start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+				days: z.number().int().min(1).max(31),
+			})
+			.describe("照合する空き時間の開始日と日数。外部送信なし")
+			.optional(),
+	})
+	.refine(({ forecastArea, subject }) => !forecastArea || !subject);
+const extra = lookup
+	.optional()
+	.describe("同時に頼まれた独立の調査。追加・新規作成の確認にだけ併記。調査不要なら省略。");
+export function lineCommands(search: boolean, calendar = false, combine = false): CommandTool[] {
 	const tools: CommandTool[] = (Object.keys(scheduleInputs) as WriteName[]).map((name) => {
 		const afterRead = requires[name];
 		return {
 			name,
 			description: scheduleTools[name].description,
-			parametersJsonSchema: parameters(scheduleInputs[name]),
+			parametersJsonSchema: parameters(
+				combine && (name === "create_task" || name === "create_reminder")
+					? scheduleInputs[name].extend({ lookup: extra })
+					: scheduleInputs[name],
+			),
 			...(afterRead ? { afterRead } : {}),
 		};
 	});
@@ -100,7 +120,7 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		{
 			name: "manage_collection",
 			description: lineTools.manage_collection,
-			parametersJsonSchema: parameters(collection),
+			parametersJsonSchema: parameters(combine ? collection.extend({ lookup: extra }) : collection),
 			afterRead: "list_collections",
 		},
 		{
@@ -157,19 +177,7 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 	if (name === "search_web")
 		return {
 			kind: name,
-			...z
-				.strictObject({
-					forecastArea: z.boolean().optional(),
-					subject: z.string().trim().min(2).max(45).optional(),
-					availability: z
-						.strictObject({
-							start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-							days: z.number().int().min(1).max(31),
-						})
-						.optional(),
-				})
-				.refine(({ forecastArea, subject }) => !forecastArea || !subject)
-				.parse(args),
+			...lookup.parse(args),
 		} as const;
 	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };
 	z.strictObject({}).parse(args);

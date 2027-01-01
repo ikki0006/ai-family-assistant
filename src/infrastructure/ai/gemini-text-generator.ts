@@ -253,6 +253,7 @@ async function runTurns(
 	const seen = new Set<string>();
 	let repaired = false;
 	let closed: { text: string }[] | undefined;
+	let retired: string[] = [];
 	const inputs: string[] = [];
 	function completed(result: AgentResult) {
 		for (const name of inputs) diagnostics?.evidence?.(name, "included");
@@ -269,7 +270,8 @@ async function runTurns(
 			available,
 			allowed,
 			seen,
-			!repaired && round < 2,
+			!repaired && round < 2 && !retired.length,
+			retired,
 			diagnostics,
 		);
 		if (!next) return completed({ text: readCompletion(raw) });
@@ -278,21 +280,21 @@ async function runTurns(
 		repaired ||= "replan" in next;
 		inputs.push(...next.names);
 		turns = [...turns, ...next.turns];
-		if (next.answerOnly) {
+		const remaining = nextBatch(next, tools, seen, round, !!retired.length, commands);
+		if (!remaining) {
 			closed = next.parts.map(({ functionResponse: { name, response } }) => ({
 				text: `照会結果（${name}）\n${response.output}`,
 			}));
 			break;
 		}
-		allowed = followupCommands(commands, next.names, round, next.deferred);
-		available = remainingReads(tools, seen);
+		({ available, allowed, retired } = remaining);
 	}
 	const raw = await readResponse(await request(turns, []), diagnostics);
 	// One closed read batch leaves room to restate the evidence once within
 	// the same inference and time budget. Never execute or replay a late call.
-	const retry = canRestate && turns.length === history.length + 2;
+	const retry = canRestate && turns.length === history.length + 2 && closed;
 	return completed(
-		await finalAnswer(raw, tools, retry ? closed : undefined, async (data) =>
+		await finalAnswer(raw, tools, retry, async (data) =>
 			readResponse(await request([...history, data], []), diagnostics),
 		),
 	);
@@ -310,7 +312,7 @@ function lateCalls(raw: unknown) {
 async function finalAnswer(
 	raw: unknown,
 	tools: ReadTool[],
-	results: { text: string }[] | undefined,
+	results: { text: string }[] | undefined | false,
 	generate: (data: unknown) => Promise<unknown>,
 ): Promise<AgentResult> {
 	const calls = lateCalls(raw);
@@ -322,8 +324,33 @@ async function finalAnswer(
 	return { text: readCompletion(final) };
 }
 
-function remainingReads(tools: ReadTool[], seen: Set<string>) {
-	return tools.filter((t) => t.parametersJsonSchema || !seen.has(t.name));
+type Batch = Exclude<Awaited<ReturnType<typeof readCalls>>, "repeat" | undefined>;
+
+function nextBatch(
+	batch: Batch,
+	tools: ReadTool[],
+	seen: Set<string>,
+	round: number,
+	lastLocalRead: boolean,
+	commands: CommandTool[],
+) {
+	if (lastLocalRead) return;
+	if (!batch.answerOnly)
+		return {
+			available: tools.filter((t) => t.parametersJsonSchema || !seen.has(t.name)),
+			allowed: followupCommands(commands, batch.names, round, batch.deferred),
+			retired: [],
+		};
+	// No isolated source was exposed, only guidance and possibly history.
+	// Commands, web, history and the missed source are never re-offered.
+	if (round !== 0 || !batch.retryLocal) return;
+	const available = tools.filter((t) => !t.history && !seen.has(t.name));
+	if (available.length)
+		return {
+			available,
+			allowed: [],
+			retired: tools.filter((t) => !available.includes(t)).map((t) => t.name),
+		};
 }
 
 function followupCommands(
@@ -402,6 +429,7 @@ function replanReads(
 	}));
 	return {
 		replan: true,
+		retryLocal: false,
 		parts,
 		turns: [turn, { role: "user", parts }],
 		names: [],
@@ -416,12 +444,16 @@ async function readCalls(
 	commands: CommandTool[],
 	seen: Set<string>,
 	canRepair: boolean,
+	retired: string[],
 	diagnostics?: Diagnostics,
 ) {
 	const turn = calls.parse(raw).candidates[0]?.content;
 	if (!turn) throw new Error("Missing model turn");
 	const requested = turn.parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	if (!requested.length) return;
+	// A repeated request for withdrawn context is never replayed. Mixed
+	// requests with unknown tools, web or commands still fail validation.
+	if (requested.every((r) => retired.includes(r.name))) return "repeat";
 	// Final-only tools own one permission check and version stamp per source.
 	const keys = requested.map((c) =>
 		tools.some((t) => t.name === c.name && !t.answerOnly && t.parametersJsonSchema)
@@ -476,11 +508,13 @@ async function readCalls(
 			},
 		})),
 	);
+	let retryLocal = true;
 	const names = validated.flatMap(({ tool }, index) => {
 		if (tool === deferredLookup) return [];
 		diagnostics?.tool?.(tool.name);
-		if (tool.isEvidence?.(parts[index]?.functionResponse.response.output ?? "") === false)
-			return [];
+		const unavailable = tool.unavailable?.(parts[index]?.functionResponse.response.output ?? "");
+		if ((!tool.history || tool.answerOnly) && unavailable !== "retry") retryLocal = false;
+		if (unavailable) return [];
 		if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
 		return [tool.name];
 	});
@@ -490,6 +524,7 @@ async function readCalls(
 				? parts[0]?.functionResponse.response.output
 				: undefined,
 		answerOnly: validated.some(({ tool }) => tool.answerOnly),
+		retryLocal,
 		parts,
 		turns: [turn, { role: "user", parts }],
 		names,

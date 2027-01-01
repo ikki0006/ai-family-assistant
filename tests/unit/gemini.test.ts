@@ -608,3 +608,71 @@ it.each(["text", "repeat", "write"])(
 		expect(JSON.stringify(query.contents)).not.toMatch(/functionCall|inventory|save/);
 	},
 );
+
+it.each(["local", "command", "web", "blocked", "source", "terminal pair", "again", "mixed"])(
+	"permits a single local lookup only after source-free guidance (%s)",
+	async (variant) => {
+		const local = vi.fn().mockResolvedValue("確認済み");
+		const source = vi.fn().mockResolvedValue(variant);
+		const { ai, run } = binding(
+			Response.json({
+				candidates: [{ finishReason: "STOP", content: { parts: [{ text: "回答" }] } }],
+			}),
+		);
+		const isolated = ["blocked", "source", "terminal pair"].includes(variant);
+		run.mockResolvedValueOnce(
+			callPacket("reference", variant === "terminal pair" ? "calendar" : "history"),
+		);
+		if (variant === "again") run.mockResolvedValueOnce(callPacket("reference", "history"));
+		else if (variant === "mixed") run.mockResolvedValueOnce(callPacket("history", "save"));
+		else if (!isolated)
+			run.mockResolvedValueOnce(
+				callPacket(variant === "command" ? "save" : variant === "web" ? "search_web" : "inventory"),
+			);
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{
+				system: "計画",
+				answerSystem: "回答専用",
+				messages: [{ role: "user", content: "確認して" }],
+			},
+			[
+				{
+					name: "reference",
+					description: "資料",
+					answerOnly: true,
+					read: source,
+					unavailable: (text) =>
+						text === "blocked" ? "stop" : text === "source" ? undefined : "retry",
+				},
+				{ name: "history", description: "履歴", history: true, read: async () => "会話" },
+				{ name: "inventory", description: "一覧", read: local },
+				{ name: "calendar", description: "予定", answerOnly: true, read: async () => "共有範囲" },
+			],
+			[
+				{ name: "save", description: "保存", afterRead: "inventory" },
+				{ name: "search_web", description: "外部検索" },
+			],
+		);
+		if (variant === "command" || variant === "web" || variant === "mixed")
+			await expect(task).rejects.toThrow();
+		else await expect(task).resolves.toEqual({ text: "回答" });
+		expect(source).toHaveBeenCalledOnce();
+		expect(local).toHaveBeenCalledTimes(variant === "local" ? 1 : 0);
+		const next = run.mock.calls[1]?.[0].query.tools;
+		if (isolated) expect(next).toBeUndefined();
+		else
+			expect(next[0].functionDeclarations.map((t: { name: string }) => t.name)).toEqual([
+				"inventory",
+				"calendar",
+			]);
+		if (variant === "local" || variant === "again") {
+			expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+			expect(run).toHaveBeenCalledTimes(3);
+		}
+	},
+);

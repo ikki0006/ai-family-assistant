@@ -56,7 +56,7 @@ function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolic
 		async read(args) {
 			const output = await tool.read(args);
 			if (!tool.answerOnly) turn.onRead?.(tool.name);
-			if (tool.isEvidence?.(output) === false) {
+			if (tool.unavailable?.(output)) {
 				evidence.push({ name: tool.name, output: "", isolated: true, unavailable: true });
 				return output;
 			}

@@ -40,6 +40,7 @@ function tool(
 ): ReadTool {
 	return {
 		name,
+		history: true,
 		description: lineTools[name],
 		parametersJsonSchema: { type: "object", properties, required, additionalProperties: false },
 		async read(args = {}) {

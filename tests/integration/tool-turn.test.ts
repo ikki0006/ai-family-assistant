@@ -7610,3 +7610,54 @@ it.each([
 		["other", "other"],
 	);
 });
+
+it("can consult a different local source after history and an optional document search miss", async () => {
+	await withAgent(async (_instance, run, send, answers, _buttons, _click, sql) => {
+		savedFixture(sql, "展示", "無関係な資料の中身");
+		run
+			.mockResolvedValueOnce(
+				response(
+					"read_saved_document",
+					{ query: "工作会" },
+					{ name: "search_conversations", args: { query: "工作会" } },
+				),
+			)
+			.mockResolvedValueOnce(response("list_collections", {}))
+			.mockResolvedValueOnce(modelText("持ち物は確認できませんでした。"));
+		await send("工作会の持ち物、家に何か記録ある？");
+		expect(answers.at(-1)).toContain("持ち物");
+		const second = run.mock.calls[1]?.[0].query;
+		const names = second.tools[0].functionDeclarations.map((t: { name: string }) => t.name);
+		expect(names).toContain("list_collections");
+		expect(names).toContain("read_family_assets");
+		for (const name of [
+			"search_conversations",
+			"search_web",
+			"manage_collection",
+			"read_saved_document",
+		])
+			expect(names).not.toContain(name);
+		expect(JSON.stringify(second.contents)).not.toContain("無関係な資料の中身");
+		expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+		expect(reviewTrace(sql).reads.lists).toContain("included");
+	});
+});
+
+it("uses the direct result of an alternate local source after an optional document search miss", async () => {
+	await seedReplay("架空工芸館");
+	await withAgent(async (_instance, run, send, answers) => {
+		run
+			.mockResolvedValueOnce(
+				response(
+					"read_saved_document",
+					{ query: "架空工芸館" },
+					{ name: "search_conversations", args: { query: "架空工芸館" } },
+				),
+			)
+			.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+		await send("2023年4月の架空工芸館について家族で記録していることは？");
+		expect(answers.at(-1)).toContain("321円");
+		expect(answers.at(-1)).toContain("架空工芸館");
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+});

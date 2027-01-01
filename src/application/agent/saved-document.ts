@@ -65,16 +65,20 @@ async function namedSchedule(ctx: Context, title: string, query: string) {
 	return { reminders: result.reminders, truncated: result.truncated };
 }
 
+const noSource =
+	"資料は該当なし。必要なら家族内の別の記録で確認してください。会話から答えられる場合は資料の再提出を求めず、具体策を示してください。";
+const unspecified =
+	"資料は未照会。今回の発言に指定がありません。必要なら別の家族内の記録を確認してください。";
 function missingDocument(
 	ctx: Context,
 	space: string | null,
 	record: (ask?: string) => void,
 	attempted: boolean,
 ) {
-	record(ctx.link !== undefined || ctx.quote || space ? missing : undefined);
-	return attempted
-		? "資料は該当なし。他の記録や会話とは別です。前の回答についての相談ならその内容から具体策を提案し、保存資料自体を求めている場合だけ資料名を確認してください。"
-		: "資料は未照会。今回の発言に指定がありません。会話だけで答えられる点はそのまま説明してください。";
+	const targeted = ctx.link !== undefined || ctx.quote || space;
+	record(targeted ? missing : undefined);
+	if (targeted) return "指定の資料が見つかりません。";
+	return attempted ? noSource : unspecified;
 }
 
 export function savedDocumentTool(
@@ -88,7 +92,10 @@ export function savedDocumentTool(
 		answerOnly: true,
 		// Only an excerpt is serialized as a JSON object. All missing/invalid
 		// selectors return guidance without exposing a document.
-		isEvidence: (output) => output.startsWith("{"),
+		unavailable(output) {
+			if (output === noSource || output === unspecified) return "retry";
+			return output.startsWith("{") ? undefined : "stop";
+		},
 		parametersJsonSchema: {
 			type: "object",
 			additionalProperties: false,

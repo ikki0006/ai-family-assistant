@@ -7702,3 +7702,25 @@ it("looks up a newly supplied statement month without borrowing the previously d
 		["spending", "spending"],
 	);
 });
+
+it("uses only the new period when the previous topic is a low-confidence candidate", async () => {
+	await seedReplay("架空工芸館");
+	await withAgentAt(
+		Date.parse("2023-06-05T10:00:00+09:00"),
+		async (_instance, run, send, answers) => {
+			await send("2023年4月のカード明細を確認して");
+			await send("それから5月も入ったかな？", false);
+			expect(answers[0]).toContain("321円");
+			expect(answers[1]).toContain("2023-05");
+			expect(answers[1]).toContain("未登録");
+			expect(answers[1]).not.toContain("321円");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", { choice: "t0", confidence: 0.53 }],
+		false,
+		0,
+		[{ choice: "spending_detail", confidence: 0.39 }],
+		["spending", "spending"],
+	);
+});

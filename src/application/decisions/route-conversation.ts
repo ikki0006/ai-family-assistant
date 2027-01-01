@@ -1131,7 +1131,9 @@ function resolveFollowup(
 			input.statedMonth &&
 			!input.hasQuote &&
 			!input.pending &&
-			answers.thread.choice === "new" &&
+			(answers.thread.choice === "new" ||
+				(answers.thread.confidence < topicThreshold &&
+					input.candidates.some((_, i) => answers.thread.choice === `t${i}`))) &&
 			periodCompatible(input, answers, response.intent)
 		)
 			return { ...response, mode: "read", approval: true, start: true, tentative: true };

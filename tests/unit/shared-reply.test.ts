@@ -412,3 +412,57 @@ it("does not ask for an explicitly supplied month when only the prior topic is u
 		expect(unresolved.asksTarget).toBe(true);
 	}
 });
+
+it("reads the supplied month independently of a weak thread match and preserves conflicting signals", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "spending",
+		priorMonthly: true,
+		statedMonth: true,
+		recent: exchange(
+			{ id: "answer:old", text: "3月の収支です" },
+			{ id: "period", text: "6月分のカードも届いたかな？" },
+		),
+	};
+	const decision = {
+		...result,
+		directed_to_bot: { noul: 1, choice: "assistant" as const, confidence: 0.85 },
+		thread: { choice: "t0", confidence: 0.53 },
+		relation: { choice: "spending_detail", confidence: 0.39 },
+		intent: { choice: "spending", confidence: 0.98 },
+		evidence: { choice: "none", confidence: 0.6 },
+	};
+	for (const confidence of [0.6, 0.96]) {
+		const fresh = await routeConversation(context, {
+			decide: async () => ({ ...decision, evidence: { choice: "none", confidence } }),
+		});
+		expect(fresh).toMatchObject({
+			mode: "read",
+			intent: "spending",
+			start: true,
+			tentative: true,
+			approval: true,
+		});
+		expect(fresh.thread).toBeUndefined();
+		expect(fresh.clarification).toBeUndefined();
+	}
+	for (const patch of [
+		{ thread: { choice: "ambiguous", confidence: 0.53 } },
+		{ thread: { choice: "search", confidence: 0.53 } },
+		{ evidence: { choice: "list_tasks", confidence: 0.96 } },
+		{ needs_history: yes },
+	]) {
+		const mixed = await routeConversation(context, {
+			decide: async () => ({ ...decision, ...patch }),
+		});
+		expect(mixed.asksTarget).toBe(true);
+	}
+	for (const patch of [{ statedMonth: false }, { hasQuote: true }]) {
+		const unresolved = await routeConversation(
+			{ ...context, ...patch },
+			{ decide: async () => decision },
+		);
+		expect(unresolved.asksTarget).toBe(true);
+	}
+});

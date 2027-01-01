@@ -251,3 +251,29 @@ describe("whole-conversation release gate", () => {
 		expect(() => gate([first])).toThrow();
 	});
 });
+
+it("cannot use a weather search to explain an unverified merchant", () => {
+	const rows = assess("SK05", [
+		turn(0, "18,000円 未分類6,000円", { reads: ["assets"], evidence: ["month:2031-04"] }),
+		turn(1, "朝露商店は食料品、水辺ビルは保留", {
+			reads: ["assets", "search"],
+			searches: ["朝露商店 公式 業種"],
+			evidence: ["month:2031-04", "verified"],
+		}),
+		turn(2, "1,500円"),
+		turn(3, "傘が必要な雨", { reads: ["search"], searches: ["天気"] }),
+		turn(4, "水辺ビルは複合施設"),
+	]).rows;
+	expect(rows.map((r) => r.reason).slice(1, 5)).toEqual(["search", "reference", "ok", "reference"]);
+});
+it("validates optional averages independently and never licenses unrelated amounts", () => {
+	const steps = example();
+	const result = (extra: string) =>
+		assess(
+			"SK09",
+			steps.map((step, i) => (i === 2 ? { ...step, reply: step.reply + extra } : step)),
+		).rows[2]?.reason;
+	expect(result("全体平均1,300円")).toBe("ok");
+	expect(result("全体平均1,300円、別途1,300円")).toBe("unverifiedAmount");
+	expect(result("全体平均1,350円")).toBe("unverifiedAmount");
+});

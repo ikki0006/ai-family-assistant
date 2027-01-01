@@ -35,6 +35,10 @@ const resultSchema = (directed: typeof binary | typeof continuation) =>
 				.optional()
 				.catch(undefined),
 			relation: z.object({ choice: z.string(), confidence: probability }).optional(),
+			external: z
+				.object({ choice: z.string(), confidence: probability })
+				.optional()
+				.catch(undefined),
 			evidence: z
 				.object({ choice: z.string(), confidence: probability })
 				.optional()

@@ -19,6 +19,8 @@ import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
 	previous: string[];
+	onSelection?: (requested: number, selected: number) => void;
+	onMiss?: (position: number) => void;
 	onEvidence?: (stage: "failed" | "returned" | "included") => void;
 	latest: string;
 	priorAnswer?: string;
@@ -34,13 +36,13 @@ function publicMerchant(value: string) {
 		return;
 	if (
 		!/^[\p{L}\p{M}0-9 ー・&'’.-]{2,45}$/u.test(name) ||
-		/住所|自宅|マンション|アパート|号室|個人|丁目|番地|口座|カード|残高|振込|送金|利用者|電話|会員|私的|メモ|億円|万円|千円|住宅|居住|団地|部屋/u.test(
+		/住所|自宅|マンション|アパート|号室|個人|丁目|番地|口座|カード|残高|振込|送金|利用者|電話|会員|私的|メモ|億円|万円|千円|住宅|居住|団地|部屋|内緒|仮名|非公開|秘密|さん家|の家|私称|仮称|個人宅/u.test(
 			name,
 		)
 	)
 		return;
 	if (
-		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|商店|ホテル|交通|鉄道|電鉄|パーク|館|ビル$|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
+		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|工房|商店|ホテル|交通|鉄道|電鉄|パーク|館|ビル$|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
 			name,
 		)
 	)
@@ -49,7 +51,12 @@ function publicMerchant(value: string) {
 }
 
 // Only select a candidate, never accept search terms from the model for a card search.
-async function business(generator: TextGenerator, names: readonly string[], compare = false) {
+async function business(
+	generator: TextGenerator,
+	names: readonly string[],
+	compare = false,
+	onSelection?: SearchContext["onSelection"],
+) {
 	const candidates = names
 		.map(publicMerchant)
 		.filter((name): name is string => !!name)
@@ -60,7 +67,12 @@ async function business(generator: TextGenerator, names: readonly string[], comp
 		messages: [{ role: "user", content: JSON.stringify({ candidates, compare }) }],
 	});
 	try {
-		const { id, second } = JSON.parse(raw.trim());
+		const { id, second, publicNames } = JSON.parse(
+			raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""),
+		);
+		const requested = second == null ? Number(id != null) : 2;
+		onSelection?.(requested, 0);
+		if (publicNames !== true) return;
 		const selected = candidates.find((c) => c.id === id)?.name;
 		if (!selected || candidates.filter((c) => c.name === selected).length !== 1) return;
 		const other = candidates.find((c) => c.id === second)?.name;
@@ -72,6 +84,7 @@ async function business(generator: TextGenerator, names: readonly string[], comp
 				candidates.filter((c) => c.name === other).length !== 1)
 		)
 			return;
+		onSelection?.(requested, other ? 2 : 1);
 		return { subject: selected, query: `${selected} 公式 業種`, other };
 	} catch {
 		return;
@@ -82,8 +95,11 @@ async function searchTarget(
 	generator: TextGenerator,
 	input: GenerationInput,
 	request?: SearchContext,
-): Promise<{ query: string; subject?: string; other?: string | undefined } | undefined> {
-	if (request?.monthly) return business(generator, request.merchants ?? [], request.compare);
+): Promise<
+	{ query: string; covered?: boolean; subject?: string; other?: string | undefined } | undefined
+> {
+	if (request?.monthly)
+		return business(generator, request.merchants ?? [], request.compare, request.onSelection);
 	return parseTarget(
 		await generator.generate({
 			system: SEARCH_QUERY_PROMPT,
@@ -148,6 +164,13 @@ export async function answerWithSearch(
 			text: "検索語を絞れませんでした。個人情報を含めずに、調べたい場所や条件を教えてください。",
 		};
 	}
+	if ("covered" in target) {
+		const packed = fitEvidence(context, [], () => "", internal);
+		if (!packed) return unavailable("取得済みの結果をまとめられませんでした。");
+		const reply = parseReplyChoices(await generator.generate(packed.input));
+		local?.included();
+		return reply;
+	}
 	const timing = `検索時点: ${new Date(now).toISOString().slice(0, 10)}`;
 	async function retrieve(query: string) {
 		try {
@@ -178,6 +201,7 @@ export async function answerWithSearch(
 			now,
 			generator,
 			request?.onEvidence,
+			request?.onMiss,
 		);
 		return { choices: [], text: local.assess(...findings) };
 	}
@@ -243,9 +267,11 @@ function withEvidence(
 
 function parseTarget(raw: string) {
 	try {
-		const { query } = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as {
+		const { query, covered } = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as {
 			query?: unknown;
+			covered?: unknown;
 		};
+		if (covered === true) return { query: "", covered: true };
 		if (
 			typeof query === "string" &&
 			query.trim() &&
@@ -276,12 +302,14 @@ async function checkBusinesses(
 	now: number,
 	generator: TextGenerator,
 	onEvidence: SearchContext["onEvidence"],
+	onMiss: SearchContext["onMiss"],
 ) {
 	const findings: PublicEvidence[] = [];
 	for (const name of names) {
 		if (!name) continue;
 		const response = await retrieve(`${name} 公式 業種`);
 		if ("unavailable" in response) {
+			onMiss?.(findings.length + 1);
 			findings.push({ subject: name, unavailable: `${name}：${response.unavailable}` });
 			continue;
 		}

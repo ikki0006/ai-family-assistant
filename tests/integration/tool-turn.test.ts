@@ -129,6 +129,7 @@ async function withAgent(
 	needs: string[] = [],
 	groupId = group,
 	throughQueue = false,
+	policies: string[] = [],
 ) {
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance, state) => {
 		const queued: GenerationJob[] = [];
@@ -165,6 +166,7 @@ async function withAgent(
 							...(request.query.questions?.reply_quality && replyQuality
 								? { reply_quality: { choice: replyQuality, confidence: 1 } }
 								: {}),
+							external: { choice: policies.shift() ?? "normal", confidence: 1 },
 							...(need ? { evidence: { choice: need, confidence: 1 } } : {}),
 							relation: { choice, confidence: 1 },
 							thread: {
@@ -3934,7 +3936,7 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 			expect(answers[0]).toContain("架空モール");
 			run
 				.mockResolvedValueOnce(response("search_web"))
-				.mockResolvedValueOnce(modelText('{"id":"m0"}'))
+				.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0"}'))
 				.mockResolvedValueOnce(modelText("複合施設なので分類は保留します。"));
 			await send("分からない分を減らすならどれから進めようか", false);
 			const planning = run.mock.calls[0]?.[0].query;
@@ -4134,7 +4136,7 @@ it("probe B: asset tool terminates without further planning", async () => {
 			run
 				.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }))
 				.mockResolvedValueOnce(response("search_web"))
-				.mockResolvedValueOnce(modelText('{"id":"m0"}'))
+				.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0"}'))
 				.mockResolvedValueOnce(modelText("衣料の候補は321円です。"));
 			await send("2023年4月の支出を見て業種を確かめてから分類の案をお願い");
 			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("search_web");
@@ -4520,7 +4522,7 @@ function fixedTrial(goal: Trial[2], run: ReturnType<typeof vi.fn>) {
 	}
 	if (["shop", "publicShop", "injection", "emptySearch"].includes(goal)) {
 		next(response("search_web"));
-		next(modelText('{"id":"m0"}'));
+		next(modelText('{"publicNames":true,"id":"m0"}'));
 		next(
 			modelText(
 				goal === "emptySearch"
@@ -5535,6 +5537,9 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		writes,
 		stop: trace.stop,
 		diagnostics: {
+			miss: trace.miss,
+			requested: trace.selection?.requested,
+			selected: trace.selection?.selected,
 			route: trace.route,
 			topic: trace.topic,
 			failure: trace.failure,
@@ -5652,7 +5657,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				if (id === "SK05")
 					run
 						.mockResolvedValueOnce(response("search_web", { compare: true }))
-						.mockResolvedValueOnce(modelText('{"id":"m0","second":"m1"}'))
+						.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0","second":"m1"}'))
 						.mockResolvedValueOnce(modelText('{"source":0,"fact":"食品店"}'))
 						.mockResolvedValueOnce(modelText("{}"));
 				if (id === "SK17")
@@ -5918,7 +5923,7 @@ it("SK05 only prices a tentative change for the shop supported by this turn's si
 				await send("2031年4月のカードを振り返って");
 				run
 					.mockResolvedValueOnce(response("search_web"))
-					.mockResolvedValueOnce(modelText('{"id":"m0"}'))
+					.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0"}'))
 					.mockResolvedValueOnce(
 						modelText('{"source":0,"fact":"食品店","text":"両店とも確認済み。残り0円。"}'),
 					);
@@ -6248,3 +6253,89 @@ it("preserves each person's decision and only explains the last answer with mult
 		["continuation", "continuation", "continuation"],
 	);
 });
+
+it.each(["denied", "failed", "missing", "unknown", "old", "new"])(
+	"keeps internal references when search policy is %s",
+	async (variant) => {
+		await withAgent(
+			async (instance, run, send, _answers, _buttons, _click, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				if (variant === "failed")
+					sql.exec(
+						"CREATE TRIGGER deny_review BEFORE INSERT ON turn_reviews WHEN NEW.external='local' BEGIN SELECT RAISE(IGNORE); END",
+					);
+				run.mockResolvedValue(modelText("記録を確認しました。"));
+				await send("家の中の記録を使って準備を確認したい");
+				if (variant === "old") sql.exec("UPDATE turn_reviews SET external='legacy'");
+				if (variant === "missing") sql.exec("DELETE FROM turn_reviews");
+				await send(variant === "new" ? "別の外出の天気を確認したい" : "足りないことはある？");
+				const tools = JSON.stringify(run.mock.calls.at(-1)?.[0].query.tools);
+				expect(tools).toContain("read_family_assets");
+				expect(tools.includes("search_web")).toBe(variant === "old" || variant === "new");
+			},
+			1,
+			["new", variant === "new" ? "new" : "t0"],
+			false,
+			0,
+			["continuation"],
+			[],
+			undefined,
+			[],
+			group,
+			false,
+			[variant === "unknown" ? "uncertain" : "local", "normal"],
+		);
+	},
+);
+it.each(["same", "other", "changed"])(
+	"checks the speaker and public subject of a single-use exception (%s)",
+	async (variant) => {
+		const month = "2024-08";
+		const actual = variant === "changed" ? "別の商店" : "架空工房";
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await assetPanel(db, family).saveSpending({
+			month,
+			version: 0,
+			source: "架空",
+			complete: true,
+			entries: [{ day: "2024-08-01", key: "x", shop: actual, yen: 100 }],
+		});
+		await withAgent(
+			async (instance, run, send, answers) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const line = globalThis.fetch;
+				const searches: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return line(url, init);
+					searches.push(JSON.parse(String(init?.body)).query);
+					return Response.json({ results: [] });
+				};
+				await send("2024年8月の架空工房は家の記録だけで確認して");
+				expect(answers[0]).toContain(actual);
+				if (variant === "same")
+					run
+						.mockResolvedValueOnce(response("search_web"))
+						.mockResolvedValueOnce(modelText('{"id":"m0","publicNames":true}'));
+				else run.mockResolvedValueOnce(modelText("100円です。"));
+				await send(
+					"今回、店名だけなら調べていいよ",
+					true,
+					undefined,
+					variant === "other" ? `U${"b".repeat(32)}` : speaker,
+				);
+				expect(searches).toEqual(variant === "same" ? ["架空工房 公式 業種"] : []);
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["advice"],
+			["spending", "other"],
+			undefined,
+			["card", "resume_analysis"],
+			family,
+			false,
+			["local", "named"],
+		);
+	},
+);

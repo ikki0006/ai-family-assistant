@@ -57,6 +57,10 @@ function diagnostics(data) {
 		topic: safe(tags.topic, ["new", "matched", "quoted"]),
 		recipient: safe(tags.recipient, ["direct", "continuation", "passive"]),
 		failure: safe(tags.failure, ["routing", "read", "answer", "operation", "delivery"]),
+		miss: safe(tags.miss, [1, 2]),
+		requested: safe(tags.requested, [0, 1, 2]),
+		selected: safe(tags.selected, [0, 1, 2]),
+		fault: safe(tags.fault, ["notReached", "prepared", "injected"]),
 		searches: safe(data.searches, [0, 1, 2]),
 	};
 }

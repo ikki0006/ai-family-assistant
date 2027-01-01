@@ -6333,7 +6333,7 @@ it("preserves each person's decision and only explains the last answer with mult
 	);
 });
 
-it.each(["denied", "failed", "missing", "unknown", "old", "new"])(
+it.each(["denied", "failed", "missing", "unknown", "old", "new", "weak-name"])(
 	"keeps internal references when search policy is %s",
 	async (variant) => {
 		await withAgent(
@@ -6362,7 +6362,14 @@ it.each(["denied", "failed", "missing", "unknown", "old", "new"])(
 			[],
 			group,
 			false,
-			[variant === "unknown" ? "uncertain" : "local", "normal"],
+			[
+				variant === "weak-name"
+					? { choice: "named", confidence: 0.72 }
+					: variant === "unknown"
+						? "uncertain"
+						: "local",
+				"normal",
+			],
 		);
 	},
 );
@@ -7364,3 +7371,84 @@ it("reselects an offered direct read without passing the account response to ano
 		["none"],
 	);
 });
+
+it.each(["reuse", "local", "named", "normal"])(
+	"rechecks a public name explicitly authorized after a weak intermediate %s classification",
+	async (choice) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK14", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-05T08:00:00+09:00"),
+			async (instance, run, send, answers) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				const queries: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					queries.push(JSON.parse(String(init?.body)).query);
+					return Response.json({ results: [] });
+				};
+				await send("今月の風鈴工房、家にある記録でお願い");
+				expect(answers[0]).toContain("3,600円");
+				await send("一回いくら？", false);
+				expect(answers[1]).toContain("1,800円");
+				expect(queries).toEqual([]);
+				run.mockResolvedValueOnce(response("search_web")).mockResolvedValueOnce(
+					modelText(
+						JSON.stringify({
+							id: "m0",
+							publicNames: true,
+							permittedName: "風鈴工房",
+							publicLookup: "necessary",
+						}),
+					),
+				);
+				await send("このお店の名前だけ調べていいよ", false);
+				expect(queries).toEqual(["風鈴工房 公式 業種"]);
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			[
+				{ choice: "spending_detail", confidence: 0.72 },
+				{ choice: "continuation", confidence: 0.78 },
+			],
+			["spending", "spending", "other"],
+			undefined,
+			[],
+			family,
+			true,
+			["local", { choice, confidence: 0.67 }, "named"],
+		);
+	},
+);
+
+it.each(["spending", "other"])(
+	"lets the read planner compare verified adjacent months when the intent is %s",
+	async (intent) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK20", db, family, () => {});
+		await withAgentAt(
+			clock("SK20", 0),
+			async (_instance, run, send, answers) => {
+				run.mockResolvedValueOnce(response("read_family_assets", { view: "compare_periods" }));
+				await send("5月は4月と比べて出費を抑えられた？");
+				expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain("compare_periods");
+				expect(answers[0]).toContain("2,000円");
+				expect(answers[0]).toMatch(/15日|途中/);
+				expect(run).toHaveBeenCalledOnce();
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			[intent],
+			undefined,
+			[{ choice: "compare_periods", confidence: 0.65 }],
+			family,
+			true,
+		);
+	},
+);

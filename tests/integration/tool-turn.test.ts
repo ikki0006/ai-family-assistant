@@ -123,10 +123,10 @@ async function withAgent(
 	threadChoices: (string | ((input: string) => string))[] = [],
 	propose = false,
 	improvement: number | number[] = 0,
-	relations: string[] = [],
+	relations: (string | { choice: string; confidence: number })[] = [],
 	intents: string[] = [],
 	replyQuality?: string,
-	needs: string[] = [],
+	needs: (string | { choice: string; confidence: number })[] = [],
 	groupId = group,
 	throughQueue = false,
 	policies: (string | { choice: string; confidence: number })[] = [],
@@ -169,8 +169,10 @@ async function withAgent(
 								: {}),
 							external:
 								typeof external === "string" ? { choice: external, confidence: 1 } : external,
-							...(need ? { evidence: { choice: need, confidence: 1 } } : {}),
-							relation: { choice, confidence: 1 },
+							...(need
+								? { evidence: typeof need === "string" ? { choice: need, confidence: 1 } : need }
+								: {}),
+							relation: typeof choice === "string" ? { choice, confidence: 1 } : choice,
 							thread: {
 								choice: typeof topic === "string" ? topic : topic(request.query.input),
 								confidence: 1,
@@ -6544,6 +6546,12 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 								"必要な期間を再指定",
 							);
 						const selection = JSON.stringify(run.mock.calls.at(-2)?.[0].query.contents);
+						expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).toContain(
+							"記憶との照合は自動",
+						);
+						const policy = JSON.stringify(run.mock.calls.at(-2)?.[0].query.systemInstruction);
+						expect(policy).toContain("publicName");
+						expect(policy).not.toContain("検索語を1つ作る");
 						expect(selection).not.toMatch(/家族だけの用事|2031-06-07|北風館/);
 						const final = run.mock.calls.at(-1)?.[0].query;
 						expect(JSON.stringify(final.contents)).toContain("家族だけの用事");
@@ -6955,5 +6963,37 @@ it("reopens a delivered estimate for a clarification, then distinguishes the sav
 		["card", "previous_result", "none", "none"],
 		family,
 		true,
+	);
+});
+
+it("checks a linked source before answering and retains it across an explanation with no new read", async () => {
+	await seedReplay("架空専門店");
+	const weak = { choice: "spending_detail", confidence: 0.74 };
+	await withAgent(
+		async (_, run, send, answers, _btn, _clk, sql) => {
+			await send("2023年4月の利用先を見せて");
+			run.mockResolvedValueOnce(
+				modelText('{"recommendations":[{"id":0,"category":"教育費","reason":"家族の補足"}]}'),
+			);
+			await send("で、どういう分類がよさそう？", false);
+			expect(reviewTrace(sql).reads.assets).toContain("included");
+			expect(answers[1]).toContain("教育費");
+			run.mockResolvedValueOnce(modelText("現時点では仮の提案です。"));
+			await send("提案と確定の違いは？", false);
+			expect(answers[2]).toContain("仮の提案");
+			expect(reviewTrace(sql).reads.assets).toBeUndefined();
+			await send("保存されていた合計も見せて", false);
+			expect(answers[3]).toContain("321円");
+			expect(reviewTrace(sql).reads.assets).toContain("direct");
+			expect(run).toHaveBeenCalledTimes(2);
+		},
+		1,
+		["new", "t0", "t0", "t0"],
+		false,
+		0,
+		[weak, "continuation", weak],
+		["spending", "other", "other", "spending"],
+		undefined,
+		["card", { choice: "none", confidence: 0.54 }, "", { choice: "card", confidence: 0.68 }],
 	);
 });

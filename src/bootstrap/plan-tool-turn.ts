@@ -147,7 +147,8 @@ function availableCommands(turn: Turn) {
 				},
 				subject: {
 					type: "string",
-					description: "公式情報用。list_memoriesで確認した公開施設名1件。個人名・住所・私称禁止。",
+					description:
+						"家族の記憶にある候補を調査する時は公開施設名1件を指定。記憶との照合は自動。個人名・住所・私称禁止。",
 				},
 				availability: {
 					type: "object",

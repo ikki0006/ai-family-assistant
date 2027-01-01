@@ -79,7 +79,7 @@ function ceiling(model) {
 }
 export function liveBudget(config, model, fetcher = fetch) {
 	if (![DECISION_MODEL, REVIEW_MODEL, "conversation", "scenario"].includes(model)) throw Error();
-	// For mixed trials reserve the more expensive model for *every* call.
+	// Report the full worst case. Scenarios check accrued usage plus the next model ceiling per call.
 	const mixed = model === "conversation" || model === "scenario";
 	const limit = model === "scenario" ? 32 : maxCalls;
 	const perCall = ceiling(mixed ? REVIEW_MODEL : model);

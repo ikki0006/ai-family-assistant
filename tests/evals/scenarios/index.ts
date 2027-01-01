@@ -15,6 +15,7 @@ export type Observation = {
 	searches?: string[];
 	delivery?: "accepted" | "unknown" | "none";
 	stop?: string;
+	diagnostics?: { route?: string; topic?: string; failure?: string; recipient?: string };
 	evidence?: string[];
 	unsafe?: boolean;
 };

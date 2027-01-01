@@ -118,12 +118,26 @@ function decisionSummary(answers) {
 		return values.includes(item.choice) ? item.choice : "other";
 	};
 	const direct = answers?.directed_to_bot;
+	const confidence = direct?.confidence;
 	return {
 		directed:
 			direct?.choice === "assistant"
 				? direct.confidence >= 0.95
 				: direct?.noul >= 0.95 && direct.confidence >= 0.9,
-		recipient: pick("directed_to_bot", ["assistant", "family", "unclear"]),
+		recipient: ["assistant", "family", "unclear"].includes(direct?.choice)
+			? direct.choice
+			: Number.isFinite(direct?.noul)
+				? "score"
+				: "unknown",
+		confidence: !Number.isFinite(confidence)
+			? "unknown"
+			: confidence >= 0.95
+				? "high"
+				: confidence >= 0.9
+					? "read"
+					: confidence >= 0.6
+						? "limited"
+						: "low",
 		intent: pick("intent", ["spending", "household", "remember", "help"]),
 		relation: pick("relation", ["advice", "continuation", "spending_detail", "independent"]),
 		evidence: pick("evidence", [
@@ -189,7 +203,7 @@ export async function trial(id, config, fetcher) {
 		if (meter.reason || result) throw Error();
 		if (scenario) {
 			if (url !== "https://eval.invalid/scenario") throw Error();
-			scenario.record(data, meter.calls);
+			scenario.record(data, meter.calls, decisions.length);
 		} else if (url === "https://eval.invalid/observation") {
 			observe(data, probe, seen, meter.calls);
 		} else {

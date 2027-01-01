@@ -5383,6 +5383,12 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		reads,
 		writes,
 		stop: trace.stop,
+		diagnostics: {
+			route: trace.route,
+			topic: trace.topic,
+			failure: trace.failure,
+			recipient: trace.recipient,
+		},
 		delivery: trace.delivery ?? row.delivery,
 		evidence: row.month ? [`month:${row.month}`] : [],
 	};
@@ -5390,17 +5396,19 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 
 // Fixture Decisions select a topic by its observed history. A notice may
 // reorder the candidates or start a separate topic before the user resumes.
-function recoveryTopics() {
-	const previous = (input: string) => JSON.parse(input).previousTopic ?? "new";
-	const original = (input: string) => {
+function topicContaining(text: string) {
+	return (input: string) => {
 		const { threads, recent } = JSON.parse(input);
 		return (
 			threads.find((t: { history: { ref: number }[] }) =>
-				t.history.some((m) => recent[m.ref]?.text.includes("緑野文庫")),
+				t.history.some((m) => recent[m.ref]?.text.includes(text)),
 			)?.key ?? "new"
 		);
 	};
-	return ["new", previous, previous, "new", original];
+}
+function recoveryTopics() {
+	const previous = (input: string) => JSON.parse(input).previousTopic ?? "new";
+	return ["new", previous, previous, "new", topicContaining("緑野文庫")];
 }
 function adviceRecovery(run: ReturnType<typeof vi.fn>) {
 	run
@@ -5601,7 +5609,16 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							const rows = assess(id, observations).rows.slice(0, observations.length);
 							const r = await liveTrial.fetch("https://eval.invalid/scenario", {
 								method: "POST",
-								body: JSON.stringify({ id, rows, calls, reads: x.reads, delivery: x.delivery }),
+								body: JSON.stringify({
+									id,
+									rows,
+									calls,
+									reads: x.reads,
+									delivery: x.delivery,
+									stop: x.stop,
+									diagnostics: x.diagnostics,
+									searches: x.searches?.length,
+								}),
 							});
 							if (!r.ok) break;
 						}
@@ -5947,5 +5964,71 @@ it("explains a delivered answer without consuming an unresolved question or expo
 		false,
 		0,
 		["answer"],
+	);
+});
+it.each([false, true])(
+	"only explains consecutive answers even when a thread is resumed (interrupted=%s)",
+	async (interrupted) => {
+		await withAgent(
+			async (_instance, run, send, answers) => {
+				run.mockResolvedValueOnce(modelText("先ほどの案では自転車で10分です。"));
+				await send("駅まで自転車はどうかな", true);
+				if (interrupted) {
+					run.mockResolvedValueOnce(modelText("別件の返事です。"));
+					await send("別件の相談だよ", true, undefined, `U${"e".repeat(32)}`);
+				}
+				run.mockResolvedValueOnce(modelText("徒歩なら20分です。"));
+				await send("駅まで歩くほうも教えて", true);
+				run.mockResolvedValueOnce(modelText("移動の比較を続けます。"));
+				await send("両方の差は？", false);
+				expect(answers.at(-1)).toContain("移動の比較");
+				const request = run.mock.calls.at(-1)?.[0].query;
+				const body = JSON.stringify(request.contents);
+				expect(body).toContain("徒歩なら20分");
+				expect(body.includes("自転車で10分")).toBe(!interrupted);
+				expect(body).not.toContain("別件の返事");
+				expect(request.tools).toBeUndefined();
+			},
+			0.91,
+			interrupted
+				? ["new", "new", topicContaining("自転車で10分"), topicContaining("徒歩なら20分")]
+				: ["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation", "continuation"],
+		);
+	},
+);
+it("preserves each person's decision and only explains the last answer with multiple pending questions", async () => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			run.mockResolvedValueOnce(
+				modelText('{"text":"色はどちら？","question":true,"choices":["赤","青"]}'),
+			);
+			await send("色を決めたい", true, undefined, `U${"e".repeat(32)}`);
+			run.mockResolvedValueOnce(modelText("自転車は10分です。"));
+			await send("駅までは？", true);
+			run.mockResolvedValueOnce(
+				modelText(
+					'{"text":"徒歩は20分です。どちら？","question":true,"choices":["徒歩","自転車"]}',
+				),
+			);
+			await send("徒歩なら？", true);
+			const pending = () => sql.exec("SELECT id FROM pending_questions ORDER BY id").toArray();
+			const before = pending();
+			expect(before).toHaveLength(2);
+			run.mockResolvedValueOnce(modelText("徒歩は20分です。"));
+			await send("その時間を教えて", false);
+			expect(answers.at(-1)).toBe("徒歩は20分です。");
+			const body = JSON.stringify(run.mock.calls[3]?.[0].query.contents);
+			expect(body).toContain("徒歩は20分");
+			expect(body).not.toContain("自転車は10分");
+			expect(pending()).toEqual(before);
+		},
+		0.91,
+		["new", "new", topicContaining("自転車は10分"), topicContaining("徒歩は20分")],
+		false,
+		0,
+		["continuation", "continuation", "continuation"],
 	);
 });

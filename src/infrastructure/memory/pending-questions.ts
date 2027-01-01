@@ -44,6 +44,12 @@ export class PendingQuestions {
 			.exec<Question>("SELECT * FROM pending_questions WHERE id=? AND expires>?", id, now)
 			.toArray()[0];
 	}
+	// Unlike candidate(), this does not consume an attempt or select someone else's question.
+	hasActive(owner: string, now: number) {
+		return !!this.sql
+			.exec("SELECT 1 FROM pending_questions WHERE owner=? AND expires>?", owner, now)
+			.toArray().length;
+	}
 	candidate(occurredAt: number, now: number, improvementOnly = false): Question | undefined {
 		this.prune(now);
 		return this.sql

@@ -421,7 +421,7 @@ function availability(found: boolean) {
 }
 
 function statementCoverage(count: number) {
-	return `登録済み${count}件の利用日・利用先・金額を集計できます。CSV原本・購入品名は保存していません。`;
+	return `登録済み${count}件の利用日・利用先・金額を集計できます。CSV原本・購入品名は保存していません。利用先から業種を推定できても、購入した商品は特定できません。`;
 }
 export function spendingInsight(cards: CardReview, detail: boolean) {
 	if (!cards.shops.length) return "";

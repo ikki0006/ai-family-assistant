@@ -18,6 +18,7 @@ export type Route = {
 	mode: ConversationMode;
 	sourceOnly?: string;
 	replyOnly?: string;
+	replyChain?: true;
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -293,7 +294,13 @@ function indirectRoute(
 	) {
 		const pair = addressedExchange(input);
 		if (pair)
-			return { mode: "respond", approval: true, thread: input.previous, replyOnly: pair.reply.id };
+			return {
+				mode: "respond",
+				approval: true,
+				thread: input.previous,
+				replyOnly: pair.reply.id,
+				...(explainsChain(input, answers) ? { replyChain: true as const } : {}),
+			};
 	}
 	if (input.pending) return { mode: "observe" };
 	if (requiresRecipient(response) || answers.relation?.choice === "spending_detail")
@@ -307,6 +314,15 @@ function indirectRoute(
 	return { mode: "observe", ...match };
 }
 
+function explainsChain(input: RoutingInput, answers: Answers) {
+	return (
+		!input.pending &&
+		certain(answers.directed_to_bot, 0.9) &&
+		answers.relation?.choice === "continuation" &&
+		answers.relation.confidence >= 0.9 &&
+		observedTopic(input, answers.thread).thread === input.previous
+	);
+}
 function replyMatches(input: RoutingInput, answers: Answers) {
 	// An independent question in the very same exchange can still refer to
 	// a plain explanation. Never widen that exception to an earlier data read.

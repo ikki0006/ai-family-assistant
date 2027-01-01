@@ -730,21 +730,23 @@ function responseRoute(
 	intent?: { choice: string; confidence: number },
 ): Route {
 	if (certain(read)) return { mode: "read" };
-	if (improvement && certain(improvement, 0.6, 0.6))
-		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
+	if (improvement && certain(improvement)) return { mode: "respond", improvement: "consult" };
+	const mixed = improvement && certain(improvement, 0.6, 0.6);
 	if (intent && intent.confidence >= 0.9) {
 		const choice = Object.keys(intentCriteria).find(
 			(key): key is NonNullable<Route["intent"]> =>
 				key !== "other" && key !== "investigate" && key === intent.choice,
 		);
-		if (choice)
+		if (choice && (!mixed || ["preferences", "remember", "spending", "household"].includes(choice)))
 			return {
+				...(mixed ? { approval: true } : {}),
 				mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
 					? "respond"
 					: "read",
 				intent: choice,
 			};
 	}
+	if (mixed) return { mode: "respond", improvement: "ask" };
 	return { mode: "respond" };
 }
 

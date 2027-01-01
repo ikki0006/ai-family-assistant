@@ -1021,11 +1021,18 @@ export class ConversationPlanner {
 		followup: { text: string } | undefined,
 	): Promise<BuildInput> {
 		const profileContext = await this.profileContext(job.groupId);
-		const facts = this.env.DB
-			? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())
-			: [];
+		const facts =
+			this.env.DB && !this.store.pendingMemoryDeletions().length
+				? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())
+				: [];
 		const selected: { text: string; subject: string; expiresAt: unknown }[] = [];
-		const terms = [latest.text, ...(this.analysis?.merchants ?? [])].join(" ");
+		// Short follow-ups can omit the subject. Use only the selected conversation
+		// to rank existing facts. Never make an earlier answer a new memory source.
+		const terms = [
+			latest.text,
+			...(this.analysis?.merchants ?? []),
+			...snapshot.messages.slice(-3, -1).map((m) => m.text),
+		].join(" ");
 		for (const fact of relevantMemories(facts, terms, latest.speaker, Date.now())) {
 			const next = { text: fact.text, subject: fact.subject, expiresAt: fact.expiresAt };
 			if (contextSize(JSON.stringify([...selected, next])) > 1800) break;

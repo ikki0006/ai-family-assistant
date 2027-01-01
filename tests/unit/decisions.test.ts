@@ -1745,3 +1745,17 @@ it("keeps suggestions local even if an external hint contradicts a family-only r
 	});
 	expect(route).toMatchObject({ mode: "suggest", external: "local" });
 });
+
+it("keeps explicit family requests ahead of uncertain feature feedback", async () => {
+	for (const choice of ["remember", "spending", "preferences"]) {
+		const decide = vi.fn().mockResolvedValue({
+			...result,
+			directed_to_bot: yes,
+			intent: { choice, confidence: 1 },
+			improvement_request: { noul: 0.7, confidence: 0.8 },
+		});
+		const route = await routeConversation(input, { decide });
+		expect(route.intent).toBe(choice);
+		expect(route.improvement).toBeUndefined();
+	}
+});

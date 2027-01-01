@@ -146,7 +146,7 @@ export function assetQuery(
 	return {
 		name: "read_family_assets",
 		answerOnly: "direct",
-		description: `${comparison ? "2か月の支出比較・節約額にはcompare_periodsを選ぶ。" : ""}単独照会。店別・月別カード明細と内訳spending、家計収支household、目的別確保額・配分allocation、積立配分・期末見込plan、月の余力変更はcapacity。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。試算は単発expense、毎月積立extra。`,
+		description: `${comparison ? "2か月の支出比較・節約額にはcompare_periodsを選ぶ。" : ""}単独照会。集計を直接返信するため、仮定の相談に元の集計を再掲しない。店別・月別カード明細と内訳spending、家計収支household、目的別確保額・配分allocation、積立配分・期末見込plan、月の余力変更はcapacity。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。試算は単発expense、毎月積立extra。`,
 		parametersJsonSchema: {
 			type: "object",
 			properties: {

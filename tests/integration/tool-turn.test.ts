@@ -7724,3 +7724,36 @@ it("uses only the new period when the previous topic is a low-confidence candida
 		["spending", "spending"],
 	);
 });
+
+it("carries the delivered facts and a protected choice into a hypothetical follow-up without losing read access", async () => {
+	await seedReplay("架空工芸館");
+	await withAgentAt(
+		Date.parse("2023-06-05T10:00:00+09:00"),
+		async (_instance, run, send, answers) => {
+			await send("4月のカードを見せて");
+			expect(answers[0]).toContain("321円");
+			run
+				.mockResolvedValueOnce(modelText("交通費はそのままにして、工芸館を月1回にしましょう。"))
+				.mockResolvedValueOnce(modelText("同じ額なら2回で642円です。"));
+			await send("交通費には手を付けたくないな", false);
+			await send("工芸館に2回行くと仮定したら？", false);
+			expect(run).toHaveBeenCalledTimes(2);
+			const plan = run.mock.calls.at(-1)?.[0].query;
+			expect(JSON.stringify(plan.contents)).toContain("321円");
+			expect(JSON.stringify(plan.contents)).toContain("交通費には手を付けたくないな");
+			expect(JSON.stringify(plan.contents)).not.toContain("private-row");
+			expect(JSON.stringify(plan.tools)).toContain("read_family_assets");
+			expect(answers.at(-1)).toContain("642円");
+			expect((await assetPanel(db, group).spending("2023-04")).total).toBe(321);
+		},
+		0.85,
+		["new", "t0", "t0"],
+		false,
+		0,
+		[
+			{ choice: "continuation", confidence: 0.69 },
+			{ choice: "continuation", confidence: 0.78 },
+		],
+		["spending", "other", "other"],
+	);
+});

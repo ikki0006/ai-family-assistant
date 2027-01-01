@@ -109,3 +109,31 @@ it("reports secondary throttling without retrying it", async () => {
 	});
 	expect(fetcher).toHaveBeenCalledOnce();
 });
+
+it("uses the deployment inventory without GitHub API quota and never switches revision on failure", async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(new Response("file"))
+		.mockResolvedValueOnce(new Response("", { status: 429 }));
+	const repo = createSourceRepository(fetcher, {
+		revision,
+		paths: [path, ".dev.vars", "docs/unexpected.json"],
+	});
+	expect(await repo.manifest()).toEqual({ revision, paths: [path] });
+	await expect(repo.read("b".repeat(40), [path])).rejects.toThrow();
+	await expect(repo.read(revision, ["README.md"])).rejects.toThrow();
+	await expect(repo.read(revision, [".dev.vars"])).rejects.toThrow();
+	expect(fetcher).not.toHaveBeenCalled();
+	expect(await repo.read(revision, [path])).toEqual([{ path, content: "file" }]);
+	const call = fetcher.mock.calls[0];
+	if (!call) throw Error();
+	const req = new Request(...call);
+	expect(req.url).toBe(
+		`https://raw.githubusercontent.com/ikki0006/ai-family-assistant/${revision}/${path}`,
+	);
+	expect(req.method).toBe("GET");
+	expect(req.redirect).toBe("manual");
+	expect(req.headers.has("authorization")).toBe(false);
+	await expect(repo.read(revision, [path])).rejects.toMatchObject({ reason: "limited" });
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});

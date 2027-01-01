@@ -31,6 +31,7 @@ export type Route = {
 	continued?: boolean;
 	collection?: boolean;
 	clarification?: string | undefined;
+	asksTarget?: true;
 	thread?: string;
 	start?: boolean;
 	proposeJob?: boolean;
@@ -282,9 +283,11 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 		answers.intent,
 	);
 	const { pending: _question, ...unanswered } = input;
-	let route = readOnly
-		? resolveRequest(unanswered, answers, readRequest(response))
-		: resolveRequest(input, answers, response);
+	let route =
+		targetReply(input, answers, response) ??
+		(readOnly
+			? resolveRequest(unanswered, answers, readRequest(response))
+			: resolveRequest(input, answers, response));
 	if (input.passive && certain(answers.should_participate)) {
 		const { improvement: _ignored, ...proposal } = route;
 		route = { ...proposal, approval: true };
@@ -294,6 +297,25 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 	if (need === "consult" || need === "previous_result") route = consultation(route);
 	if (readOnly) return { ...route, mode: "read", approval: true, directed: true };
 	return input.passive ? { ...route, directed: true } : route;
+}
+// A question asking for the missing target is not an approval or a new task.
+// The reply goes back to the request that prompted the question, never to a
+// guessed older thread. Only the verified recipient's read tools are available.
+function targetReply(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
+	const pending = input.pending;
+	if (!pending?.target || !pending.latest || pending.improvement || !addressedExchange(input))
+		return;
+	if (answers.relation?.choice === "independent" && answers.relation.confidence >= 0.9) return;
+	if (response.improvement || (response.intent && response.mode !== "read")) return;
+	return {
+		...readRequest(response),
+		mode: "read",
+		thread: pending.thread,
+		continued: true,
+		answered: true,
+		approval: true,
+		tentative: true,
+	};
 }
 function consultation(route: Route): Route {
 	// Intent and evidence are independent. Do not offer a mutation or accept
@@ -456,6 +478,7 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 		return {
 			mode: "respond",
 			approval: true,
+			asksTarget: true,
 			clarification: "進めていた相談の続きですか？ 今回の用件だけ教えてください。",
 		};
 	return { ...response, ...matchThread(input, answers.thread, answers.needs_history) };
@@ -804,6 +827,7 @@ function clarifyTopic(): Route {
 	return {
 		mode: "respond",
 		approval: true,
+		asksTarget: true,
 		clarification: "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",
 	};
 }

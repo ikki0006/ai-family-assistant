@@ -71,7 +71,7 @@ export const intentCriteria = {
 export const relationQuestion = {
 	type: "choice" as const,
 	instructions:
-		"latestと直前の回答またはpendingの関係。別の家族も回答可。条件変更・訂正・案の選択は続き。引用や改善例の実行はしない。",
+		"latestと直前の回答またはpendingの関係。別の家族も回答可。pending.targetは相談の特定中。月や対象の補足は元の依頼に結びつける。条件変更・訂正・案の選択は続き。引用や改善例の実行はしない。",
 	criteria: {
 		withdraw: "pendingが改善相談で、相談自体を断る・取りやめる。修正例としての否定文や別件は除く",
 		answer: "pendingへの明確な回答、日時、選択、訂正、補足、取り下げ、改善相談の具体例",

@@ -1,10 +1,32 @@
+import { merchantKey } from "../../domain/assets/spending";
 import { monthlyDelta } from "../../domain/assets/summary";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 import type { ReadTool } from "../ports/read-tools";
 import { portfolio, reviewFor } from "./assets";
 import { bankSummary, householdAnswer } from "./consult";
 import { consult, questions } from "./consult";
-import { adjacentMonths } from "./review-month";
+import { adjacentMonths, reviewMonth } from "./review-month";
+function mentioned(query: string, name: string) {
+	const key = merchantKey(name);
+	if (key.length < 2 || !/\p{L}/u.test(key)) return false;
+	if (!/^[a-z0-9]+$/.test(key)) return query.includes(key);
+	return query.split(/[^a-z0-9]+/).includes(key);
+}
+// Identify a possible source, not the intent or the answer. Never put the
+// ledger, match text, or unchecked figures into the planner's instructions.
+export async function mentionsRecordedShop(
+	store: Pick<AssetStore, "spendingSummary">,
+	text: string,
+	at: number,
+) {
+	const month = reviewMonth(text, { at });
+	if (!month) return false;
+	const query = merchantKey(text);
+	const rows = await store.spendingSummary(month, month, "available");
+	return rows.some(
+		(row) => row.month === month && row.totals.some(({ shop }) => mentioned(query, shop)),
+	);
+}
 type Data = Awaited<ReturnType<AssetPanel["load"]>>;
 const views = ["summary", "weekly", "updates", "goal", "liquidity", "breakdown"] as const;
 type View = (typeof views)[number];

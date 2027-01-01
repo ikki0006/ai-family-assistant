@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { mentionsRecordedShop } from "../../src/application/balances/asset-report";
 import { summarize } from "../../src/domain/assets/summary";
 import type { Account, Part } from "../../src/domain/assets/value";
 const bank: Part = { category: "預貯金", liquid: "すぐ使える", plan: "通常", yen: 180 };
@@ -287,4 +288,22 @@ it("answers weekly LINE questions using only the current linked scope without br
 	expect(first).toContain("前週差はまだ分かりません");
 	expect(first).not.toMatch(/前週差　|[+-]2,000/);
 	expect(answer(linked(bank, []))).not.toContain("円");
+});
+
+it("offers only a name match from the requested statement month", async () => {
+	const store = {
+		spendingSummary: async () => [
+			{
+				month: "2031-04",
+				source: "test",
+				complete: true,
+				totals: ["ＡＩ", "23", "架空店"].map((shop) => ({ shop, count: 1, yen: 100, refund: 0 })),
+			},
+		],
+	};
+	const match = (text: string) => mentionsRecordedShop(store, text, Date.parse("2031-06-15"));
+	expect(await match("4月のaiのこと")).toBe(true);
+	expect(await match("4月の架空店")).toBe(true);
+	for (const text of ["4月のmail", "4月23日", "5月の架空店", "架空店", "4月と5月の架空店"])
+		expect(await match(text)).toBe(false);
 });

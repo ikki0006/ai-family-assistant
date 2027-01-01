@@ -7666,3 +7666,17 @@ it("uses the direct result of an alternate local source after an optional docume
 		expect(run).toHaveBeenCalledTimes(2);
 	});
 });
+
+it("signals a single matching statement month without putting the ledger in the planning prompt", async () => {
+	await seedReplay("架空アトリエ");
+	await withAgent(async (_instance, run, send, answers) => {
+		run
+			.mockResolvedValueOnce(response("list_tasks"))
+			.mockResolvedValueOnce(modelText("予定を確認しました。"));
+		await send("2023年4月の架空アトリエの用事は？");
+		const input = run.mock.calls[0]?.[0].query;
+		expect(JSON.stringify(input.systemInstruction)).toContain("カード利用先と一致");
+		expect(JSON.stringify(input)).not.toMatch(/private-row|321円|架空カード/);
+		expect(answers.at(-1)).toContain("予定を確認");
+	});
+});

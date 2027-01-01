@@ -387,8 +387,8 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 		selected.id === input.previous &&
 		selected.resume?.goal.speaker === latest.speaker
 	) {
-		const recovery = resumeAfterFailure(a, r, selected);
-		if (recovery) return recovery;
+		const prior = resumeAfterFailure(a, r, selected) ?? refreshDelivered(input, a, r, selected);
+		if (prior) return prior;
 	}
 	const eligible = input.candidates.filter(
 		(c) =>
@@ -402,6 +402,43 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 		chosen ?? (eligible.length === 1 && !input.moreCandidates ? eligible[0] : undefined);
 	if (!point?.resume?.kind) return;
 	return resumeRead(input, a, r, point, !!chosen, point.resume.kind);
+}
+// Agreement on the thread and a reference to the delivered result can
+// identify a safe local lookup even if the kind of follow-up is unclear.
+function refreshDelivered(
+	input: RoutingInput,
+	a: Answers,
+	r: Route,
+	point: RoutingInput["candidates"][number],
+): Route | undefined {
+	if (
+		r.intent ||
+		point.matchesTarget === false ||
+		point.resume?.gap ||
+		point.resume?.kind !== input.previousSource ||
+		!deliveredPair(input)
+	)
+		return;
+	if (
+		a.thread.confidence < 0.9 ||
+		a.relation?.choice !== "continuation" ||
+		a.evidence?.choice !== "previous_result" ||
+		!(a.evidence.confidence >= 0.6 && a.evidence.confidence < 0.9) ||
+		!compatiblePriorGoal(a) ||
+		(a.intent && a.intent.choice !== "other")
+	)
+		return;
+	const need = resumeNeed(input.previousSource ?? "");
+	if (need)
+		return {
+			thread: point.id,
+			continued: true,
+			mode: "read",
+			approval: true,
+			tentative: true,
+			need,
+			advice: true,
+		};
 }
 // The speaker repeated a verified condition of the failed read and Decisions
 // linked it to that very request. Resolve only with local evidence. A new
@@ -444,7 +481,7 @@ function resumeRead(
 	kind: string,
 ): Route | undefined {
 	const direct = (r.intent ?? inventory(evidenceChoice(a.evidence) ?? "")) === kind;
-	const confirmed = confirmedExchange(input, a, point.id, kind, chosen);
+	const confirmed = !sharedAnswer(input) && confirmedExchange(input, a, point.id, kind, chosen);
 	const link = {
 		thread: point.id,
 		continued: true,
@@ -710,6 +747,29 @@ function followsAnswer(input: RoutingInput, { directed_to_bot, relation, thread 
 	)
 		return point.id;
 }
+// A group answer may have intervened in the speaker's own exchange.
+// Both delivered replies must be in the selected topic; this never supplies
+// another person's approval, read target or external search permission.
+function returningParticipant(input: RoutingInput, a: Answers) {
+	const recipient = a.directed_to_bot;
+	if (
+		recipient.choice !== "assistant" ||
+		!(recipient.confidence >= 0.5) ||
+		!(a.thread.confidence >= 0.9) ||
+		independent(a.relation)
+	)
+		return;
+	const shared = sharedAnswer(input);
+	const other = deliveredPair(input, "other");
+	if (!other || shared !== other.reply.id) return;
+	const point = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
+	if (!point || point.matchesTarget === false || (input.previous && input.previous !== point.id))
+		return;
+	const replies = point.messages.filter((m) => m.role === "assistant").map((m) => m.id);
+	if (!replies.includes(shared)) return;
+	const earlier = deliveredPair({ ...input, recent: [...input.recent.slice(0, -3), other.latest] });
+	if (earlier && replies.includes(earlier.reply.id)) return point.id;
+}
 function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {
 		thread,
@@ -721,6 +781,9 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const topic = followsAnswer(input, answers);
 	if (topic)
 		return { mode: "read", approval: true, thread: topic, directed: true, continued: true };
+	const groupTopic = returningParticipant(input, answers);
+	if (groupTopic)
+		return { mode: "read", approval: true, directed: true, thread: groupTopic, tentative: true };
 	const match = matchThread(input, thread);
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };

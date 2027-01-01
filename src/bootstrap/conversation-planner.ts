@@ -28,6 +28,7 @@ import {
 	familyAssetQuery,
 	reviewMonth,
 	spendingAdvice,
+	statementMatch,
 	targetMonth,
 	verifiedMonth,
 } from "./assets";
@@ -901,6 +902,15 @@ export class ConversationPlanner {
 					.slice(0, 5)
 					.map((s) => s.title);
 		const { instructions, planning } = planningPrompts(readOnly, route);
+		if (
+			!passiveSuggestion &&
+			!this.analysis &&
+			this.canReadFamilyData(job, latest.speaker) &&
+			(await statementMatch(db, job.groupId, latest))
+		)
+			planning.push(
+				"発言中の名前が指定月のカード利用先と一致。家族の利用記録を求めていればread_family_assetsのspendingを単独で照会。別の用件ならそちらを優先。",
+			);
 		const planningInput = context(planning, titles);
 		// Structured analysis must retain its output schema.
 		if (!this.analysis) planningInput.answerSystem = answerPrompt(Date.now());

@@ -3,7 +3,7 @@ import {
 	decisionRequest,
 	routeConversation,
 } from "../../src/application/decisions/route-conversation";
-import { input, message, result } from "./decision-fixtures";
+import { exchange, input, message, result, yes } from "./decision-fixtures";
 it("treats a question from another family member as a shared read without inheriting approval", async () => {
 	const other = {
 		...input,
@@ -217,4 +217,152 @@ it("corroborates a weak assistant choice only for the same person's delivered ex
 			(await routeConversation({ ...current, ...change }, { decide: async () => continuation }))
 				.mode,
 		).toBe("observe");
+});
+
+it.each(["spending", "list_tasks"])(
+	"grounds a weak follow-up in a verified %s result only when recipient, topic and source agree",
+	async (kind) => {
+		const context = {
+			...input,
+			previous: "internal-thread",
+			previousSource: kind,
+			recent: exchange(
+				{ id: "answer:source", text: "集計しました" },
+				{ id: "next", text: "どういう分け方がある？" },
+			),
+			candidates: [
+				{
+					id: "internal-thread",
+					messages: [message],
+					resume: { kind, purpose: "read", month: null, gap: null, goal: message },
+				},
+			],
+		};
+		const answers = {
+			...result,
+			directed_to_bot: yes,
+			thread: { choice: "t0", confidence: 0.96 },
+			relation: { choice: "continuation", confidence: 0.45 },
+			intent: { choice: "other", confidence: 0.7 },
+			evidence: { choice: "previous_result", confidence: 0.67 },
+		};
+		const route = await routeConversation(context, { decide: async () => answers });
+		expect(route).toMatchObject({
+			thread: context.previous,
+			mode: "read",
+			approval: true,
+			tentative: true,
+			need: kind === "spending" ? "resume_analysis" : kind,
+		});
+		if (kind === "list_tasks") {
+			const switched = await routeConversation(
+				{ ...context, recent: [{ ...message, speaker: "other" }, ...context.recent.slice(1)] },
+				{
+					decide: async () => ({
+						...answers,
+						directed_to_bot: { choice: "assistant", noul: 1, confidence: 1 },
+						relation: { choice: "continuation", confidence: 0.67 },
+						external: { choice: "normal", confidence: 0.95 },
+					}),
+				},
+			);
+			expect(switched).toMatchObject({ mode: "read", tentative: true, need: kind });
+		}
+		for (const intent of ["household", "memories"]) {
+			const fresh = await routeConversation(context, {
+				decide: async () => ({
+					...answers,
+					intent: { choice: intent, confidence: 0.98 },
+					relation: { choice: "continuation", confidence: 0.67 },
+					external: { choice: "normal", confidence: 0.95 },
+				}),
+			});
+			expect(fresh.need).not.toBe(route.need);
+			expect(fresh.intent).toBe(intent);
+		}
+		expect(
+			(
+				await routeConversation(
+					{
+						...context,
+						recent: [
+							...context.recent.slice(0, 2),
+							{ ...message, id: "other", speaker: "someone" },
+						],
+					},
+					{ decide: async () => answers },
+				)
+			).need,
+		).not.toBe(route.need);
+		for (const patch of [
+			{
+				relation: { choice: "continuation", confidence: 0.01 },
+				evidence: { choice: "previous_result", confidence: 0.01 },
+			},
+			{ evidence: { choice: "previous_result", confidence: 0.59 } },
+			{ thread: { choice: "t0", confidence: 0.77 } },
+			{ relation: { choice: "independent", confidence: 0.9 } },
+			{ evidence: { choice: "none", confidence: 0.77 } },
+			{ thread: { choice: "ambiguous", confidence: 1 } },
+			{ evidence: { choice: "list_reminders", confidence: 0.98 } },
+		])
+			expect(
+				(await routeConversation(context, { decide: async () => ({ ...answers, ...patch }) })).need,
+			).not.toBe(route.need);
+		expect(
+			(
+				await routeConversation(
+					{ ...context, previousSource: "list_reminders" },
+					{ decide: async () => answers },
+				)
+			).need,
+		).not.toBe(route.need);
+	},
+);
+
+it("uses both verified replies in one discussion to recognize a returning participant", async () => {
+	const recent = [
+		message,
+		{ ...message, id: "answer:first", role: "assistant" as const, text: "空いているのは夕方です" },
+		{ ...message, id: "check", speaker: "another", text: "何時ごろ？" },
+		{ ...message, id: "answer:second", role: "assistant" as const, text: "16時です" },
+		{ ...message, id: "return", text: "そこを候補にしよう" },
+	];
+	const context = {
+		...input,
+		recent,
+		candidates: [{ id: "shared", messages: recent.slice(1, -1) }],
+	};
+	const answers = {
+		...result,
+		thread: { choice: "t0", confidence: 0.92 },
+		intent: { choice: "remember", confidence: 1 },
+		directed_to_bot: { choice: "assistant" as const, noul: 1, confidence: 0.53 },
+	};
+	const route = await routeConversation(context, { decide: async () => answers });
+	expect(route).toMatchObject({ mode: "read", thread: "shared", tentative: true });
+	expect(route.intent).toBeUndefined();
+	expect(route.answered).toBeUndefined();
+	for (const patch of [
+		{ hasQuote: true },
+		{ previous: "other" },
+		{ recent: [{ ...message, speaker: "else" }, ...recent.slice(1)] },
+		{ candidates: [{ id: "shared", messages: recent.slice(2, -1) }] },
+	]) {
+		expect(
+			(await routeConversation({ ...context, ...patch }, { decide: async () => answers })).mode,
+		).toBe("observe");
+	}
+	for (const choice of ["family", "unclear"] as const) {
+		expect(
+			(
+				await routeConversation(context, {
+					decide: async () => ({
+						...answers,
+						directed_to_bot: { ...answers.directed_to_bot, choice },
+					}),
+				})
+			).mode,
+		).toBe("observe");
+	}
 });

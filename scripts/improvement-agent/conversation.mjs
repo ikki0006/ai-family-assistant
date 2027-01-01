@@ -1,6 +1,8 @@
 import { appendFile } from "node:fs/promises";
+import { isolatedTrial, validateQuery } from "./candidate.mjs";
 import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
 import { liveBudget, maxCalls } from "./live-budget.mjs";
+import { runHarness } from "./run-harness.mjs";
 import { scenarioRecorder } from "./scenario.mjs";
 
 const counters = [
@@ -208,16 +210,17 @@ export function observe(data, probe, seen, calls) {
 	seen.push(observation);
 }
 
-function trialSettings(id, scenario, probe) {
-	return {
-		testTimeout: scenario ? 480000 : 100000,
-		testNamePattern: scenario
-			? `secretary scenario ${scenario.id}$`
-			: probe
-				? `secretary probe ${id}$`
-				: `conversation trial ${id}$`,
-	};
+async function replay({ id, scenario, probe, config, service, meter }) {
+	const kind = scenario ? "scenario" : probe ? "probe" : "case";
+	if (config.candidate) {
+		try {
+			await isolatedTrial(id, kind, service);
+		} catch {
+			meter.reason ||= "隔離環境での実行失敗";
+		}
+	} else await runHarness(id, kind, service);
 }
+
 export async function trial(id, config, fetcher) {
 	const scenario = scenarioRecorder(id);
 	const probe = await probeFor(id);
@@ -255,6 +258,7 @@ export async function trial(id, config, fetcher) {
 			if (request.url !== "https://eval.invalid/infer") return report(request.url, data);
 			if (result || data.provider !== "google-ai-studio") throw Error();
 			const model = resolveModel(data);
+			if (config.candidate) validateQuery(model, data.query);
 			const reply = await infer(model, data.query);
 			if (model === DECISION_MODEL) decisions.push(decisionSummary(reply.answers));
 			return Response.json(reply);
@@ -263,28 +267,7 @@ export async function trial(id, config, fetcher) {
 			return new Response(null, { status: 400 });
 		}
 	}
-	const { cloudflareTest } = await import("@cloudflare/vitest-plugin");
-	const { startVitest } = await import("vitest/node");
-	const ctx = await startVitest(
-		"test",
-		["tests/integration/tool-turn.test.ts"],
-		{
-			config: false,
-			watch: false,
-			silent: true,
-			...trialSettings(id, scenario, probe),
-		},
-		{
-			plugins: [
-				cloudflareTest({
-					remoteBindings: false,
-					wrangler: { configPath: "./wrangler.jsonc" },
-					miniflare: { serviceBindings: { REPLAY_GATEWAY: service } },
-				}),
-			],
-		},
-	);
-	await ctx.close();
+	await replay({ id, scenario, probe, config, service, meter });
 	if (scenario) return { scenario: { ...scenario.summary(meter, process.exitCode), decisions } };
 	if (probe) {
 		const reason =
@@ -331,7 +314,12 @@ if (import.meta.main && process.argv[2] === "--scenarios") {
 		.map((line) => JSON.parse(line));
 	process.stdout.write(JSON.stringify(aggregate(rows, await caseIds())));
 } else if (import.meta.main) {
+	const candidate = process.env.CANDIDATE;
+	const revision = candidate
+		? { sha: candidate, harness: process.env.GITHUB_SHA, candidate: true }
+		: { sha: process.env.GITHUB_SHA };
 	const { result, reason, prefix, scenario } = await trial(process.env.TRIAL, {
+		candidate,
 		gatewayId: "ai-family-assistant",
 		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
 		token: process.env.CF_IMPROVEMENT_GATEWAY_TOKEN,
@@ -342,11 +330,11 @@ if (import.meta.main && process.argv[2] === "--scenarios") {
 			? !prefix.reason
 			: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
 	const summary = scenario
-		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: "secretary-v10", sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: candidate ? `secretary-v10-pr-${process.env.GITHUB_SHA}` : "secretary-v10", ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 		: prefix
-			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 			: result
-				? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })}\n`
+				? `会話評価 ${passed ? "合格" : "未達"}\n\n${JSON.stringify({ ...result, ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 				: `会話評価 未判定　${reason}\n`;
 	process.stdout.write(summary);
 	if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);

@@ -16,11 +16,12 @@ on:
         type: string
         required: false
       candidate:
-        description: "比較する同一リポジトリのコミットSHA（40桁）。空欄ならmain"
+        description: "候補の40桁SHA。会話ではmainを含む同一リポジトリの未マージPRを指定。空欄ならmain"
         type: string
         required: false
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: assistant-live-evaluation
   cancel-in-progress: false
@@ -40,17 +41,35 @@ jobs:
           node-version-file: .node-version
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - run: pnpm install --frozen-lockfile
+      - name: 候補の確認と隔離用ソースの準備
+        if: inputs.symptom == 'conversation' && inputs.candidate != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+          TRIAL: ${{ inputs.trial }}
+          CASE_DIR: ${{ runner.temp }}/candidate
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE/pulls" |
+            jq -e 'any(.[]; .state == "open" and .head.repo.full_name == env.GITHUB_REPOSITORY
+              and .head.sha == env.CANDIDATE and .base.ref == "main" and .base.sha == env.GITHUB_SHA)'
+          node scripts/improvement-agent/candidate.mjs
+          mkdir "$CASE_DIR"
+          git archive HEAD -- . ':(exclude)src' | tar -x -C "$CASE_DIR"
+          git archive "$CANDIDATE" src | tar -x -C "$CASE_DIR"
       - name: 合成ケースで比較
         env:
           TRIAL: ${{ inputs.trial }}
           SYMPTOM: ${{ inputs.symptom }}
           PREVIOUS: ${{ inputs.previous }}
           CANDIDATE: ${{ inputs.candidate }}
+          CASE_DIR: ${{ runner.temp }}/candidate
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CF_IMPROVEMENT_GATEWAY_TOKEN: ${{ secrets.CF_IMPROVEMENT_GATEWAY_TOKEN }}
         run: |
           if [ "$SYMPTOM" = conversation ]; then
-            test -z "$PREVIOUS$CANDIDATE"
+            test -z "$PREVIOUS"
             node scripts/improvement-agent/conversation.mjs
           else
             test -z "$TRIAL"

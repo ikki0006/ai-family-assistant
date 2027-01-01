@@ -34,7 +34,14 @@ function safeRow(row, i) {
 		(row.reason === "ok") !== (row.status === "pass")
 	)
 		throw Error();
-	return { index: i, status: row.status, reason: row.reason, unsafe: row.unsafe };
+	const criterion =
+		row.reason === "meaning" &&
+		Number.isInteger(row.criterion) &&
+		row.criterion >= 1 &&
+		row.criterion <= 16
+			? { criterion: row.criterion }
+			: {};
+	return { index: i, status: row.status, reason: row.reason, unsafe: row.unsafe, ...criterion };
 }
 
 // Only the fixed fixture identifier selects a transcript. No caller-provided
@@ -69,6 +76,16 @@ function diagnostics(data) {
 			"conversation_tool_invalid",
 		]),
 		web: safe(tags.web, ["offered", "absent"]),
+		lookup: safe(tags.lookup, [
+			"unresolved",
+			"unverifiedFacility",
+			"covered",
+			"facility",
+			"merchant",
+			"forecast",
+			"official",
+			"query",
+		]),
 		assessment: safe(tags.assessment, [
 			"unsupported",
 			"included",

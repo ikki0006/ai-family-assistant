@@ -1,5 +1,14 @@
 import type { ConfigurationIssue, FailureCode } from "../../core/diagnostics";
 
+export type LookupResolution =
+	| "unresolved"
+	| "unverifiedFacility"
+	| "covered"
+	| "facility"
+	| "merchant"
+	| "forecast"
+	| "official"
+	| "query";
 export type ReadStage = "selected" | "returned" | "failed" | "included" | "direct";
 export interface Diagnostics {
 	evidence?(name: string, stage: ReadStage): void;

@@ -190,7 +190,18 @@ export class ConversationPlanner {
 			!!this.assetRead
 		);
 	}
+	private searchFacts(route: Routed, job: GenerationJob) {
+		return !route.refersBack ||
+			this.analysis ||
+			this.notice ||
+			this.hasReports ||
+			route.resume ||
+			job.quotedMessageId
+			? []
+			: this.relatedFacts;
+	}
 	private memoryRead = false;
+	private relatedFacts: string[] = [];
 	private preview = false;
 	private hasReports = false;
 	private monthly: { month: string; origin: string } | null | undefined;
@@ -931,6 +942,7 @@ export class ConversationPlanner {
 			localOnly: this.blockExternalTools(),
 			...(this.webEnabled(route)
 				? {
+						relatedFacts: this.searchFacts(route, job),
 						search: (reads, plan) =>
 							this.searchAnswer(context(instructions), deadline, route, job, reads, plan),
 					}
@@ -985,13 +997,14 @@ export class ConversationPlanner {
 		const facts = this.env.DB
 			? await createLongTermMemory(this.env.DB).list(job.groupId, Date.now())
 			: [];
-		const selected: unknown[] = [];
+		const selected: { text: string; subject: string; expiresAt: unknown }[] = [];
 		const terms = [latest.text, ...(this.analysis?.merchants ?? [])].join(" ");
 		for (const fact of relevantMemories(facts, terms, latest.speaker, Date.now())) {
 			const next = { text: fact.text, subject: fact.subject, expiresAt: fact.expiresAt };
 			if (contextSize(JSON.stringify([...selected, next])) > 1800) break;
 			selected.push(next);
 		}
+		this.relatedFacts = selected.filter((f) => f.subject === "family").map((f) => f.text);
 		const quote = followup?.text ?? this.quoted(job);
 		const now = Date.now();
 		const jobs = this.researchRows(latest.id);
@@ -1165,7 +1178,11 @@ export class ConversationPlanner {
 				namedOnly: this.namedOnly,
 				compare: !this.namedOnly && !!this.analysis?.merchants[1],
 				subject: plan.subject,
+				unresolved: plan.unresolved,
 				forecast: !!forecast,
+				onResolution: (result) => {
+					this.log.trace.lookup = result;
+				},
 				onMiss: (position) => {
 					this.log.trace.miss = position;
 				},

@@ -1,4 +1,5 @@
 import { formatJst } from "../../core/jst";
+import type { LookupResolution } from "../ports/diagnostics";
 
 import type { TextGenerator } from "../ports/text-generator";
 import type { SearchResult } from "../ports/web-search";
@@ -21,12 +22,14 @@ import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
+	unresolved?: true | undefined;
 	forecast?: boolean | undefined;
 	checked?: string[] | undefined;
 	subject?: string | undefined;
 	constraints?: string[] | undefined;
 	previous: string[];
 	onSelection?: (requested: number, selected: number) => void;
+	onResolution?: (resolution: LookupResolution) => void;
 	onMiss?: (position: number) => void;
 	onEvidence?: (stage: "failed" | "returned" | "included") => void;
 	latest: string;
@@ -179,6 +182,7 @@ async function searchTarget(
 	  }
 	| undefined
 > {
+	if (request?.unresolved) return;
 	if (request?.monthly) return business(generator, request);
 	if (request?.subject) {
 		const subject = verifiedSubject(request.subject, local);
@@ -233,6 +237,21 @@ function reuseEvidence(context: GenerationInput, request?: SearchContext, intern
 		: internal;
 	return fitEvidence(reuse, [], () => "", prior);
 }
+function recordLookup(
+	request: SearchContext | undefined,
+	target:
+		| { covered?: boolean; facility?: string | undefined; subject?: string | undefined }
+		| undefined,
+	official: boolean,
+) {
+	const record = request?.onResolution;
+	if (!record) return;
+	if (!target) return record(request?.subject ? "unverifiedFacility" : "unresolved");
+	if (target.covered) return record("covered");
+	if (official) return record("official");
+	if (request?.forecast) return record("forecast");
+	record(target.facility ? "facility" : target.subject ? "merchant" : "query");
+}
 export async function answerWithSearch(
 	input: GenerationInput,
 	generator: TextGenerator,
@@ -273,6 +292,7 @@ export async function answerWithSearch(
 	const target = official
 		? { reader: official, subject: undefined, facility: undefined }
 		: await searchTarget(generator, input, request, local);
+	recordLookup(request, target, !!official);
 	if (!target) {
 		if (proposal) return unavailable("公開情報だけで安全に検索できる対象を絞れませんでした。");
 		return {

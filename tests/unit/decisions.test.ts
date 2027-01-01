@@ -1422,6 +1422,18 @@ it("repeats the failed local work only for the selected topic, speaker and verif
 		tentative: true,
 		need: "resume_analysis",
 	});
+	const sameTarget = { ...answers, relation: { choice: "continuation", confidence: 0.46 } };
+	expect(await routeConversation(context, { decide: async () => sameTarget })).toMatchObject({
+		mode: "read",
+		tentative: true,
+		need: "resume_analysis",
+	});
+	for (const change of [{ thread: { choice: "t0", confidence: 0.82 } }, { needs_history: yes }]) {
+		expect(
+			(await routeConversation(context, { decide: async () => ({ ...sameTarget, ...change }) }))
+				.need,
+		).toBeUndefined();
+	}
 	const correction = {
 		...answers,
 		relation: { choice: "correction", confidence: 0.54 },

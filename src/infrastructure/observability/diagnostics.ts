@@ -1,4 +1,4 @@
-import type { Diagnostics, ReadStage } from "../../application/ports/diagnostics";
+import type { Diagnostics, LookupResolution, ReadStage } from "../../application/ports/diagnostics";
 import { type Area, type ObservedTools, toolArea } from "../../domain/proactive/turn-review";
 
 import { TurnUsage } from "../ai/turn-usage";
@@ -78,6 +78,7 @@ export function conversationLog(receivedAt?: number) {
 		topic: "new" as "new" | "matched" | "quoted",
 		purpose: "conversation",
 		web: undefined as "offered" | "absent" | undefined,
+		lookup: undefined as LookupResolution | undefined,
 		miss: undefined as number | undefined,
 		selection: undefined as { requested: number; selected: number } | undefined,
 		stop: "pending" as

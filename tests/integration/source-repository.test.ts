@@ -98,14 +98,12 @@ it("keeps complete priority files within the shared cap and never retries thrott
 	expect(limited).toHaveBeenCalledOnce();
 });
 it("reports secondary throttling without retrying it", async () => {
-	const fetcher = vi
-		.fn()
-		.mockResolvedValueOnce(
-			new Response("", {
-				status: 403,
-				headers: { "retry-after": "60", "x-ratelimit-remaining": "5" },
-			}),
-		);
+	const fetcher = vi.fn().mockResolvedValueOnce(
+		new Response("", {
+			status: 403,
+			headers: { "retry-after": "60", "x-ratelimit-remaining": "5" },
+		}),
+	);
 	await expect(createSourceRepository(fetcher).manifest()).rejects.toMatchObject({
 		reason: "limited",
 	});

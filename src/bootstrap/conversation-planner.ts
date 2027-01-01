@@ -1060,7 +1060,7 @@ export class ConversationPlanner {
 		return route.snapshot.messages
 			.filter((m) => m.role === "assistant" && ids.includes(m.id))
 			.slice(-2)
-			.map((m) => Array.from(m.text).slice(0, 800).join(""));
+			.map((m) => Array.from(m.text).slice(0, 900).join(""));
 	}
 	private searchInput(
 		input: GenerationInput,

@@ -169,7 +169,14 @@ async function searchTarget(
 	request?: SearchContext,
 	local?: InternalEvidence,
 ): Promise<
-	{ query: string; covered?: boolean; subject?: string; other?: string | undefined } | undefined
+	| {
+			query: string;
+			covered?: boolean;
+			subject?: string;
+			facility?: string;
+			other?: string | undefined;
+	  }
+	| undefined
 > {
 	if (request?.monthly) return business(generator, request);
 	if (request?.subject) {
@@ -212,6 +219,16 @@ type InternalEvidence = {
 	reads: readonly { name: string; output: string }[];
 	included(): void;
 };
+function reuseEvidence(context: GenerationInput, request?: SearchContext, internal?: string) {
+	const reuse = {
+		...context,
+		system: `${context.system}\n今回は再検索していない。送達済みの回答と現在の照会から答え、根拠が足りない点だけ未確認とする。`,
+	};
+	const prior = request?.checked?.length
+		? JSON.stringify({ previousAnswers: request.checked, internal })
+		: internal;
+	return fitEvidence(reuse, [], () => "", prior);
+}
 export async function answerWithSearch(
 	input: GenerationInput,
 	generator: TextGenerator,
@@ -250,7 +267,7 @@ export async function answerWithSearch(
 		return { ...reply, text: `${reason}\n${reply.text}` };
 	}
 	const target = official
-		? { reader: official, subject: undefined }
+		? { reader: official, subject: undefined, facility: undefined }
 		: await searchTarget(generator, input, request, local);
 	if (!target) {
 		if (proposal) return unavailable("公開情報だけで安全に検索できる対象を絞れませんでした。");
@@ -261,7 +278,7 @@ export async function answerWithSearch(
 		};
 	}
 	if ("covered" in target) {
-		const packed = fitEvidence(context, [], () => "", internal);
+		const packed = reuseEvidence(context, request, internal);
 		if (!packed) return unavailable("取得済みの結果をまとめられませんでした。");
 		const reply = parseReplyChoices(await generator.generate(packed.input));
 		local?.included();
@@ -307,7 +324,18 @@ export async function answerWithSearch(
 	if (!evidence) return unavailable("検索資料が収まりませんでした。");
 	const answer = await generator.generate(evidence.input);
 	request?.onEvidence?.("included");
-	return renderResult(answer, response.at, evidence.sources, local);
+	return renderResult(answer, response.at, evidence.sources, local, target.facility);
+}
+
+// Compare the exact public subject in the source attribution we emitted.
+// Never infer search intent from a phrase in the user's message.
+function attribution(subject: string) {
+	return `\n調査対象：${subject}`;
+}
+const sourceHeader = "\n参考URL:\n";
+function attributedTo(answer: string, subject: string) {
+	const header = answer.lastIndexOf(sourceHeader);
+	return header > 0 && answer.slice(0, header).endsWith(attribution(subject));
 }
 
 function renderResult(
@@ -315,6 +343,7 @@ function renderResult(
 	timing: string,
 	rows: SearchResult[],
 	local?: InternalEvidence,
+	subject?: string,
 ): ConversationReply {
 	local?.included();
 	const sources = rows
@@ -325,7 +354,7 @@ function renderResult(
 	const { text, ...details } = parseReplyChoices(answer);
 	return {
 		...details,
-		text: `${Array.from(text).slice(0, 750).join("")}\n\n${timing}\n参考URL:\n${sources}`,
+		text: `${Array.from(text).slice(0, 750).join("")}\n\n${timing}${subject ? attribution(subject) : ""}${sourceHeader}${sources}`,
 	};
 }
 
@@ -363,16 +392,24 @@ function withEvidence(
 
 function parseTarget(raw: string, request?: SearchContext, subject?: string) {
 	try {
-		const { query, covered, publicLookup, publicName } = selection(raw, request) as {
+		const { query, covered, publicLookup, publicName, gap } = selection(raw, request) as {
 			query?: unknown;
+			gap?: unknown;
 			publicName?: unknown;
 			publicLookup?: unknown;
 			covered?: unknown;
 		};
 		if (covered === true) return { query: "", covered: true };
 		if (request?.constraints && publicLookup !== "necessary") return;
-		if (subject)
-			return publicName === true ? { query: `${subject} 公式 営業時間 休館日 料金` } : undefined;
+
+		if (subject) {
+			if (publicName !== true) return;
+			// A previously researched facility is not a new candidate. A separate
+			// missing fact or a refresh can still use the existing lookup.
+			if (gap === "new" && request?.checked?.some((answer) => attributedTo(answer, subject)))
+				return { query: "", covered: true };
+			return { facility: subject, query: `${subject} 公式 営業時間 休館日 料金` };
+		}
 		if (
 			typeof query === "string" &&
 			query.trim() &&

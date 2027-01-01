@@ -208,10 +208,25 @@ function selectedCommand(raw: unknown, allowed: CommandTool[]) {
 	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
 	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	const call = requests[0];
-	if (requests.length !== 1 || !call || !allowed.some((t) => t.name === call.name)) return;
+	const command = allowed.find((t) => t.name === call?.name);
+	if (!call || !command) return;
+	// Some models emit one empty call per candidate. The server selects all
+	// candidates in one pass. Never coalesce distinct arguments or operations.
+	if (requests.length !== 1 && !sameLookup(command, requests)) return;
 	return { call: { name: call.name, args: call.args ?? {} } };
 }
 
+function sameLookup(
+	command: CommandTool,
+	requests: { name: string; args?: Record<string, unknown> | undefined }[],
+) {
+	return (
+		command.singleLookup &&
+		command.name === "search_web" &&
+		requests.length <= 3 &&
+		requests.every((r) => r.name === command.name && Object.keys(r.args ?? {}).length === 0)
+	);
+}
 async function runTurns(
 	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
 	history: unknown[],

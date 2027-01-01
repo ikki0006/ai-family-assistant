@@ -97,6 +97,12 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))
 					throw Error("Unexpected command");
+				if (
+					turn.monthly &&
+					result.call.name === "search_web" &&
+					Object.keys(result.call.args).length
+				)
+					throw Error("Unexpected search arguments");
 				const selected = parseLineCommand(result.call, turn.event);
 				if (selected.kind !== "search_web") turn.log.tool(result.call.name);
 				return { selected };
@@ -122,7 +128,15 @@ function availableCommands(turn: Turn) {
 		return true;
 	});
 	const web = commands.find((tool) => tool.name === "search_web");
-	if (web && !turn.monthly)
+	if (!web) return commands;
+	if (turn.monthly) {
+		// The selection step resolves all candidates from the current read.
+		// Only that step can authorize a public name. Never accept free-form queries.
+		web.singleLookup = true;
+		web.description =
+			"現在の集計から、判断に必要な公開情報をまとめて確認。対象が複数でも引数なしの {} で単独で1回だけ呼ぶ。店名・検索語は指定しない。";
+		web.parametersJsonSchema = { type: "object", properties: {}, additionalProperties: false };
+	} else
 		web.parametersJsonSchema = {
 			type: "object",
 			additionalProperties: false,

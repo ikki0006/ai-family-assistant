@@ -190,20 +190,25 @@ function references(
 	);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
+	const latest = sameQuestion(store, job, pair?.reply.id);
+	const target =
+		!!thread &&
+		latest &&
+		!!pair &&
+		store.reviews.resume(thread, pair.latest.occurredAt, pair.reply.id)?.purpose === "target";
+	const prior = target ? thread : previous;
 	return {
-		...(previous ? { previous, priorMonthly } : {}),
+		...(prior ? { previous: prior, priorMonthly } : {}),
 		...(previousSource ? { previousSource } : {}),
-		...(topicHint && !previous ? { topicHint } : {}),
+		...(topicHint && !prior ? { topicHint } : {}),
 		...(thread && question
 			? {
 					pending: {
 						text: question.text,
 						improvement: !!question.improvement,
 						thread,
-						latest: sameQuestion(store, job, pair?.reply.id),
-						target:
-							store.reviews.resume(thread, snapshot.messages.at(-1)?.occurredAt ?? Date.now())
-								?.purpose === "target",
+						latest,
+						target,
 						explained: explainedQuestion(store, snapshot, job, thread, pair?.reply.id),
 					},
 				}

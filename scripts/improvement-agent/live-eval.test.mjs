@@ -181,7 +181,7 @@ test("GraphQL errors stop even with partial data and never expose the provider m
 
 test("daily, monthly and unavailable analytics stop before inference, including mid-run", async () => {
 	for (const result of [
-		analytics(1.9),
+		analytics(4.9, 20),
 		analytics(0, 39.9),
 		analytics(null),
 		Response.json({ errors: [{}] }),
@@ -201,7 +201,7 @@ test("daily, monthly and unavailable analytics stop before inference, including 
 		suites.plain,
 		undefined,
 		() => completion(tool),
-		(i) => analytics(i === 1 ? 0 : 2),
+		(i) => analytics(i === 1 ? 0 : 5, 20),
 	);
 	assert.equal(r.status, "未判定");
 	assert.equal(r.calls.length, 1);
@@ -436,7 +436,7 @@ test("mixed conversation trials share a single eight-call ceiling across models"
 test("full synthetic scenarios reserve 32 mixed calls and keep shared headroom", async () => {
 	const budget = liveBudget(config, "scenario", async (url) =>
 		url.endsWith("graphql")
-			? analytics()
+			? analytics(2, 20)
 			: url.endsWith("decisions")
 				? decision(true)
 				: completion({ text: "test" }),
@@ -448,7 +448,7 @@ test("full synthetic scenarios reserve 32 mixed calls and keep shared headroom",
 	}
 	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
 	assert.equal(budget.meter.calls, 32);
-	const low = liveBudget(config, "scenario", async () => analytics(1.9));
+	const low = liveBudget(config, "scenario", async () => analytics(4.9, 20));
 	await assert.rejects(low.infer(DECISION_MODEL, { model: DECISION_MODEL }));
 	assert.equal(low.meter.calls, 0);
 });
@@ -505,7 +505,7 @@ test("prefix reports contain only fixed observations, in sequence, separate from
 
 test("FULL includes unreported calls in both rolling windows and stops before spending the buffer", async () => {
 	for (const cost of [
-		[1.833, 0],
+		[4.833, 20],
 		[0, 39.833],
 	]) {
 		let sent = 0;

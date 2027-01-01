@@ -1,5 +1,9 @@
 # Inference budget only; infrastructure, tax and FX are outside this USD limit.
 # Keep headroom against the household's JPY 10,000 total monthly target.
+locals {
+  ai_budget = jsondecode(file("${path.module}/ai-budget.json"))
+}
+
 resource "cloudflare_ai_gateway" "family" {
   account_id                 = var.account_id
   id                         = var.worker_name
@@ -20,15 +24,15 @@ resource "cloudflare_ai_gateway" "family" {
       {
         id         = "family-month"
         enabled    = true
-        limit      = 40
+        limit      = local.ai_budget.monthUsd
         limit_type = "cost"
         technique  = "sliding"
-        window     = 2678400 # 31 days; shared across reply and summarization requests.
+        window     = 2678400 # 31 days across all inference, including live evaluation.
       },
       {
         id         = "family-day"
         enabled    = true
-        limit      = 2
+        limit      = local.ai_budget.dayUsd
         limit_type = "cost"
         technique  = "sliding"
         window     = 86400

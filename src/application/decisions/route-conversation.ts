@@ -357,6 +357,12 @@ function consultation(route: Route): Route {
 			clarification:
 				"今は試算や説明だけでよいですか？ 実際に変更する場合は、対象と変更内容を確認します。",
 		};
+	// A forecast is a question about a changed assumption, not a request
+	// for the unchanged one-month report.
+	if (route.need === "consult" && monthlyIntent(route)) {
+		const { intent: _intent, ...plan } = route;
+		return { ...plan, mode: "read" };
+	}
 	return { ...route, mode: "read" };
 }
 
@@ -687,20 +693,22 @@ function readRequest(response: Route): Route {
 			return { mode: response.mode };
 	}
 }
-// The model selected the assistant but its recipient score alone was weak.
-// Only corroborate with the same speaker, delivered answer, topic and relation.
-// Carry the topic to the read planner, never infer a source or an operation.
-function followsAnswer(input: RoutingInput, { directed_to_bot, relation }: Answers, topic: string) {
-	return (
-		directed_to_bot.choice === "assistant" &&
-		directed_to_bot.confidence > 0 &&
-		!!relation &&
-		relation.confidence >= 0.6 &&
-		["continuation", "advice", "spending_detail"].includes(relation.choice) &&
-		topic === input.previous &&
-		input.candidates.find((c) => c.id === topic)?.matchesTarget !== false &&
-		!!addressedExchange(input)
-	);
+// A recipient choice may be corroborated by the actual delivered answer in
+// the selected topic. This only admits a read, never an operation or consent.
+function followsAnswer(input: RoutingInput, { directed_to_bot, relation, thread }: Answers) {
+	if (directed_to_bot.choice !== "assistant" || !(directed_to_bot.confidence >= 0.5) || !relation)
+		return;
+	const pair = addressedExchange(input);
+	const point = input.candidates.find((_, i) => thread.choice === `t${i}`);
+	if (!pair || !point || point.id !== input.previous || point.matchesTarget === false) return;
+	const linked = ["continuation", "advice", "spending_detail"].includes(relation.choice);
+	if (linked && relation.confidence >= 0.6 && thread.confidence >= topicThreshold) return point.id;
+	if (!linked && !(relation.choice === "unclear" && relation.confidence < 0.9)) return;
+	if (
+		thread.confidence >= 0.6 &&
+		point.messages.some((m) => m.role === "assistant" && m.id === pair.reply.id)
+	)
+		return point.id;
 }
 function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {
@@ -710,9 +718,10 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 		schedule_read: read,
 	} = answers;
 	if (input.pending) return { mode: "observe" };
+	const topic = followsAnswer(input, answers);
+	if (topic)
+		return { mode: "read", approval: true, thread: topic, directed: true, continued: true };
 	const match = matchThread(input, thread);
-	if ("thread" in match && followsAnswer(input, answers, match.thread))
-		return { mode: "read", approval: true, thread: match.thread, directed: true, continued: true };
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
 	if (thread.choice === "new" && thread.confidence >= topicThreshold)
@@ -1040,8 +1049,31 @@ function resolveFollowup(
 			...clarifyTopic("支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。"),
 			thread: input.pending.thread,
 		};
-	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
+	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response)) {
+		// A change of view does not invalidate a verified period. The planner
+		// checks the actual delivered months, conflicts and explicit replacements.
+		const match = matchThread(input, answers.thread);
+		if (
+			monthlyContext(input) &&
+			deliveredPair(input) &&
+			"thread" in match &&
+			match.thread === input.previous &&
+			!input.pending &&
+			periodCompatible(input, answers, response.intent)
+		)
+			return { ...response, ...match, continued: true, approval: true, mode: "read" };
 		return clarifyTopic("どの月の支出を確認しましょうか？");
+	}
+}
+function periodCompatible(input: RoutingInput, a: Answers, intent: Route["intent"]) {
+	if (!intent || (a.needs_history && certain(a.needs_history, 0.7, 0.7))) return false;
+	const { evidence } = a;
+	if (!evidence || evidence.confidence < 0.9) return true;
+	// The household report has no standalone evidence choice. A change of
+	// view only carries the period; never reuse the previous amount.
+	if (evidence.choice === "none")
+		return intent === "household" || input.previousSource === "household";
+	return sameRead(input, evidence, intent);
 }
 function clarifyTopic(
 	clarification = "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",

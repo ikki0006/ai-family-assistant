@@ -91,7 +91,7 @@ export function createGeminiToolAgent(
 			const request = (turns: unknown[], declarations: CommandTool[]) => {
 				const final = turns !== history && declarations.length === 0;
 				const system = final
-					? `${input.system}\n照会終了。これ以降は関数呼出し不可。取得した結果を使い、未確認の範囲を区別して、今回の質問への回答だけを返す。`
+					? `${input.answerSystem ?? input.system}\n照会終了。これ以降は関数呼出し不可。取得した結果を使い、未確認の範囲を区別して、今回の質問への回答だけを返す。`
 					: input.system;
 				return infer(diagnostics?.usage, signal, deadline, () =>
 					ai.gateway(gatewayId).run(

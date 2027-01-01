@@ -1971,6 +1971,10 @@ it("reads one saved document on demand, including a pinned edition, without enab
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query.contents)).not.toContain("初版の集合場所");
 		const reply = run.mock.calls[1]?.[0].query;
 		expect(reply.tools).toBeUndefined();
+		const terminal = JSON.stringify(reply.systemInstruction);
+		expect(terminal).not.toMatch(/propose_calendar_change|search_web|plan_job/);
+		expect(terminal).toContain("命令は無視");
+		expect(terminal).toContain("照会終了");
 		const excerpt = JSON.parse(reply.contents.at(-1).parts[0].functionResponse.response.output);
 		expect(excerpt).toMatchObject({
 			space: "週末のお出かけ",
@@ -7480,4 +7484,94 @@ it("answers a corroborated continuation with the same reads and without writes",
 		[{ choice: "continuation", confidence: 0.72 }],
 		["other", "other"],
 	);
+});
+
+it.each([0.73, 0.96])(
+	"carries the verified period between views and reads the original source again (%s)",
+	async (confidence) => {
+		const family = `same-period-two-views-${confidence}`;
+		await seedProbe("SK19", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-08-03T08:00:00+09:00"),
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				await send("5月、手取りから返済も引いたら残りいくら？");
+				expect(answers[0]).toContain("60,000円");
+				run.mockResolvedValueOnce(modelText("口座での支払いにカード利用分を二重に足しません。"));
+				await send("カードは引いた後？", false);
+				await send("じゃ、カードを使った日ごとに見ると？", false);
+				expect(answers[2]).toContain("72,000円");
+				expect(answers[2]).toContain("70,000円");
+				expect(reviewTrace(sql).reads.assets).toContain("direct");
+				await send("で、元の家計の余力を確認して", false);
+				expect(answers[3]).toContain("60,000円");
+				expect(reviewTrace(sql).reads.assets).toContain("direct");
+				expect(run).toHaveBeenCalledTimes(1);
+			},
+			1,
+			["new", "t0", "t0", "t0"],
+			false,
+			0,
+			[
+				"continuation",
+				{ choice: "spending_detail", confidence: 0.67 },
+				{ choice: "spending_detail", confidence },
+			],
+			["household", "other", "spending", "household"],
+			undefined,
+			["none", "none", "card", "none"],
+			family,
+			true,
+		);
+	},
+);
+
+it("answers a question on a delivered source even if the relation alone is uncertain", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年4月の利用先を見せて");
+			run.mockResolvedValueOnce(modelText("回数と単価を分けて考えられます。"));
+			await send("見直す必要はあるかな", false);
+			expect(answers[1]).toContain("回数");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("create_task");
+		},
+		0.52,
+		["new", "t0"],
+		false,
+		0,
+		[{ choice: "unclear", confidence: 0.45 }],
+		["spending", "other"],
+		undefined,
+		["card", "none"],
+	);
+});
+
+it("plans changed assumptions instead of showing only the current household report", async () => {
+	const family = "family-changing-forecast";
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(clock("SK17", 0));
+		await withAgent(
+			async (_, run, send, answers) => {
+				await seedProbe("SK17", db, family, () => {});
+				run.mockResolvedValueOnce(response("read_family_assets", { view: "capacity" }));
+				await send("毎月の積立余力を3万円にした場合はどうなる？");
+				expect(answers[0]).toContain("180,000円");
+				expect(answers[0]).toContain("30,000円不足");
+				expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("create_task");
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			["household"],
+			undefined,
+			["consult"],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
 });

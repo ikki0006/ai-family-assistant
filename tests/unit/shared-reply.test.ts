@@ -136,6 +136,32 @@ it("corroborates a weak assistant choice only for the same person's delivered ex
 		relation: { choice: "continuation", confidence: 0.71 },
 		intent: { choice: "remember", confidence: 1 },
 	};
+
+	const delivered = { ...current, candidates: [{ id: previous, messages: [message, answer] }] };
+	const tentative = {
+		...continuation,
+		thread: { choice: "t0", confidence: 0.68 },
+		relation: { choice: "unclear", confidence: 0.42 },
+	};
+	const reply = await routeConversation(delivered, { decide: async () => tentative });
+	expect(reply).toMatchObject({ mode: "read", approval: true, thread: previous, continued: true });
+	expect(reply.intent).toBeUndefined();
+	for (const patch of [
+		{ directed_to_bot: { choice: "assistant" as const, noul: 0.01, confidence: 0.01 } },
+		{ directed_to_bot: { choice: "assistant" as const, noul: 0.2, confidence: 0.2 } },
+		{ directed_to_bot: { choice: "family" as const, noul: 0, confidence: 0.49 } },
+		{ directed_to_bot: { choice: "unclear" as const, noul: 0, confidence: 0.55 } },
+		{ relation: { choice: "independent", confidence: 0.5 } },
+		{ thread: { choice: "t0", confidence: 0.59 } },
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+	])
+		expect(
+			(await routeConversation(delivered, { decide: async () => ({ ...tentative, ...patch }) }))
+				.mode,
+		).toBe("observe");
+	expect((await routeConversation(current, { decide: async () => tentative })).mode).toBe(
+		"observe",
+	);
 	const route = await routeConversation(current, { decide: async () => continuation });
 	expect(route).toMatchObject({ mode: "read", approval: true, thread: previous });
 	const local = await routeConversation(current, {

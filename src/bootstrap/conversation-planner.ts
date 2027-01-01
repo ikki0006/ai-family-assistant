@@ -49,6 +49,7 @@ import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
 import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
+import { answerPrompt } from "../application/prompts/secretary";
 import { planningPrompts } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
@@ -901,6 +902,8 @@ export class ConversationPlanner {
 					.map((s) => s.title);
 		const { instructions, planning } = planningPrompts(readOnly, route);
 		const planningInput = context(planning, titles);
+		// Structured analysis must retain its output schema.
+		if (!this.analysis) planningInput.answerSystem = answerPrompt(Date.now());
 		const calendar = referencesOnly
 			? undefined
 			: calendarChanges(this.env, job.groupId, latest.speaker);
@@ -947,8 +950,11 @@ export class ConversationPlanner {
 			...(this.webEnabled(route)
 				? {
 						relatedFacts: this.searchFacts(route, job),
-						search: (reads, plan) =>
-							this.searchAnswer(context(instructions), deadline, route, job, reads, plan),
+						search: (reads, plan) => {
+							const final = context(instructions);
+							final.system = planningInput.answerSystem ?? final.system;
+							return this.searchAnswer(final, deadline, route, job, reads, plan);
+						},
 					}
 				: {}),
 			allowImprovement:

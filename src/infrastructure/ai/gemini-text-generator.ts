@@ -159,14 +159,14 @@ async function readResponse(
 	}
 	const result = await response.json<{ usageMetadata?: unknown }>();
 	diagnostics?.usage?.record(GEMINI_MODEL, result?.usageMetadata);
+	if (truncated.safeParse(result).success)
+		throw new IncompleteGenerationError("Gemini generation failed");
 	return result;
 }
 const truncated = z.object({
 	candidates: z.tuple([z.object({ finishReason: z.literal("MAX_TOKENS") })]),
 });
 function readCompletion(raw: unknown) {
-	if (truncated.safeParse(raw).success)
-		throw new IncompleteGenerationError("Gemini generation failed");
 	const answer = completion
 		.parse(raw)
 		.candidates[0]?.content.parts.filter((part) => !part.thought)
@@ -238,6 +238,7 @@ async function runTurns(
 	let available = tools;
 	let allowed = commands.filter((t) => !t.afterRead);
 	const seen = new Set<string>();
+	let repaired = false;
 	const inputs: string[] = [];
 	function completed(result: AgentResult) {
 		for (const name of inputs) diagnostics?.evidence?.(name, "included");
@@ -247,13 +248,20 @@ async function runTurns(
 	// Reads can refine the next lookup. A write can only follow its own initial inventory.
 	for (let round = 0; round < 3; round++) {
 		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
-		if (!available.length && !allowed.length) return completed({ text: readCompletion(raw) });
 		const command = selectedCommand(raw, allowed);
 		if (command) return command;
-		const next = await readCalls(raw, available, allowed, seen, diagnostics);
+		const next = await readCalls(
+			raw,
+			available,
+			allowed,
+			seen,
+			!repaired && round < 2,
+			diagnostics,
+		);
 		if (!next) return completed({ text: readCompletion(raw) });
 		if (next === "repeat") break;
 		if (next.directReply !== undefined) return { text: next.directReply };
+		repaired ||= "replan" in next;
 		inputs.push(...next.names);
 		turns = [...turns, ...next.turns];
 		if (next.answerOnly) break;
@@ -297,11 +305,56 @@ const deferredLookup: ReadTool = {
 	read: async () =>
 		"未実行。今回の家族内の照会結果を先に確認し、それでも公開情報が必要なら対象と必要な期間を再指定して検索を単独で依頼してください。",
 };
+// A rejected read plan is not evidence. Only the already offered, ordinary
+// reads may be reselected once, within the existing round and deadline limits.
+type ModelCall = {
+	name: string;
+	id?: string | undefined;
+	args?: Record<string, unknown> | undefined;
+};
+function replanReads(
+	turn: unknown,
+	requests: ModelCall[],
+	tools: ReadTool[],
+	commands: CommandTool[],
+) {
+	const publicLookup = commands.find((c) => c.name === "search_web");
+	const eligible =
+		requests.length <= 6 &&
+		requests.every((c) =>
+			c.name === "search_web"
+				? !!publicLookup?.parametersJsonSchema && !publicLookup.singleLookup
+				: tools.some((t) => t.name === c.name && !t.answerOnly),
+		);
+	if (!eligible) throw new ModelFailure("llm_tool_limit");
+	const hint =
+		publicLookup && !publicLookup.singleLookup
+			? "公開情報が必要なら最も条件に合う対象1件を選びsearch_web単独。取得済みの事実は再検索しない。"
+			: "";
+	const parts = requests.map(({ name, id }) => ({
+		functionResponse: {
+			name,
+			...(id ? { id } : {}),
+			response: {
+				output: `一括の上限または重複のため全件未実行。家族内の照会なら重複なしで最大3件。${hint}`,
+			},
+		},
+	}));
+	return {
+		replan: true,
+		turns: [turn, { role: "user", parts }],
+		names: [],
+		deferred: true,
+		answerOnly: false,
+		directReply: undefined,
+	};
+}
 async function readCalls(
 	raw: unknown,
 	tools: ReadTool[],
 	commands: CommandTool[],
 	seen: Set<string>,
+	canRepair: boolean,
 	diagnostics?: Diagnostics,
 ) {
 	const turn = calls.parse(raw).candidates[0]?.content;
@@ -317,8 +370,10 @@ async function readCalls(
 				])
 			: c.name,
 	);
-	if (requested.length > 3 || new Set(keys).size !== requested.length)
+	if (requested.length > 3 || new Set(keys).size !== requested.length) {
+		if (canRepair) return replanReads(turn, requested, tools, commands);
 		throw new ModelFailure("llm_tool_limit");
+	}
 	const lookupAllowed = commands.some((t) => t.name === deferredLookup.name);
 	const validated = requested.map((call) => {
 		const tool =

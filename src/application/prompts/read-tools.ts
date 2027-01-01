@@ -1,5 +1,5 @@
 export const evidencePrompt =
-	'候補は記憶と履歴で確認。外出の可否はsubjectで公式の休業・時間・料金と予定を照合。天気自体の依頼だけforecastArea。制約と代案を保ち重複検索を避ける。行事の準備漏れはread_saved_document(行事名)とlist_collectionsを同時照会。取込明細はread_family_assetsのspendingで利用日・店・金額・回数を確認。CSV原本・品名は保持しない。0件・未登録・取得不能を伝える時は {"text":"本文","source":"照会したツール名"}。未照会ならsourceをmissingに替えて必要なツールを1つ指定。公開情報で提案が変わるなら検索の明示がなくてもsearch_webで確認。不要時・拒否時は検索せず、未実行で確認済みと言わない。';
+	'候補は記憶と履歴で確認。外出は条件に合う1件をsubjectにしsearch_web単独で公式の休業・時間・料金と予定を照合。天気自体の依頼だけforecastArea。制約と代案を保ち重複検索を避ける。行事の準備漏れはread_saved_document(行事名)とlist_collectionsを同時照会。取込明細はread_family_assetsのspendingで利用日・店・金額・回数を確認。CSV原本・品名は保持しない。0件・未登録・取得不能を伝える時は {"text":"本文","source":"照会したツール名"}。未照会ならsourceをmissingに替えて必要なツールを1つ指定。公開情報で提案が変わるなら検索の明示がなくてもsearch_webで確認。不要時・拒否時は検索せず、未実行で確認済みと言わない。';
 
 export const readToolsPrompt =
 	"確認への返事は元の依頼に補い同じ質問を繰り返さず照会。必要な過去の発言がなければsearch_threads、get_thread、search_conversationsで確認する。内部IDは出さない。単独指定以外の参照はまとめて選んでよい。照会結果で答える。変更や登録は行えない。変更の依頼にはメンションを付けるよう案内する。";

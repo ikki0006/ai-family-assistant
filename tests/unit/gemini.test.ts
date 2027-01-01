@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { answerWithSearch } from "../../src/application/conversation/answer-with-search";
+import { IncompleteGenerationError } from "../../src/application/ports/text-generator";
 import {
 	createGeminiTextGenerator,
 	createGeminiToolAgent,
@@ -356,3 +357,116 @@ it("keeps one final-only guard per source even with distinct arguments", async (
 	).rejects.toThrow();
 	expect(read).not.toHaveBeenCalled();
 });
+
+it.each([
+	"oversized",
+	"duplicate",
+	"second-limit",
+	"write",
+	"unknown",
+	"isolated",
+	"disallowed-web",
+	"late-write",
+])(
+	"reselects ordinary reads once without executing the rejected batch or inheriting write access (%s)",
+	async (variant) => {
+		const packet = (names: string[]) =>
+			Response.json({
+				candidates: [
+					{
+						finishReason: "STOP",
+						content: {
+							role: "model",
+							parts: names.map((name, i) => ({ functionCall: { name, id: String(i), args: {} } })),
+						},
+					},
+				],
+			});
+		const { run, ai } = binding(
+			Response.json({
+				candidates: [
+					{ finishReason: "STOP", content: { role: "model", parts: [{ text: "完了" }] } },
+				],
+			}),
+		);
+		const invalid = (
+			{
+				write: "save",
+				unknown: "unknown",
+				isolated: "document",
+				"disallowed-web": "search_web",
+			} as Record<string, string>
+		)[variant];
+		const rejected = variant === "oversized" ? ["a", "b", "c", "d"] : ["a", "a", invalid ?? "c"];
+		run
+			.mockResolvedValueOnce(packet(rejected))
+			.mockResolvedValueOnce(
+				packet(variant === "second-limit" ? rejected : [variant === "late-write" ? "save" : "b"]),
+			);
+		const read = vi.fn().mockResolvedValue("在庫");
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "準備してある物は？" }] },
+			[
+				...["a", "b", "c", "d"].map((name) => ({ name, description: "確認", read })),
+				{ name: "document", description: "資料", read, answerOnly: true },
+			],
+			[
+				{ name: "save", description: "登録" },
+				{ name: "update", description: "更新", afterRead: "b" },
+			],
+		);
+		if (variant === "oversized" || variant === "duplicate") {
+			expect(await task).toEqual({ text: "完了" });
+			expect(read).toHaveBeenCalledOnce();
+			const retry = run.mock.calls[1]?.[0].query;
+			expect(
+				retry.contents
+					.at(-1)
+					.parts.map((part: { functionResponse: { id: string } }) => part.functionResponse.id),
+			).toEqual(rejected.map((_, i) => String(i)));
+			expect(JSON.stringify(retry.tools)).not.toContain("save");
+			expect(JSON.stringify(run.mock.calls[2]?.[0].query.tools)).not.toContain("update");
+			expect(run).toHaveBeenCalledTimes(3);
+		} else {
+			await expect(task).rejects.toThrow();
+			expect(read).not.toHaveBeenCalled();
+			expect(run).toHaveBeenCalledTimes(invalid ? 1 : 2);
+		}
+	},
+);
+
+it.each([true, false])(
+	"distinguishes a truncated reply before parsing any tool calls (offered=%s)",
+	async (offered) => {
+		const { ai, run } = binding(
+			Response.json({
+				candidates: [
+					{
+						finishReason: "MAX_TOKENS",
+						content: { parts: [{ text: "途中" }, { functionCall: { name: "read", args: {} } }] },
+					},
+				],
+			}),
+		);
+		const read = vi.fn();
+		await expect(
+			createGeminiToolAgent(
+				ai,
+				"family",
+				undefined,
+				10000,
+			)(
+				{ system: "rules", messages: [{ role: "user", content: "確認" }] },
+				offered ? [{ name: "read", description: "確認", read }] : [],
+				[],
+			),
+		).rejects.toBeInstanceOf(IncompleteGenerationError);
+		expect(run).toHaveBeenCalledOnce();
+		expect(read).not.toHaveBeenCalled();
+	},
+);

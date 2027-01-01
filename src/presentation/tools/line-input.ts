@@ -159,6 +159,7 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 			kind: name,
 			...z
 				.strictObject({
+					forecastArea: z.boolean().optional(),
 					subject: z.string().trim().min(2).max(45).optional(),
 					availability: z
 						.strictObject({
@@ -167,6 +168,7 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 						})
 						.optional(),
 				})
+				.refine(({ forecastArea, subject }) => !forecastArea || !subject)
 				.parse(args),
 		} as const;
 	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };

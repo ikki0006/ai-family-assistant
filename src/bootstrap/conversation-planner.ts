@@ -57,6 +57,7 @@ import { agentPrompt, proposalPrompt } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
 import { departure } from "../domain/proactive/home";
+import { weatherScope, zones } from "../domain/proactive/weather";
 import { correctReminderClaim } from "../domain/reminders/review";
 import { type Candidate, type PriorItem, displayedOrder } from "../domain/threads/delivered-order";
 import { createSourceRepository } from "../infrastructure/github/source-repository";
@@ -74,6 +75,7 @@ import { currentCollectionReply, holidayReference } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
+import { forecastSource } from "./weather";
 
 import { proposeRule } from "./memory-rules";
 import { suggestJob } from "./suggest-job";
@@ -424,7 +426,8 @@ export class ConversationPlanner {
 		this.bindSources(job, route);
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
-		if (clarification) return preparedTurn({ answer: clarification }, latest.speaker);
+		if (clarification)
+			return preparedTurn({ answer: clarification, question: route.asksTarget }, latest.speaker);
 
 		if (proposeJob) return this.suggest(snapshot);
 		if (isCardAdvice(route)) return this.analyze(job, route, latest);
@@ -1072,6 +1075,28 @@ export class ConversationPlanner {
 			reads.push({ name: "read_family_assets", output });
 		return { ...input, messages: input.messages.filter((m) => m.content !== output) };
 	}
+	// Only expose an approved forecast label, never the household's location fields.
+	private async forecastArea(group: string) {
+		if (!this.env.DB) return;
+		const zone = weatherScope(await briefingSettings(this.env.DB, group).load());
+		if (zone && Object.hasOwn(zones, zone)) return zone;
+	}
+	private async lookupSource(group: string, forecastArea?: boolean) {
+		const day =
+			this.topic && this.notice
+				? this.store.threads.collectionDay(this.topic, this.notice, Date.now())
+				: undefined;
+		const forecast = forecastArea ? await this.forecastArea(group) : undefined;
+		if (forecastArea && !forecast)
+			return {
+				text: "天気を確認する地域を教えてください。市区町村だけで大丈夫です。",
+				choices: [],
+				question: true,
+			};
+		if (forecast && day)
+			return { text: "収集日と天気のどちらを確認しますか？", choices: [], question: true };
+		return { day, forecast };
+	}
 	private async searchAnswer(
 		input: GenerationInput,
 		deadline: number,
@@ -1085,10 +1110,9 @@ export class ConversationPlanner {
 		this.log.evidence("search_web", "selected");
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw Error("Missing search request");
-		const day =
-			this.topic && this.notice
-				? this.store.threads.collectionDay(this.topic, this.notice, Date.now())
-				: undefined;
+		const source = await this.lookupSource(job.groupId, plan.forecastArea);
+		if (source.text !== undefined) return source;
+		const { day, forecast } = source;
 		const previous = day
 			? [`練馬区 ごみ・資源 収集日程 ${day}`]
 			: this.searchConditions(snapshot, job, latest);
@@ -1105,7 +1129,8 @@ export class ConversationPlanner {
 				: undefined;
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
-		return answerWithSearch(
+		let included = false;
+		const result = await answerWithSearch(
 			this.searchInput(input, reads),
 			generator,
 			{
@@ -1113,14 +1138,17 @@ export class ConversationPlanner {
 					if (this.analysis && !(await this.analysis.current())) throw Error("Selection changed");
 					if (plan.subject && !(await reads.find((r) => r.name === "list_memories")?.current?.()))
 						throw Error("Memory changed");
+					if (forecast && (await this.forecastArea(job.groupId)) !== forecast)
+						throw Error("Weather area changed");
 					if (!webAllowed()) throw Error("External restriction");
 					this.log.tool("search_web");
+					if (forecast) return forecastSource(forecast);
 					return createTavilyWebSearch(key).search(query);
 				},
 			},
 			async () => {
 				if (!webAllowed()) return false;
-				if (local) return true;
+				if (local || forecast) return true;
 				const reserved = await this.reserve();
 				if (!reserved) this.log.unavailable("search");
 				return reserved;
@@ -1135,13 +1163,17 @@ export class ConversationPlanner {
 				namedOnly: this.namedOnly,
 				compare: !this.namedOnly && !!this.analysis?.merchants[1],
 				subject: plan.subject,
+				forecast: !!forecast,
 				onMiss: (position) => {
 					this.log.trace.miss = position;
 				},
 				onSelection: (requested, selected) => {
 					this.log.trace.selection = { requested, selected };
 				},
-				onEvidence: (stage) => this.log.evidence("search_web", stage),
+				onEvidence: (stage) => {
+					if (stage === "included") included = true;
+					this.log.evidence("search_web", stage);
+				},
 			},
 			day
 				? {
@@ -1161,6 +1193,10 @@ export class ConversationPlanner {
 				},
 			},
 		);
+		if (!forecast || !included) return result;
+		if ((await this.forecastArea(job.groupId)) !== forecast)
+			return { text: "天気の設定が変わりました。最新の地域で再確認が必要です。", choices: [] };
+		return { ...result, text: `設定地域（${zones[forecast][3]}）\n${result.text}` };
 	}
 }
 function retryRead(route: Routed, kind: string) {

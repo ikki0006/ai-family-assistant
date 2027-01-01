@@ -21,6 +21,7 @@ import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
+	forecast?: boolean | undefined;
 	checked?: string[] | undefined;
 	subject?: string | undefined;
 	constraints?: string[] | undefined;
@@ -203,6 +204,9 @@ async function searchTarget(
 		await generator.generate({
 			system:
 				SEARCH_QUERY_PROMPT +
+				(request?.forecast
+					? ' 場所の指定がなく設定地域の天気予報が必要ならqueryは"forecast"。特定の行き先があればnull。'
+					: "") +
 				(request?.constraints ? restrictionsPrompt : "") +
 				lookupPolicy(request),
 			messages: request
@@ -402,6 +406,7 @@ function parseTarget(raw: string, request?: SearchContext, subject?: string) {
 		if (covered === true) return { query: "", covered: true };
 		if (request?.constraints && publicLookup !== "necessary") return;
 
+		if (request?.forecast) return query === "forecast" ? { query } : undefined;
 		if (subject) {
 			if (publicName !== true) return;
 			// A previously researched facility is not a new candidate. A separate

@@ -3,10 +3,9 @@ export type DecisionQuestion =
 	| { type: "choice"; instructions: string; criteria: Record<string, string> };
 export interface DecisionRequest {
 	input: string;
-	questions: Record<
-		"directed_to_bot" | "should_participate" | "schedule_read" | "needs_history" | "thread",
-		DecisionQuestion
-	> & {
+	questions: Record<"schedule_read" | "needs_history" | "thread", DecisionQuestion> & {
+		directed_to_bot?: DecisionQuestion;
+		should_participate?: DecisionQuestion;
 		reply_quality?: DecisionQuestion;
 		relation?: DecisionQuestion;
 		intent?: DecisionQuestion;

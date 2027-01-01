@@ -806,7 +806,7 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 		need: "resume_analysis",
 	});
 	expect(run).toHaveBeenCalledOnce();
-	expect(run.mock.calls[0]?.[0].query.questions.directed_to_bot.type).toBe("choice");
+	expect(run.mock.calls[0]?.[0].query.questions.directed_to_bot?.type).toBe("choice");
 	const context = JSON.parse(run.mock.calls[0]?.[0].query.input);
 	expect(context.recent.map((m: { turn?: string }) => m.turn)).toEqual(["request", "answer"]);
 	expect(context.recent[context.replyToSelf.reply].speaker).toBe("bot");
@@ -840,7 +840,7 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 		decisionRequest({
 			...current,
 			recent: [message, current.recent[1] ?? message, { ...message, speaker: "other" }],
-		}).questions.directed_to_bot.type,
+		}).questions.directed_to_bot?.type,
 	).toBe("noul");
 	await expect(reply({ directed_to_bot: { choice: "invalid", confidence: 1 } })).rejects.toThrow();
 });
@@ -1198,7 +1198,7 @@ it("keeps the recipient question for the same speaker's pending exchange without
 		],
 	};
 	const request = decisionRequest(context);
-	expect(request.questions.directed_to_bot.type).toBe("choice");
+	expect(request.questions.directed_to_bot?.type).toBe("choice");
 	expect(request.questions.reply_quality).toBeUndefined();
 	const decide = vi.fn().mockResolvedValue({
 		...result,
@@ -1215,7 +1215,7 @@ it("keeps the recipient question for the same speaker's pending exchange without
 	});
 	for (const diff of [{ latest: false }, { improvement: true }, { thread: "other" }]) {
 		const other = { ...context, pending: { ...context.pending, ...diff } };
-		expect(decisionRequest(other).questions.directed_to_bot.type).toBe("noul");
+		expect(decisionRequest(other).questions.directed_to_bot?.type).toBe("noul");
 		expect(await routeConversation(other, { decide })).toEqual({ mode: "observe" });
 	}
 	for (const choice of ["family", "unclear"]) {
@@ -1714,4 +1714,34 @@ it("only bridges a weak follow-up on the owner's latest delivered question witho
 		expect(route.answered).toBeUndefined();
 		expect(route.tentative).toBeUndefined();
 	}
+});
+it("omits unsolicited intervention decisions for an explicitly addressed request only", async () => {
+	const direct = { ...input, passive: false };
+	const { run, ai } = binding();
+	const { directed_to_bot: _recipient, should_participate: _suggest, ...onlyRequested } = result;
+	run.mockResolvedValueOnce(Response.json({ answers: onlyRequested }));
+	const engine = createDecisionEngine(ai, "test");
+	expect((await routeConversation(direct, engine)).mode).toBe("respond");
+	const questions = run.mock.calls[0]?.[0].query.questions;
+	for (const key of ["directed_to_bot", "should_participate", "should_propose_job"])
+		expect(questions).not.toHaveProperty(key);
+	expect(questions).toHaveProperty("external");
+	expect(questions).toHaveProperty("thread");
+	run.mockResolvedValueOnce(Response.json({ answers: onlyRequested }));
+	await expect(routeConversation(input, engine)).rejects.toThrow();
+	expect(
+		decisionRequest({ ...direct, declinable: { button: "b", thread: "t" } }).questions
+			.directed_to_bot,
+	).toBeDefined();
+});
+it("keeps suggestions local even if an external hint contradicts a family-only request", async () => {
+	const route = await routeConversation(input, {
+		decide: async () => ({
+			...result,
+			should_participate: yes,
+			evidence: { choice: "local", confidence: 1 },
+			external: { choice: "normal", confidence: 1 },
+		}),
+	});
+	expect(route).toMatchObject({ mode: "suggest", external: "local" });
 });

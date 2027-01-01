@@ -668,7 +668,7 @@ function client(agent: FamilyConversationAgent) {
 								answers: {
 									relation: { choice: "independent", confidence: 1 },
 									directed_to_bot:
-										req.query.questions.directed_to_bot.type === "choice"
+										req.query.questions.directed_to_bot?.type === "choice"
 											? { choice: direct ? "assistant" : "family", confidence: 1 }
 											: { noul: Number(direct), confidence: 1 },
 									should_participate: no,

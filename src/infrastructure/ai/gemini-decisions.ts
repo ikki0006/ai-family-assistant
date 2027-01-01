@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DecisionEngine } from "../../application/ports/decision-engine";
+import type { DecisionEngine, DecisionRequest } from "../../application/ports/decision-engine";
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 import { infer } from "./inference-retry";
@@ -18,11 +18,13 @@ const continuation = z
 		noul: choice === "assistant" ? confidence : 0,
 		confidence,
 	}));
-const resultSchema = (directed: typeof binary | typeof continuation) =>
+// Unasked questions confer no authority. Missing requested answers still fail.
+const inactive = { noul: 0, confidence: 0 };
+const resultSchema = (directed: typeof binary | typeof continuation | undefined, passive = true) =>
 	z.object({
 		answers: z.object({
-			directed_to_bot: directed,
-			should_participate: binary,
+			directed_to_bot: directed ?? binary.default(inactive),
+			should_participate: passive ? binary : binary.default(inactive),
 			schedule_read: binary,
 			should_propose_job: binary.optional(),
 			improvement_request: binary.optional(),
@@ -48,7 +50,16 @@ const resultSchema = (directed: typeof binary | typeof continuation) =>
 		}),
 	});
 
-const results = { noul: resultSchema(binary), choice: resultSchema(continuation) };
+const results = {
+	noul: resultSchema(binary),
+	choice: resultSchema(continuation),
+	explicit: resultSchema(undefined, false),
+	decline: resultSchema(binary, false),
+};
+function responseSchema({ directed_to_bot, should_participate }: DecisionRequest["questions"]) {
+	if (should_participate) return results[directed_to_bot?.type ?? "noul"];
+	return directed_to_bot ? results.decline : results.explicit;
+}
 export function createDecisionEngine(
 	ai: Pick<Ai, "gateway">,
 	gatewayId: string,
@@ -84,7 +95,7 @@ export function createDecisionEngine(
 				checkResponse(response, log);
 				const raw = await response.json<{ usageMetadata?: unknown }>();
 				log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
-				return results[request.questions.directed_to_bot.type].parse(raw).answers;
+				return responseSchema(request.questions).parse(raw).answers;
 			} catch (error) {
 				if (signal.aborted) log?.failure("llm_timeout");
 				if (error instanceof z.ZodError || error instanceof SyntaxError)

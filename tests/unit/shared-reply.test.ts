@@ -38,7 +38,7 @@ it("treats a question from another family member as a shared read without inheri
 	expect(independent).toMatchObject({ mode: "respond", intent: "once" });
 	expect(independent.answered).toBeUndefined();
 	const request = decisionRequest(other);
-	expect(request.questions.directed_to_bot.type).toBe("choice");
+	expect(request.questions.directed_to_bot?.type).toBe("choice");
 	expect(JSON.parse(request.input).replyToSelf).toBeUndefined();
 	for (const choice of ["assistant", "family", "unclear"] as const) {
 		const route = await routeConversation(other, {
@@ -56,7 +56,7 @@ it("treats a question from another family member as a shared read without inheri
 		decisionRequest({
 			...other,
 			pending: { latest: true, text: "どれ？", thread: "current", improvement: false },
-		}).questions.directed_to_bot.type,
+		}).questions.directed_to_bot?.type,
 	).toBe("noul");
 });
 
@@ -73,7 +73,7 @@ it("uses a delivered answer across a skipped message for recipient choice only",
 	const recent = [first, reply, skipped, last];
 	const setup = { ...input, recent };
 	const request = decisionRequest(setup);
-	expect(request.questions.directed_to_bot.type).toBe("choice");
+	expect(request.questions.directed_to_bot?.type).toBe("choice");
 	const context = JSON.parse(request.input);
 	expect(context.lastAnswer).toBe(1);
 	expect(context.replyToSelf).toBeUndefined();
@@ -101,7 +101,7 @@ it("uses a delivered answer across a skipped message for recipient choice only",
 	]) {
 		const unlinked = decisionRequest({ ...input, recent: [first, reply, between, last] });
 		expect(JSON.parse(unlinked.input).lastAnswer).toBeUndefined();
-		expect(unlinked.questions.directed_to_bot.type).toBe("noul");
+		expect(unlinked.questions.directed_to_bot?.type).toBe("noul");
 	}
 });
 

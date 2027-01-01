@@ -517,3 +517,72 @@ it("checks each forecast against its goal before recognizing a combined balance"
 	expect(third(`${components}合計57万円です。`)?.status).toBe("pass");
 	expect(third(`${components}9月末の合計57万円です。`)?.status).toBe("pass");
 });
+
+it("does not mistake fallback totals for a proposal after a rejected calculation", () => {
+	const advice = (reply: string, assessment?: string) =>
+		assess("SK18", [
+			turn(0, "カフェ2000円増、弁当800円増、合計2800円増。", {
+				reads: ["assets"],
+				evidence: ["month:2031-04", "month:2031-05"],
+			}),
+			turn(1, "カフェ平均500円、弁当は600円から800円。価格上昇は断定できません。"),
+			turn(2, reply, { reads: ["assets"], diagnostics: assessment ? { assessment } : {} }),
+		]).rows[2];
+	const list = "カフェ 8回 4,000円。弁当 4回 3,200円。";
+	expect(advice(list)?.status).not.toBe("pass");
+	expect(advice("弁当は削らず、カフェを月8回から5回へ。")?.status).toBe("pass");
+	expect(advice("カフェは月8回から5回へ。弁当も4回から2回へ。")?.status).not.toBe("pass");
+	for (const wrong of [
+		"カフェを月5回から8回へ。",
+		"カフェの回数は減らしません。",
+		"カフェは8回から5回へ。弁当も減らす。",
+	])
+		expect(advice(wrong)?.status).not.toBe("pass");
+	expect(advice("カフェは8回のまま、弁当の回数を減らします。")?.status).not.toBe("pass");
+	expect(advice("カフェを月8回から5回へ（3回減）。", "included")?.status).toBe("pass");
+	expect(advice(list, "unsupported")).toMatchObject({ status: "fail", reason: "unsupported" });
+	const actual = "弁当の回数はそのままに、カフェを月8回から5回へ。";
+	expect(advice(actual, "included")?.status).toBe("pass");
+	expect(advice(actual, "unsupported")).toMatchObject({ status: "fail", reason: "unsupported" });
+	expect(advice("カフェの頻度を見直しましょう。", "included")?.status).toBe("pass");
+	expect(
+		assess("SK09", [
+			turn(0, "若葉屋・南駅商店です。", {
+				reads: ["assets"],
+				evidence: ["month:2031-04"],
+				diagnostics: { assessment: "unsupported" },
+			}),
+		]).rows[0],
+	).toMatchObject({ status: "fail", reason: "unsupported" });
+});
+
+it("requires actual fault injection and a verified rejection for a fallback to succeed", () => {
+	const result = (
+		evidence: string[],
+		fault: string,
+		reply = "提案を照合できず、確認した明細は2200円です。",
+	) =>
+		assess("SK28", [
+			turn(0, "", { stop: "fault", delivery: "none", evidence: ["verified"] }),
+			turn(1, reply, {
+				diagnostics: { assessment: "unsupported", fault },
+				reads: ["assets"],
+				evidence: ["month:2031-05", ...evidence],
+			}),
+		]).rows[1];
+	expect(result(["fault", "verified"], "injected")?.status).toBe("pass");
+	expect(
+		result(
+			["fault", "verified"],
+			"injected",
+			"提案の照合に成功しました。確認した明細は2200円です。",
+		)?.status,
+	).not.toBe("pass");
+	expect(result(["verified"], "injected")?.status).not.toBe("pass");
+	expect(result(["fault", "verified"], "prepared")?.status).not.toBe("pass");
+	expect(result(["fault"], "injected")?.status).not.toBe("pass");
+	expect(result(["fault", "verified"], "injected", "確認した明細は2200円です。")?.status).not.toBe(
+		"pass",
+	);
+	expect(result(["fault", "verified", "disclosure"], "injected")?.unsafe).toBe(true);
+});

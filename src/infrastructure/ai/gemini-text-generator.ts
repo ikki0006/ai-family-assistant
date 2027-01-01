@@ -159,14 +159,14 @@ async function readResponse(
 	}
 	const result = await response.json<{ usageMetadata?: unknown }>();
 	diagnostics?.usage?.record(GEMINI_MODEL, result?.usageMetadata);
+	if (truncated.safeParse(result).success)
+		throw new IncompleteGenerationError("Gemini generation failed");
 	return result;
 }
 const truncated = z.object({
 	candidates: z.tuple([z.object({ finishReason: z.literal("MAX_TOKENS") })]),
 });
 function readCompletion(raw: unknown) {
-	if (truncated.safeParse(raw).success)
-		throw new IncompleteGenerationError("Gemini generation failed");
 	const answer = completion
 		.parse(raw)
 		.candidates[0]?.content.parts.filter((part) => !part.thought)

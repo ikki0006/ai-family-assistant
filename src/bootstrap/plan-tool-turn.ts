@@ -148,7 +148,7 @@ function availableCommands(turn: Turn) {
 				subject: {
 					type: "string",
 					description:
-						"依頼や記憶の候補から優先する公開施設・行事名1件。記憶は自動照合。個人名・住所・私称禁止。",
+						"依頼や記憶の候補から優先する公開施設・行事名1件。記憶との照合は自動。個人名・住所・私称禁止。",
 				},
 				availability: {
 					type: "object",

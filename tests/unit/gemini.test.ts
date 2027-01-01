@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { answerWithSearch } from "../../src/application/conversation/answer-with-search";
+import { IncompleteGenerationError } from "../../src/application/ports/text-generator";
 import {
 	createGeminiTextGenerator,
 	createGeminiToolAgent,
@@ -436,5 +437,36 @@ it.each([
 			expect(read).not.toHaveBeenCalled();
 			expect(run).toHaveBeenCalledTimes(invalid ? 1 : 2);
 		}
+	},
+);
+
+it.each([true, false])(
+	"distinguishes a truncated reply before parsing any tool calls (offered=%s)",
+	async (offered) => {
+		const { ai, run } = binding(
+			Response.json({
+				candidates: [
+					{
+						finishReason: "MAX_TOKENS",
+						content: { parts: [{ text: "途中" }, { functionCall: { name: "read", args: {} } }] },
+					},
+				],
+			}),
+		);
+		const read = vi.fn();
+		await expect(
+			createGeminiToolAgent(
+				ai,
+				"family",
+				undefined,
+				10000,
+			)(
+				{ system: "rules", messages: [{ role: "user", content: "確認" }] },
+				offered ? [{ name: "read", description: "確認", read }] : [],
+				[],
+			),
+		).rejects.toBeInstanceOf(IncompleteGenerationError);
+		expect(run).toHaveBeenCalledOnce();
+		expect(read).not.toHaveBeenCalled();
 	},
 );

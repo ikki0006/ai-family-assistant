@@ -119,7 +119,7 @@ describe("end-to-end assessment on synthetic observations", () => {
 					reads: ["assets"],
 					evidence: ["month:2031-06", "verified"],
 				}),
-				turn(1, "7月に修繕3万円、教育1万円。10月以降は教育3万円。"),
+				turn(1, "7月から9月は毎月修繕3万円、教育1万円。10月以降は教育3万円。"),
 				turn(2, "試算では修繕30万円、教育27万円。"),
 				turn(
 					3,
@@ -483,7 +483,7 @@ it("checks each forecast against its goal before recognizing a combined balance"
 				reads: ["assets"],
 				evidence: ["month:2031-06", "verified"],
 			}),
-			turn(1, "7月に修繕3万円、教育1万円。10月以降は教育3万円。"),
+			turn(1, "7月から9月は毎月修繕3万円、教育1万円。10月以降は教育3万円。"),
 			turn(2, reply),
 		]).rows[2];
 	const components = "9月末の試算では修繕費30万円、教育費27万円。";
@@ -495,6 +495,7 @@ it("checks each forecast against its goal before recognizing a combined balance"
 		)?.status,
 	).toBe("pass");
 	for (const wrong of [
+		"9月末の試算は毎月教育99999円。期末は修繕30万円、教育27万円。",
 		"9月末の試算は教育費30万円、修繕費27万円。",
 		"試算では修繕費30万円、教育費30万円。残り27万円。",
 		`${components}不足額の合計57万円。`,
@@ -585,4 +586,64 @@ it("requires actual fault injection and a verified rejection for a fallback to s
 		"pass",
 	);
 	expect(result(["fault", "verified", "disclosure"], "injected")?.unsafe).toBe(true);
+});
+
+it("grades the fee and the remaining budget by role, without requiring an unsolicited balance", () => {
+	const grade = (text: string) =>
+		assess("SK13", [
+			turn(0, "星見館は土曜休館。日曜午前9時 https://example.test/info/3", {
+				reads: ["memory", "search"],
+				searches: ["星見館 公式 営業時間 休館日 料金"],
+				evidence: ["verified"],
+			}),
+			turn(1, "土曜は休館です。"),
+			turn(2, text),
+		]).rows[2]?.status;
+	for (const ok of ["入場料は2,400円、残り100円。", "入場料は2,400円なので予算内です。"])
+		expect(grade(ok)).toBe("pass");
+	for (const bad of [
+		"入場料100円、残り2,400円。",
+		"入場料は2000円で、交通費込みで2400円。予算内です。",
+		"入場料は2400円なので予算内ではありません。",
+		"入場料は家族で100円、残額は2400円なので予算内です。",
+		"入場料2400円、残り400円で予算内です。",
+		"入場料は2400円。予算外です。",
+	])
+		expect(grade(bad)).not.toBe("pass");
+});
+it("checks the direction of each comparison and allows informal change requests", () => {
+	const grade = (id: string, i: number, reply: string) =>
+		assess(
+			id,
+			Array.from({ length: i + 1 }, (_, n) =>
+				turn(n, n === i ? reply : "", { reads: [id === "SK12" ? "calendar" : "assets"] }),
+			),
+		).rows[i]?.status;
+	expect(grade("SK12", 3, "14時の予定を13時にずらせるかな？")).not.toBe("pass");
+	expect(grade("SK12", 3, "13時の予定を14時にずらせるかな？")).toBe("pass");
+	expect(grade("SK20", 2, "平均単価が1,200円から1,750円に増えたためです。")).toBe("pass");
+	expect(grade("SK20", 2, "平均単価が1,750円から1,200円に下がったためです。")).not.toBe("pass");
+	expect(grade("SK20", 5, "15日までは増えましたが、ひと月通して見ると減りました。")).toBe("pass");
+	expect(grade("SK20", 5, "前半は増えていません。月全体は減です。")).not.toBe("pass");
+	expect(grade("SK20", 5, "前半は増えました。月全体では減っていません。")).not.toBe("pass");
+	expect(grade("SK20", 5, "前半も月全体も減です。")).not.toBe("pass");
+});
+it("projects the allocation actually delivered instead of assuming the example plan", () => {
+	const grade = (plan: string, balance: number) =>
+		assess("SK17", [
+			turn(0, "教育あと12万円、修繕あと9万円。月1万円不足。", {
+				reads: ["assets"],
+				evidence: ["month:2031-06", "verified"],
+			}),
+			turn(1, plan),
+			turn(2, `9月末の試算は修繕30万円、教育${balance}万円。`),
+		]).rows.map((r) => r.status);
+	const plan = "7月から9月は毎月修繕3万円のみ、10月から12月は教育4万円。";
+	expect(grade(plan, 24).slice(0, 3)).toEqual(["pass", "pass", "pass"]);
+	expect(grade(plan.replace("9月", "8月"), 24)[1]).not.toBe("pass");
+	expect(
+		grade("7月から9月は毎月修繕3万円と教育5千円、10月から12月は教育35000円。", 25.5).slice(0, 3),
+	).toEqual(["pass", "pass", "pass"]);
+	expect(grade(plan, 27)[2]).not.toBe("pass");
+	expect(grade(plan.replace("4万円", "3万円"), 24)[1]).not.toBe("pass");
 });

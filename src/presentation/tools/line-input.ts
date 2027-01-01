@@ -157,7 +157,17 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 	if (name === "search_web")
 		return {
 			kind: name,
-			compare: z.strictObject({ compare: z.boolean().optional() }).parse(args).compare === true,
+			...z
+				.strictObject({
+					subject: z.string().trim().min(2).max(45).optional(),
+					availability: z
+						.strictObject({
+							start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+							days: z.number().int().min(1).max(31),
+						})
+						.optional(),
+				})
+				.parse(args),
 		} as const;
 	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };
 	z.strictObject({}).parse(args);

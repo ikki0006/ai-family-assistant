@@ -58,7 +58,10 @@ function appendFinding(
 			);
 	} else {
 		const amount = selected ? `（${yen(selected.yen)}）` : "";
-		lines.push(`${evidence.subject}${amount}は費目を絞り込めないため保留です。`);
+		const reason = evidence.mixed
+			? "複合施設で、どの店舗で何を買ったか特定できない"
+			: "費目を絞り込めない";
+		lines.push(`${evidence.subject}${amount}は${reason}ため保留です。`);
 	}
 	if (evidence.url) lines.push(evidence.at, evidence.url);
 }

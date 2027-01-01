@@ -19,6 +19,7 @@ import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
 
 type SearchContext = {
+	subject?: string | undefined;
 	constraints?: string[] | undefined;
 	previous: string[];
 	onSelection?: (requested: number, selected: number) => void;
@@ -44,7 +45,7 @@ function publicMerchant(value: string) {
 	)
 		return;
 	if (
-		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|工房|商店|ホテル|交通|鉄道|電鉄|パーク|館|ビル$|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
+		!/(?:店|堂|モール|商事|センター|スーパー|ストア|市場|百貨店|マート|商会|カフェ|書房|食房|薬局|工房|商店|ホテル|交通|鉄道|電鉄|パーク|館|公園|広場|動物園|ビル$|株式会社|コープ|焼肉|ラーメン|コンビニ)/u.test(
 			name,
 		)
 	)
@@ -98,10 +99,34 @@ async function business(
 	}
 }
 
+function verifiedSubject(name: string, local?: InternalEvidence) {
+	const safe = publicMerchant(name);
+	if (!safe) return;
+	try {
+		const { facts } = JSON.parse(
+			local?.reads.find((r) => r.name === "list_memories")?.output ?? "",
+		);
+		if (!Array.isArray(facts)) return;
+		const origins = facts
+			.flatMap((f) => (typeof f?.text === "string" ? [f.text.normalize("NFKC") as string] : []))
+			.filter((s) => s.includes(safe));
+		if (
+			!origins.length ||
+			origins.some((s) =>
+				/非公開|私称|仮称|秘密|内緒|個人宅|自宅|私的|検索禁止|外部|検索しない|調べない/.test(s),
+			)
+		)
+			return;
+		return { name: safe, origins };
+	} catch {
+		return;
+	}
+}
 async function searchTarget(
 	generator: TextGenerator,
 	input: GenerationInput,
 	request?: SearchContext,
+	local?: InternalEvidence,
 ): Promise<
 	{ query: string; covered?: boolean; subject?: string; other?: string | undefined } | undefined
 > {
@@ -112,8 +137,27 @@ async function searchTarget(
 			request.compare,
 			request.onSelection,
 			request.constraints,
-			request.constraints ? request.latest : undefined,
+			request.constraints || request.compare ? request.latest : undefined,
 		);
+	if (request?.subject) {
+		const subject = verifiedSubject(request.subject, local);
+		if (!subject) return;
+		const raw = await generator.generate({
+			system: `${SEARCH_QUERY_PROMPT} 原文originsから公開施設であることと外部送信の拒否や制限がないことを確認。施設名が公知で、質問に必要な公式情報が未確認であれば {"publicName":true}。私称や不明なら {}。${request.constraints ? restrictionsPrompt : ""}`,
+			messages: [
+				{
+					role: "user",
+					content: JSON.stringify({
+						latest: request.latest,
+						subject,
+						constraints: request.constraints,
+					}),
+				},
+			],
+		});
+		const target = parseTarget(raw, !!request.constraints, subject.name);
+		return target;
+	}
 	return parseTarget(
 		await generator.generate({
 			system: SEARCH_QUERY_PROMPT + (request?.constraints ? restrictionsPrompt : ""),
@@ -170,7 +214,7 @@ export async function answerWithSearch(
 	}
 	const target = official
 		? { reader: official, subject: undefined }
-		: await searchTarget(generator, input, request);
+		: await searchTarget(generator, input, request, local);
 	if (!target) {
 		if (proposal) return unavailable("公開情報だけで安全に検索できる対象を絞れませんでした。");
 		return {
@@ -280,17 +324,20 @@ function withEvidence(
 	);
 }
 
-function parseTarget(raw: string, review = false) {
+function parseTarget(raw: string, review = false, subject?: string) {
 	try {
-		const { query, covered, publicLookup } = JSON.parse(
+		const { query, covered, publicLookup, publicName } = JSON.parse(
 			raw.replace(/^```(?:json)?\s*|\s*```$/g, ""),
 		) as {
 			query?: unknown;
+			publicName?: unknown;
 			publicLookup?: unknown;
 			covered?: unknown;
 		};
 		if (covered === true) return { query: "", covered: true };
 		if (review && publicLookup !== "necessary") return;
+		if (subject)
+			return publicName === true ? { query: `${subject} 公式 営業時間 休館日 料金` } : undefined;
 		if (
 			typeof query === "string" &&
 			query.trim() &&

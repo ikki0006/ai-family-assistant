@@ -26,7 +26,7 @@ export async function directInquiry(
 		case "forget":
 			return deps.forget ? deps.forget() : { answer: "今は記憶を確認できません。" };
 		case "memories":
-			return deps.memory ? { commit: deps.memory } : { answer: "今は記憶を確認できません。" };
+			return deps.memory ? { read: deps.memory } : { answer: "今は記憶を確認できません。" };
 		case "tools":
 		case "schedule_tools":
 			return { answer: scheduleHelp(intent === "tools", deps.search, deps.calendar) };

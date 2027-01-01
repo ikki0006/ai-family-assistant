@@ -60,3 +60,50 @@ it("keeps a separate source and result per merchant without declaring a checked 
 	expect(text).not.toContain("今回調べていないため保留");
 	expect(text).toContain("https://example.test/second");
 });
+
+import { completeSearchReads } from "../../src/application/agent/verified-reply";
+import { estimateRemainder } from "../../src/application/balances/spending-advice";
+it("computes only the chosen subset from the same verified report", () => {
+	const rows = [
+		{ shop: "朝の店", yen: 4600, remainingIfClassified: 1400 },
+		{ shop: "夕の店", yen: 1400, remainingIfClassified: 4600 },
+	];
+	expect(estimateRemainder(rows, [0], 6000)).toContain("1,400円");
+	expect(estimateRemainder(rows, [1, 0], 6000)).toContain("残りは0円");
+	expect(estimateRemainder(rows, [0, 0], 6000)).toBeUndefined();
+	expect(estimateRemainder(rows, [1, 0], 6010)).toBeUndefined();
+	expect(estimateRemainder(rows, [2], 6000)).toBeUndefined();
+});
+it.each(["複合施設ではない", "隣のビルは複合施設です。", "複合施設ではありません"])(
+	"keeps unverified explanations tentative (%s)",
+	(content) => {
+		const rows = [{ ...ref, content }];
+		expect(publicEvidence(shop.shop, "today", rows, "{}")).not.toHaveProperty("mixed");
+		expect(
+			publicEvidence(shop.shop, "today", [...rows, { ...ref, content: "複合施設です。" }], "{}"),
+		).not.toHaveProperty("mixed");
+	},
+);
+it("keeps independent evidence when the calendar is unavailable", async () => {
+	const result = await completeSearchReads(
+		{ input: { system: "", messages: [] } },
+		[{ name: "list_memories", output: "verified" }],
+		[{ name: "list_memories", read: async () => "verified", description: "" }],
+		{ subject: "森の広場", availability: { start: "2030-06-01", days: 2 } },
+	);
+	expect(result?.[0]?.output).toBe("verified");
+	expect(result?.[1]?.output).toContain("unavailable");
+	expect(result?.[1]?.unavailable).toBe(true);
+	expect(await result?.[0]?.current?.()).toBe(true);
+});
+
+it("does not turn a single label into a proposal when sources disagree about mixed use", () => {
+	const finding = publicEvidence(
+		shop.shop,
+		"today",
+		[ref, { ...ref, content: "複合施設です。" }],
+		supported,
+	);
+	expect(finding).not.toHaveProperty("fact");
+	expect(finding).not.toHaveProperty("mixed");
+});

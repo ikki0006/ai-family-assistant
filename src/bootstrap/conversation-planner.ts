@@ -168,7 +168,7 @@ export class ConversationPlanner {
 	correctedSearch = false;
 	rateLimited = false;
 	isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {
-		return generated && !plan.operation && !plan.commit && !this.referenceOnly();
+		return generated && !plan.operation && !plan.commit && !plan.read && !this.referenceOnly();
 	}
 	private referenceOnly() {
 		return (
@@ -178,7 +178,7 @@ export class ConversationPlanner {
 			this.calendarProposal ||
 			this.documentStamp !== undefined ||
 			this.preview ||
-			!!this.assetCommit
+			!!this.assetRead
 		);
 	}
 	private memoryRead = false;
@@ -188,7 +188,7 @@ export class ConversationPlanner {
 	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
 	private spendingDetail = false;
 	private directed = false;
-	private assetCommit?: () => Promise<string>;
+	private assetRead?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
 	private calendarCurrent?: () => Promise<boolean>;
@@ -362,7 +362,7 @@ export class ConversationPlanner {
 
 		return preparedTurn(
 			{
-				commit: async () =>
+				read: async () =>
 					(await data.current())
 						? data.checkedAnswer(response.answer, () => {
 								this.log.trace.ungrounded = true;
@@ -417,8 +417,8 @@ export class ConversationPlanner {
 		const inquiry = directIntent(route.intent);
 		if (inquiry) return this.prepareInquiry(job, latest, inquiry);
 		const reply = await this.prepareReply(job, route);
-		if (this.assetCommit && reply?.generated)
-			return preparedTurn({ commit: this.assetCommit }, latest.speaker);
+		if (this.assetRead && reply?.generated)
+			return preparedTurn({ read: this.assetRead }, latest.speaker);
 		if ((this.usedCalendar || this.documentStamp !== undefined) && reply?.generated)
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
 		if (mode !== "suggest" && reply && this.isPlainAnswer(reply.generated, reply))
@@ -678,7 +678,7 @@ export class ConversationPlanner {
 				const tool = this.assetTool(job, latest);
 				if (!tool) return;
 				await tool.read({ view });
-				if (this.assetCommit) return { commit: this.assetCommit };
+				if (this.assetRead) return { read: this.assetRead };
 			},
 			forget:
 				db && latest.speaker !== "unknown"
@@ -731,7 +731,7 @@ export class ConversationPlanner {
 			job.groupId,
 			latest.text,
 			(commit) => {
-				this.assetCommit = async () => {
+				this.assetRead = async () => {
 					this.log.tool("read_family_assets");
 					this.log.evidence("read_family_assets", "selected");
 					const result = await commit();
@@ -883,7 +883,7 @@ export class ConversationPlanner {
 			allowRecovery,
 			settings: route.intent === "preferences",
 			readOnly,
-			compareMerchants: this.analysis?.merchants[1] !== undefined,
+			monthly: !!this.analysis,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
 			calendar: calendar
 				? (intent) => {
@@ -911,8 +911,8 @@ export class ConversationPlanner {
 			localOnly: this.blockExternalTools(),
 			...(this.webEnabled(route)
 				? {
-						search: (reads, compare) =>
-							this.searchAnswer(context(instructions), deadline, route, job, reads, compare),
+						search: (reads, plan) =>
+							this.searchAnswer(context(instructions), deadline, route, job, reads, plan),
 					}
 				: {}),
 			allowImprovement:
@@ -991,7 +991,7 @@ export class ConversationPlanner {
 					instructions: this.analysis
 						? [
 								...instructions,
-								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定は区別し、検索は必要な業種確認だけ。検索なしで分類を提案する場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"理由と次の行動"}]} のJSONのみを返す。idは今回のshopsから選び、金額は書かない。',
+								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。未確定の公開店名を調べると分類を進められる場合、まずsearch_web。分類提案や仮の残額を答える場合は {"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。金額はアプリで再計算する。',
 							]
 						: this.spendingDetail
 							? [...instructions, monthlyReadPrompt]
@@ -1052,7 +1052,7 @@ export class ConversationPlanner {
 		route: Routed,
 		job: GenerationJob,
 		reads: import("../application/agent/run-agent").ReadEvidence[],
-		compare: boolean,
+		plan: import("../application/agent/run-agent").SearchPlan,
 	) {
 		const { snapshot } = route;
 		this.searched = true;
@@ -1084,7 +1084,9 @@ export class ConversationPlanner {
 			generator,
 			{
 				search: async (query) => {
-					if (this.namedOnly && !(await this.analysis?.current())) throw Error("Selection changed");
+					if (this.analysis && !(await this.analysis.current())) throw Error("Selection changed");
+					if (plan.subject && !(await reads.find((r) => r.name === "list_memories")?.current?.()))
+						throw Error("Memory changed");
 					if (!webAllowed()) throw Error("External restriction");
 					this.log.tool("search_web");
 					return createTavilyWebSearch(key).search(query);
@@ -1103,7 +1105,8 @@ export class ConversationPlanner {
 				constraints: this.review?.texts,
 				latest: latest.text,
 				...this.publicContext(route, job),
-				compare: compare && !!this.analysis,
+				compare: !this.namedOnly && !!this.analysis?.merchants[1],
+				subject: plan.subject,
 				onMiss: (position) => {
 					this.log.trace.miss = position;
 				},
@@ -1125,7 +1128,8 @@ export class ConversationPlanner {
 				reads,
 				...(this.analysis ? { assess: this.analysis.assess } : {}),
 				included: () => {
-					for (const item of reads) this.log.evidence(item.name, "included");
+					for (const item of reads)
+						this.log.evidence(item.name, item.unavailable ? "failed" : "included");
 				},
 			},
 		);
@@ -1221,6 +1225,7 @@ function generationFailure(error: unknown) {
 	return "今は回答を作れませんでした。少し待ってから、もう一度話しかけてください。";
 }
 export function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
+	if (plan.read && (plan.commit || plan.operation)) throw Error("Conflicting read and change");
 	return {
 		reconfirm,
 		answer: plan.answer ?? "",
@@ -1228,6 +1233,7 @@ export function preparedTurn(plan: TurnPlan, owner: string, reconfirm = false) {
 		question: plan.question,
 		generated: true,
 		operation: plan.operation,
+		read: plan.read,
 		commit: plan.commit,
 		listVersion: plan.listVersion ?? 0,
 		owner,

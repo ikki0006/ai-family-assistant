@@ -49,7 +49,7 @@ export function organizationCandidates(facts: MemoryFact[], text: string): Memor
 	const terms = new Set(chars.slice(0, -1).map((c, i) => c + (chars[i + 1] ?? "")));
 	return [...facts]
 		.map((f) => ({ f, score: [...terms].filter((t) => f.text.includes(t)).length }))
-		.sort((a, b) => b.score - a.score || b.f.updatedAt - a.f.updatedAt)
+		.sort((a, b) => b.score - a.score || b.prior - a.prior || b.f.updatedAt - a.f.updatedAt)
 		.slice(0, 8)
 		.map((v) => v.f);
 }
@@ -80,13 +80,19 @@ export function relevantMemories(
 	text: string,
 	owner: string | null,
 	now: number,
+	previous = "",
 ) {
 	const terms = tokens(text);
-	if (!terms.size) return [];
+	const prior = tokens(previous);
+	if (!terms.size && !prior.size) return [];
 	return scopedFacts(facts, owner, now)
-		.map((f) => ({ f, score: [...tokens(f.text)].filter((t) => terms.has(t)).length }))
-		.filter((v) => v.score > 0)
-		.sort((a, b) => b.score - a.score || b.f.updatedAt - a.f.updatedAt)
+		.map((f) => {
+			const keys = [...tokens(f.text)];
+			const score = keys.filter((t) => terms.has(t)).length;
+			return { f, score, prior: keys.filter((t) => prior.has(t)).length };
+		})
+		.filter((v) => v.score > 0 || v.prior > 0)
+		.sort((a, b) => b.score - a.score || b.prior - a.prior || b.f.updatedAt - a.f.updatedAt)
 		.slice(0, 8)
 		.map((v) => v.f);
 }

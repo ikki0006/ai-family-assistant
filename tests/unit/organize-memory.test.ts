@@ -249,6 +249,13 @@ it("limits facts in replies but keeps the prior subject and key available to the
 	expect(relevantMemories(facts, "明日の外出は？", "person-a", now)).toEqual([]);
 	expect(relevantMemories(facts, "夕食の相談", "person-a", now)).toEqual([original]);
 	expect(relevantMemories(facts, "夕食", null, now)).toEqual([]);
+	const place = { ...original, id: "m2", text: "展示館へは徒歩で行く" };
+	expect(relevantMemories(facts, "何時だっけ", "person-a", now, "夕食")).toEqual([original]);
+	expect(relevantMemories([...facts, place], "展示館", "person-a", now, "夕食")).toEqual([
+		place,
+		original,
+	]);
+	expect(relevantMemories(facts, "何時だっけ", null, now, "夕食")).toEqual([]);
 	const prior = organizationCandidates([original], "今後は18時にするよ");
 	expect(prior).toEqual([original]);
 	const corrected = { ...update, text: "普段の夕食は18時" };

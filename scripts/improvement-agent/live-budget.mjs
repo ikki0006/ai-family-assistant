@@ -103,7 +103,18 @@ export function liveBudget(config, model, fetcher = fetch) {
 		await checkBudget(config, meter, fetcher, model === "scenario" ? spent + bound : meter.reserve);
 		meter.reason = "Gatewayの制限・通信失敗または使用量異常";
 		meter.calls++;
-		const result = await requestModel(config, requested, body, decision ? 5000 : 30000, fetcher);
+		const result = await requestModel(
+			config,
+			requested,
+			body,
+			decision ? 5000 : 30000,
+			fetcher,
+		).catch((error) => {
+			const status = /^Gateway request failed \(([45]\d{2})\)$/.exec(error?.message)?.[1];
+			meter.reason = status ? `評価Gateway HTTP ${status}` : "評価Gatewayの通信・応答形式エラー";
+			throw Error();
+		});
+		meter.reason = "評価モデルの使用量を確認できません";
 		spent += checkUsage(requested, result, bound);
 		meter.reason = "";
 		return result;

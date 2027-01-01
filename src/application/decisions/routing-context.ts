@@ -25,7 +25,13 @@ export interface RoutingInput {
 	quotedBot?: string;
 	// Opaque button data stays on the server, outside routingContext.
 	declinable?: { thread: string; button: string } | undefined;
-	pending?: { text: string; improvement: boolean; thread: string; latest?: boolean };
+	pending?: {
+		text: string;
+		improvement: boolean;
+		thread: string;
+		latest?: boolean;
+		explained?: boolean;
+	};
 	previous?: string;
 	// Candidate context only. Never used to authorize a continuation or an action.
 	topicHint?: string;

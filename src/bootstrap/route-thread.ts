@@ -141,6 +141,25 @@ function previousNotice(store: SessionConversationStore, snapshot: ConversationS
 function sameQuestion(store: SessionConversationStore, job: GenerationJob, reply?: string) {
 	return !!(reply && job.followupId && store.threads.questionFor(reply) === job.followupId);
 }
+// Only the immediately intervening explanation can carry a question's
+// recipient hint. It is not itself a question, an answer or a new consent.
+function explainedQuestion(
+	store: SessionConversationStore,
+	snapshot: ConversationSnapshot,
+	job: GenerationJob,
+	thread: string,
+	reply: string | undefined,
+) {
+	const earlier = snapshot.messages.at(-4);
+	if (!sameQuestion(store, job, earlier?.id)) return false;
+	return (
+		deliveredReplies(
+			snapshot.messages.slice(-5),
+			reply,
+			(user, answer) => store.threads.replyThread(user, answer) === thread,
+		).length === 2
+	);
+}
 function previousTarget(
 	store: SessionConversationStore,
 	snapshot: ConversationSnapshot,
@@ -184,6 +203,7 @@ function references(
 						improvement: !!question.improvement,
 						thread,
 						latest: sameQuestion(store, job, pair?.reply.id),
+						explained: explainedQuestion(store, snapshot, job, thread, pair?.reply.id),
 					},
 				}
 			: {}),

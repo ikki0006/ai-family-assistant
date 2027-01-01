@@ -20,4 +20,4 @@ export interface ToolCall {
 	name: string;
 	args: Record<string, unknown>;
 }
-export type AgentResult = { text: string } | { call: ToolCall };
+export type AgentResult = { text: string } | { call: ToolCall; lookup?: ToolCall };

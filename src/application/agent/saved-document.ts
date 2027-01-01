@@ -93,9 +93,9 @@ export function savedDocumentTool(
 			const query = term(ctx.text, args.query, 100);
 			const rows = candidates(repo, ctx, term(ctx.text, args.space, 40), query);
 			const first = rows[0];
-			if (!first && ctx.monthly && ctx.link === undefined && !ctx.quote && !args.space) {
+			if (!first && ctx.link === undefined && !ctx.quote && !args.space) {
 				record();
-				return "資料は該当なし。支出の集計は保存資料とは別です。前の回答についての相談ならその内容から具体策を提案し、保存資料自体を求めている場合だけ資料名を確認してください。";
+				return "資料は該当なし。会話や同時に得た情報から答えられる質問には具体的に答え、資料自体を求めている場合だけ資料名を確認してください。";
 			}
 			if (!first || rows.length > 1) {
 				record(

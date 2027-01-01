@@ -1,4 +1,5 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
+import type { ToolCall } from "../application/ports/read-tools";
 import { proposeSettings } from "../application/proactive/preferences";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
@@ -9,7 +10,7 @@ import { createFamilyTasks } from "../infrastructure/persistence/d1/family-tasks
 import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term-memory";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { settingCommand, settingsInput } from "../presentation/tools/line-input";
-import { lineCommands, lookup, parseLineCommand } from "../presentation/tools/line-input";
+import { lineCommands, parseLineCommand } from "../presentation/tools/line-input";
 import { collectionStore } from "./collection-check";
 
 export function scheduleRepositories(db: D1Database) {
@@ -97,7 +98,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))
 					throw Error("Unexpected command");
-				return parseSelection(turn, result.call);
+				return parseSelection(turn, result.call, result.lookup);
 			} catch {
 				turn.log.failure("conversation_tool_invalid");
 				throw new Error("Invalid tool input");
@@ -106,20 +107,24 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 	);
 }
 
-function parseSelection(turn: Turn, call: import("../application/ports/read-tools").ToolCall) {
+function parseSelection(turn: Turn, call: ToolCall, query?: ToolCall) {
 	if (turn.monthly && call.name === "search_web" && Object.keys(call.args).length)
 		throw Error("Unexpected search arguments");
-	const { lookup: query, ...args } = call.args;
-	const selected = parseLineCommand({ name: call.name, args }, turn.event);
-	if (query !== undefined && (!canCombine(turn) || !isAddition(selected)))
-		throw Error("Unexpected combined lookup");
+	const selected = parseLineCommand(call, turn.event);
 	if (selected.kind !== "search_web") turn.log.tool(call.name);
-	return query === undefined ? { selected } : { selected, lookup: lookup.parse(query) };
-}
-function canCombine(turn: Turn) {
-	return (
-		!!turn.search && !turn.localOnly && !turn.monthly && !turn.readOnly && !turn.passiveSuggestion
-	);
+	if (!query) return { selected };
+	if (
+		turn.localOnly ||
+		turn.monthly ||
+		turn.readOnly ||
+		turn.passiveSuggestion ||
+		!turn.search ||
+		!isAddition(selected)
+	)
+		throw Error("Unexpected combined lookup");
+	const lookup = parseLineCommand(query, turn.event);
+	if (lookup.kind !== "search_web") throw Error("Invalid lookup");
+	return { selected, lookup };
 }
 function isAddition(value: ReturnType<typeof parseLineCommand>) {
 	if (value.kind === "collection") return value.action.op === "add" || value.action.op === "create";
@@ -131,7 +136,7 @@ function isAddition(value: ReturnType<typeof parseLineCommand>) {
 function availableCommands(turn: Turn) {
 	const search = !turn.localOnly && Boolean(turn.search);
 	const calendar = !turn.readOnly && !turn.passiveSuggestion && Boolean(turn.calendar);
-	const commands = lineCommands(search, calendar, canCombine(turn)).filter(({ name }) => {
+	const commands = lineCommands(search, calendar).filter(({ name }) => {
 		if (name === "inspect_code") return !turn.passiveSuggestion && !turn.localOnly;
 		if (turn.readOnly) return name === "search_web";
 		if (turn.passiveSuggestion && ["plan_job", "schedule_research", "stop_research"].includes(name))

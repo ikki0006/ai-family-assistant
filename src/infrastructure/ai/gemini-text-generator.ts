@@ -216,7 +216,19 @@ const calls = z.object({
 		)
 		.length(1),
 });
-function selectedCommand(raw: unknown, allowed: CommandTool[]) {
+// Both calls must already be available in this exact round. Never execute either here.
+function paired(requests: ModelCall[], allowed: CommandTool[]) {
+	const search = requests.find((c) => c.name === "search_web");
+	const change = requests.find((c) => c.name !== "search_web");
+	if (!search || !change || !allowed.some((t) => t.name === "search_web" && !t.singleLookup))
+		return;
+	if (!allowed.some((t) => t.name === change.name)) return;
+	return {
+		call: { name: change.name, args: change.args ?? {} },
+		lookup: { name: search.name, args: search.args ?? {} },
+	};
+}
+function selectedCommand(raw: unknown, allowed: CommandTool[]): AgentResult | undefined {
 	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
 	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	const call = requests[0];
@@ -224,7 +236,8 @@ function selectedCommand(raw: unknown, allowed: CommandTool[]) {
 	if (!call || !command) return;
 	// Some models emit one empty call per candidate. The server selects all
 	// candidates in one pass. Never coalesce distinct arguments or operations.
-	if (requests.length !== 1 && !sameLookup(command, requests)) return;
+	if (requests.length !== 1 && !sameLookup(command, requests))
+		return requests.length === 2 ? paired(requests, allowed) : undefined;
 	return { call: { name: call.name, args: call.args ?? {} } };
 }
 

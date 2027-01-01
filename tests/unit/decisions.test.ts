@@ -1690,3 +1690,68 @@ it("carries the basis of a delivered proposal across a different conversation on
 		expect(route.need, mode).not.toBe("previous_result");
 	}
 });
+
+it("only bridges a weak follow-up on the owner's latest delivered question without accepting an action", async () => {
+	const pending = {
+		thread: "internal-thread",
+		text: "確認しますか？",
+		latest: true,
+		improvement: false,
+	};
+	const context = {
+		...input,
+		previous: pending.thread,
+		pending,
+		recent: [
+			message,
+			{ ...message, id: "answer:source", role: "assistant" as const },
+			{ ...message, id: "now", text: "さっきの理由は？" },
+		],
+		candidates: [
+			{
+				id: pending.thread,
+				messages: [message],
+				resume: { kind: null, month: null, purpose: "respond", gap: null, goal: message },
+			},
+		],
+	};
+	const decision = {
+		...result,
+		directed_to_bot: yes,
+		relation: { choice: "continuation", confidence: 0.72 },
+		intent: { choice: "other", confidence: 1 },
+		evidence: { choice: "none", confidence: 0.52 },
+	};
+	const engine = { decide: async () => decision };
+	expect(await routeConversation(context, engine)).toMatchObject({
+		thread: pending.thread,
+		tentative: true,
+		mode: "read",
+		approval: true,
+	});
+	expect((await routeConversation(context, engine)).answered).toBeUndefined();
+	for (const p of [{ latest: false }, { improvement: true }, { thread: "other" }]) {
+		const route = await routeConversation({ ...context, pending: { ...pending, ...p } }, engine);
+		expect(route.answered).toBeUndefined();
+		expect(route.tentative).toBeUndefined();
+	}
+	for (const choice of ["family", "unclear"] as const)
+		expect(
+			(
+				await routeConversation(context, {
+					decide: async () => ({ ...decision, directed_to_bot: { ...yes, choice } }),
+				})
+			).mode,
+		).toBe("observe");
+	for (const change of [
+		{ relation: { choice: "independent", confidence: 0.8 } },
+		{ thread: { choice: "ambiguous", confidence: 0.94 } },
+		{ intent: { choice: "remember", confidence: 1 } },
+	]) {
+		const route = await routeConversation(context, {
+			decide: async () => ({ ...decision, ...change }),
+		});
+		expect(route.answered).toBeUndefined();
+		expect(route.tentative).toBeUndefined();
+	}
+});

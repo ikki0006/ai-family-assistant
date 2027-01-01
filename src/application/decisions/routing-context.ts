@@ -133,6 +133,12 @@ export function routingContext(
 	const exchange = topic ? precedingExchange(recent) : undefined;
 	const shared = sharedAnswer(input);
 	const lastAnswer = shared ? refs.get(shared) : undefined;
+	const dialogue =
+		exchange && deliveredPair(input)
+			? "本人の相談に秘書が回答した直後"
+			: shared
+				? "グループへの秘書の回答後"
+				: undefined;
 	function metadata() {
 		return {
 			assistant: assistantNames,
@@ -192,6 +198,7 @@ export function routingContext(
 					m === exchange?.user ? "request" : m === exchange?.reply ? "answer" : undefined;
 				return { n, turn, ...excerpt(m, priorAnswer && size >= 40 ? 1200 : size) };
 			}),
+			dialogue,
 			latest: current,
 			truncated: truncated || undefined,
 		});

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
-import { beforeAll, beforeEach, expect, it } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import memoryMigration from "../../migrations/0005_long_term_memories.sql?raw";
 import profileMigration from "../../migrations/0007_family_profiles.sql?raw";
 import accounts from "../../migrations/0010_private_balances.sql?raw";
@@ -1135,6 +1135,15 @@ it("selects private plan answers after routing and never writes a hypothetical a
 		},
 		[],
 	);
+	for (const latest of ["3月は？", "2月から4月まで", "先月と先月", "1月と2月と3月"]) {
+		const select = vi.fn();
+		const query = assetQuery(p, select, latest, undefined, {
+			at: Date.parse("2031-05-15T12:00:00+09:00"),
+		});
+		expect(JSON.stringify(query.parametersJsonSchema)).not.toContain("compare_periods");
+		await expect(query.read({ view: "compare_periods" })).rejects.toThrow("Invalid asset view");
+		expect(select).not.toHaveBeenCalled();
+	}
 	const observations: string[] = [];
 	const observed = assetQuery(
 		p,

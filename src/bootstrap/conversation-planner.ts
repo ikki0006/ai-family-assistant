@@ -23,6 +23,7 @@ import {
 	investigationRequest,
 } from "../application/improvements/investigation";
 import {
+	adjacentMonths,
 	assetPanel,
 	familyAssetQuery,
 	reviewMonth,
@@ -406,7 +407,19 @@ export class ConversationPlanner {
 		return this.prepareInquiry(job, latest, "spending");
 	}
 	async prepareAnswer(job: GenerationJob, input: Routed) {
-		return this.prepareRequest(job, this.resolveGoal(input, job));
+		const route = this.resolveGoal(input, job);
+		// Identifying spending doesn't select a single month or a comparison.
+		// Let the read planner decide before the single-month shortcut can run.
+		const current = route.snapshot.messages.at(-1);
+		if (
+			route.intent === "spending" &&
+			!route.need &&
+			current &&
+			adjacentMonths(current.text, current.occurredAt) &&
+			canResume(route)
+		)
+			return this.prepareRequest(job, { ...route, intent: undefined, mode: "read" });
+		return this.prepareRequest(job, route);
 	}
 	private bindSources(job: GenerationJob, route: Routed) {
 		this.directed = route.mode !== "suggest";

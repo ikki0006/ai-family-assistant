@@ -92,6 +92,10 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 	});
 	criteria.ambiguous = "複数の相談が同程度に当てはまり、対象を一つに絞れない";
 	const questions: DecisionRequest["questions"] = {
+		directed_to_bot:
+			input.passive && (addressedExchange(input) || !!sharedAnswer(input))
+				? replyRecipient
+				: { type: "noul", instructions: routingQuestions.directed_to_bot },
 		evidence: evidenceQuestion,
 		external: externalQuestion,
 		...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
@@ -100,10 +104,6 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 			: pending || previous
 				? { relation: relationQuestion }
 				: {}),
-		directed_to_bot:
-			input.passive && (addressedExchange(input) || !!sharedAnswer(input))
-				? replyRecipient
-				: { type: "noul", instructions: routingQuestions.directed_to_bot },
 		should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 		improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
 		should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
@@ -198,6 +198,9 @@ function constrain(route: Route, answers: Answers) {
 
 function externalPolicy(policy: Answers["external"]) {
 	if (!policy) return "unknown";
+	// A weak name-only exception is a restriction, never permission. A later
+	// explicit request can be checked against its author and original subject.
+	if (policy.choice === "named" && policy.confidence < 0.9) return "local";
 	if (policy.confidence < 0.9)
 		return policy.choice === "normal"
 			? "review"

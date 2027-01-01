@@ -104,3 +104,18 @@ it("uses a delivered answer across a skipped message for recipient choice only",
 		expect(unlinked.questions.directed_to_bot.type).toBe("noul");
 	}
 });
+
+it("keeps weak exceptions local and does not interpret missing policy as authorization", async () => {
+	const route = (choice: string, confidence: number) =>
+		routeConversation(
+			{ ...input, passive: false },
+			{ decide: async () => ({ ...result, external: { choice, confidence } }) },
+		);
+	expect((await route("named", 0.89)).external).toBe("local");
+	expect((await route("named", 0.95)).external).toBe("named");
+	expect((await route("unknown", 1)).external).toBe("unknown");
+	expect(
+		(await routeConversation({ ...input, passive: false }, { decide: async () => result }))
+			.external,
+	).toBeUndefined();
+});

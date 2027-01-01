@@ -36,4 +36,9 @@ export function assetBriefing(db: D1Database, group: string) {
 	return reportSource(assetStore(db, group));
 }
 export { spendingAdvice } from "../application/balances/spending-advice";
-export { targetMonth, reviewMonth, verifiedMonth } from "../application/balances/review-month";
+export {
+	adjacentMonths,
+	targetMonth,
+	reviewMonth,
+	verifiedMonth,
+} from "../application/balances/review-month";

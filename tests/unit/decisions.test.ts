@@ -1389,3 +1389,66 @@ it("uses agreement between the selected topic, source and request when only the 
 	for (const choice of ["ambiguous", "new", "search"])
 		expect((await route(choice)).thread).toBeUndefined();
 });
+
+it("repeats the failed local work only for the selected topic, speaker and verified condition", async () => {
+	const context = {
+		...input,
+		previous: "internal-thread",
+		candidates: [
+			{
+				id: "internal-thread",
+				messages: [message],
+				matchesTarget: true,
+				resume: { kind: "spending", purpose: "read", month: "2026-03", goal: message, gap: "read" },
+			},
+		],
+		recent: [
+			message,
+			{ ...message, role: "assistant" as const, id: "answer:failed", text: "照会できませんでした" },
+			{ ...message, id: "condition", text: "3月の方だよ" },
+		],
+	};
+	const answers = {
+		...result,
+		directed_to_bot: yes,
+		relation: { choice: "continuation", confidence: 0.76 },
+		intent: { choice: "other", confidence: 0.79 },
+		evidence: { choice: "card", confidence: 0.71 },
+	};
+	expect(await routeConversation(context, { decide: async () => answers })).toMatchObject({
+		thread: "internal-thread",
+		mode: "read",
+		tentative: true,
+		need: "resume_analysis",
+	});
+	for (const change of [
+		{ relation: { choice: "independent", confidence: 1 } },
+		{ thread: { choice: "ambiguous", confidence: 1 } },
+		{ intent: { choice: "spending", confidence: 1 } },
+		{ evidence: { choice: "consult", confidence: 1 } },
+		{ evidence: { choice: "card", confidence: 1 } },
+	])
+		expect(
+			(await routeConversation(context, { decide: async () => ({ ...answers, ...change }) })).need,
+		).not.toBe("resume_analysis");
+	for (const change of [
+		{ matchesTarget: false },
+		{
+			resume: {
+				kind: "spending",
+				purpose: "read",
+				month: "2026-03",
+				goal: { ...message, speaker: "other" },
+				gap: "read",
+			},
+		},
+	])
+		expect(
+			(
+				await routeConversation(
+					{ ...context, candidates: context.candidates.map((c) => ({ ...c, ...change })) },
+					{ decide: async () => answers },
+				)
+			).need,
+		).not.toBe("resume_analysis");
+});

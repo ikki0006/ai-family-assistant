@@ -15,7 +15,7 @@ export const replyQualityQuestion = {
 export const replyRecipient = {
 	type: "choice",
 	instructions:
-		"recentの本人への回答の続きか、未完の別の相談の再開かも考慮し、latestの宛先を選ぶ。家族宛ての会話には介入しない。",
+		"latestの宛先。replyToSelfで本人が回答内容をさらに質問した場合は、呼び名や主語を省略してもassistant。中断した相談の再開も含む。家族同士の会話には介入しない。",
 	criteria: {
 		assistant:
 			"秘書への問い・依頼・補足。回答中の事柄をさらに知りたい発言、前の相談を先に進めたい意向を含む",
@@ -76,7 +76,8 @@ export const relationQuestion = {
 		withdraw: "pendingが改善相談で、相談自体を断る・取りやめる。修正例としての否定文や別件は除く",
 		answer: "pendingへの明確な回答、日時、選択、訂正、補足、取り下げ、改善相談の具体例",
 		history: "pendingへの回答は会話履歴にあると指摘",
-		correction: "前の対象・条件が誤りで正しいものを示し置き換える。追加・比較は除外",
+		correction:
+			"誤った対象や条件を訂正。失敗した照会で正しい期間や対象だけを示す返事も含む。追加・比較は除外",
 		independent: "質問とは独立した新規の依頼や相談。bot自体の改善も含む",
 		collection:
 			"直前または引用した通知のごみ収集について確認を求めた場合のみ。複数項目のどれか不明ならunclear",

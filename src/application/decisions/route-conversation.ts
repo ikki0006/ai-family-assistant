@@ -21,7 +21,7 @@ export type Route = {
 	separate?: true;
 	tentative?: true;
 	correction?: true;
-	external?: keyof typeof externalQuestion.criteria | "unknown" | "review";
+	external?: keyof typeof externalQuestion.criteria | "unknown" | "review" | "reuse_only";
 	directed?: true;
 	spendingDetail?: boolean;
 	advice?: true;
@@ -205,7 +205,12 @@ function constrain(route: Route, answers: Answers) {
 
 function externalPolicy(policy: Answers["external"]) {
 	if (!policy) return "unknown";
-	if (policy.confidence < 0.9) return policy.choice === "normal" ? "review" : "unknown";
+	if (policy.confidence < 0.9)
+		return policy.choice === "normal"
+			? "review"
+			: policy.choice === "reuse"
+				? "reuse_only"
+				: "unknown";
 	const { choice } = policy;
 	return choice === "normal" || choice === "reuse" || choice === "named" ? choice : "unknown";
 }
@@ -343,6 +348,17 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 		return;
 	const latest = input.recent.at(-1);
 	if (!latest || latest.speaker === "unknown" || a.thread.choice === "ambiguous") return;
+	const match = matchThread(input, a.thread);
+	const selected =
+		"thread" in match ? input.candidates.find((c) => c.id === match.thread) : undefined;
+	if (
+		selected &&
+		selected.id === input.previous &&
+		selected.resume?.goal.speaker === latest.speaker
+	) {
+		const recovery = resumeAfterFailure(a, r, selected);
+		if (recovery) return recovery;
+	}
 	const eligible = input.candidates.filter(
 		(c) =>
 			c.resume?.kind &&
@@ -350,12 +366,42 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 			c.matchesTarget !== false &&
 			refersTo(c.resume.kind, a, r),
 	);
-	const match = matchThread(input, a.thread);
-	const chosen = "thread" in match ? eligible.find((c) => c.id === match.thread) : undefined;
+	const chosen = eligible.find((c) => c === selected);
 	const point =
 		chosen ?? (eligible.length === 1 && !input.moreCandidates ? eligible[0] : undefined);
 	if (!point?.resume?.kind) return;
 	return resumeRead(input, a, r, point, !!chosen, point.resume.kind);
+}
+// The speaker repeated a verified condition of the failed read and Decisions
+// linked it to that very request. Resolve only with local evidence. A new
+// explicit read, comparison or simulation always takes precedence.
+function resumeAfterFailure(
+	a: Answers,
+	r: Route,
+	point: RoutingInput["candidates"][number],
+): Route | undefined {
+	if (!point.matchesTarget || point.resume?.gap !== "read" || r.intent || !a.relation) return;
+	if (a.intent && a.intent.choice !== "other" && a.intent.confidence >= 0.9) return;
+	if (
+		a.relation.choice !== "continuation" ||
+		a.relation.confidence < 0.6 ||
+		(a.evidence && a.evidence.confidence >= 0.9)
+	)
+		return;
+	const need = resumeNeed(point.resume.kind ?? "");
+	if (need)
+		return {
+			mode: "read",
+			approval: true,
+			continued: true,
+			tentative: true,
+			thread: point.id,
+			need,
+			advice: true,
+		};
+}
+function resumeNeed(kind: string) {
+	return inventory(kind) ?? (kind === "spending" ? ("resume_analysis" as const) : undefined);
 }
 function resumeRead(
 	input: RoutingInput,
@@ -382,7 +428,7 @@ function resumeRead(
 		};
 	if (!pointsBack(a) || (!chosen && (a.thread.choice === "search" || a.thread.confidence >= 0.8)))
 		return;
-	const need = inventory(kind) ?? (kind === "spending" ? "resume_analysis" : undefined);
+	const need = resumeNeed(kind);
 	if (need) return { ...link, mode: "read", advice: true, need };
 }
 function confirmedExchange(input: RoutingInput, a: Answers, id: string, kind: string) {

@@ -114,8 +114,11 @@ export class ConversationPlanner {
 		if (route.tentative || !scope || scope.policy !== route.external || scope.missing.length)
 			return false;
 		if (scope.policy === "named")
-			return !scope.review.length && this.permitNamed(route, scope.limits);
-		if (this.localOnly || scope.limits.length) return false;
+			return (
+				this.permitNamed(route, [...scope.limits, ...scope.review]) &&
+				(!scope.review.length || (!!stage && this.sameReview(scope.review, route, stage)))
+			);
+		if (scope.policy === "reuse_only" || this.localOnly || scope.limits.length) return false;
 		if (scope.policy === "reuse" && scope.searched) return false;
 		if (scope.review.length) return !!stage && this.sameReview(scope.review, route, stage);
 		return scope.policy === "normal" || scope.policy === "reuse";
@@ -1105,6 +1108,7 @@ export class ConversationPlanner {
 				constraints: this.review?.texts,
 				latest: latest.text,
 				...this.publicContext(route, job),
+				namedOnly: this.namedOnly,
 				compare: !this.namedOnly && !!this.analysis?.merchants[1],
 				subject: plan.subject,
 				onMiss: (position) => {
@@ -1160,7 +1164,10 @@ function directIntent(intent: Routed["intent"]) {
 		return intent;
 }
 function usesPreviousResult(route: Routed) {
-	return (route.advice && !route.need) || route.need === "previous_result";
+	return (
+		((route.advice || route.external === "named") && !route.need) ||
+		route.need === "previous_result"
+	);
 }
 function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undefined) {
 	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;

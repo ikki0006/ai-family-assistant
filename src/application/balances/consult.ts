@@ -427,7 +427,12 @@ export function spendingInsight(cards: CardReview, detail: boolean) {
 	if (!cards.shops.length) return "";
 	const { repeated, single, refunded, hasRefund, focus, unclassified } = frequencyBreakdown(cards);
 	const split = [
-		`同じ利用先で月に複数回 ${yen(repeated)}、1回のみ ${yen(single)}`,
+		[
+			repeated ? `同じ利用先で月に複数回 ${yen(repeated)}` : "",
+			single ? `1回のみ ${yen(single)}` : "",
+		]
+			.filter(Boolean)
+			.join("、"),
 		hasRefund ? `返金のある利用先は別集計で差引${yen(refunded)}です。` : "",
 	].filter(Boolean);
 	if (!detail) return split.join("\n");

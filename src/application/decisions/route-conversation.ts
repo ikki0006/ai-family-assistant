@@ -13,7 +13,13 @@ import {
 	routingQuestions,
 	suggestionRelation,
 } from "../prompts/decisions";
-import { type RoutingInput, deliveredPair, routingContext, sharedAnswer } from "./routing-context";
+import {
+	type RoutingInput,
+	deliveredPair,
+	routingContext,
+	sharedAnswer,
+	sharedDiscussion,
+} from "./routing-context";
 
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 const topicThreshold = 0.8;
@@ -266,6 +272,9 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	const direct = answers.directed_to_bot;
 	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
 		return { mode: "observe", ...observedTopic(input, answers.thread) };
+	// An intervening reply can establish a group read, never answer a pending
+	// question or turn someone else's answer into permission to act.
+	if (input.pending && sharedAnswer(input)) return afterInterruption(input, answers);
 	if (input.passive && !certain(direct, 0.6, 0.6)) return passiveRoute(input, answers);
 	const independent = answers.thread.choice === "new" && answers.thread.confidence >= 0.9;
 	const readOnly = input.passive && (!certain(direct) || (!independent && !!sharedAnswer(input)));
@@ -282,6 +291,18 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	)
 		route.replyGap = gap.choice;
 	return route;
+}
+
+function afterInterruption(input: RoutingInput, answers: Answers): Route {
+	if (
+		answers.directed_to_bot.choice === "assistant" &&
+		certain(answers.directed_to_bot) &&
+		answers.thread.choice === "new" &&
+		answers.thread.confidence >= 0.9 &&
+		independent(answers.relation)
+	)
+		return acceptedRoute(withoutExchange(input), answers, false);
+	return returningParticipant(input, answers) ?? { mode: "observe" };
 }
 
 function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean): Route {
@@ -311,6 +332,9 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 // even when the relation and topic decisions disagree.
 function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
 	if (!input.pending?.target || !differentTopic(input, answers)) return input;
+	return withoutExchange(input);
+}
+function withoutExchange(input: RoutingInput) {
 	const {
 		pending: _pending,
 		previous: _previous,
@@ -750,7 +774,7 @@ function followsAnswer(input: RoutingInput, { directed_to_bot, relation, thread 
 // A group answer may have intervened in the speaker's own exchange.
 // Both delivered replies must be in the selected topic; this never supplies
 // another person's approval, read target or external search permission.
-function returningParticipant(input: RoutingInput, a: Answers) {
+function returningParticipant(input: RoutingInput, a: Answers): Route | undefined {
 	const recipient = a.directed_to_bot;
 	if (
 		recipient.choice !== "assistant" ||
@@ -759,16 +783,18 @@ function returningParticipant(input: RoutingInput, a: Answers) {
 		independent(a.relation)
 	)
 		return;
-	const shared = sharedAnswer(input);
-	const other = deliveredPair(input, "other");
-	if (!other || shared !== other.reply.id) return;
 	const point = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
-	if (!point || point.matchesTarget === false || (input.previous && input.previous !== point.id))
+	if (
+		!point ||
+		(input.pending &&
+			(input.pending.thread !== point.id ||
+				a.relation?.choice !== "continuation" ||
+				!(a.relation.confidence >= 0.9)))
+	)
 		return;
-	const replies = point.messages.filter((m) => m.role === "assistant").map((m) => m.id);
-	if (!replies.includes(shared)) return;
-	const earlier = deliveredPair({ ...input, recent: [...input.recent.slice(0, -3), other.latest] });
-	if (earlier && replies.includes(earlier.reply.id)) return point.id;
+	const shared = sharedAnswer(input);
+	if (!shared || sharedDiscussion(input, point.id) !== shared) return;
+	return { mode: "read", approval: true, directed: true, thread: point.id, tentative: true };
 }
 function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {
@@ -781,9 +807,8 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const topic = followsAnswer(input, answers);
 	if (topic)
 		return { mode: "read", approval: true, thread: topic, directed: true, continued: true };
-	const groupTopic = returningParticipant(input, answers);
-	if (groupTopic)
-		return { mode: "read", approval: true, directed: true, thread: groupTopic, tentative: true };
+	const groupRead = returningParticipant(input, answers);
+	if (groupRead) return groupRead;
 	const match = matchThread(input, thread);
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };

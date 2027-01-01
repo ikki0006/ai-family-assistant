@@ -343,6 +343,59 @@ it("uses both verified replies in one discussion to recognize a returning partic
 	expect(route).toMatchObject({ mode: "read", thread: "shared", tentative: true });
 	expect(route.intent).toBeUndefined();
 	expect(route.answered).toBeUndefined();
+	const pending = {
+		text: "希望はありますか？",
+		thread: "shared",
+		latest: false,
+		improvement: false,
+	};
+	const paused = { ...context, pending };
+	expect(decisionRequest(paused).questions.directed_to_bot.type).toBe("choice");
+	const followup = { ...answers, relation: { choice: "continuation", confidence: 0.95 } };
+	for (const confidence of [0.53, 1]) {
+		const next = await routeConversation(paused, {
+			decide: async () => ({
+				...followup,
+				directed_to_bot: { ...answers.directed_to_bot, confidence },
+			}),
+		});
+		expect(next).toMatchObject({ mode: "read", thread: "shared", tentative: true, approval: true });
+		expect(next.intent).toBeUndefined();
+		expect(next.answered).toBeUndefined();
+		expect(next.continued).toBeUndefined();
+	}
+	const separate = await routeConversation(paused, {
+		decide: async () => ({
+			...followup,
+			directed_to_bot: { ...answers.directed_to_bot, confidence: 1 },
+			thread: { choice: "new", confidence: 1 },
+			relation: { choice: "independent", confidence: 1 },
+			intent: { choice: "once", confidence: 1 },
+		}),
+	});
+	expect(separate).toMatchObject({ mode: "respond", intent: "once" });
+	expect(separate.answered).toBeUndefined();
+	expect(separate.thread).toBeUndefined();
+	for (const patch of [
+		{ improvement: true },
+		{ target: true },
+		{ latest: true },
+		{ thread: "elsewhere" },
+	]) {
+		const held = { ...paused, pending: { ...pending, ...patch } };
+		expect(decisionRequest(held).questions.directed_to_bot.type).toBe("noul");
+		expect((await routeConversation(held, { decide: async () => followup })).mode).toBe("observe");
+	}
+	for (const patch of [
+		{ relation: { choice: "continuation", confidence: 0.01 } },
+		{ relation: { choice: "answer", confidence: 1 } },
+		{ thread: { choice: "new", confidence: 1 } },
+		{ directed_to_bot: { ...answers.directed_to_bot, choice: "family" as const } },
+	]) {
+		expect(
+			(await routeConversation(paused, { decide: async () => ({ ...followup, ...patch }) })).mode,
+		).toBe("observe");
+	}
 	for (const patch of [
 		{ hasQuote: true },
 		{ previous: "other" },

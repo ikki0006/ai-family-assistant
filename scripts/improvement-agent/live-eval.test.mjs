@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runnerImport } from "vite";
+import limits from "../../infra/ai-budget.json" with { type: "json" };
 import { DECISION_MODEL, REVIEW_MODEL } from "./gateway.mjs";
 import { liveBudget } from "./live-budget.mjs";
 import { evaluateLive, readPrompt } from "./live-eval.mjs";
@@ -181,8 +182,8 @@ test("GraphQL errors stop even with partial data and never expose the provider m
 
 test("daily, monthly and unavailable analytics stop before inference, including mid-run", async () => {
 	for (const result of [
-		analytics(4.9, 20),
-		analytics(0, 39.9),
+		analytics(limits.dayUsd - 0.1, limits.dayUsd),
+		analytics(0, limits.monthUsd - 0.1),
 		analytics(null),
 		Response.json({ errors: [{}] }),
 		new Response(null, { status: 403 }),
@@ -201,7 +202,7 @@ test("daily, monthly and unavailable analytics stop before inference, including 
 		suites.plain,
 		undefined,
 		() => completion(tool),
-		(i) => analytics(i === 1 ? 0 : 5, 20),
+		(i) => analytics(i === 1 ? 0 : limits.dayUsd, limits.dayUsd),
 	);
 	assert.equal(r.status, "未判定");
 	assert.equal(r.calls.length, 1);
@@ -448,7 +449,9 @@ test("full synthetic scenarios reserve 32 mixed calls and keep shared headroom",
 	}
 	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
 	assert.equal(budget.meter.calls, 32);
-	const low = liveBudget(config, "scenario", async () => analytics(4.9, 20));
+	const low = liveBudget(config, "scenario", async () =>
+		analytics(limits.dayUsd - 0.1, limits.dayUsd),
+	);
 	await assert.rejects(low.infer(DECISION_MODEL, { model: DECISION_MODEL }));
 	assert.equal(low.meter.calls, 0);
 });
@@ -505,8 +508,8 @@ test("prefix reports contain only fixed observations, in sequence, separate from
 
 test("FULL includes unreported calls in both rolling windows and stops before spending the buffer", async () => {
 	for (const cost of [
-		[4.833, 20],
-		[0, 39.833],
+		[limits.dayUsd - 0.167, limits.dayUsd],
+		[0, limits.monthUsd - 0.167],
 	]) {
 		let sent = 0;
 		const plan = liveBudget(config, "scenario", async (url) => {

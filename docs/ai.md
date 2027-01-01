@@ -41,7 +41,7 @@ GatewayはBYOK専用・認証必須・本文ログとキャッシュ無効。Fug
 
 | 設定 | 現在の値 | 管理元 |
 | --- | --- | --- |
-| 推論費用の制限 | 直近31日40 USD、直近24時間5 USD | [共有設定](../infra/ai-budget.json) |
+| 推論費用の制限 | 直近31日40 USD、直近24時間20 USD | [共有設定](../infra/ai-budget.json) |
 | Gatewayリクエスト数 | 60秒あたり30回、sliding | `infra/ai.tf` |
 | 家族の検索回数 | UTC暦月900回 | `reserveSearch` |
 

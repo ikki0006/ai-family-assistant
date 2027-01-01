@@ -20,13 +20,20 @@ export class MessageTooLongError extends Error {}
 
 type Turn = GenerationInput["messages"][number];
 
-function serialize(message: ConversationMessage, quoted: boolean): Turn {
+function serialize(
+	message: ConversationMessage,
+	quoted: boolean,
+	point?: ConversationSnapshot["continuation"],
+): Turn {
 	return {
 		role: message.role,
 		content: JSON.stringify({
 			speaker: message.speaker,
 			at: new Date(message.occurredAt).toISOString(),
 			text: message.text,
+			...(point && point.goal === message.id ? { goal: true } : {}),
+			...(point && point.basis === message.id ? { evidence: true } : {}),
+			...(point && point.request === message.id ? { followup: true } : {}),
 			...(quoted ? { quotedBotMessage: true } : {}),
 		}),
 	};
@@ -111,6 +118,16 @@ function selectHistory(
 		return true;
 	}
 	add(typeof refs === "string" ? refs : fitReferences(refs, window.remaining));
+	const point = snapshot.continuation;
+	if (point)
+		add(
+			JSON.stringify({
+				kind: "同じ相談。goalは元の目的、evidenceは送達した根拠、followupは前の条件。最新の訂正を優先。gapは未解決。前の許可は引き継がない。",
+				purpose: point.purpose,
+				month: point.month,
+				gap: point.gap,
+			}),
+		);
 	if (snapshot.threadSummary)
 		add(
 			JSON.stringify({
@@ -146,7 +163,7 @@ export function buildContext(
 	const quoted = quote
 		? snapshot.messages.map((m) => m.role === "assistant" && m.text === quote).lastIndexOf(true)
 		: -1;
-	const turns = snapshot.messages.map((m, i) => serialize(m, i === quoted));
+	const turns = snapshot.messages.map((m, i) => serialize(m, i === quoted, snapshot.continuation));
 	const window = new ContextWindow(budget);
 	if (!window.take(turns.at(-1))) throw new MessageTooLongError();
 	const required = options.required ? reference(options.required) : undefined;
@@ -156,6 +173,7 @@ export function buildContext(
 	if (typeof references !== "string" && quoted >= 0)
 		refs = { profiles: references.profiles, facts: references.facts };
 	reserveExchange(window, turns, quoted < 0 ? quote : undefined);
+	reserveGoal(window, turns, snapshot);
 	const messages = selectHistory(window, turns, snapshot, refs, options);
 	if (required) messages.splice(messages.length - 1, 0, required);
 	return { system, messages };
@@ -239,4 +257,12 @@ function reserveEvidenceContext(window: ContextWindow, messages: Turn[]) {
 			window.take(turn);
 	}
 	reserveExchange(window, messages);
+}
+
+function reserveGoal(window: ContextWindow, turns: Turn[], snapshot: ConversationSnapshot) {
+	const point = snapshot.continuation;
+	if (point)
+		for (const id of [point.goal, point.basis, point.request]) {
+			if (id) window.take(turns[snapshot.messages.findIndex((m) => m.id === id)]);
+		}
 }

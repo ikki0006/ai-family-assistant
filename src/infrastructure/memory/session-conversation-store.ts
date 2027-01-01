@@ -358,7 +358,12 @@ export class SessionConversationStore implements ConversationStore {
 		const rows = this.reviews.open(now);
 		return Promise.all(rows.map(async (row) => ({ ...row, message: await this.readMessage(row) })));
 	}
-	async threadHistory(thread: string, before: number, limit?: number) {
+	async threadHistory(
+		thread: string,
+		before: number,
+		limit?: number,
+		point?: import("./reply-context").ResumePoint,
+	) {
 		// Read newest first. The model input includes at least 80 bytes of metadata per turn.
 		const rows = this.threads
 			.rows(thread, before, limit ?? Math.ceil(conversationBudgetBytes / 80))
@@ -374,7 +379,41 @@ export class SessionConversationStore implements ConversationStore {
 			}
 			if (bytes >= conversationBudgetBytes) break;
 		}
-		return history.reverse();
+		history.reverse();
+		return point ? this.includePoint(history, point) : history;
+	}
+	private async includePoint(
+		history: ConversationMessage[],
+		point: import("./reply-context").ResumePoint,
+	) {
+		const missing = [...new Set([point.goal, point.basis, point.source])].filter(
+			(id) => id && !history.some((m) => m.id === id),
+		);
+		for (const id of missing) {
+			if (!id) continue;
+			const row = this.sql
+				.exec<Omit<IndexRow, "event_id">>(
+					"SELECT id,day,at,role FROM family_messages WHERE id=?",
+					id,
+				)
+				.toArray()[0];
+			const m = row && (await this.readMessage(row));
+			if (m) history.push(m);
+		}
+		return history.sort((a, b) => a.occurredAt - b.occurredAt);
+	}
+	private async goalHint(thread: string, before: number) {
+		const point = this.reviews.resume(thread, before);
+		if (!point) return;
+		const row = this.sql
+			.exec<Omit<IndexRow, "event_id">>(
+				"SELECT id,day,at,role FROM family_messages WHERE id=? AND role='user'",
+				point.goal,
+			)
+			.toArray()[0];
+		const goal = row && (await this.readMessage(row));
+		if (!goal) return;
+		return { goal, kind: point.kind, purpose: point.purpose, month: point.month, gap: point.gap };
 	}
 	async threadCandidates(before: number, text = "", related: string[] = [], anchor?: string) {
 		return Promise.all(
@@ -387,6 +426,7 @@ export class SessionConversationStore implements ConversationStore {
 					summary,
 					status,
 					monthly: this.reviews.hasMonthly(id, before),
+					resume: await this.goalHint(id, before),
 					messages: await this.threadHistory(id, before, 3),
 				})),
 		);

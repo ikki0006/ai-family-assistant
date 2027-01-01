@@ -93,7 +93,7 @@ export class ConversationPlanner {
 	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
 	private priorItems: PriorItem[] = [];
-	rememberTargets(reply: string, source: string, operation: boolean, text: string) {
+	rememberTargets(reply: string, source: string, operation: boolean, text: string, route?: Routed) {
 		if (!operation && this.directed && !this.rateLimited)
 			this.store.reviews.rememberTargets(
 				reply,
@@ -102,6 +102,8 @@ export class ConversationPlanner {
 				this.localOnly,
 				displayedOrder(text, this.candidates),
 			);
+		if (!operation && !this.rateLimited && route && route.mode !== "suggest")
+			this.store.reviews.rememberPoint(reply, source, this.log.trace, route.resume);
 	}
 	private localOnly = false;
 	private canSearch: () => boolean = () => false;
@@ -199,8 +201,11 @@ export class ConversationPlanner {
 			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		);
 	}
-	private inheritedTarget(route: Routed, job: GenerationJob) {
-		const active = job.quotedMessageId ?? precedingExchange(route.snapshot.messages)?.reply.id;
+	private referenceTarget(route: Routed, job: GenerationJob) {
+		const active =
+			route.resume?.basis ??
+			job.quotedMessageId ??
+			precedingExchange(route.snapshot.messages)?.reply.id;
 		if (active) {
 			const targets = this.store.reviews.targets(route.thread, active);
 			// A search restriction belongs to the whole reply, including mixed sources.
@@ -225,14 +230,15 @@ export class ConversationPlanner {
 	}
 	private resolveGoal(route: Routed, job: GenerationJob): Routed {
 		if (!route.resuming || route.mode === "suggest") return route;
-		const target = this.inheritedTarget(route, job);
+		const target = this.referenceTarget(route, job);
 		if (!target || !canResume(route) || (route.intent && route.intent !== target.kind))
 			return route;
-		if (!usesPreviousResult(route)) return route;
+		const retry = retryRead(route, target.kind);
+		if (!retry && !usesPreviousResult(route)) return route;
 		const need = inventory(target.kind);
 		if (need) return { ...route, need, mode: "read", advice: true };
 		const latest = route.snapshot.messages.at(-1);
-		if (target.kind === "spending" && implicitPeriod(latest))
+		if (target.kind === "spending" && (retry || implicitPeriod(latest)))
 			return {
 				...route,
 				need: "resume_analysis",
@@ -247,7 +253,24 @@ export class ConversationPlanner {
 		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
 		if (!rows.length) return null;
 		this.hasReports = true;
-		const verified = verifiedMonth(rows, route.snapshot);
+		// An explicit replacement retires only earlier conditions. Additional targets still compete.
+		const lastCorrection = rows.findIndex((r) => r.corrected === 1);
+		const selected = lastCorrection < 0 ? rows : rows.slice(0, lastCorrection + 1);
+		const verified = verifiedMonth(selected, route.snapshot);
+		if (
+			verified &&
+			!job.quotedMessageId &&
+			implicitPeriod(latest) &&
+			this.store.reviews.interrupted(route.thread, latest.id, rows[0]?.source)
+		)
+			return null;
+		if (
+			verified &&
+			route.resume?.gap === "read" &&
+			route.resume.month &&
+			verified.month !== route.resume.month
+		)
+			return null;
 		if (
 			verified &&
 			this.canReadFamilyData(job, latest.speaker) &&
@@ -1080,6 +1103,17 @@ export class ConversationPlanner {
 			},
 		);
 	}
+}
+function retryRead(route: Routed, kind: string) {
+	const prior = route.resume;
+	if (!prior || prior.gap !== "read" || prior.kind !== kind || route.clarification) return false;
+	const latest = route.snapshot.messages.at(-1);
+	if (!latest || latest.speaker === "unknown") return false;
+	if (!prior.month) return !!inventory(kind) && route.continues;
+	return (
+		reviewMonth(latest.text, { at: latest.occurredAt }) === prior.month &&
+		["analysis", "resume_analysis", "local"].includes(prior.purpose)
+	);
 }
 function directIntent(intent: Routed["intent"]) {
 	if (

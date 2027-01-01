@@ -16,6 +16,7 @@ export type Observation = {
 	delivery?: "accepted" | "unknown" | "none";
 	stop?: string;
 	diagnostics?: {
+		web?: string;
 		miss?: number;
 		requested?: number;
 		selected?: number;

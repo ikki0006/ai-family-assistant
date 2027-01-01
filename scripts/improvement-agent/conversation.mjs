@@ -138,6 +138,7 @@ function decisionSummary(answers) {
 					: confidence >= 0.6
 						? "limited"
 						: "low",
+		external: pick("external", ["normal", "local", "reuse", "named"]),
 		intent: pick("intent", ["spending", "household", "remember", "help"]),
 		relation: pick("relation", ["advice", "continuation", "spending_detail", "independent"]),
 		evidence: pick("evidence", [

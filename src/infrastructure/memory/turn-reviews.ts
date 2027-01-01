@@ -14,6 +14,7 @@ import { archiveAfter, rawLifetime } from "../../domain/threads/thread";
 import { type TurnUsage, analysisCriteria, reviewCriteria } from "../ai/turn-usage";
 import { diagnostics } from "../observability/diagnostics";
 import type { FinanceInbox } from "./finance-inbox";
+import { type ResumePoint, installReplyContext, resumePoint, savePoint } from "./reply-context";
 import { installTargets, orderedItems, recordTargets, replyTargets } from "./reply-targets";
 import { routingSignals } from "./routing-evidence";
 import { installOnce } from "./schema-steps";
@@ -189,11 +190,16 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 				}
 				return undefined;
 			});
+			installOnce(sql, "turn-correction", () => {
+				sql.exec("ALTER TABLE turn_reviews ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0");
+				return undefined;
+			});
 			installOnce(sql, "turn-external", () => {
 				sql.exec("ALTER TABLE turn_reviews ADD COLUMN external TEXT DEFAULT 'legacy'");
 				return undefined;
 			});
 			installTargets(sql);
+			installReplyContext(sql);
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 		}
@@ -224,6 +230,26 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		} catch {
 			diagnostics.failure("conversation_review_failed");
 			return;
+		}
+	}
+	resume(thread: string, before: number, quote?: string) {
+		try {
+			return resumePoint(this.sql, thread, before, quote);
+		} catch {
+			diagnostics.failure("conversation_review_failed");
+			return;
+		}
+	}
+	rememberPoint(
+		reply: string,
+		source: string,
+		trace: import("../observability/diagnostics").ConversationLog["trace"],
+		prior?: ResumePoint,
+	) {
+		try {
+			savePoint(this.sql, reply, source, trace, prior);
+		} catch {
+			diagnostics.failure("conversation_review_failed");
 		}
 	}
 	targets(thread: string, reply: string) {
@@ -267,10 +293,11 @@ delivery TEXT NOT NULL DEFAULT 'none', expected TEXT NOT NULL DEFAULT 'pending')
 		release?: string,
 		replyGap?: "context" | "initiative",
 		external?: string,
+		corrected = false,
 	) {
 		this.write(
-			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap,analysis_criteria,external)
-SELECT id,?,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
+			`INSERT OR IGNORE INTO turn_reviews(source,route,address,effect,expected,proof,release,criteria,reply_gap,analysis_criteria,external,corrected)
+SELECT id,?,?,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			route,
 			address,
 			route === "observe" ? "none" : "pending",
@@ -281,6 +308,7 @@ SELECT id,?,?,?,?,?,?,?,?,?,? FROM family_messages WHERE id=? AND role='user'`,
 			replyGap ?? null,
 			analysisCriteria,
 			external ?? null,
+			Number(corrected),
 			source,
 		);
 		if (quote)
@@ -633,16 +661,34 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 	hasMonthly(thread: string, before: number) {
 		return this.monthly(thread, before, undefined, 1).length > 0;
 	}
+	interrupted(thread: string, current: string, previous?: string) {
+		if (!previous) return true;
+		return (
+			this.sql
+				.exec(
+					`SELECT 1 FROM thread_members t JOIN family_messages m ON m.id=t.message_id
+ JOIN turn_reviews r ON r.source=m.id
+ LEFT JOIN thread_members a ON a.message_id='answer:'||m.event_id AND a.thread=t.thread
+ WHERE t.thread=? AND m.role='user' AND m.rowid>(SELECT rowid FROM family_messages WHERE id=?)
+ AND m.id<>? AND (r.corrected=1 OR (r.asset_result IS NOT NULL AND (r.delivery<>'accepted' OR a.message_id IS NULL))) LIMIT 1`,
+					thread,
+					previous,
+					current,
+				)
+				.toArray().length > 0
+		);
+	}
 	monthly(thread: string, before: number, quote?: string, limit = 41) {
 		return this.sql
 			.exec<{
 				source: string;
 				reply: string;
+				corrected: number;
 				origin: string | null;
 				month: string | null;
 				view: string | null;
 			}>(
-				`SELECT r.source,a.id AS reply,x.month,x.view,origin.message_id AS origin
+				`SELECT r.source,r.corrected,a.id AS reply,x.month,x.view,origin.message_id AS origin
  FROM thread_members t JOIN family_messages m ON m.id=t.message_id
  JOIN turn_reviews r ON r.source=m.id
  JOIN family_messages a ON a.id='answer:'||m.event_id AND a.role='assistant'

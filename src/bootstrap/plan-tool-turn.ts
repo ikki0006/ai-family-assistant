@@ -91,6 +91,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		},
 		async (input, reads) => {
 			const commands = availableCommands(turn);
+			turn.log.trace.web = commands.some((c) => c.name === "search_web") ? "offered" : "absent";
 			const result = await run(input, reads, commands);
 			if ("text" in result) return result;
 			try {

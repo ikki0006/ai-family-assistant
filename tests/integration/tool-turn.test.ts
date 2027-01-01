@@ -3915,7 +3915,7 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 		})),
 	});
 	await withAgent(
-		async (instance, run, send, answers) => {
+		async (instance, run, send, answers, _buttons, _click, sql) => {
 			Object.assign(Reflect.get(instance, "env"), { TAVILY_API_KEY: "synthetic" });
 			const original = globalThis.fetch;
 			const queries: string[] = [];
@@ -3933,6 +3933,9 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 				});
 			};
 			await send("2023年8月のカード利用状況を見て", false);
+			expect(
+				sql.exec("SELECT goal=source AS original,basis=reply AS observed FROM reply_context").one(),
+			).toMatchObject({ original: 1, observed: 1 });
 			expect(answers[0]).toContain("架空モール");
 			run
 				.mockResolvedValueOnce(response("search_web"))
@@ -3945,6 +3948,11 @@ it("checks a public business before advising on an unmentioned follow-up and kee
 			expect(JSON.stringify(planning.tools)).not.toContain("create_reminder");
 			expect(JSON.stringify(planning.systemInstruction)).toContain("検索の明示がなくても");
 			expect(queries).toEqual(["架空モール 公式 業種"]);
+			expect(
+				sql
+					.exec("SELECT count(DISTINCT goal) AS goals,count(*) AS replies FROM reply_context")
+					.one(),
+			).toMatchObject({ goals: 1, replies: 2 });
 			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).not.toMatch(
 				/1,470|1,176|2023-08|明細|円/,
 			);
@@ -5537,6 +5545,7 @@ function measureTurn(sql: SqlStorage, source: string, index: number, reply: stri
 		writes,
 		stop: trace.stop,
 		diagnostics: {
+			web: trace.web,
 			miss: trace.miss,
 			requested: trace.selection?.requested,
 			selected: trace.selection?.selected,
@@ -6336,6 +6345,43 @@ it.each(["same", "other", "changed"])(
 			family,
 			false,
 			["local", "named"],
+		);
+	},
+);
+
+it.each(["accepted", "missing", "recording", "failed", "interrupted"] as const)(
+	"keeps a corrected target without reviving a stale read after %s delivery",
+	async (status) => {
+		await withAgent(
+			async (_, _run, send, answers, _b, _c, sql) => {
+				await send("2023年4月のカードを見せて", false);
+				await send("訂正です。2023年6月を確認して", false);
+				expect(answers[1]).toContain("2023-06");
+				const { reply, source } = sql
+					.exec<{ reply: string; source: string }>(
+						"SELECT reply,c.source FROM reply_context c JOIN turn_reviews r ON c.source=r.source WHERE r.corrected=1",
+					)
+					.one();
+				if (status === "failed" || status === "interrupted")
+					sql.exec(
+						"UPDATE turn_reviews SET asset_result=? WHERE source=?",
+						status === "failed" ? "failed" : null,
+						source,
+					);
+				if (status === "missing")
+					sql.exec("UPDATE turn_reviews SET delivery='none' WHERE source=?", source);
+				if (status === "recording") sql.exec("DELETE FROM family_messages WHERE id=?", reply);
+				await send("その月をさらに確認して", false);
+				expect(answers[2]).not.toContain("2023-04");
+				if (status === "accepted") expect(answers[2]).toContain("2023-06");
+				else expect(answers[2]).toContain("年月を一つ");
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["correction", "spending_detail"],
+			Array(3).fill("spending"),
 		);
 	},
 );

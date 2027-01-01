@@ -21,14 +21,14 @@ export function clarification(request: string, prior: string, kind: string) {
 
 // Keep only consecutive, delivered answers in this same speaker's exchange.
 // A weakly directed reply cannot use tools or retrieve additional history.
-export function deliveredReplies(
+export function linkedAnswers(
 	messages: ConversationMessage[],
 	anchor: string | undefined,
 	linked: (request: string, reply: string) => boolean,
 ) {
 	if (!anchor) return [];
-	const answers: string[] = [];
-	for (let end = messages.length; end >= 3 && answers.length < 3; end -= 2) {
+	const answers: ConversationMessage[] = [];
+	for (let end = messages.length; end >= 3 && answers.length < 5; end -= 2) {
 		const pair = precedingExchange(messages.slice(end - 3, end));
 		if (
 			!pair ||
@@ -38,7 +38,17 @@ export function deliveredReplies(
 			!linked(pair.user.id, pair.reply.id)
 		)
 			break;
-		answers.unshift(pair.reply.text.slice(0, 1200));
+		answers.unshift(pair.reply);
 	}
 	return answers;
+}
+
+export function deliveredReplies(
+	messages: ConversationMessage[],
+	anchor: string | undefined,
+	linked: (request: string, reply: string) => boolean,
+) {
+	return linkedAnswers(messages.slice(-7), anchor, linked).map((reply) =>
+		reply.text.slice(0, 1200),
+	);
 }

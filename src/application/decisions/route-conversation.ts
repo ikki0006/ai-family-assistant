@@ -57,7 +57,12 @@ function addressedExchange(input: RoutingInput) {
 		input.hasQuote ||
 		input.quotedBot ||
 		input.investigation ||
-		blocksReview(input)
+		(blocksReview(input) &&
+			!(
+				input.pending?.explained &&
+				!input.pending.improvement &&
+				input.pending.thread === input.previous
+			))
 	)
 		return;
 	return deliveredPair(input);
@@ -556,8 +561,8 @@ function previousNeed(input: RoutingInput, evidence?: { choice: string; confiden
 	if (input.priorMonthly && (choice === "resume_analysis" || choice === "resume_card"))
 		return choice;
 }
-// Only repeat the delivered read when intent and relation independently
-// identify that same source. A conflicting evidence choice takes priority.
+// Reuse the single verified result when Decisions requests advice within that same topic.
+// A confident competing evidence choice takes priority.
 function repeatedRead(input: RoutingInput, answers: Answers) {
 	const { relation, intent, evidence, thread } = answers;
 	if (!input.passive || !input.previousSource || thread.choice === "new") return;
@@ -572,6 +577,12 @@ function repeatedRead(input: RoutingInput, answers: Answers) {
 		return;
 	}
 	if (
+		relation.choice === "advice" &&
+		observedTopic(input, thread).thread === input.previous &&
+		compatiblePriorGoal(answers)
+	)
+		return "previous_result";
+	if (
 		input.priorMonthly &&
 		relation.choice === "spending_detail" &&
 		intent?.choice === "spending" &&
@@ -579,6 +590,16 @@ function repeatedRead(input: RoutingInput, answers: Answers) {
 		intent.choice === input.previousSource
 	)
 		return "resume_card";
+}
+function compatiblePriorGoal(answers: Answers) {
+	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))
+		return false;
+	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
+	return (
+		!answers.intent ||
+		answers.intent.confidence < 0.9 ||
+		["other", "spending"].includes(answers.intent.choice)
+	);
 }
 function canReadPrevious(
 	input: RoutingInput,

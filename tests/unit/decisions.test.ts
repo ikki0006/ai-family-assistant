@@ -891,6 +891,28 @@ it("requires a single matching source, recipient and goal for continuing a read"
 		approval: true,
 		continued: true,
 	});
+	const followup = {
+		...selected,
+		thread: { choice: "t0", confidence: 1 },
+		evidence: { choice: "none", confidence: 0.5 },
+		relation: { choice: "advice", confidence: 0.95 },
+	};
+	decide.mockResolvedValueOnce(followup);
+	expect(await routeConversation(context, { decide })).toMatchObject({
+		sourceOnly: "list_tasks",
+		need: "previous_result",
+	});
+	for (const change of [
+		{ evidence: undefined },
+		{ evidence: { choice: "unsupported", confidence: 0.2 } },
+		{ needs_history: yes },
+		{ thread: { choice: "new", confidence: 1 } },
+		{ evidence: { choice: "card", confidence: 0.98 } },
+		{ directed_to_bot: { choice: "assistant", noul: 0.7, confidence: 0.7 } },
+	]) {
+		decide.mockResolvedValueOnce({ ...followup, ...change });
+		expect((await routeConversation(context, { decide })).sourceOnly).toBeUndefined();
+	}
 	const sameList = {
 		...selected,
 		relation: { choice: "continuation", confidence: 0.91 },

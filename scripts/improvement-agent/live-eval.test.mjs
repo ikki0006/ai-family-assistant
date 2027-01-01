@@ -520,3 +520,18 @@ test("FULL includes unreported calls in both rolling windows and stops before sp
 		assert.equal(plan.meter.reason, "共有予算の不足");
 	}
 });
+
+test("evaluation distinguishes upstream throttling from invalid usage without returning bodies", async () => {
+	const budget = liveBudget(config, "scenario", async (url) =>
+		url.endsWith("graphql") ? analytics() : new Response("sensitive", { status: 429 }),
+	);
+	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
+	assert.equal(budget.meter.reason, "評価Gateway HTTP 429");
+	await assert.rejects(budget.infer(DECISION_MODEL, { model: DECISION_MODEL }));
+	assert.equal(budget.meter.calls, 1);
+	const bad = liveBudget(config, "scenario", async (url) =>
+		url.endsWith("graphql") ? analytics() : Response.json({}),
+	);
+	await assert.rejects(bad.infer(REVIEW_MODEL, { generationConfig: {} }));
+	assert.match(bad.meter.reason, /使用量/);
+});

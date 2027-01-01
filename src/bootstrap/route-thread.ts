@@ -1,5 +1,9 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
-import { deliveredReplies, precedingExchange } from "../application/conversation/continuation";
+import {
+	deliveredReplies,
+	linkedAnswers,
+	precedingExchange,
+} from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type Route, routeConversation } from "../application/decisions/route-conversation";
@@ -141,6 +145,22 @@ function previousNotice(store: SessionConversationStore, snapshot: ConversationS
 function sameQuestion(store: SessionConversationStore, job: GenerationJob, reply?: string) {
 	return !!(reply && job.followupId && store.threads.questionFor(reply) === job.followupId);
 }
+// Only a contiguous exchange can carry the recipient hint of a still-open
+// question. Neither the question itself nor consent transfers to later replies.
+function explainedQuestion(
+	store: SessionConversationStore,
+	snapshot: ConversationSnapshot,
+	job: GenerationJob,
+	thread: string,
+	reply: string | undefined,
+) {
+	if (!job.followupId) return false;
+	return linkedAnswers(
+		snapshot.messages,
+		reply,
+		(user, answer) => store.threads.replyThread(user, answer) === thread,
+	).some((answer) => answer.id !== reply && sameQuestion(store, job, answer.id));
+}
 function previousTarget(
 	store: SessionConversationStore,
 	snapshot: ConversationSnapshot,
@@ -184,6 +204,7 @@ function references(
 						improvement: !!question.improvement,
 						thread,
 						latest: sameQuestion(store, job, pair?.reply.id),
+						explained: explainedQuestion(store, snapshot, job, thread, pair?.reply.id),
 					},
 				}
 			: {}),

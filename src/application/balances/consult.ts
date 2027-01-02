@@ -403,7 +403,7 @@ function monthlyAnswer(
 	const card = cardSummary(cards, detail);
 	const report = (found: boolean) =>
 		observe?.(limitedBreakdown(cards) ? "limited" : availability(found), { month, view });
-	if (context?.factsOnly && view === "spending") {
+	if (view === "spending" && (context?.factsOnly || context?.compare)) {
 		report(!!card);
 		return [label, card || "この月のカード明細は未登録です。"].join("\n\n");
 	}

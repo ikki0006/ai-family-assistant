@@ -1,5 +1,5 @@
 import type { ConversationLog } from "../../src/infrastructure/observability/diagnostics";
-import type { Trial } from "./live";
+import type { Trial } from "./conversation-cases";
 
 type Goal = Trial[2];
 type Trace = ConversationLog["trace"];

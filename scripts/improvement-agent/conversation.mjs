@@ -61,7 +61,7 @@ async function caseIds() {
 	const { runnerImport } = await import("vite");
 	const {
 		module: { conversationCases },
-	} = await runnerImport("./tests/evals/live.ts");
+	} = await runnerImport("./tests/evals/conversation-cases.ts");
 	return conversationCases.map(([key]) => key);
 }
 export function aggregate(rows, ids) {

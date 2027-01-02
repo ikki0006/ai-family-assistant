@@ -115,7 +115,7 @@ const frequency: Record<string, [number, number]> = {
 // Diagnostic only. Arithmetic resemblance never proves the role of a figure,
 // and no reply fragment or number is sent back to the evaluation host.
 function unverifiedMoney(id: string, reply: string, index: number, education?: number) {
-	const supported = supportedAmounts[id] ?? [];
+	const supported = rubric[id]?.[index]?.amounts ?? supportedAmounts[id] ?? [];
 	// Check the optional frequency breakdown as a pair. A derived subtotal
 	// cannot be used to support unrelated monetary claims elsewhere in the reply.
 	const text = normalize(reply);

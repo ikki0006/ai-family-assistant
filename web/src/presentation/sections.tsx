@@ -163,11 +163,7 @@ export function Collections({ schedule }: { schedule: CollectionCalendar | null 
 									{d.date}
 									{d.label && <span className="ml-1 text-primary">{d.label}</span>}
 								</time>
-								<span className="font-bold">
-									{day.unconfirmed
-										? "年末年始の特別日程は未確認"
-										: day.labels.join("・") || "収集なし"}
-								</span>
+								<span className="font-bold">{day.labels.join("・") || "収集なし"}</span>
 							</li>
 						);
 					})}

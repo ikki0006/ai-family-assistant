@@ -1,4 +1,3 @@
-import { formatJst } from "../../core/jst";
 import type { LookupResolution } from "../ports/diagnostics";
 
 import type { TextGenerator } from "../ports/text-generator";
@@ -13,7 +12,6 @@ import {
 	restrictionsPrompt,
 	searchAdvicePrompt,
 } from "../prompts/search";
-import { holidayUrl } from "../reminder/collection-check";
 import { CALENDAR_URL } from "../reminder/garbage-reminder";
 import { fitEvidence } from "./build-context";
 import { type PublicEvidence, publicEvidence } from "./public-evidence";
@@ -269,7 +267,7 @@ export async function answerWithSearch(
 	now: number,
 	request?: SearchContext,
 	official?: {
-		read(url: string): Promise<{ url: string; content: string; checked?: number | undefined }>;
+		read(url: string): Promise<{ url: string; content: string }>;
 	},
 	local?: InternalEvidence,
 ): Promise<ConversationReply> {
@@ -324,10 +322,11 @@ export async function answerWithSearch(
 				return { unavailable: "今月の検索回数の上限に達しました。最新情報を確認できません。" };
 			if (official) {
 				const page = await official.read(CALENDAR_URL);
+				if (page.url !== CALENDAR_URL) throw Error("Unexpected collection page");
 				request?.onEvidence?.("returned");
 				return {
 					results: [{ title: request?.previous[0] ?? "収集日程", ...page }],
-					at: officialTime(page, timing),
+					at: timing,
 				};
 			}
 			const results = (await search.search(query)).filter((r) => r.content.trim());
@@ -456,14 +455,6 @@ function parseTarget(raw: string, request?: SearchContext, subject?: string) {
 	} catch {
 		return;
 	}
-}
-
-function officialTime(page: { url: string; checked?: number | undefined }, fallback: string) {
-	if (page.url === CALENDAR_URL) return fallback;
-	if (page.url !== holidayUrl) throw Error("Unexpected collection page");
-	return page.checked
-		? `公式資料の確認時点（日本時間） ${formatJst(page.checked)}`
-		: "公式資料は未確認です。";
 }
 
 type Retrieval = { results: SearchResult[]; at: string } | { unavailable: string };

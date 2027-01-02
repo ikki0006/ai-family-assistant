@@ -839,7 +839,7 @@ it("fences concurrent public refreshes and ignores expired or superseded evidenc
 });
 it("backs off once on network failure and never treats unpublished as confirmed", async () => {
 	await db.exec(checksMigration.replaceAll("\n", " "));
-	const store = publicChecks(db, "test2", "collection");
+	const store = publicChecks(db, "test2", "district");
 	const op = { scope: "city", window: "week", until: 3600000 };
 	const fail = vi.fn(async () => {
 		throw Error("offline");
@@ -1063,8 +1063,12 @@ it("records public checks separately by family and counts retries on the same JS
 	await note("c", now);
 	await note("c", now);
 	await recordCheck(db, "demo", "weather", "use/am", "reused", now);
-	await recordCheck(db, "demo", "collection", "a", "unpublished", now);
+	await recordCheck(db, "demo", "district", "a", "unpublished", now);
 	await recordCheck(db, "other", "weather", "x", "failed", now);
+	await db
+		.prepare("INSERT INTO public_check_activity VALUES(?,?,?,?,?)")
+		.bind("demo", "collection", "legacy", now - 2 * 86400000, "failed")
+		.run();
 	expect(await checkCounts(db, "demo", now)).toEqual({
 		ready: 0,
 		unpublished: 1,
@@ -1377,7 +1381,7 @@ it("proposes a due action once in its own thread without executing the job", asy
 });
 
 it.each([400, 503])(
-	"only releases a combined collection warning on confirmed rejection %i",
+	"only releases a combined schedule expiry warning on confirmed rejection %i",
 	async (status) => {
 		const group = "C".padEnd(33, status === 400 ? "f" : "e");
 		const evening = Date.parse("2030-12-30T21:00:00+09:00");
@@ -1388,7 +1392,7 @@ it.each([400, 503])(
 			.bind(
 				JSON.stringify({
 					validFrom: "2030-04-01",
-					validThrough: "2031-03-31",
+					validThrough: "2031-01-10",
 					rules: [],
 					overrides: {},
 				}),
@@ -1412,8 +1416,8 @@ it.each([400, 503])(
 				clock.mockReturnValue(morning);
 				await instance.runBriefings(morning);
 				expect(sent).toHaveBeenCalledTimes(2);
-				expect(String(sent.mock.calls[0]?.[1]?.body)).toContain("特別日程は未確認");
-				expect(String(sent.mock.calls[1]?.[1]?.body).includes("特別日程は未確認")).toBe(
+				expect(String(sent.mock.calls[0]?.[1]?.body)).toContain("ごみ収集の登録日程は");
+				expect(String(sent.mock.calls[1]?.[1]?.body).includes("ごみ収集の登録日程は")).toBe(
 					status === 400,
 				);
 			} finally {
@@ -1946,15 +1950,13 @@ it.each([
 		});
 	},
 );
-import { holidayUrl } from "../../src/application/reminder/collection-check";
 import { collectionDays } from "../../src/application/reminder/garbage-reminder";
 import {
 	checkCollection,
 	collectionStore,
 	currentCollectionReply,
-	holidayReference,
 } from "../../src/bootstrap/collection-check";
-it("SK30 shares a verified item transfer with the evening, morning, dated reply and schedule reads", async () => {
+it("SK30 shares a family date override with the evening, morning, dated reply and schedule reads", async () => {
 	await db.exec(checksMigration.replaceAll("\n", " "));
 	for (const statement of activityMigration.split(";").filter((s) => s.trim()))
 		await db.prepare(statement).run();
@@ -1977,41 +1979,43 @@ it("SK30 shares a verified item transfer with the evening, morning, dated reply 
 				JSON.stringify({
 					validFrom: "2031-04-01",
 					validThrough: "2032-03-31",
-					overrides: {},
+					overrides: { [from]: ["缶"], [to]: ["紙"] },
 					rules: ["紙", "缶"].map((label) => ({ label, weekday: 3 })),
 				}),
 			)
 			.run();
-		const read = vi.fn(async (year: number, scope: string) => {
-			expect(year).toBe(2031);
-			expect(scope).toMatch(/^2031\//);
-			return {
-				scope,
-				source: holidayUrl as typeof holidayUrl,
-				othersUnchanged: true as const,
-				moves: [{ label: "紙", includes: ["段ボール"], from, to }],
-			};
-		});
 		const tick = at(eve, 7);
 		vi.mocked(Date.now).mockReturnValue(tick);
-		const bindings = { DB: db, LINE_ALLOWED_GROUP_ID: group };
-		expect(await checkCollection(bindings, group, tick, "run", read)).toBe("ready");
-		expect(read).toHaveBeenCalledOnce();
-		const reply = await currentCollectionReply(bindings, group, from);
-		expect(reply?.text).toContain("缶");
-		expect(reply?.text).toContain("紙（段ボールを含む）");
-		expect(reply?.text).toContain(to);
-		expect((await holidayReference(bindings, group, from))?.url).toBe(holidayUrl);
+		const send = vi.fn();
+		const bindings = {
+			DB: db,
+			LINE_ALLOWED_GROUP_ID: group,
+			JOBS_QUEUE: { send } as unknown as Queue,
+		};
+		await checkCollection(bindings, group, tick, "schedule");
+		expect(send).not.toHaveBeenCalled();
+		const network = vi
+			.spyOn(globalThis, "fetch")
+			.mockRejectedValue(new Error("unexpected network"));
+		try {
+			await checkCollection(bindings, group, tick, "run");
+			const reply = await currentCollectionReply(bindings, group, from);
+			expect(reply?.text).toContain("缶");
+			expect(reply?.text).not.toContain("紙");
+			expect(network).not.toHaveBeenCalled();
+		} finally {
+			network.mockRestore();
+		}
 		const schedule = await collectionStore(db, group).load();
 		expect(schedule && collectionDays(schedule, tick).days).toMatchObject([
-			{ date: from, labels: ["缶"], source: holidayUrl },
-			{ date: to, labels: ["紙"], source: holidayUrl },
+			{ date: from, labels: ["缶"] },
+			{ date: to, labels: ["紙"] },
 			{ date: "2032-01-07", labels: ["紙", "缶"] },
 		]);
 		for (const t of [at(eve, 21), at(eve, 23), at(from, 8), at(to, 8), at(to, 8)]) await deliver(t);
 		expect(messages).toHaveLength(3);
 		expect(messages[0]).toContain("缶");
-		expect(messages[0]).toContain(`${to}に振替`);
+		expect(messages[0]).not.toContain("・紙");
 		expect(messages[1]).toContain("・缶");
 		expect(messages[1]).not.toContain("・紙");
 		expect(messages[2]).toContain("・紙");

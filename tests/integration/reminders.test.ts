@@ -85,12 +85,16 @@ it("fails closed for missing destination or corrupt schedule, without external c
 	expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("records the actual holiday in a warning even if the seasonal dedup key points to December", async () => {
+it("records the correct collection date after a year boundary and deduplicates an evening retry", async () => {
 	const at = Date.parse("2026-12-31T23:00:00+09:00");
 	await db
 		.prepare("UPDATE garbage_schedule SET config_json=? WHERE id=1")
 		.bind(
-			JSON.stringify({ ...config, overrides: { "2026-12-31": [] }, validThrough: "2027-03-31" }),
+			JSON.stringify({
+				...config,
+				overrides: { "2026-12-31": [], "2027-01-01": ["臨時"] },
+				validThrough: "2027-03-31",
+			}),
 		)
 		.run();
 	const recordSent = vi.fn();
@@ -105,7 +109,7 @@ it("records the actual holiday in a warning even if the seasonal dedup key point
 		.fn<typeof fetch>()
 		.mockImplementation(async () => Response.json({ sentMessages: [{ id: "m1" }] }));
 	await exerciseTransport(at, runtime, fetcher);
-	await exerciseTransport(at + 9 * 3600000, runtime, fetcher);
+	await exerciseTransport(at + 5 * 60000, runtime, fetcher);
 	expect(recordSent).toHaveBeenCalledExactlyOnceWith(
 		"m1",
 		expect.stringContaining("1/1"),

@@ -25,15 +25,6 @@ function matchingPause(periods: Pause[], r: Reminder) {
 		(p) => p.target === `reminder/${r.id}` && p.label === r.title && covers(p, day),
 	);
 }
-export function shiftDay(day: string, by: number) {
-	return new Date(Date.parse(day) + by * 86400000).toISOString().slice(0, 10);
-}
-export function daysIn(period: Period) {
-	const days = [];
-	for (let d = period.from; d <= period.through; d = shiftDay(d, 1)) days.push(d);
-	return days;
-}
-
 export function onBreak(r: Reminder, periods: Pause[]) {
 	return r.kind !== "once" && !!matchingPause(periods, r);
 }

@@ -67,7 +67,7 @@ import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
-import { currentCollectionReply, holidayReference } from "./collection-check";
+import { currentCollectionReply } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
 import type { Routed } from "./route-thread";
@@ -493,7 +493,7 @@ export class ConversationPlanner {
 		if (!this.notice) return;
 		const topic = this.store.threads.anchor(latest);
 		const day = topic && this.store.threads.collectionDay(topic, this.notice, Date.now());
-		if (day) return currentCollectionReply(this.env, group, day, this.canSearch);
+		if (day) return currentCollectionReply(this.env, group, day);
 	}
 	private async prepareReply(job: GenerationJob, route: Routed) {
 		this.notice = route.notice;
@@ -1145,10 +1145,6 @@ export class ConversationPlanner {
 		const webAllowed = () =>
 			this.permitWeb(route, latest.id, "selected") &&
 			snapshot.revision === this.store.meta().revision;
-		const local =
-			day && !this.review
-				? await holidayReference(this.env, job.groupId, day, this.canSearch)
-				: undefined;
 		const key = this.env.TAVILY_API_KEY?.trim();
 		if (!key) throw Error("Missing search configuration");
 		let included = false;
@@ -1170,7 +1166,7 @@ export class ConversationPlanner {
 			},
 			async () => {
 				if (!webAllowed()) return false;
-				if (local || forecast) return true;
+				if (forecast) return true;
 				const reserved = await this.reserve();
 				if (!reserved) this.log.unavailable("search");
 				return reserved;
@@ -1206,7 +1202,7 @@ export class ConversationPlanner {
 						read: async (url) => {
 							if (!this.canSearch()) throw Error("External restriction");
 							this.log.tool("search_web");
-							return local ?? createTavilyPageReader(key).read(url);
+							return createTavilyPageReader(key).read(url);
 						},
 					}
 				: undefined,

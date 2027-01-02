@@ -2,26 +2,24 @@ import { expect, it } from "vitest";
 import { familyCollections, familyTasks } from "../../src/application/schedules/family-overview";
 import type { FamilyTask } from "../../src/domain/tasks/task";
 
-it("projects upcoming collections in JST with explicit cancellations and unconfirmed holidays", async () => {
+it("projects upcoming collections in JST with explicit cancellations and regular dates across years", async () => {
 	const schedule = await familyCollections(
 		{
 			load: async () => ({
 				validFrom: "2026-12-01",
 				validThrough: "2027-01-04",
-				rules: [{ weekday: 1, label: "通常" }],
+				rules: [1, 5].map((weekday) => ({ weekday, label: "通常" })),
 				overrides: { "2026-12-30": ["臨時"], "2026-12-31": [], "2027-01-05": ["対象外"] },
 			}),
 		},
 		Date.parse("2026-12-29T15:00:00Z"),
 	);
 	expect(schedule?.today).toBe("2026-12-30");
-	expect(schedule?.days.map((d) => [d.date, d.labels, d.unconfirmed])).toEqual([
-		["2026-12-30", ["臨時"], false],
-		["2026-12-31", [], false],
-		["2027-01-01", [], true],
-		["2027-01-02", [], true],
-		["2027-01-03", [], true],
-		["2027-01-04", ["通常"], false],
+	expect(schedule?.days).toEqual([
+		{ date: "2026-12-30", labels: ["臨時"] },
+		{ date: "2026-12-31", labels: [] },
+		{ date: "2027-01-01", labels: ["通常"] },
+		{ date: "2027-01-04", labels: ["通常"] },
 	]);
 });
 it("keeps overdue tasks per person and previews the next period without writing", async () => {

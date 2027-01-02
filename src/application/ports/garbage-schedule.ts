@@ -3,16 +3,8 @@ export interface CollectionRule {
 	weekday: number;
 	weeks?: number[];
 }
-export interface CollectionMove {
-	label: string;
-	includes: string[];
-	from: string;
-	to: string;
-}
 export interface GarbageSchedule {
-	moves?: CollectionMove[];
 	pauses?: import("../../domain/reminders/period").Period[];
-	closure?: import("../../domain/reminders/period").Period;
 	automatic?: boolean;
 	validFrom: string;
 	validThrough: string;

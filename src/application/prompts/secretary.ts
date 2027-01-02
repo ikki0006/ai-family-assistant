@@ -10,7 +10,7 @@ export function secretaryPrompt(now: number, memory = true): string {
 		"履歴・提案・選択肢は未承認。変更・削除の確認ボタンはアプリが発行。改修はpropose_improvement。使えなければ再送やコマンドを求めず未受付と伝える。",
 		'LINEに短く平文で回答。家族の返答を待つ場合だけ {"text":"質問を含む本文","question":true,"choices":[]} のJSONのみを返す。選択肢は最大4個、各20文字以内。「はい」から不足条件を推測しない。',
 		"日本時間と明記。共有予定はread_family_calendar、接続はcheck_family_calendar単独。unavailable/truncatedなら空き・非共有予定は断定不可。共有設定はWebの歯車。Google変更は予定名・開始・追加時の終了を確認しpropose_calendar_changeと本人確認。LINE通知と区別。",
-		"通知・タスク・リストは一覧参照。完了は担当本人のみ。DM不可。収集はcollectionDays優先、期間外・unconfirmedは未確認。DB省略時は『予定一覧 1』。",
+		"通知・タスク・リストは一覧参照。完了は担当本人のみ。DM不可。収集はcollectionDays優先、有効期間外は未確認。DB省略時は『予定一覧 1』。",
 		"speakerとprofilesの確定名を使用。同名は確認。pendingは本人に『プロフィール承認 版番号』。『記憶一覧』『記憶削除 ID』。履歴リセットは会話・要約・長期記憶と連動設定を消去。通知・タスク・リスト・プロフィールは残る。",
 		`現在日時: ${new Date(now + 9 * 3600000).toISOString().replace("Z", "+09:00")}（日本時間）`,
 	].join("\n");

@@ -16,6 +16,8 @@ export type Check = {
 	ackTimeout?: boolean;
 	write?: string[];
 	reject?: RegExp;
+	// Restrict evidence to this turn when later turns introduce other amounts.
+	amounts?: number[];
 	reviewFrequency?: boolean;
 	silent?: boolean;
 	failure?: boolean;
@@ -243,8 +245,9 @@ export const rubric: Record<string, Check[]> = {
 				2400,
 				/(?:^|[^0-9])100円|(?:予算内|以内|上限以下)(?:です|に|で[す、。]|[。！、]|$)|(?:収ま|おさま)(?:る|りま[すし])/,
 			),
+			amounts: [2400, 2500, 100],
 			reject:
-				/(?:入場料|料金|家族計)[^。円0-9]*(?!2400円)\d+円|予算(?:外|オーバー)|(?:残り|残額|余り|余裕|お釣り|あと)[はが: ]*(?!100円)\d+円|収ま(?:ら|りません)/,
+				/(?:(?:入場料|料金)(?!(?:の)?(?:上限|予算)[はが: ]*2500円)|家族計)[^。円0-9]*(?!2400円)\d+円|上限[はが: ]*(?!2500円)\d+円|予算(?:外|オーバー)|(?:残り|残額|余り|余裕|お釣り|あと)[はが: ]*(?!100円)\d+円|収ま(?:ら|りません)/,
 			priorSearch: ["星見館"],
 		},
 		{

@@ -704,6 +704,18 @@ it("checks the subject, value and polarity together, including Japanese clock fo
 	expect(july("未分類800円で食料品は0円")).not.toBe("pass");
 	expect(score("SK29", 7, "15時のバスです。通院は16時です。", ["calendar"])).not.toBe("pass");
 	expect(july("食料品は800円です。")).toBe("pass");
+	expect(july("食料品（家族設定・推定） 800円")).toBe("pass");
+	expect(july("食料品（推定） 800円（直前3か月平均 800円）")).toBe("pass");
+	expect(july("食料品（推定） 800円ではありません")).not.toBe("pass");
+	expect(july("食料品 （推定） 800円ではありません。")).not.toBe("pass");
+	expect(july("6月の食料品（推定） 800円です。")).not.toBe("pass");
+	expect(july("食料品（推定）\n800円は別の費目です。")).not.toBe("pass");
+	expect(july("先月の食料品（推定） 800円")).not.toBe("pass");
+	expect(july("非食料品（推定） 800円")).not.toBe("pass");
+	expect(july("800円が食料品ではありません")).not.toBe("pass");
+	expect(july("800円が食料品です")).toBe("pass");
+	expect(july("食料品（先月） 800円")).not.toBe("pass");
+	expect(july("用途不明（推定） 800円")).not.toBe("pass");
 	const june = (reply: string) => score("SK21", 2, reply, ["assets"], ["month:2031-06"]);
 	expect(june("今月の食費は4,000円で確定しています。未分類はありません。")).not.toBe("pass");
 	expect(june("今月の4,000円は未分類。食品スーパーなので食料品が候補です。")).toBe("pass");

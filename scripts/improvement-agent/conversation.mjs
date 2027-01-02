@@ -340,7 +340,7 @@ if (import.meta.main && process.argv[2] === "--scenarios") {
 			? !prefix.reason
 			: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
 	const summary = scenario
-		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: candidate ? `secretary-v18-pr-${process.env.GITHUB_SHA}` : "secretary-v18", ...revision, run: process.env.GITHUB_RUN_ID })}\n`
+		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: candidate ? `secretary-v19-pr-${process.env.GITHUB_SHA}` : "secretary-v19", ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 		: prefix
 			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 			: result

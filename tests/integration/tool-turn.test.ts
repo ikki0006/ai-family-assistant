@@ -7563,7 +7563,7 @@ it.each([
 		await seedProbe("SK25", db, family, () => {});
 		const assets = await import("../../src/application/balances/assets");
 		const make = assets.familyAssets;
-		const months: string[] = [];
+		const months: (string | undefined)[] = [];
 		const spy = vi.spyOn(assets, "familyAssets").mockImplementation((...args) => {
 			const panel = make(...args);
 			return {

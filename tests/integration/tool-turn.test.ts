@@ -6047,6 +6047,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(observations[2]?.reply).toContain("4,000円");
 							for (const index of [1, 4, 5]) expect(result.rows[index]?.reason).toBe("ok");
 							expect(observations[6]?.reply).toContain("800円");
+							expect(result.rows[6]?.reason).toBe("ok");
 							expect(observations[7]?.reply).toContain("2,000円");
 						}
 						if (id === "SK25") {

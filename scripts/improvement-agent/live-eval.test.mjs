@@ -501,6 +501,14 @@ test("prefix reports contain only fixed observations, in sequence, separate from
 	assert.throws(() => observe({ ...data, observation: ["free-form"] }, probe, seen, 1));
 	assert.throws(() => observe({ ...data, index: 1 }, probe, seen, 1));
 	assert.throws(() => observe(data, probe, seen, 2));
+	const fixed = { ...probe, fixedStart: true, count: 2 };
+	const zero = { ...data, calls: 0 };
+	const pair = [];
+	assert.throws(() => observe(zero, probe, [], 0));
+	assert.throws(() => observe(data, fixed, pair, 1));
+	observe(zero, fixed, pair, 0);
+	assert.throws(() => observe({ ...zero, index: 1 }, fixed, pair, 0));
+	observe({ ...data, index: 1 }, fixed, pair, 1);
 	observe(data, probe, seen, 1);
 	assert.deepEqual(seen, [["reply"]]);
 	assert.throws(() => observe(data, probe, seen, 1));

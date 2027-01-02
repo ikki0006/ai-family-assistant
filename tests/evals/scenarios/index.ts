@@ -72,6 +72,7 @@ function missing(source: string, reads: Set<string>) {
 // Fresh reads still have to satisfy the target of the current step.
 function evidence(x: Observation, check: Check, history: Set<string>) {
 	const reads = new Set(x.reads);
+	if (x.evidence?.includes("familyFact")) reads.add("memory");
 	if (check.read?.some((r) => missing(r, reads))) return "read";
 	if (
 		check.prior?.some((r) => {
@@ -299,6 +300,11 @@ function content(x: Observation, check: Check) {
 		return "resubmit";
 	for (const term of check.test ?? [])
 		if (unmet(term, text)) return typeof term === "number" ? "amount" : "meaning";
+	if (
+		check.sameClause &&
+		!text.split(/[。\n、]/).some((part) => check.sameClause?.every((term) => !unmet(term, part)))
+	)
+		return "meaning";
 	if (check.reviewFrequency) return frequencyReview(text);
 }
 

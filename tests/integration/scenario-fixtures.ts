@@ -76,6 +76,7 @@ function calendarFixture(id: string) {
 	if (!list.length && id !== "SK03") return;
 	let partial = id === "SK10";
 	let incomplete = false;
+	const returned = new Set<string>();
 	// Match the production adapter: only proactive callers request occurrence
 	// identifiers, and owner labels always refer to the current speaker.
 	const mock = vi
@@ -92,6 +93,7 @@ function calendarFixture(id: string) {
 								(partial && event.title.startsWith("蓮・"))
 							)
 								return [];
+							returned.add(event.title);
 							const name = Object.entries(speakers).find(([, actor]) => actor === speaker)?.[0];
 							const title =
 								name && event.title.startsWith(`${name}・`)
@@ -115,6 +117,7 @@ function calendarFixture(id: string) {
 			},
 		}));
 	return {
+		returned,
 		incomplete: () => incomplete,
 		recover: () => {
 			partial = false;
@@ -1239,6 +1242,7 @@ export async function setupScenario(
 			case "SK24":
 				if (i === 0 || (i === 3 && (id === "SK21" || id === "SK24")))
 					return checked(proposed(i + 1));
+				if (id === "SK21" && i === 6) return hasCategory("2031-07", "食料品", 800);
 				if (id === "SK24" && i === 6)
 					return checked(!(await memory.list(group, Date.now())).length);
 				break;
@@ -1246,6 +1250,8 @@ export async function setupScenario(
 				if (i === 5) return approved(1);
 				break;
 			case "SK29":
+				if (i === 7 && x.reads?.includes("calendar"))
+					return checked(calendarState?.returned.has("自転車で通院") === true);
 				if (i === 2 || i === 3)
 					return checked((await publicChecks(db, group, "weather").load())?.revision === 2);
 				break;
@@ -1321,6 +1327,7 @@ export async function setupScenario(
 	return {
 		event,
 		observe,
+		returned: calendarState?.returned,
 		periods: coverage.periods,
 		async memoryState() {
 			return JSON.stringify(await memory.list(group, Date.now()));

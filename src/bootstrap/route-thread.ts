@@ -530,42 +530,15 @@ async function selectedContext(
 	const before = latest.occurredAt;
 	// A topic locates history. Only a linked request or a verified reply may supply earlier conditions.
 	const eligible = route.thread && route.mode !== "suggest" && route.continued !== false;
-	const resume = eligible ? store.reviews.resume(thread, before, quote) : undefined;
+	const point = eligible ? store.reviews.resume(thread, before, quote) : undefined;
+	// A failed read is not a standing instruction to retry on every visit to a topic.
+	const resume =
+		point?.gap === "read" && !route.continued && !route.answered && !quote ? undefined : point;
 	const summary = store.threads.summaryBefore(thread, before);
 	const history = await store.threadHistory(thread, before, undefined, resume);
 	const messages = combine(history, route, latest);
-	const rows = eligible ? store.reviews.monthly(thread, before, quote) : [];
-	const basis = resume?.basis ?? quote ?? precedingExchange(messages)?.reply.id;
-	const targets = eligible && basis ? store.reviews.targets(thread, basis) : [];
-	const linked =
-		eligible &&
-		(route.continued ||
-			route.answered ||
-			quote ||
-			resume ||
-			route.originals?.length ||
-			rows.length ||
-			targets.length);
-	// The same binding supplies the prompt, direct reads and tool reads. A missing or
-	// conflicting reference must not silently become the default for a new request.
-	const reference = linked
-		? {
-				resume,
-				targets,
-				order: basis ? store.reviews.order(thread, quote) : [],
-				notices:
-					!targets.length && notice ? store.threads.noticeTargets(thread, notice, Date.now()) : [],
-				hasReports: rows.length > 0,
-				month:
-					period !== undefined
-						? undefined
-						: inheritedMonth(
-								rows,
-								{ messages },
-								resume,
-								() => !quote && store.reviews.interrupted(thread, latest.id, rows[0]?.source),
-							),
-			}
+	const reference = eligible
+		? deliveredReference(store, route, thread, messages, latest, period, notice, quote, resume)
 		: undefined;
 	return {
 		reference,
@@ -586,6 +559,42 @@ async function selectedContext(
 					? { threadSummary: summary }
 					: {}),
 		},
+	};
+}
+
+function deliveredReference(
+	store: SessionConversationStore,
+	route: Route,
+	thread: string,
+	messages: ConversationSnapshot["messages"],
+	latest: ConversationSnapshot["messages"][number],
+	period: RoutingInput["period"],
+	notice: string | undefined,
+	quote: string | undefined,
+	resume: ReturnType<SessionConversationStore["reviews"]["resume"]>,
+) {
+	const rows = store.reviews.monthly(thread, latest.occurredAt, quote);
+	const basis = resume?.basis ?? quote ?? precedingExchange(messages)?.reply.id;
+	const targets = basis ? store.reviews.targets(thread, basis) : [];
+	if (!(route.continued || route.answered || quote || resume || rows.length || targets.length))
+		return;
+	return {
+		resume,
+		period,
+		targets,
+		order: basis ? store.reviews.order(thread, quote) : [],
+		notices:
+			!targets.length && notice ? store.threads.noticeTargets(thread, notice, Date.now()) : [],
+		hasReports: rows.length > 0,
+		month:
+			period !== undefined
+				? undefined
+				: inheritedMonth(
+						rows,
+						{ messages },
+						resume,
+						() => !quote && store.reviews.interrupted(thread, latest.id, rows[0]?.source),
+					),
 	};
 }
 

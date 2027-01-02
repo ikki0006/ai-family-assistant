@@ -193,7 +193,7 @@ it("retains local evidence if public retrieval fails and stops explicitly on ove
 		expect(JSON.stringify(generate.mock.calls[0])).not.toContain(output);
 		expect(answer.text).toContain("検索に失敗");
 		if (output.length < 100) {
-			expect(included).toHaveBeenCalledOnce();
+			expect(included).toHaveBeenCalledExactlyOnceWith("水曜までに返却");
 			expect(JSON.stringify(generate.mock.calls[1])).toContain(output);
 		} else {
 			expect(included).not.toHaveBeenCalled();
@@ -330,10 +330,21 @@ it("reuses adequate evidence without spending a reservation or asking for a quer
 		.mockResolvedValueOnce("100円の余裕です。");
 	const search = vi.fn();
 	const reserve = vi.fn();
-	const reply = await answerWithSearch(input, { generate }, { search }, reserve, 0, {
-		previous: ["総額2,400円"],
-		latest: "予算を2,500円に変えたら？",
-	});
+	const included = vi.fn();
+	const reply = await answerWithSearch(
+		input,
+		{ generate },
+		{ search },
+		reserve,
+		0,
+		{
+			previous: ["総額2,400円"],
+			latest: "予算を2,500円に変えたら？",
+		},
+		undefined,
+		{ reads: [], included },
+	);
+	expect(included).toHaveBeenCalledExactlyOnceWith("100円の余裕です。");
 	expect(reply.text).toContain("100円");
 	expect(search).not.toHaveBeenCalled();
 	expect(reserve).not.toHaveBeenCalled();

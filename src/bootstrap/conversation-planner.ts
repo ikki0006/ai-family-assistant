@@ -26,7 +26,6 @@ import {
 	adjacentMonths,
 	assetPanel,
 	familyAssetQuery,
-	reviewMonth,
 	spendingAdvice,
 	targetMonth,
 } from "./assets";
@@ -48,7 +47,7 @@ import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
 import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
-import { planningPrompts } from "../application/prompts/tool-agent";
+import { combinedPrompt, planningPrompts } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
 import { departure } from "../domain/proactive/home";
@@ -89,15 +88,27 @@ export class ConversationPlanner {
 	private readonly reads = new Set<string>();
 	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
+	private searchBody: string | undefined;
 	private priorItems: PriorItem[] = [];
-	rememberTargets(reply: string, source: string, operation: boolean, text: string, route?: Routed) {
-		if (!operation && this.directed && !this.rateLimited)
+	rememberTargets(
+		reply: string,
+		source: string,
+		operation: TurnPlan["operation"],
+		text: string,
+		route?: Routed,
+	) {
+		// Only the delivered body supplies ordinals, never citations or confirmation text.
+		if (operation && (!route || !("withLookup" in operation) || text !== operation.question))
+			return;
+		const body = this.searchBody;
+		const displayed = body && text.includes(body) ? body : operation ? "" : text;
+		if (this.directed && !this.rateLimited)
 			this.store.reviews.rememberTargets(
 				reply,
 				source,
 				this.reads,
 				this.localOnly,
-				displayedOrder(text, this.candidates),
+				displayedOrder(displayed, this.candidates),
 			);
 		if (!operation && !this.rateLimited && route && route.mode !== "suggest")
 			this.store.reviews.rememberPoint(reply, source, this.log.trace, route.reference?.resume);
@@ -254,8 +265,7 @@ export class ConversationPlanner {
 		if (!retry && !usesPreviousResult(route)) return route;
 		const need = inventory(kind);
 		if (need) return { ...route, need, mode: "read", advice: true };
-		const latest = route.snapshot.messages.at(-1);
-		if (kind === "spending" && (retry || implicitPeriod(latest)))
+		if (kind === "spending" && (retry || source.period === undefined))
 			return {
 				...route,
 				need: "resume_analysis",
@@ -406,11 +416,17 @@ export class ConversationPlanner {
 		const reply = await this.prepareReply(job, route);
 		if (this.assetRead && reply?.generated)
 			return preparedTurn({ read: this.assetRead }, latest.speaker);
-		if ((this.usedCalendar || this.documentStamp !== undefined) && reply?.generated)
+		if (reply?.generated && this.isolatedAnswer(reply.operation))
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
 		if (mode !== "suggest" && reply && this.isPlainAnswer(reply.generated, reply))
 			return this.correctPlain(reply, latest, route.intent === "once");
 		return reply;
+	}
+	private isolatedAnswer(op: TurnPlan["operation"]) {
+		// A separate proposal was fixed before the calendar was read. No model
+		// can select another operation from calendar or public content.
+		const frozen = op && "withLookup" in op && op.withLookup;
+		return (this.usedCalendar && !frozen) || this.documentStamp !== undefined;
 	}
 	private correctPlain(
 		reply: ReturnType<typeof preparedTurn>,
@@ -846,6 +862,9 @@ export class ConversationPlanner {
 					.slice(0, 5)
 					.map((s) => s.title);
 		const { instructions, planning } = planningPrompts(readOnly, route);
+		const web = this.webEnabled(route);
+		if (web && !referencesOnly && !this.analysis && !this.blockExternalTools())
+			planning.push(combinedPrompt);
 		const planningInput = context(planning, titles);
 		const calendar = referencesOnly
 			? undefined
@@ -890,11 +909,25 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			localOnly: this.blockExternalTools(),
-			...(this.webEnabled(route)
+			...(web
 				? {
 						relatedFacts: this.searchFacts(route, job),
 						search: (reads, plan) =>
-							this.searchAnswer(context(instructions), deadline, route, job, reads, plan),
+							this.searchAnswer(
+								context(
+									plan.withProposal
+										? [
+												...instructions,
+												"登録はアプリが別途確認する。登録を報告・質問せず調査結果だけを答える。",
+											]
+										: instructions,
+								),
+								deadline,
+								route,
+								job,
+								reads,
+								plan,
+							),
 					}
 				: {}),
 			allowImprovement:
@@ -1159,7 +1192,8 @@ export class ConversationPlanner {
 			{
 				reads,
 				...(this.analysis ? { assess: this.analysis.assess } : {}),
-				included: () => {
+				included: (body) => {
+					this.searchBody = body;
 					for (const item of reads)
 						this.log.evidence(item.name, item.unavailable ? "failed" : "included");
 				},
@@ -1182,7 +1216,7 @@ function retryRead(route: Routed, kind: string) {
 	// A failed late-bound read may only have a generic purpose. The actual
 	// unanswered request is still present in the pinned followup message.
 	return (
-		reviewMonth(latest.text, { at: latest.occurredAt }) === prior.month &&
+		route.reference?.period === prior.month &&
 		(route.correction === true || ["analysis", "resume_analysis", "local"].includes(prior.purpose))
 	);
 }
@@ -1200,9 +1234,6 @@ function usesPreviousResult(route: Routed) {
 		((route.advice || route.external === "named") && !route.need) ||
 		route.need === "previous_result"
 	);
-}
-function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undefined) {
-	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 }
 function needsCardRead(route: Routed) {
 	return (

@@ -216,15 +216,45 @@ const calls = z.object({
 		)
 		.length(1),
 });
-function selectedCommand(raw: unknown, allowed: CommandTool[]) {
+// Normalize only offered calls, without executing any of them. A local window
+// and one independent addition may accompany a single public lookup. The command
+// parser still validates both before any external input or operation.
+function combineLookup(
+	requests: ModelCall[],
+	allowed: CommandTool[],
+	reads: ReadTool[],
+): AgentResult | undefined {
+	const search = requests.find((c) => c.name === "search_web");
+	if (!search || !allowed.some((t) => t.name === search.name && !t.singleLookup)) return;
+	const lookup = { name: search.name, args: { ...search.args } };
+	const change = requests.find(
+		(c) => c.name !== search.name && allowed.some((t) => t.name === c.name),
+	);
+	for (const call of requests) {
+		if (call === search || call === change) continue;
+		const key = reads.find((t) => t.name === call.name)?.lookupArgument;
+		if (!key || !call.args || Object.hasOwn(lookup.args, key)) return;
+		lookup.args[key] = call.args;
+	}
+	return change
+		? { call: { name: change.name, args: change.args ?? {} }, lookup }
+		: { call: lookup };
+}
+function selectedCommand(
+	raw: unknown,
+	allowed: CommandTool[],
+	reads: ReadTool[],
+): AgentResult | undefined {
 	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
 	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	const call = requests[0];
 	const command = allowed.find((t) => t.name === call?.name);
-	if (!call || !command) return;
+	if (!call) return;
 	// Some models emit one empty call per candidate. The server selects all
 	// candidates in one pass. Never coalesce distinct arguments or operations.
-	if (requests.length !== 1 && !sameLookup(command, requests)) return;
+	if (requests.length !== 1 && !(command && sameLookup(command, requests)))
+		return requests.length <= 3 ? combineLookup(requests, allowed, reads) : undefined;
+	if (!command) return;
 	return { call: { name: call.name, args: call.args ?? {} } };
 }
 
@@ -260,7 +290,7 @@ async function runTurns(
 	// Reads can refine the next lookup. A write can only follow its own initial inventory.
 	for (let round = 0; round < 3; round++) {
 		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
-		const command = selectedCommand(raw, allowed);
+		const command = selectedCommand(raw, allowed, available);
 		if (command) return command;
 		const next = await readCalls(
 			raw,

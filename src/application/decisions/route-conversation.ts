@@ -81,12 +81,7 @@ function threadQuestion({ candidates, photos = [] }: RoutingInput) {
 		criteria[`p${i}`] = `画像を再確認 ${new Date(photo.at).toISOString()}`;
 	});
 	candidates.forEach((_, i) => {
-		const topic = candidates[i];
-		const result = topic?.resume;
-		const purpose = result
-			? [result.purpose, result.month, result.gap].filter(Boolean).join(" ")
-			: "";
-		criteria[`t${i}`] = `threadsのt${i}の続き ${purpose}`.trim();
+		criteria[`t${i}`] = `threadsのt${i}の続き`;
 	});
 	criteria.ambiguous = "複数の相談が同程度に当てはまり、対象を一つに絞れない";
 	return { type: "choice" as const, instructions: routingQuestions.thread, criteria };

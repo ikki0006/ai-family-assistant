@@ -170,7 +170,9 @@ function previousTarget(
 	const previousSource = targets.length === 1 ? targets[0]?.kind : undefined;
 	const previous =
 		((job.passive || priorMonthly || targets.length) && related) || previousNotice(store, snapshot);
-	return { pair, previous, priorMonthly, previousSource, topicHint: related };
+	const prior = snapshot.messages.at(-2);
+	const lastAnswer = prior?.role === "assistant" ? prior.id : undefined;
+	return { pair, previous, priorMonthly, previousSource, topicHint: related, lastAnswer };
 }
 function references(
 	store: SessionConversationStore,
@@ -183,14 +185,16 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const { pair, previous, priorMonthly, previousSource, topicHint } = previousTarget(
+	const { pair, previous, priorMonthly, previousSource, topicHint, lastAnswer } = previousTarget(
 		store,
 		snapshot,
 		job,
 	);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
-	const latest = sameQuestion(store, job, pair?.reply.id);
+	// Recency belongs to the delivered question, even when a different
+	// member responds. Personal references still require the same speaker.
+	const latest = sameQuestion(store, job, lastAnswer);
 	const target =
 		!!thread &&
 		latest &&

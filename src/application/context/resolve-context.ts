@@ -1,19 +1,19 @@
 import type { ConversationMessage } from "../conversation/conversation";
 import {
-	type Route,
 	type RoutingInput,
 	type ThreadCandidate,
-	routeConversation,
+	type TurnDecision,
+	decisionRequest,
 } from "../decisions/route-conversation";
 import { routingContext } from "../decisions/routing-context";
-import type { DecisionEngine } from "../ports/decision-engine";
+import type { TopicSelector } from "../ports/decision-engine";
 import type { TextGenerator } from "../ports/text-generator";
 import { lookupPrompt } from "../prompts/context";
 
 export async function resolveContext(
 	input: RoutingInput,
-	initial: Route,
-	engine: DecisionEngine,
+	initial: TurnDecision,
+	engine: TopicSelector,
 	generator: TextGenerator,
 	find: (queries: string[]) => Promise<ThreadCandidate[]>,
 	offered?: (topics: ThreadCandidate[]) => void,
@@ -36,32 +36,31 @@ export async function resolveContext(
 		const candidates = all.slice(0, 12);
 		offered?.(candidates);
 		const { pending: _pending, previous: _previous, declinable: _declinable, ...topic } = input;
-		const next = await routeConversation(
-			{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
-			engine,
-		);
-		if (!next.lookup || next.thread) best = next;
+		const request = decisionRequest({
+			...topic,
+			candidates,
+			moreCandidates: all.length > 12,
+			passive: false,
+		});
+		const { thread } = await engine.decide({
+			input: request.input,
+			questions: { thread: request.questions.thread },
+		});
+		const selected =
+			thread.confidence >= 0.8 ? candidates.find((_, i) => thread.choice === `t${i}`) : undefined;
+		if (selected || thread.choice !== "search") {
+			const { thread: _topic, originals: _rows, ...unchanged } = initial;
+			best = selected
+				? {
+						...unchanged,
+						thread: selected.id,
+						...(selected.originals ? { originals: selected.originals } : {}),
+					}
+				: unchanged;
+		}
 	}
-	// A lookup can refine the topic, never the authority or intent of the turn.
-	const {
-		improvement: _ignored,
-		intent: _intent,
-		need: _need,
-		external: _policy,
-		...resolved
-	} = best;
-	return {
-		...resolved,
-		mode: initial.mode,
-		...(initial.external ? { external: initial.external } : {}),
-		...(initial.need ? { need: initial.need } : {}),
-		...(initial.directed ? { directed: true as const } : {}),
-		...(initial.improvement ? { improvement: initial.improvement } : {}),
-		...(initial.intent ? { intent: initial.intent } : {}),
-		rounds: queries.length,
-	};
+	return { ...best, rounds: queries.length };
 }
-
 export function originalCandidates(
 	messages: ConversationMessage[],
 	topic: (id: string) => string,

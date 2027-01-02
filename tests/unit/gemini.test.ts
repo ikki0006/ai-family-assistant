@@ -558,3 +558,70 @@ it("requires text after final evidence and never executes a late tool", async ()
 	expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
 	expect(read).not.toHaveBeenCalled();
 });
+
+it("preserves independent successes but closes the tool loop on a partial failure", async () => {
+	const { ai, run } = binding(
+		Response.json({
+			candidates: [
+				{
+					finishReason: "STOP",
+					content: { role: "model", parts: [{ text: "予定を確認。リストは未確認。" }] },
+				},
+			],
+		}),
+	);
+	run.mockResolvedValueOnce(callPacket("agenda", "lists"));
+	const result = await createGeminiToolAgent(
+		ai,
+		"family",
+		undefined,
+		10000,
+	)(
+		{ system: "", messages: [{ role: "user", content: "両方は？" }] },
+		[
+			{ name: "agenda", description: "予定", read: async () => "朝の予定" },
+			{
+				name: "lists",
+				description: "一覧",
+				read: async () => {
+					throw Error("private reason");
+				},
+			},
+		],
+		[{ name: "save", description: "保存", afterRead: "agenda" }],
+	);
+	expect(result).toEqual({ text: "予定を確認。リストは未確認。" });
+	const final = run.mock.calls[1]?.[0].query;
+	expect(final.tools).toBeUndefined();
+	expect(JSON.stringify(final.contents)).toContain("朝の予定");
+	expect(JSON.stringify(final.contents)).toContain("unavailable");
+	expect(JSON.stringify(final.contents)).not.toContain("private reason");
+});
+
+it.each(["first", "last"] as const)(
+	"keeps a single inventory-bound proposal alongside a lookup (%s)",
+	async (order) => {
+		const { ai, run } = binding(
+			order === "first" ? callPacket("save", "search_web") : callPacket("search_web", "save"),
+		);
+		run.mockResolvedValueOnce(callPacket("inventory"));
+		const result = await createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "", messages: [{ role: "user", content: "調べて追加を提案して" }] },
+			[{ name: "inventory", description: "一覧", read: async () => "[]" }],
+			[
+				{ name: "save", description: "追加", afterRead: "inventory" },
+				{ name: "search_web", description: "照会" },
+			],
+		);
+		expect(result).toEqual({
+			call: { name: "save", args: {} },
+			lookup: { name: "search_web", args: {} },
+		});
+		expect(run).toHaveBeenCalledTimes(2);
+	},
+);

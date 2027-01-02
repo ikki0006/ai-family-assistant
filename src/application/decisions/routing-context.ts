@@ -7,7 +7,6 @@ import {
 } from "../conversation/conversation";
 import { assistantNames } from "../prompts/identity";
 export interface ThreadCandidate {
-	monthly?: boolean;
 	matchesTarget?: boolean;
 	resume?:
 		| {
@@ -26,6 +25,7 @@ export interface ThreadCandidate {
 	messages: ConversationMessage[];
 }
 export interface RoutingInput {
+	period?: string | null | undefined;
 	recent: ConversationMessage[];
 	candidates: ThreadCandidate[];
 	passive: boolean;
@@ -48,7 +48,7 @@ export interface RoutingInput {
 	topicHint?: string;
 	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
 	previousSource?: string;
-	priorMonthly?: boolean;
+
 	moreCandidates?: boolean;
 	photos?: { id: string; at: number }[];
 }
@@ -179,8 +179,7 @@ export function routingContext(
 				summary: summary && size >= 24 ? clip(summary, Math.min(240, size * 2)) : undefined,
 			};
 		}
-		const threads = candidates.map(({ messages, title, summary, status, monthly, resume }, i) => ({
-			monthly: monthly || undefined,
+		const threads = candidates.map(({ messages, title, summary, status, resume }, i) => ({
 			key: `t${i}`,
 			goal: resume ? reference(resume.goal) : undefined,
 			result: resume ? [resume.kind, resume.purpose, resume.month, resume.gap] : undefined,

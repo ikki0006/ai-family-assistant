@@ -39,6 +39,5 @@ export { spendingAdvice } from "../application/balances/spending-advice";
 export {
 	adjacentMonths,
 	targetMonth,
-	reviewMonth,
 	verifiedMonth,
 } from "../application/balances/review-month";

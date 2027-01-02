@@ -1,5 +1,7 @@
 # くろひつじが相談の続きを引き受けるための会話設計
 
+> 会話処理の置換前に作成した資料です。現在の役割分担は[ADR-0081](adr/0081-conversation-turn.md)を参照してください。
+
 **採用した設計・段階導入中**　基準は [#177](https://github.com/ikki0006/ai-family-assistant/pull/177) の `d047369`。[前案](secretary-design.md)の目的と[32シナリオ](secretary-scenarios.md)を引き継ぐ。今回の実装順はこの文書の Ph1〜6 とする。
 
 **「その案ならあといくら？」に、さっき提案した案の残額を答えられること。** 家族が調べてほしかったこと、確認した事実、まだ決まっていないことを一緒に引き継ぐ。途中で話題が変わっても、元の相談に戻れば確認できていない点から自分で進める。変更を頼まれたら、提案と実行結果を区別する。
@@ -28,7 +30,7 @@
 
 ### 現行コードで確認した境界
 
-- [会話の入口](../src/bootstrap/route-thread.ts)は直前20発言を読み、[直前の往復](../src/application/conversation/continuation.ts)や過去の原文から話題を選ぶ。話題に戻れても、[対象の継承](../src/bootstrap/conversation-planner.ts)は直前の返信、単一の取得元や月次情報に強く依存する。複数の根拠を使った仮案が抜ける余地がある。
+- [会話の入口](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/route-thread.ts)は直前20発言を読み、[直前の往復](../src/application/conversation/continuation.ts)や過去の原文から話題を選ぶ。話題に戻れても、[対象の継承](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/conversation-planner.ts)は直前の返信、単一の取得元や月次情報に強く依存する。複数の根拠を使った仮案が抜ける余地がある。
 - [返信の参照](../src/infrastructure/memory/reply-targets.ts)は主に取得元、元発言、月や表示順。[参照結果](../src/application/agent/verified-reply.ts)は主にツール名と文字列。今回読むべき集合、確認済みの範囲、次に必要な一点の組を引き渡せない。
 - [ツール選択](../src/bootstrap/plan-tool-turn.ts)の比較フラグと[公開候補の選択](../src/application/conversation/answer-with-search.ts)の2段階で検索件数が決まる。今回どちらで1店に絞られたかは未観測。常に2件検索する変更はしない。
 - [話題の次の行動](../src/infrastructure/memory/thread-repository.ts)は要約整理時に差し替わり、[おしごと](jobs.md)は継続実行を管理する。前者を直後の会話の必須入力にしたり、全発言を後者に登録したりすると、遅延と重複が生じる。
@@ -130,10 +132,10 @@
 
 | 変更先 | 所有する判断 | 移行後に取り除くもの |
 | --- | --- | --- |
-| [route-conversation](../src/application/decisions/route-conversation.ts)・[route-thread](../src/bootstrap/route-thread.ts) | 返信可否、候補、今回求めること。元発言と対象の確定は1か所 | 月次だけの継続判定、返信先から前の目的を複数箇所で推測し直す処理 |
+| [route-conversation](../src/application/decisions/route-conversation.ts)・[route-thread](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/route-thread.ts) | 返信可否、候補、今回求めること。元発言と対象の確定は1か所 | 月次だけの継続判定、返信先から前の目的を複数箇所で推測し直す処理 |
 | [run-agent](../src/application/agent/run-agent.ts)・[verified-reply](../src/application/agent/verified-reply.ts) | 取得すべき範囲、残り、続行・終了。`TurnPlan`と`ReadEvidence`を拡張 | 参照ツール名があれば十分とする検証、検索だけで回答を確定する早期終了 |
 | [ツール](../src/application/ports/read-tools.ts)と各機能 | 正本の対象・版・取得範囲、計算、照合、確認画面 | 機能ごとの宛先判定や会話履歴の探索。固有の計算と入力検証は残す |
-| [conversation-planner](../src/bootstrap/conversation-planner.ts)・[家族DO](../src/bootstrap/family-conversation-agent.ts) | 依存の接続と確定。直接回答・遅延照会・検索・ツール回答を検査し、変更処理を分離 | `resolveGoal`と`inheritedTarget`での分野別の再解決、個別経路の継続フラグ |
+| [conversation-planner](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/conversation-planner.ts)・[家族DO](../src/bootstrap/family-conversation-agent.ts) | 依存の接続と確定。直接回答・遅延照会・検索・ツール回答を検査し、変更処理を分離 | `resolveGoal`と`inheritedTarget`での分野別の再解決、個別経路の継続フラグ |
 | [自主提案](../src/application/proactive/suggest.ts)・[振り返り](../src/infrastructure/memory/turn-reviews.ts) | 更新や失敗を検出して同じ相談に結ぶ | 会話と別に目的を推定する処理。既存の配信制限・承認・改善試験は維持 |
 
 **実行中の約束**　「何が分かれば終われるか」は取得前に置く。AIが選んだ対象は元発言・提示した候補の一部に限る。実際に読めた範囲と現在の版は取得元が返す。アプリが両者の差を取り、次の行動を決める。文字列だけのツール結果は参考情報。未登録や実行済みを証明しない。単純な照会は直接応答を維持し、常時の計画AI、評価AI、追加の要約呼び出しを置かない。

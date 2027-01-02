@@ -1,3 +1,4 @@
+import { period } from "../../domain/threads/period";
 import { inventory } from "../agent/verified-reply";
 import { contextSize } from "../conversation/build-context";
 import { clarification, precedingExchange } from "../conversation/continuation";
@@ -17,16 +18,18 @@ import { type RoutingInput, deliveredPair, routingContext, sharedAnswer } from "
 
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 const topicThreshold = 0.8;
-export type Route = {
+export type TurnDecision = {
+	period?: string | null;
 	mode: ConversationMode;
 	separate?: true;
+	settingsSource?: true;
 	tentative?: true;
 	correction?: true;
 	external?: keyof typeof externalQuestion.criteria | "unknown" | "review" | "reuse_only";
 	directed?: true;
-	spendingDetail?: boolean;
+	detailRequested?: boolean;
 	advice?: true;
-	need?: Exclude<keyof typeof evidenceQuestion.criteria, "none">;
+	need?: Exclude<keyof typeof evidenceQuestion.criteria, "none"> | "schedule";
 	replyGap?: "context" | "initiative" | "topic";
 	answered?: boolean;
 	continued?: boolean;
@@ -101,7 +104,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
 		...(input.declinable
 			? { relation: suggestionRelation }
-			: pending || previous
+			: pending || previous || candidates.length || input.quotedThread
 				? { relation: relationQuestion }
 				: {}),
 		should_participate: { type: "noul", instructions: routingQuestions.should_participate },
@@ -131,14 +134,26 @@ function worthwhile(
 export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine,
-): Promise<Route> {
-	if (input.quotedThread && !input.passive && input.recent.at(-1)?.id.startsWith("postback:"))
-		return { mode: "respond", thread: input.quotedThread };
+): Promise<TurnDecision> {
+	const latest = input.recent.at(-1);
+	const selected = latest && period(latest.text, latest.occurredAt);
+	if (input.quotedThread && !input.passive && latest?.id.startsWith("postback:"))
+		return {
+			mode: "respond",
+			thread: input.quotedThread,
+			...(selected !== undefined ? { period: selected } : {}),
+		};
 	const request = decisionRequest(input);
 	const answers = await engine.decide(request);
-	return finishDecision(input, request, answers);
+	const result = finishDecision({ ...input, period: selected }, request, answers);
+	if (selected !== undefined && result.mode !== "observe") result.period = selected;
+	return result;
 }
-function finishDecision(input: RoutingInput, request: DecisionRequest, answers: Answers): Route {
+function finishDecision(
+	input: RoutingInput,
+	request: DecisionRequest,
+	answers: Answers,
+): TurnDecision {
 	if (JSON.parse(request.input).truncated)
 		return {
 			mode: input.passive && !certain(answers.directed_to_bot) ? "observe" : "read",
@@ -147,34 +162,23 @@ function finishDecision(input: RoutingInput, request: DecisionRequest, answers: 
 		};
 	if (input.declinable && answers.relation?.choice === "dismiss_suggestion")
 		return declineSuggestion(input, answers);
-	const relation = answers.relation;
-	const correction =
-		relation?.choice === "correction" && relation.confidence >= 0.9 && !input.pending;
-	const resolved = correction
-		? { ...answers, relation: { choice: "continuation", confidence: relation.confidence } }
-		: answers;
-	const route = constrain(
-		reviewedRoute(input, resolved, !!request.questions.reply_quality),
+	const result = constrain(
+		reviewedRoute(input, answers, !!request.questions.reply_quality),
 		answers,
 	);
+	if (answers.intent && ["remember", "forget", "preferences"].includes(answers.intent.choice))
+		result.settingsSource = true;
 	if (
-		route.mode === "read" &&
-		correction &&
-		route.thread &&
-		route.thread === input.previous &&
-		!input.hasQuote
+		answers.relation?.choice === "correction" &&
+		answers.relation.confidence >= 0.9 &&
+		result.thread &&
+		result.mode === "read" &&
+		(!input.hasQuote || input.quotedThread === result.thread)
 	)
-		route.correction = true;
-	if (
-		route.thread &&
-		!route.continued &&
-		relation?.choice === "independent" &&
-		relation.confidence >= 0.9
-	)
-		route.separate = true;
-	return route;
+		result.correction = true;
+	return result;
 }
-function constrain(route: Route, answers: Answers) {
+function constrain(route: TurnDecision, answers: Answers) {
 	// A history hint can prompt a local check. It cannot choose the topic or authorise a search.
 	if (answers.thread.choice === "search") route.refersBack = true;
 	const policy = answers.external;
@@ -201,7 +205,7 @@ function externalPolicy(policy: Answers["external"]) {
 function declineSuggestion(
 	input: RoutingInput,
 	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-): Route {
+): TurnDecision {
 	const target = input.declinable;
 	if (!certain(answers.directed_to_bot)) return { mode: "observe" };
 	if (
@@ -229,7 +233,10 @@ function declineSuggestion(
 	};
 }
 
-function validGap(input: RoutingInput, choice: string): choice is NonNullable<Route["replyGap"]> {
+function validGap(
+	input: RoutingInput,
+	choice: string,
+): choice is NonNullable<TurnDecision["replyGap"]> {
 	if (input.quotedThread) return choice === "topic";
 	return choice === "context" || choice === "initiative";
 }
@@ -238,13 +245,13 @@ type Answers = Awaited<ReturnType<DecisionEngine["decide"]>>;
 function evidenceChoice(evidence: Answers["evidence"]) {
 	if (!evidence || !(evidence.confidence >= 0.9)) return;
 	return Object.keys(evidenceQuestion.criteria).find(
-		(k): k is NonNullable<Route["need"]> => k !== "none" && k === evidence.choice,
+		(k): k is NonNullable<TurnDecision["need"]> => k !== "none" && k === evidence.choice,
 	);
 }
 
 // Recipient decides whether to answer. Once accepted, evidence and topic resolution
 // are shared. A conversational reply alone never grants authority to make changes.
-function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): Route {
+function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): TurnDecision {
 	const direct = answers.directed_to_bot;
 	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
 		return { mode: "observe", ...observedTopic(input, answers.thread) };
@@ -266,37 +273,346 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	return route;
 }
 
-function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean): Route {
-	const response = responseRoute(
-		answers.schedule_read,
-		answers.improvement_request,
-		answers.intent,
-	);
-	const context = activeExchange(input, answers);
-	const { pending: _pending, ...unanswered } = context;
-	let route =
-		targetReply(context, response) ??
-		(readOnly
-			? resolveRequest(unanswered, answers, readRequest(response))
-			: resolveRequest(context, answers, response));
-	if (input.passive && certain(answers.should_participate)) {
-		const { improvement: _ignored, ...proposal } = route;
-		route = { ...proposal, approval: true };
+function acceptedRoute(input: RoutingInput, a: Answers, readOnly: boolean): TurnDecision {
+	const request = responseRoute(a.schedule_read, a.improvement_request, a.intent);
+	const response = readOnly ? { ...readRequest(request), mode: "read" as const } : request;
+	const { pending: _pending, ...withoutQuestion } = input;
+	let route = bindRequest(readOnly ? withoutQuestion : input, a, response);
+	if (input.passive && certain(a.should_participate)) {
+		const { improvement: _unused, ...other } = route;
+		route = { ...other, approval: true };
 	}
-	const need = evidenceChoice(answers.evidence);
+	const need = evidenceChoice(a.evidence);
 	if (need) route.need = need;
 	if (need === "consult" || need === "previous_result") route = consultation(route);
 	if (readOnly) return { ...route, mode: "read", approval: true, directed: true };
 	return input.passive ? { ...route, directed: true } : route;
 }
-// A stale clarification must not replace a different selected topic,
-// even when the relation and topic decisions disagree.
+
+// The selected storage thread alone does not import a subject. An independent
+// request may share its transcript but starts with no answer or prior parameters.
+function bindRequest(input: RoutingInput, a: Answers, response: TurnDecision): TurnDecision {
+	const selected = matchThread(input, a.thread, a.needs_history);
+	const chosen = "thread" in selected ? selected.thread : undefined;
+	const relation = a.relation && a.relation.confidence >= 0.9 ? a.relation.choice : undefined;
+	if (relation === "independent") {
+		// The archive can group separate requests. It cannot supply arguments.
+		return {
+			...response,
+			...("photo" in selected ? { photo: selected.photo } : {}),
+			...(chosen ? { thread: chosen } : {}),
+			separate: true,
+		};
+	}
+	if (input.investigation && !input.passive)
+		return investigationRoute(input, response, a.intent, a.relation);
+	if (input.quotedThread && input.previous)
+		return quotedNotice(response, input.quotedThread, a.relation);
+	if (input.quotedThread && !input.passive && !input.pending)
+		return { ...response, thread: input.quotedThread };
+	return bindReference(input, a, response, selected, chosen, relation);
+}
+function bindReference(
+	input: RoutingInput,
+	a: Answers,
+	response: TurnDecision,
+	selected: ReturnType<typeof matchThread>,
+	chosen?: string,
+	relation?: string,
+): TurnDecision {
+	if (
+		"lookup" in selected &&
+		selected.lookup &&
+		!["answer", "withdraw", "history"].includes(relation ?? "")
+	)
+		return { ...response, ...selected };
+	if (a.thread.choice === "ambiguous" && !input.pending) return clarifyTopic();
+	const context = activeExchange(input, a);
+	if (context.previous && (relation === "relative" || relation === "departure"))
+		return continuedRoute(context.recent, context.previous, relation, response) ?? response;
+	const pending = pendingReply(context, a, response);
+	if (pending) return pending;
+	const anchor = chosen ?? context.previous;
+	const point = checkedReference(
+		context.candidates.find((c) => c.id === anchor),
+		context.period,
+	);
+	const continuation = linkEvidence(context, a, response, point);
+	if (continuation)
+		return context.pending && !continuation.tentative
+			? { ...continuation, answered: true }
+			: continuation;
+	return unlinkedRequest(context, a, response, selected, chosen, relation);
+}
+function unlinkedRequest(
+	context: RoutingInput,
+	a: Answers,
+	response: TurnDecision,
+	selected: ReturnType<typeof matchThread>,
+	chosen?: string,
+	relation?: string,
+): TurnDecision {
+	if (
+		chosen &&
+		chosen !== context.previous &&
+		context.recent.at(-2)?.id.startsWith("push:") &&
+		relation === "continuation"
+	)
+		return {
+			mode: "respond",
+			approval: true,
+			clarification: "直前の通知の件ですか？ それとも別の話題ですか？",
+		};
+	if (a.relation?.choice === "detail" && response.intent === "spending")
+		return { ...response, tentative: true, approval: true, detailRequested: true };
+	if (context.pending)
+		return {
+			...clarifyTopic("どの相談への返事か、一つだけ教えてください。明細の再送は不要です。"),
+			thread: context.pending.thread,
+		};
+
+	if (
+		context.previous &&
+		(!chosen || chosen === context.previous) &&
+		relation &&
+		["continuation", "relative", "departure", "collection", "correction"].includes(relation)
+	)
+		return continuedRoute(context.recent, context.previous, relation, response) ?? response;
+	return {
+		...response,
+		...selected,
+		...(relation === "unclear" ? { separate: true as const } : {}),
+	};
+}
+
+function pendingReply(input: RoutingInput, a: Answers, r: TurnDecision): TurnDecision | undefined {
+	const pending = input.pending;
+	if (!pending) return;
+	const choice = a.relation && a.relation.confidence >= 0.9 ? a.relation.choice : undefined;
+	if (pending.improvement && choice === "withdraw")
+		return { mode: "respond", thread: pending.thread, answered: true, improvement: "withdraw" };
+	if (pending.target) return targetReply(input, r);
+	if (
+		choice !== "history" &&
+		choice !== "answer" &&
+		!(choice === "continuation" && pending.latest && !pending.improvement)
+	)
+		return;
+	const detail = monthlyContext(input);
+	const request =
+		!pending.improvement && r.mode === "read" ? r : answerHint(pending.improvement, choice, r);
+	return {
+		mode: choice === "history" ? "read" : "respond",
+		...request,
+		thread: pending.thread,
+		answered: true,
+		...(detail ? { detailRequested: true } : {}),
+	};
+}
+
+type Point = RoutingInput["candidates"][number];
+function checkedReference(point: Point | undefined, value?: string | null) {
+	if (!point?.resume?.month) return point;
+	return value ? { ...point, matchesTarget: point.resume.month === value } : point;
+}
+function referenceOnly(input: RoutingInput, a: Answers, r: TurnDecision) {
+	if (input.hasQuote || input.investigation || r.improvement || certain(a.schedule_read))
+		return false;
+	if (r.intent && r.mode !== "read") return false;
+	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
+	return (
+		!input.pending ||
+		(!input.pending.improvement &&
+			(!!input.pending.latest || !!input.pending.explained) &&
+			input.pending.thread === input.previous)
+	);
+}
+function ownerOf(input: RoutingInput, point?: Point) {
+	const speaker = input.recent.at(-1)?.speaker;
+	return !!speaker && speaker !== "unknown" && point?.resume?.goal.speaker === speaker;
+}
+function linkEvidence(
+	input: RoutingInput,
+	a: Answers,
+	r: TurnDecision,
+	point?: Point,
+): TurnDecision | undefined {
+	if (!referenceOnly(input, a, r)) return;
+	const thread = point?.id ?? input.previous;
+	if (!thread) return;
+	const prior = thread === input.previous && !!precedingExchange(input.recent);
+	const matched = !!point && point.id === observedTopic(input, a.thread).thread;
+	if (!prior && !matched) return;
+	const need = evidenceChoice(a.evidence);
+	const link = { thread, continued: true, approval: true };
+	if (
+		prior &&
+		deliveredPair(input) &&
+		need &&
+		["previous_result", "resume_card", "resume_analysis"].includes(need)
+	)
+		return { ...r, mode: "read", ...link, need };
+	if (!a.relation || !references.has(a.relation.choice)) return;
+	if (a.relation.confidence < 0.9 || (!matched && a.thread.confidence < topicThreshold))
+		return uncertainReference(input, a, r, point, a.relation);
+	if (!prior) return;
+	return currentRead(input, a, r, point, matched, link);
+}
+const references = new Set(["continuation", "correction", "advice", "detail", "history", "answer"]);
+type Link = { thread: string; continued: boolean; approval: boolean };
+function currentRead(
+	input: RoutingInput,
+	a: Answers,
+	r: TurnDecision,
+	point: Point | undefined,
+	matched: boolean,
+	link: Link,
+): TurnDecision | undefined {
+	const kind = point?.resume?.kind ?? input.previousSource;
+	if (r.intent && r.intent !== kind) return;
+	const need = evidenceChoice(a.evidence);
+	const choice = a.relation?.choice;
+	const answer = { ...r, ...link, mode: "read" as const };
+	if (choice === "advice" && deliveredPair(input)) {
+		const reuse =
+			kind &&
+			matched &&
+			a.evidence &&
+			Object.hasOwn(evidenceQuestion.criteria, a.evidence.choice) &&
+			!need;
+		return { ...answer, advice: true, ...(reuse ? { need: "previous_result" as const } : {}) };
+	}
+	const supplement =
+		!r.intent &&
+		a.evidence &&
+		!need &&
+		point?.resume &&
+		!point.resume.gap &&
+		proposalPurpose(point.resume.purpose);
+	if (
+		kind &&
+		matched &&
+		(need === kind || supplement || (choice === "detail" && inventory(kind) && !need))
+	)
+		return { ...answer, need: "previous_result" };
+	return detailRead(a, link, input, matched && !need);
+}
+function detailRead(
+	a: Answers,
+	link: Link,
+	input: RoutingInput,
+	matched: boolean,
+): TurnDecision | undefined {
+	const choice = a.relation?.choice;
+	if (!choice || !a.intent || a.intent.confidence < 0.9 || !monthlyContext(input)) return;
+	const intent = a.intent.choice;
+	const source = input.previousSource;
+	if (source !== "spending" && source !== "household") return;
+	if (intent !== "other" && intent !== source) return;
+	const detail = choice === "detail";
+	const read = detail || intent === source;
+	return {
+		...link,
+		mode: read || choice === "history" ? "read" : "respond",
+		...(read ? { intent: source } : {}),
+		detailRequested: detail || !read,
+		...(detail && matched && intent === "spending" ? { need: "resume_card" as const } : {}),
+	};
+}
+
+// Uncertain links supply at most a local reference. They never answer a pending
+// question, authorize sending a query, or select a different speaker's action.
+function uncertainReference(
+	input: RoutingInput,
+	a: Answers,
+	r: TurnDecision,
+	point: Point | undefined,
+	relation: NonNullable<Answers["relation"]>,
+): TurnDecision | undefined {
+	if (!point || !ownerOf(input, point)) return;
+	const source = point.resume;
+	if (!source || point.matchesTarget === false) return;
+	if (!candidateAgrees(input, a, point, source)) return;
+	const same = point.id === input.previous && !!deliveredPair(input);
+	const link = {
+		thread: point.id,
+		mode: "read" as const,
+		continued: true,
+		approval: true,
+		tentative: true as const,
+	};
+	const need = evidenceChoice(a.evidence);
+	if (source.kind && r.intent === source.kind && a.thread.confidence >= 0.9) {
+		const result = explicitReference(a, point, same, source.kind);
+		if (result) return { ...r, ...link, ...result };
+		return;
+	}
+	if (!same || r.intent || need || a.thread.confidence < 0.6) return;
+	if (
+		a.external?.choice === "named" &&
+		a.external.confidence >= 0.9 &&
+		a.thread.confidence >= 0.9 &&
+		source.kind === input.previousSource
+	)
+		return;
+	return corroboratedRead(point, source, a, relation, link);
+}
+function corroboratedRead(
+	point: Point,
+	source: NonNullable<Point["resume"]>,
+	a: Answers,
+	relation: NonNullable<Answers["relation"]>,
+	link: Link & { mode: "read"; tentative: true },
+) {
+	const agrees = !!source.kind && a.evidence?.choice === resumeNeed(source.kind);
+	if (relation.confidence < 0.6 && !(a.thread.confidence >= 0.9 && (point.matchesTarget || agrees)))
+		return;
+	const retry = point.matchesTarget && source.gap === "read";
+	const advice =
+		["advice", "detail"].includes(relation.choice) && a.thread.confidence >= topicThreshold;
+	const target = source.kind && (retry || advice) ? resumeNeed(source.kind) : undefined;
+	return { ...link, ...(target ? { need: target, advice: true as const } : {}) };
+}
+function candidateAgrees(
+	input: RoutingInput,
+	a: Answers,
+	point: Point,
+	source: NonNullable<Point["resume"]>,
+) {
+	const selected = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
+	const only =
+		input.candidates.length === 1 &&
+		!input.moreCandidates &&
+		!!source.kind &&
+		a.evidence?.choice === resumeNeed(source.kind);
+	return selected?.id === point.id || (only && a.thread.confidence < topicThreshold);
+}
+function explicitReference(a: Answers, point: Point, same: boolean, kind: string) {
+	const need = evidenceChoice(a.evidence);
+	if (a.evidence && a.evidence.confidence >= 0.9 && !need) return;
+	if (
+		!same &&
+		point.matchesTarget === undefined &&
+		point.resume &&
+		proposalPurpose(point.resume.purpose) &&
+		a.evidence?.choice === "previous_result"
+	)
+		return { need: "previous_result" as const };
+	if (need && !compatibleRead(kind, need)) return;
+	return { detailRequested: true };
+}
+function compatibleRead(source: string, need: string) {
+	return (
+		source === need ||
+		(source === "spending" && ["card", "analysis", "resume_card", "resume_analysis"].includes(need))
+	);
+}
 function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
-	if (!input.pending?.target || !differentTopic(input, answers)) return input;
+	if (!input.pending || !differentTopic(input, answers)) return input;
 	const {
 		pending: _pending,
 		previous: _previous,
-		priorMonthly: _monthly,
+
 		previousSource: _source,
 		...rest
 	} = input;
@@ -304,6 +620,14 @@ function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
 }
 function differentTopic(input: RoutingInput, answers: Answers) {
 	if (independent(answers.relation)) return true;
+	if (answers.relation?.choice === "unclear" && !input.pending?.target) return false;
+	if (
+		!input.pending?.target &&
+		(answers.relation?.choice === "answer" ||
+			answers.relation?.choice === "history" ||
+			answers.thread.choice === "new")
+	)
+		return false;
 	if (answers.thread.confidence < 0.9) return false;
 	const selected = matchThread(input, answers.thread);
 	return (
@@ -314,7 +638,7 @@ function differentTopic(input: RoutingInput, answers: Answers) {
 // A question asking for the missing target is not an approval or a new task.
 // The reply goes back to the request that prompted the question, never to a
 // guessed older thread. Only the verified recipient's read tools are available.
-function targetReply(input: RoutingInput, response: Route): Route | undefined {
+function targetReply(input: RoutingInput, response: TurnDecision): TurnDecision | undefined {
 	const pending = input.pending;
 	if (!pending?.target || !pending.latest || pending.improvement || !addressedExchange(input))
 		return;
@@ -329,7 +653,7 @@ function targetReply(input: RoutingInput, response: Route): Route | undefined {
 		tentative: true,
 	};
 }
-function consultation(route: Route): Route {
+function consultation(route: TurnDecision): TurnDecision {
 	// Intent and evidence are independent. Do not offer a mutation or accept
 	// pending approval when the same decision described a hypothetical question.
 	if (route.improvement || (route.intent && route.mode === "respond") || route.intent === "finish")
@@ -342,319 +666,24 @@ function consultation(route: Route): Route {
 	return { ...route, mode: "read" };
 }
 
-// A verified read in a different topic can supply the object of the
-// request. It cannot change its recipient, execute an action or accept a pending choice.
-function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undefined {
-	if (
-		input.hasQuote ||
-		input.pending ||
-		r.improvement ||
-		(r.intent && r.mode !== "read") ||
-		certain(a.schedule_read)
-	)
-		return;
-	const latest = input.recent.at(-1);
-	if (!latest || latest.speaker === "unknown" || a.thread.choice === "ambiguous") return;
-	const match = matchThread(input, a.thread);
-	const selected =
-		"thread" in match ? input.candidates.find((c) => c.id === match.thread) : undefined;
-	if (
-		selected &&
-		selected.id === input.previous &&
-		selected.resume?.goal.speaker === latest.speaker
-	) {
-		const recovery = resumeAfterFailure(a, r, selected);
-		if (recovery) return recovery;
-	}
-	const eligible = input.candidates.filter(
-		(c) =>
-			c.resume?.kind &&
-			c.resume.goal.speaker === latest.speaker &&
-			c.matchesTarget !== false &&
-			refersTo(c.resume.kind, a, r),
-	);
-	const chosen = eligible.find((c) => c === selected);
-	const point =
-		chosen ?? (eligible.length === 1 && !input.moreCandidates ? eligible[0] : undefined);
-	if (!point?.resume?.kind) return;
-	return resumeRead(input, a, r, point, !!chosen, point.resume.kind);
-}
-// The speaker repeated a verified condition of the failed read and Decisions
-// linked it to that very request. Resolve only with local evidence. A new
-// explicit read, comparison or simulation always takes precedence.
-function resumeAfterFailure(
-	a: Answers,
-	r: Route,
-	point: RoutingInput["candidates"][number],
-): Route | undefined {
-	if (!point.matchesTarget || point.resume?.gap !== "read" || r.intent || !a.relation) return;
-	if (a.intent && a.intent.choice !== "other" && a.intent.confidence >= 0.9) return;
-	if (
-		!["continuation", "correction"].includes(a.relation.choice) ||
-		!(a.relation.confidence >= 0.6 || a.thread.confidence >= 0.9) ||
-		(a.needs_history && certain(a.needs_history, 0.7, 0.7)) ||
-		(a.evidence && a.evidence.choice !== "none" && a.evidence.confidence >= 0.9)
-	)
-		return;
-	const need = resumeNeed(point.resume.kind ?? "");
-	if (need)
-		return {
-			mode: "read",
-			approval: true,
-			continued: true,
-			tentative: true,
-			thread: point.id,
-			need,
-			advice: true,
-		};
-}
 function resumeNeed(kind: string) {
 	return inventory(kind) ?? (kind === "spending" ? ("resume_analysis" as const) : undefined);
-}
-function resumeRead(
-	input: RoutingInput,
-	a: Answers,
-	r: Route,
-	point: RoutingInput["candidates"][number],
-	chosen: boolean,
-	kind: string,
-): Route | undefined {
-	const direct = (r.intent ?? inventory(evidenceChoice(a.evidence) ?? "")) === kind;
-	const confirmed = confirmedExchange(input, a, point.id, kind, chosen);
-	const link = {
-		thread: point.id,
-		continued: true,
-		approval: true,
-		...(confirmed ? {} : { tentative: true as const }),
-	};
-	if (direct && canUsePoint(input, a, point, chosen))
-		return {
-			...r,
-			...link,
-			...priorExplanation(input, a, point, chosen),
-			spendingDetail: monthlyIntent(r) && a.relation?.choice !== "continuation",
-		};
-	if (!chosen && (a.thread.choice === "search" || a.thread.confidence >= topicThreshold)) return;
-	const need = resumeNeed(kind);
-	if (!need) return;
-	if (pointsBack(a, need)) return { ...link, mode: "read", advice: true, need };
-	if (chosen && refersToVerifiedRead(input, a, point))
-		return { ...link, mode: "read", advice: true, need, tentative: true };
-}
-// When the family comes back to a proposal, its source and the reason
-// for the proposal are both relevant. An explicit new read takes precedence.
-function priorExplanation(
-	input: RoutingInput,
-	a: Answers,
-	point: RoutingInput["candidates"][number],
-	chosen: boolean,
-) {
-	if (a.relation?.choice === "advice") return { advice: true as const };
-	if (
-		!chosen ||
-		!input.previous ||
-		input.previous === point.id ||
-		point.matchesTarget !== undefined
-	)
-		return;
-	const prior = point.resume;
-	if (!prior || prior.gap || !proposalPurpose(prior.purpose)) return;
-	if (
-		a.relation?.choice === "continuation" &&
-		pointsBack(a, resumeNeed(prior.kind ?? "")) &&
-		compatiblePriorGoal(a)
-	) {
-		// The link is provisional. Only refresh the verified internal source.
-		return { need: "previous_result" as const, tentative: true as const };
-	}
 }
 function proposalPurpose(purpose: string) {
 	return ["analysis", "resume_analysis", "local", "advice"].includes(purpose);
 }
 // Decisions identified both the same task and its source, but the exact
 // form of the request is uncertain. Refresh just that source before answering.
-function refersToVerifiedRead(
-	input: RoutingInput,
-	a: Answers,
-	point: RoutingInput["candidates"][number],
-) {
-	if (
-		input.previous !== point.id ||
-		input.previousSource !== point.resume?.kind ||
-		point.resume?.gap ||
-		!deliveredPair(input)
-	)
-		return false;
-	if (
-		!a.relation ||
-		a.relation.confidence >= 0.9 ||
-		!corroboratedRead(a, point.resume?.kind) ||
-		!compatiblePriorGoal(a) ||
-		(a.intent && a.intent.confidence >= 0.9 && a.intent.choice !== "other") ||
-		(a.evidence && a.evidence.confidence >= 0.9)
-	)
-		return false;
-	return ["advice", "spending_detail"].includes(a.relation.choice);
-}
-function corroboratedRead(a: Answers, kind: string | null | undefined) {
-	if (a.relation && a.relation.confidence >= 0.6) return true;
-	const source = resumeNeed(kind ?? "");
-	return !!source && a.thread.confidence >= 0.9 && a.evidence?.choice === source;
-}
-function confirmedExchange(
-	input: RoutingInput,
-	a: Answers,
-	id: string,
-	kind: string,
-	chosen: boolean,
-) {
-	if (chosen) return true;
-	return (
-		input.previous === id &&
-		input.previousSource === kind &&
-		!!deliveredPair(input) &&
-		!!a.relation &&
-		a.relation.confidence >= 0.9 &&
-		["advice", "spending_detail", "continuation"].includes(a.relation.choice) &&
-		a.thread.choice !== "new" &&
-		a.thread.choice !== "search"
-	);
-}
-// Topic and requested source can agree even when the exact follow-up
-// (detail vs explanation) is unclear. Bind only a read, never an operation.
-function matchingRead(input: RoutingInput, a: Answers, point: RoutingInput["candidates"][number]) {
-	// An explanation can have a verified basis without re-reading it.
-	const source = point.resume?.kind;
-	if (!source || point.resume?.gap || (input.previousSource && input.previousSource !== source))
-		return false;
-	if (!deliveredPair(input) || !a.relation || a.relation.confidence >= 0.9) return false;
-	if (!["spending_detail", "continuation"].includes(a.relation.choice)) return false;
-	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
-	if (a.evidence && a.evidence.confidence >= 0.9 && !sameRead(input, a.evidence, source))
-		return false;
-	return a.intent?.choice === source && a.intent.confidence >= 0.9;
-}
-function sameRead(input: RoutingInput, evidence: NonNullable<Answers["evidence"]>, source: string) {
-	if (previousNeed(input, evidence)) return true;
-	return source === "spending"
-		? ["card", "analysis", "local"].includes(evidence.choice)
-		: source === evidence.choice;
-}
 function independent(relation: Answers["relation"]) {
 	return relation?.choice === "independent" && relation.confidence >= 0.9;
 }
-function canUsePoint(
-	input: RoutingInput,
-	answers: Answers,
-	point: RoutingInput["candidates"][number],
-	chosen: boolean,
-) {
-	const { thread, relation } = answers;
-	if (independent(relation)) return false;
-	if (!chosen && thread.confidence >= topicThreshold && thread.choice !== "new") return false;
-	if (point.id === input.previous) {
-		if (point.resume?.gap === "read")
-			return point.matchesTarget === true || (chosen && !point.resume.month);
-		return chosen && matchingRead(input, answers, point);
-	}
-	if (chosen) return true;
-	if (["ambiguous", "search"].includes(thread.choice) || thread.confidence >= topicThreshold)
-		return false;
-	// A unique previous source and an explicit read can corroborate a topic
-	// after an interruption. No action or external permission is inherited.
-	const agrees =
-		thread.confidence >= 0.6 &&
-		input.candidates.find((_, i) => thread.choice === `t${i}`) === point;
-	return (
-		!!relation &&
-		["continuation", "advice", "spending_detail"].includes(relation.choice) &&
-		relation.confidence >= (agrees ? 0.6 : 0.8)
-	);
-}
-function pointsBack({ relation, evidence }: Answers, need: Route["need"]) {
-	if (
-		!relation ||
-		relation.confidence < 0.6 ||
-		!evidence ||
-		evidence.confidence < 0.6 ||
-		evidence.confidence >= 0.9
-	)
-		return false;
-	return (
-		["advice", "continuation", "spending_detail"].includes(relation.choice) &&
-		(evidence.choice === "previous_result" || evidence.choice === need)
-	);
-}
-function refersTo(kind: string, a: Answers, response: Route) {
-	if (response.intent) return response.intent === kind;
-	if (inventory(kind))
-		return a.evidence?.choice === kind || a.evidence?.choice === "previous_result";
-	if (kind !== "spending") return false;
-	return (
-		a.intent?.choice === kind ||
-		a.evidence?.choice === "resume_analysis" ||
-		a.relation?.choice === "spending_detail"
-	);
-}
-// A provisional link only carries context for a read. The two model choices
-// must agree with the same speaker's immediately preceding delivered answer.
-function provisionalRead(input: RoutingInput, a: Answers, r: Route): Route | undefined {
-	const point = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
-	const pair = addressedExchange(input);
-	if (
-		!pair ||
-		input.pending?.target ||
-		point?.id !== input.previous ||
-		point?.resume?.goal.speaker !== pair.latest.speaker ||
-		point.matchesTarget === false
-	)
-		return;
-	if (r.intent || r.improvement || certain(a.schedule_read) || !weakLink(a, !!input.pending))
-		return;
-	return (
-		resumeAfterFailure(a, r, point) ?? {
-			mode: "read",
-			approval: true,
-			thread: point.id,
-			continued: true,
-			// Explanations do not consume the outstanding question or its buttons.
-			tentative: true,
-		}
-	);
-}
-function weakLink(a: Answers, pending: boolean) {
-	if (
-		!(a.thread.confidence >= 0.6 && (pending || a.thread.confidence < topicThreshold)) ||
-		!a.relation ||
-		!(a.relation.confidence >= 0.6)
-	)
-		return false;
-	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
-	if (a.evidence && a.evidence.confidence >= 0.9) return false;
-	return ["advice", "spending_detail", "continuation", "correction"].includes(a.relation.choice);
-}
-function resolveRequest(input: RoutingInput, answers: Answers, response: Route): Route {
-	if (input.investigation && !input.passive)
-		return investigationRoute(input, response, answers.intent, answers.relation);
-	const intent = resumeRequest(input, answers, response);
-	if (intent) return intent;
-	const linked = relatedTopic(input, answers, response);
-	if (linked && linked.mode !== "observe") return linked;
-	if (input.quotedThread && !input.passive) return { ...response, thread: input.quotedThread };
-	const read = provisionalRead(input, answers, response);
-	if (read) return read;
-	if (linked?.mode === "observe" && input.pending)
-		return clarifyTopic("進めていた相談の続きですか？ 今回の用件だけ教えてください。");
-	return { ...response, ...matchThread(input, answers.thread, answers.needs_history) };
-}
-
 function observedTopic(input: RoutingInput, thread: Answers["thread"]) {
 	const match = matchThread(input, thread);
 	return "thread" in match ? { thread: match.thread } : {};
 }
 // Keep only non-mutating shortcuts. A one-off reminder hint is also used to
 // correct false success claims, but cannot issue a command in read mode.
-function readRequest(response: Route): Route {
+function readRequest(response: TurnDecision): TurnDecision {
 	switch (response.intent) {
 		case "spending":
 		case "household":
@@ -666,10 +695,10 @@ function readRequest(response: Route): Route {
 		case "once":
 			return response;
 		default:
-			return { mode: response.mode };
+			return { mode: response.mode, ...(response.need ? { need: response.need } : {}) };
 	}
 }
-function passiveRoute(input: RoutingInput, answers: Answers): Route {
+function passiveRoute(input: RoutingInput, answers: Answers): TurnDecision {
 	const {
 		thread,
 		should_participate: suggest,
@@ -686,10 +715,10 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 }
 function investigationRoute(
 	input: RoutingInput,
-	response: Route,
+	response: TurnDecision,
 	intent?: { choice: string; confidence: number },
 	relation?: { choice: string; confidence: number },
-): Route {
+): TurnDecision {
 	if (input.previous && input.quotedThread && relation?.choice === "collection")
 		return quotedNotice(response, input.quotedThread, relation);
 	const anchor = input.quotedThread ? { thread: input.quotedThread } : {};
@@ -707,13 +736,13 @@ function responseRoute(
 	read: { noul: number; confidence: number },
 	improvement?: { noul: number; confidence: number },
 	intent?: { choice: string; confidence: number },
-): Route {
-	if (certain(read)) return { mode: "read" };
+): TurnDecision {
+	if (certain(read)) return { mode: "read", need: "schedule" };
 	if (improvement && certain(improvement, 0.6, 0.6))
 		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
 	if (intent && intent.confidence >= 0.9) {
 		const choice = Object.keys(intentCriteria).find(
-			(key): key is NonNullable<Route["intent"]> =>
+			(key): key is NonNullable<TurnDecision["intent"]> =>
 				key !== "other" && key !== "investigate" && key === intent.choice,
 		);
 		if (choice)
@@ -745,47 +774,19 @@ function matchThread(
 		...(candidate.originals ? { originals: candidate.originals } : {}),
 	};
 }
-function answerHint(improvement: boolean, choice: string, response: Route) {
+function answerHint(improvement: boolean, choice: string, response: TurnDecision) {
 	if (!improvement && choice === "answer" && response.intent === "preferences")
 		return { intent: "preferences" as const };
 	return !improvement && choice === "answer" && response.intent === "once"
 		? { intent: "once" as const }
 		: {};
 }
-export function relationRoute(
-	input: RoutingInput,
-	relation?: { choice: string; confidence: number },
-	response: Route = { mode: "respond" },
-): Route | undefined {
-	const choice = relation && relation.confidence >= 0.9 ? relation.choice : "";
-	const previous = ["departure", "relative", "continuation", "collection"].includes(choice)
-		? input.previous
-		: undefined;
-	if (choice === "independent") return;
-	if (input.pending?.improvement && choice === "withdraw")
-		return {
-			mode: "respond",
-			thread: input.pending.thread,
-			answered: true,
-			improvement: "withdraw",
-		};
-	if (input.pending && (choice === "answer" || choice === "history"))
-		return {
-			mode: choice === "history" ? "read" : "respond",
-			...answerHint(input.pending.improvement, choice, response),
-			thread: input.pending.thread,
-			answered: true,
-		};
-	if (input.pending && (input.pending.improvement || !previous)) return { mode: "observe" };
-	if (!previous) return;
-	return continuedRoute(input.recent, previous, choice, response);
-}
 function continuedRoute(
 	recent: ConversationMessage[],
 	thread: string,
 	choice: string,
-	response: Route,
-): Route | undefined {
+	response: TurnDecision,
+): TurnDecision | undefined {
 	const prior = recent.at(-2);
 	const latest = recent.at(-1);
 	if (!prior || !latest) return;
@@ -812,201 +813,13 @@ function blocksReview(input: RoutingInput) {
 function monthlyContext(input: RoutingInput) {
 	if (!input.previous || blocksReview(input) || input.hasQuote) return false;
 	const exchange = precedingExchange(input.recent);
-	return !!exchange && !!input.priorMonthly;
-}
-// Use the same link for advice, a more detailed read and an ordinary continuation.
-// Relation identifies what the user is doing. Source validation remains in the planner.
-function continuedRead(input: RoutingInput, answers: Answers, response: Route): Route | undefined {
-	const { relation, intent } = answers;
-	if (!input.previous || response.improvement || !relation || !(relation.confidence >= 0.9)) return;
-	const link = {
-		thread: input.previous,
-		continued: true,
-		approval: true,
-		...(input.pending ? { answered: true } : {}),
-	};
-	if (relation.choice === "advice") {
-		if (!canAdvise(input, answers, response)) return;
-		return {
-			...link,
-			mode: "read",
-			advice: true,
-			...(response.intent ? { intent: response.intent } : {}),
-		};
-	}
-	if (
-		!monthlyContext(input) ||
-		certain(answers.schedule_read) ||
-		!intent ||
-		!(intent.confidence >= 0.9)
-	)
-		return;
-	return monthlyFollowup(link, relation.choice, intent.choice);
-}
-function monthlyFollowup(
-	link: Omit<Route, "mode">,
-	relation: string,
-	intent: string,
-): Route | undefined {
-	if (!["other", "spending"].includes(intent)) return;
-	if (
-		!["spending_detail", "continuation", "history"].includes(relation) &&
-		!(link.answered && relation === "answer")
-	)
-		return;
-	const read = relation === "spending_detail" || intent === "spending";
-	return {
-		...link,
-		mode: read || relation === "history" ? "read" : "respond",
-		...(read ? { intent: "spending" as const } : {}),
-		spendingDetail: !!link.answered || relation !== "continuation" || !read,
-	};
-}
-function linkedAsset(
-	input: RoutingInput,
-	linked: Route | undefined,
-	response: Route,
-): Route | undefined {
-	if (linked && monthlyIntent(response)) {
-		if (input.pending && !input.pending.improvement) {
-			if (linked.mode === "observe")
-				return clarifyTopic("どの月の家計やカード利用を確認しましょうか？");
-			return { ...linked, ...response };
-		}
-	}
-}
-function previousNeed(input: RoutingInput, evidence?: { choice: string; confidence: number }) {
-	if (!evidence || !(evidence.confidence >= 0.9)) return;
-	const { choice } = evidence;
-	if (choice === "previous_result") return choice;
-	if (input.priorMonthly && (choice === "resume_analysis" || choice === "resume_card"))
-		return choice;
-}
-// Reuse the single verified result when Decisions requests advice within that same topic.
-// A confident competing evidence choice takes priority.
-function repeatedRead(input: RoutingInput, answers: Answers) {
-	const { relation, intent, evidence, thread } = answers;
-	if (!input.passive || !input.previousSource || thread.choice === "new") return;
-	if (!relation || !(relation.confidence >= 0.9)) return;
-	if (evidence && evidence.confidence >= 0.9) {
-		if (
-			relation.choice === "continuation" &&
-			evidence.choice === input.previousSource &&
-			inventory(evidence.choice)
-		)
-			return "previous_result";
-		return;
-	}
-	if (
-		relation.choice === "advice" &&
-		observedTopic(input, thread).thread === input.previous &&
-		compatiblePriorGoal(answers)
-	)
-		return "previous_result";
-	if (
-		input.priorMonthly &&
-		relation.choice === "spending_detail" &&
-		intent?.choice === "spending" &&
-		intent.confidence >= 0.9 &&
-		intent.choice === input.previousSource
-	)
-		return "resume_card";
-}
-// The speaker can add information to an active explanation. Resolve the
-// source from the verified delivery, never from the topic label alone.
-function supplement(input: RoutingInput, a: Answers) {
-	if (
-		!input.previous ||
-		!input.previousSource ||
-		a.intent?.choice !== "other" ||
-		!compatiblePriorGoal(a) ||
-		a.relation?.choice !== "continuation" ||
-		!(a.relation.confidence >= 0.9)
-	)
-		return;
-	if (observedTopic(input, a.thread).thread !== input.previous) return;
-	const point = input.candidates.find((c) => c.id === input.previous)?.resume;
-	if (
-		!point ||
-		point.gap ||
-		point.kind !== input.previousSource ||
-		point.goal.speaker !== input.recent.at(-1)?.speaker
-	)
-		return;
-	if (proposalPurpose(point.purpose)) return "previous_result" as const;
-}
-function compatiblePriorGoal(answers: Answers) {
-	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))
-		return false;
-	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
 	return (
-		!answers.intent ||
-		answers.intent.confidence < 0.9 ||
-		["other", "spending"].includes(answers.intent.choice)
+		!!exchange && (input.previousSource === "spending" || input.previousSource === "household")
 	);
-}
-function conflictingTopic(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-) {
-	const { thread, relation } = answers;
-	if (independent(relation)) return true;
-	if (thread.choice === "ambiguous" || certain(answers.schedule_read)) return true;
-	const match = matchThread(input, thread);
-	return "thread" in match && match.thread && match.thread !== input.previous;
-}
-// A verified reply supplies the topic when Decisions confidently requests the previous
-// result but cannot independently name the topic. Explicit and conflicting topics win.
-function verifiedContinuation(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
-	if (!input.previous || input.hasQuote || !reviewable(input) || response.improvement) return;
-	if (response.intent && response.intent !== "spending") return;
-	if (response.intent && input.previousSource && response.intent !== input.previousSource) return;
-	const need =
-		previousNeed(input, answers.evidence) ??
-		repeatedRead(input, answers) ??
-		supplement(input, answers);
-	if (!need || conflictingTopic(input, answers)) return;
-	return {
-		...response,
-		mode: "read",
-		directed: true,
-		need,
-		thread: input.previous,
-		continued: true,
-		approval: true,
-	};
-}
-function resolveFollowup(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
-	const followup = continuedRead(input, answers, response);
-	if (followup) return followup;
-	if (
-		input.pending &&
-		monthlyContext(input) &&
-		(!answers.relation ||
-			answers.relation.confidence < 0.9 ||
-			answers.relation.choice === "unclear") &&
-		!response.improvement &&
-		!response.intent &&
-		response.mode === "respond"
-	)
-		return {
-			...clarifyTopic("支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。"),
-			thread: input.pending.thread,
-		};
-	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
-		return clarifyTopic("どの月の支出を確認しましょうか？");
 }
 function clarifyTopic(
 	clarification = "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",
-): Route {
+): TurnDecision {
 	return {
 		mode: "respond",
 		approval: true,
@@ -1014,69 +827,13 @@ function clarifyTopic(
 		clarification,
 	};
 }
-function topicConflict(
-	input: RoutingInput,
-	{ thread }: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
-	if (thread.choice === "ambiguous" && !input.pending) return clarifyTopic();
-	if (!input.pending && input.previous && thread.confidence >= 0.9) {
-		const selected = matchThread(input, thread);
-		if ("thread" in selected && selected.thread && selected.thread !== input.previous) {
-			return { ...response, ...selected };
-		}
-	}
-}
-function compatibleAdvice(
-	input: RoutingInput,
-	intent: { choice: string; confidence: number } | undefined,
-	response: Route,
-) {
-	if (response.intent === "spending") return monthlyContext(input);
-	return response.mode === "respond" && intent?.choice === "other" && intent.confidence >= 0.9;
-}
-function canAdvise(input: RoutingInput, answers: Answers, response: Route) {
-	if (!compatibleAdvice(input, answers.intent, response) || input.hasQuote || blocksReview(input))
-		return false;
-	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
-	return precedingExchange(input.recent)?.reply.id.startsWith("answer:");
-}
-function relatedTopic(
-	input: RoutingInput,
-	answers: Awaited<ReturnType<DecisionEngine["decide"]>>,
-	response: Route,
-): Route | undefined {
-	const { relation, thread } = answers;
-	if (input.quotedThread && input.previous)
-		return quotedNotice(response, input.quotedThread, relation);
-	const conflict = topicConflict(input, answers, response);
-	if (conflict) return conflict;
-	const continuation =
-		verifiedContinuation(input, answers, response) ?? resolveFollowup(input, answers, response);
-	if (continuation) return continuation;
-	const linked = relationRoute(input, relation, response);
-	const asset = linkedAsset(input, linked, response);
-	if (asset) return asset;
-	if (linked?.continued && input.recent.at(-2)?.id.startsWith("push:")) {
-		const match = matchThread(input, thread);
-		const other = "thread" in match ? match.thread : undefined;
-		if (other && other !== linked.thread)
-			return {
-				mode: "respond",
-				approval: true,
-				clarification: "直前の通知の件ですか？ それとも別の話題ですか？",
-			};
-	}
-	return linked;
-}
-
 function quotedNotice(
-	response: Route,
+	response: TurnDecision,
 	thread: string,
 	relation?: { choice: string; confidence: number },
-): Route {
+): TurnDecision {
 	if (relation && relation.confidence >= 0.9) {
-		if (relation.choice === "independent") return { ...response, approval: true };
+		if (relation.choice === "independent") return { ...response, separate: true, approval: true };
 		if (relation.choice === "collection")
 			return { ...response, thread, continued: true, approval: true, collection: true };
 		if (relation.choice === "continuation")
@@ -1088,6 +845,31 @@ function quotedNotice(
 		clarification: "引用した通知の件ですか？ それとも別の話題ですか？",
 	};
 }
-function monthlyIntent(response: Route) {
-	return response.intent === "spending" || response.intent === "household";
+
+// Collapse the classifier's purpose and its evidence hint at the acceptance boundary.
+// Explicit actions and a read-only request never increase each other's authority.
+export function acceptedRequest(
+	route: TurnDecision,
+	sources: string[],
+	hasPriorPeriod: boolean,
+	gap?: string,
+) {
+	if (route.mode === "suggest" || route.improvement || route.collection) return {};
+	const action = route.intent;
+	if (action && action !== "spending") return { purpose: action };
+	const requested = route.need;
+	const source = sources.length === 1 ? sources[0] : undefined;
+	const previous = priorEvidence(route, gap);
+	const replaces = hasPriorPeriod && route.period !== undefined && !route.correction;
+	const inferred = previous && source && !replaces ? resumeNeed(source) : undefined;
+	const purpose = inferred ?? requested ?? action;
+	const required = inventory(purpose ?? "");
+	const combined =
+		previous && sources.length > 1 && sources.every((k) => inventory(k)) ? sources : undefined;
+	return { purpose, required: required ?? combined };
+}
+
+function priorEvidence({ intent, need, advice, external, correction }: TurnDecision, gap?: string) {
+	if (need) return need === "previous_result";
+	return advice || external === "named" || (gap === "read" && (!intent || correction));
 }

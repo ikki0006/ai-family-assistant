@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { isBareUrl, messageUrls } from "../../src/application/conversation/message-url";
 import { readLink } from "../../src/application/conversation/read-link";
-import { relationRoute } from "../../src/application/decisions/route-conversation";
+import { routeConversation } from "../../src/application/decisions/route-conversation";
 import { PageReadError } from "../../src/application/ports/web-page-reader";
 import { publicPageUrl } from "../../src/infrastructure/search/page-url";
 import { createTavilyPageReader } from "../../src/infrastructure/search/tavily-page-reader";
@@ -81,10 +81,39 @@ it("fails closed on ambiguous or malformed followup classifications", async () =
 		candidates: [],
 		pending: { text: "何時？", thread: "t", improvement: false },
 	};
-	expect(relationRoute(input, { choice: "unclear", confidence: 1 })).toEqual({ mode: "observe" });
-	expect(relationRoute(input, { choice: "answer", confidence: 1 })?.answered).toBe(true);
-	expect(relationRoute(input, { choice: "answer", confidence: 0.4 })?.mode).toBe("observe");
-	expect(relationRoute(input)?.mode).toBe("observe");
+	const no = { noul: 0, confidence: 1 };
+	const resolve = (choice?: string, confidence = 1) =>
+		routeConversation(
+			{
+				...input,
+				passive: false,
+				recent: [
+					{
+						role: "user",
+						speaker: "member",
+						id: "id",
+						text: "返事",
+						day: "2026-01-01",
+						occurredAt: 5,
+					},
+				],
+			},
+			{
+				async decide() {
+					return {
+						directed_to_bot: { noul: 1, confidence: 1 },
+						should_participate: no,
+						schedule_read: no,
+						thread: { choice: "new", confidence: 1 },
+						...(choice ? { relation: { choice, confidence } } : {}),
+					};
+				},
+			},
+		);
+	expect((await resolve("unclear")).clarification).toBeTruthy();
+	expect((await resolve("answer")).answered).toBe(true);
+	expect((await resolve("answer", 0.4)).answered).toBeUndefined();
+	expect((await resolve()).answered).toBeUndefined();
 });
 
 it("reports safe failure categories without leaking provider errors or URLs", async () => {

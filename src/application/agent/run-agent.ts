@@ -2,14 +2,19 @@ import type { ConversationMessage, GenerationInput } from "../conversation/conve
 import type { ConversationReply } from "../conversation/reply-choices";
 import type { SourceConsultation } from "../improvements/consult-source";
 import { type ListAction, parseListAction } from "../lists/manage-lists";
+import { memoryInventory, proposeRemoval, scopedFacts } from "../memory/memory-commands";
 import type { ConfirmedChange } from "../ports/quick-reply";
 import type { ReadTool } from "../ports/read-tools";
 import type { ScheduleCommand } from "../ports/schedule-command";
+import { scheduleHelp } from "../tools/registry";
 import {
 	type ReadEvidence,
 	type ReplyPolicy,
 	type SearchPlan,
 	completeSearchReads,
+	incompleteReply,
+	readEvidence,
+	selectedRead,
 	verifiedReply,
 } from "./verified-reply";
 
@@ -26,7 +31,20 @@ export type ConversationOperation =
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
+const fixed = [
+	"memories",
+	"forget",
+	"tools",
+	"schedule_tools",
+	"draft",
+	"finish",
+	"help",
+	"leave_home",
+] as const;
 type Selection =
+	| { kind: (typeof fixed)[number] }
+	| NonNullable<AgentTurn["preparedRead"]>
+	| { kind: "settings"; proposal: () => Promise<TurnPlan> }
 	| { kind: "calendar"; intent: import("../ports/calendar-accounts").CalendarIntent }
 	| { kind: "research"; plan: import("../../domain/jobs/research").ResearchPlan }
 	| { kind: "stop_research"; id: string; version: number }
@@ -54,18 +72,24 @@ function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolic
 	return {
 		...tool,
 		async read(args) {
-			const output = await tool.read(args);
+			const output = await tool.read(args).catch((error) => {
+				evidence.push({ name: tool.name, output: "", unavailable: true });
+				throw error;
+			});
 			if (!tool.answerOnly) turn.onRead?.(tool.name);
+			const record = readEvidence(tool, output, args);
 			evidence.push(
 				tool.answerOnly
-					? { name: tool.name, output: "", isolated: true }
-					: { name: tool.name, output },
+					? { ...record, output: "", isolated: true, finalRead: tool.finalRead?.() }
+					: record,
 			);
 			return output;
 		},
 	};
 }
 export interface AgentTurn extends ReplyPolicy {
+	preparedRead?: { kind: "read"; name: string; args: Record<string, unknown> } | undefined;
+	capabilities?: { search: boolean; calendar: boolean; departure: () => Promise<string> };
 	references?: Parameters<typeof lineInventory>[3];
 	readOnly?: boolean;
 	calendar?:
@@ -92,7 +116,7 @@ export async function runAgent(
 	select: (
 		input: GenerationInput,
 		reads: ReadTool[],
-	) => Promise<{ text: string } | { selected: Selection }>,
+	) => Promise<{ text: string } | { selected: Selection; lookup?: SearchPlan }>,
 ): Promise<TurnPlan> {
 	const { group, latest, input } = turn;
 	const ctx = {
@@ -105,14 +129,35 @@ export async function runAgent(
 	const inventory = lineInventory(ctx, latest.text, turn.readOnly, turn.references);
 	const evidence: ReadEvidence[] = [];
 	const tools = [...inventory.reads, ...(turn.historyTools ?? [])];
-	const result = await select(
-		input,
-		tools.map((tool) => keepEvidence(tool, evidence, turn)),
-	);
-
+	const kind = fixed.find((k) => k === turn.purpose);
+	const bound = turn.preparedRead ?? (kind ? { kind } : undefined);
+	const result = bound
+		? { selected: bound }
+		: await select(
+				input,
+				tools.map((tool) => keepEvidence(tool, evidence, turn)),
+			);
 	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected } = result;
+	if (!bound && selected.kind !== "search_web" && selected.kind !== "inspect_code" && turn.readOnly)
+		throw Error("Read only");
+	if (selected.kind === "collection" || selected.kind === "schedule") {
+		return planChange(turn, selected, result.lookup, evidence, tools, inventory, ctx);
+	}
+	if (result.lookup) throw Error("Unexpected combined request");
+	return dispatch(turn, selected, tools, ctx, evidence);
+}
+async function dispatch(
+	turn: AgentTurn,
+	selected: Exclude<Selection, { kind: "collection" | "schedule" }>,
+	tools: ReadTool[],
+	ctx: Repositories,
+	evidence: ReadEvidence[],
+): Promise<TurnPlan> {
+	const { latest, capabilities } = turn;
 	switch (selected.kind) {
+		case "settings":
+			return selected.proposal();
 		case "calendar":
 			if (!turn.calendar) throw Error("Calendar unavailable");
 			return turn.calendar(selected.intent);
@@ -127,25 +172,38 @@ export async function runAgent(
 					request: { cancel: selected.id, version: selected.version },
 				},
 			};
-		case "schedule": {
-			const command = prepareSchedule(selected.command, ctx.now);
-			const title = inventory.validate(command);
-			const dates = reminderDates(command, latest, Date.now(), title);
-			if (dates) return { operation: dates };
-			const confirmation = scheduleConfirmation(command, title, turn.requireApproval);
-			if (confirmation) return confirmation;
-			return { commit: () => manageSchedule({ ...ctx, now: Date.now() }, command) };
-		}
-		case "collection": {
-			return collectionPlan(selected.action, inventory, turn.requireApproval);
-		}
 		case "remember": {
 			return rememberPlan(turn, selected);
 		}
 		case "search_web": {
 			return searchPlan(turn, evidence, tools, selected);
 		}
-		default:
+		case "read": {
+			const tool = tools.find((t) => t.name === selected.name && t.answerOnly === "direct");
+			if (!tool) return { answer: "家族の資産を照会できる送信元を確認できませんでした。" };
+			return selectedRead(tool, selected.args);
+		}
+		case "memories":
+		case "forget":
+			return memoryRequest(selected.kind === "forget", turn, ctx);
+		case "leave_home":
+			if (!capabilities) throw Error("Unavailable");
+			return { answer: await capabilities.departure() };
+		case "tools":
+		case "schedule_tools":
+			return {
+				answer: scheduleHelp(
+					selected.kind === "tools",
+					!!capabilities?.search,
+					!!capabilities?.calendar,
+				),
+			};
+		case "help":
+		case "draft":
+		case "finish":
+			return { operation: { action: "finance_preview", kind: selected.kind } };
+		case "inspect_code":
+		case "propose_improvement":
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}
 }
@@ -222,6 +280,8 @@ async function searchPlan(
 	if (!reads)
 		return { answer: "必要な登録情報を確認できなかったため、検索結果との照合は未完了です。" };
 	const reply = await turn.search?.(reads, selected);
+	const partial = incompleteReply(reads);
+	if (partial) return { answer: [partial.answer, reply?.sourceLinks].filter(Boolean).join("\n\n") };
 	return {
 		answer: reply?.text ?? "検索は現在利用できません。",
 		choices: reply?.choices ?? [],
@@ -272,4 +332,74 @@ function proposeListEntry(collection: ListAction, listName: string | undefined, 
 
 function proposedAddition(collection: ListAction, approval: boolean) {
 	return approval && (collection.op === "create" || collection.op === "add");
+}
+
+async function memoryRequest(
+	remove: boolean,
+	turn: AgentTurn,
+	ctx: Repositories,
+): Promise<TurnPlan> {
+	const { latest, diagnostic } = turn;
+	const load = async () => {
+		diagnostic?.tool?.("list_memories");
+		return ctx.memory.list(ctx.group, Date.now());
+	};
+	if (!remove)
+		return {
+			read: async () => memoryInventory(scopedFacts(await load(), latest.speaker, Date.now()), 1),
+		};
+	if (turn.readOnly || !ctx.actor) return { answer: "今は記憶を確認できません。" };
+	return proposeRemoval(await load(), latest, Date.now());
+}
+
+async function planChange(
+	turn: AgentTurn,
+	selected: Extract<Selection, { kind: "schedule" | "collection" }>,
+	lookup: SearchPlan | undefined,
+	evidence: ReadEvidence[],
+	tools: ReadTool[],
+	inventory: ReturnType<typeof lineInventory>,
+	ctx: Repositories,
+): Promise<TurnPlan> {
+	const approval = !!lookup || turn.requireApproval;
+	const pending =
+		selected.kind === "collection"
+			? collectionPlan(selected.action, inventory, approval)
+			: schedulePlan(selected, ctx, inventory, turn.latest, approval);
+	if (!lookup) return pending;
+
+	if (
+		!turn.search ||
+		turn.readOnly ||
+		evidence.length > 1 ||
+		evidence.some((e) => e.unavailable || e.isolated)
+	)
+		throw Error("Unverified proposal");
+	const proposal = pending.operation;
+	// Inventory rows authorize the proposal only. Never send them into query selection.
+	const report = await searchPlan(turn, [], tools, lookup).catch(() => ({
+		answer: "公開情報を確認できませんでした。",
+	}));
+	const answer = report.answer ?? "調査は未完了です。";
+	if (proposal?.action === "confirm_change" || proposal?.action === "confirm_dates")
+		return { answer, operation: proposal };
+	return {
+		answer: [answer, pending.answer ?? "変更の対象を確認できず、操作はしていません。"].join("\n\n"),
+		question: true,
+	};
+}
+function schedulePlan(
+	selected: Extract<Selection, { kind: "schedule" }>,
+	ctx: Repositories,
+	inventory: ReturnType<typeof lineInventory>,
+	latest: ConversationMessage,
+	approval = false,
+): TurnPlan {
+	const command = prepareSchedule(selected.command, ctx.now);
+	const title = inventory.validate(command);
+	const dates = reminderDates(command, latest, Date.now(), title);
+	if (dates) return { operation: dates };
+	const confirmation = scheduleConfirmation(command, title, approval);
+	if (confirmation) return confirmation;
+	return { commit: () => manageSchedule({ ...ctx, now: Date.now() }, command) };
 }

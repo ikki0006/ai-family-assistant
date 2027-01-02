@@ -36,3 +36,11 @@ export interface DecisionEngine {
 		thread: { choice: string; confidence: number };
 	}>;
 }
+
+export interface TopicSelector {
+	decide(
+		request: Pick<DecisionRequest, "input"> & {
+			questions: Pick<DecisionRequest["questions"], "thread">;
+		},
+	): Promise<{ thread: { choice: string; confidence: number } }>;
+}

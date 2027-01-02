@@ -2,6 +2,8 @@ import type { GarbageSchedule } from "../../domain/reminders/collection";
 import { eventDetails } from "../../domain/reminders/event-time";
 import type { Reminder } from "../../domain/reminders/recurrence";
 import { describeRecurrence, formatJst } from "../../domain/reminders/recurrence";
+
+import type { ConversationMessage } from "../conversation/conversation";
 import type { MemoryFact } from "../ports/long-term-memory";
 type MemoryCommand =
 	| { type: "list"; page: number }
@@ -104,4 +106,26 @@ function garbageInventory(garbage: GarbageSchedule, now: number): string[] {
 		if (date >= today) entries.push(`・${date}の収集例外: ${labels.join("、") || "収集なし"}`);
 
 	return entries;
+}
+
+export function proposeRemoval(facts: MemoryFact[], latest: ConversationMessage, now: number) {
+	const matches = relevantMemories(facts, latest.text, latest.speaker, now);
+	const fact = matches.length === 1 ? matches[0] : undefined;
+	if (!fact)
+		return {
+			answer:
+				"削除する記憶を一つに絞れませんでした。記憶一覧で確認し、「記憶削除 ID」と送ってください。",
+		};
+	return {
+		operation: { action: "confirm_erase" as const, target: removalTarget(fact, latest.id) },
+	};
+}
+export function removalTarget(fact: MemoryFact, source: string) {
+	return {
+		id: fact.id,
+		source,
+		updatedAt: fact.updatedAt,
+		text: fact.text,
+		personal: fact.subject !== "family",
+	};
 }

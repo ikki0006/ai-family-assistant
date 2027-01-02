@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { DecisionEngine } from "../../application/ports/decision-engine";
+import type {
+	DecisionEngine,
+	DecisionRequest,
+	TopicSelector,
+} from "../../application/ports/decision-engine";
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 import { infer } from "./inference-retry";
@@ -53,45 +57,66 @@ export function createDecisionEngine(
 	ai: Pick<Ai, "gateway">,
 	gatewayId: string,
 	log?: Diagnostics,
-): DecisionEngine {
+): DecisionEngine & { topics: TopicSelector } {
 	if (!gatewayId.trim()) throw new Error("Missing AI Gateway configuration");
+	async function query(request: DecisionRequest | Parameters<TopicSelector["decide"]>[0]) {
+		const signal = AbortSignal.timeout(5000);
+		try {
+			const response = await infer(log?.usage, signal, Date.now() + 5000, () =>
+				ai.gateway(gatewayId).run(
+					{
+						provider: "google-ai-studio",
+						endpoint: "v1beta/decisions",
+						headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
+						query: { model: DECISION_MODEL, ...request },
+					},
+					{
+						signal,
+						extraHeaders: {
+							"cf-aig-custom-cost": JSON.stringify({ per_token_in: 0.0000001, per_token_out: 0 }),
+						},
+						gateway: {
+							id: gatewayId,
+							skipCache: true,
+							collectLog: false,
+							requestTimeoutMs: 5000,
+						},
+					},
+				),
+			);
+			checkResponse(response, log);
+			const raw = await response.json<{ usageMetadata?: unknown }>();
+			log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
+			return raw;
+		} catch (error) {
+			if (signal.aborted) log?.failure("llm_timeout");
+			if (error instanceof z.ZodError || error instanceof SyntaxError)
+				log?.failure("llm_invalid_response");
+			if (error instanceof AiUsageLimitError) throw error;
+			throw new Error("Conversation routing unavailable");
+		}
+	}
 	return {
 		async decide(request) {
-			const signal = AbortSignal.timeout(5000);
-			try {
-				const response = await infer(log?.usage, signal, Date.now() + 5000, () =>
-					ai.gateway(gatewayId).run(
-						{
-							provider: "google-ai-studio",
-							endpoint: "v1beta/decisions",
-							headers: { "Content-Type": "application/json", "cf-aig-byok-alias": "default" },
-							query: { model: DECISION_MODEL, ...request },
-						},
-						{
-							signal,
-							extraHeaders: {
-								"cf-aig-custom-cost": JSON.stringify({ per_token_in: 0.0000001, per_token_out: 0 }),
-							},
-							gateway: {
-								id: gatewayId,
-								skipCache: true,
-								collectLog: false,
-								requestTimeoutMs: 5000,
-							},
-						},
-					),
-				);
-				checkResponse(response, log);
-				const raw = await response.json<{ usageMetadata?: unknown }>();
-				log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
-				return results[request.questions.directed_to_bot.type].parse(raw).answers;
-			} catch (error) {
-				if (signal.aborted) log?.failure("llm_timeout");
-				if (error instanceof z.ZodError || error instanceof SyntaxError)
-					log?.failure("llm_invalid_response");
-				if (error instanceof AiUsageLimitError) throw error;
-				throw new Error("Conversation routing unavailable");
+			const raw = await query(request);
+			const parsed = results[request.questions.directed_to_bot.type].safeParse(raw);
+			if (!parsed.success) {
+				log?.failure("llm_invalid_response");
+				throw Error("Conversation routing unavailable");
 			}
+			return parsed.data.answers;
+		},
+		topics: {
+			async decide(request) {
+				const raw = await query(request);
+				return z
+					.object({
+						answers: z.object({
+							thread: z.object({ choice: z.string(), confidence: probability }),
+						}),
+					})
+					.parse(raw).answers;
+			},
 		},
 	};
 }

@@ -216,7 +216,10 @@ const calls = z.object({
 		)
 		.length(1),
 });
-function selectedCommand(raw: unknown, allowed: CommandTool[]) {
+function selectedCommand(
+	raw: unknown,
+	allowed: CommandTool[],
+): Exclude<AgentResult, { text: string }> | undefined {
 	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
 	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	const call = requests[0];
@@ -224,7 +227,8 @@ function selectedCommand(raw: unknown, allowed: CommandTool[]) {
 	if (!call || !command) return;
 	// Some models emit one empty call per candidate. The server selects all
 	// candidates in one pass. Never coalesce distinct arguments or operations.
-	if (requests.length !== 1 && !sameLookup(command, requests)) return;
+	if (requests.length !== 1 && !sameLookup(command, requests))
+		return pairedRequest(requests, allowed);
 	return { call: { name: call.name, args: call.args ?? {} } };
 }
 
@@ -425,35 +429,75 @@ async function readCalls(
 	for (const key of keys) seen.add(key);
 	const active = validated.filter(({ tool }) => tool !== deferredLookup);
 	for (const { tool } of active) diagnostics?.evidence?.(tool.name, "selected");
-	const parts = await Promise.all(
-		validated.map(async ({ tool, call }) => ({
-			functionResponse: {
-				name: tool.name,
-				...(call.id ? { id: call.id } : {}),
-				response: {
-					output: await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read()).catch(
-						() => {
-							diagnostics?.evidence?.(tool.name, "failed");
-							diagnostics?.failure("conversation_tool_read_failed");
-							throw new Error("Tool read failed");
-						},
-					),
-				},
-			},
-		})),
-	);
-	for (const { tool } of active) {
-		diagnostics?.tool?.(tool.name);
-		if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
-	}
+	const { parts, names, partial } = await executeReads(validated, diagnostics);
 	return {
 		directReply:
 			validated[0]?.tool.answerOnly === "direct"
 				? parts[0]?.functionResponse.response.output
 				: undefined,
-		answerOnly: validated.some(({ tool }) => tool.answerOnly),
+		answerOnly: partial || validated.some(({ tool }) => tool.answerOnly),
 		turns: [turn, { role: "user", parts }],
-		names: active.map(({ tool }) => tool.name),
+		names,
 		deferred: active.length !== validated.length,
+	};
+}
+
+async function executeReads(
+	batch: { tool: ReadTool; call: ModelCall }[],
+	diagnostics?: Diagnostics,
+) {
+	const independent =
+		batch.length > 1 &&
+		batch.every(
+			({ tool }) => tool !== deferredLookup && !tool.answerOnly && !tool.parametersJsonSchema,
+		);
+	const names: string[] = [];
+	let partial = false;
+	const parts = await Promise.all(
+		batch.map(async ({ tool, call }) => {
+			let output: string;
+			try {
+				output = await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read());
+				if (tool !== deferredLookup) {
+					names.push(tool.name);
+					diagnostics?.tool?.(tool.name);
+					if (tool.answerOnly !== "direct") diagnostics?.evidence?.(tool.name, "returned");
+				}
+			} catch {
+				diagnostics?.evidence?.(tool.name, "failed");
+				diagnostics?.failure("conversation_tool_read_failed");
+				if (!independent) throw Error("Tool read failed");
+				partial = true;
+				output = JSON.stringify({
+					unavailable: true,
+					notice: "取得失敗。空・未登録とは判断できません。",
+				});
+			}
+			return {
+				functionResponse: {
+					name: tool.name,
+					...(call.id ? { id: call.id } : {}),
+					response: { output },
+				},
+			};
+		}),
+	);
+	if (partial && !names.length) throw Error("Tool read failed");
+	return { parts, names, partial };
+}
+
+// Only a proposal offered initially or after its own isolated inventory can accompany
+// a lookup. They must be chosen together, before any public result is seen.
+function pairedRequest(calls: ModelCall[], allowed: CommandTool[]) {
+	if (calls.length !== 2 || !allowed.some((t) => t.name === "search_web" && !t.singleLookup))
+		return;
+	const lookup = calls.find((c) => c.name === "search_web");
+	const change = calls.find((c) =>
+		allowed.some((t) => t.name === c.name && (t.afterRead || t.proposal)),
+	);
+	if (!lookup || !change) return;
+	return {
+		call: { name: change.name, args: change.args ?? {} },
+		lookup: { name: lookup.name, args: lookup.args ?? {} },
 	};
 }

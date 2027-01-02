@@ -5,8 +5,8 @@ import { conversationTools } from "../../src/application/agent/conversation-tool
 import { buildContext } from "../../src/application/conversation/build-context";
 import { organizeMemory } from "../../src/application/memory/organize-memory";
 import { threadCommand } from "../../src/application/threads/manage-threads";
+import { acceptTurn } from "../../src/bootstrap/accept-turn";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
-import { routeThread } from "../../src/bootstrap/route-thread";
 import { createGeminiToolAgent } from "../../src/infrastructure/ai/gemini-text-generator";
 import { FamilyDeliveries } from "../../src/infrastructure/memory/delivery-log";
 import { SessionConversationStore } from "../../src/infrastructure/memory/session-conversation-store";
@@ -240,8 +240,8 @@ it("routes an old sixth topic by summary even when all original messages have ex
 		if (!reference) throw Error("missing reference");
 		const snapshot = await store.snapshot(reference, later);
 		if (!snapshot) throw Error("missing snapshot");
-		const run = vi.fn().mockResolvedValue(decision("t0"));
-		const routed = await routeThread(
+		const run = vi.fn().mockResolvedValue(decision("t0", false, "continuation"));
+		const routed = await acceptTurn(
 			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
 			store,
 			{ eventId: "e", groupId: "g", text: "", replyToken: "token", receivedAt: later },
@@ -372,14 +372,16 @@ it("reassigns an initial topic after reading a month-retained original outside t
 		if (!snapshot) throw Error();
 		const hits = await store.originals({ query: ["星の話", "天文台", "17時"], limit: 2 }, now);
 		expect(hits.map((m) => m.id)).toEqual(["star24", "old", "star23"]);
-		const initial = (await decision("t0").json()) as { answers: Record<string, unknown> };
+		const initial = (await decision("t0", false, "continuation").json()) as {
+			answers: Record<string, unknown>;
+		};
 		initial.answers.needs_history = { noul: 1, confidence: 1 };
 		const run = vi
 			.fn()
 			.mockResolvedValueOnce(Response.json(initial))
 			.mockResolvedValueOnce(modelText("観測\n天文台\n17時"))
-			.mockResolvedValueOnce(decision("t0"));
-		const routed = await routeThread(
+			.mockResolvedValueOnce(decision("t0", false, "continuation"));
+		const routed = await acceptTurn(
 			{ AI_GATEWAY_ID: "test", AI: { gateway: () => ({ run }) } as unknown as Ai },
 			store,
 			{ eventId: "e", groupId: "g", text: "", replyToken: "token", receivedAt: now },

@@ -52,10 +52,10 @@ import {
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
-import { ConversationPlanner, preparedTurn } from "./conversation-planner";
+import { type AcceptedTurn, acceptTurn } from "./accept-turn";
+import { conversationTurn, preparedTurn } from "./conversation-turn";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
-import { type Routed, routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
 import { pendingChoices } from "./workflow";
 
@@ -374,7 +374,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
 	}
-	private prepareReply(planner: ConversationPlanner, routed: Routed) {
+	private prepareReply(turn: ReturnType<typeof conversationTurn>, routed: AcceptedTurn) {
 		const { declineButton } = routed;
 		const speakerId = routed.snapshot.messages.at(-1)?.speaker ?? "unknown";
 		return declineButton
@@ -382,7 +382,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					{ commit: async () => this.postbacks.decline(declineButton, speakerId) },
 					speakerId,
 				)
-			: planner.prepareAnswer(routed.job, routed);
+			: turn.prepareAnswer();
 	}
 	private async respondToText(
 		incoming: GenerationJob,
@@ -397,7 +397,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			? this.questions.get(incoming.followupId, Date.now())
 			: undefined;
 		if (incoming.followupId && !question) return;
-		const routed = await routeThread(
+		const routed = await acceptTurn(
 			this.env,
 			this.store,
 			incoming,
@@ -424,15 +424,18 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				sentId = id;
 			},
 		);
-		const planner = new ConversationPlanner(
-			this.env,
-			log,
-			this.store,
-			this.questions,
-			(timeout) => this.generator(timeout, [], log),
-			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
+		const turn = conversationTurn(
+			{
+				env: this.env,
+				log,
+				store: this.store,
+				questions: this.questions,
+				generator: (timeout) => this.generator(timeout, [], log),
+				reserve: () => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
+			},
+			routed,
 		);
-		const prepared = await this.prepareReply(planner, routed);
+		const prepared = await this.prepareReply(turn, routed);
 		if (!prepared) {
 			if (routed.mode === "suggest") return;
 			throw Error("Missing answer plan");
@@ -491,8 +494,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 							};
 						});
 		};
-		const ready = async () =>
-			(await this.canReply(routed, job.groupId)) && planner.sourcesCurrent();
+		const ready = async () => (await this.canReply(routed, job.groupId)) && turn.sourcesCurrent();
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
 			if (!this.answerIsCurrent(snapshot, job.followupId) || !(await ready())) return;
@@ -501,7 +503,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 			const outcome = await finish();
 			if (outcome) {
-				answer = outcome.text;
+				answer = combineProposal(answer, outcome.text, operation?.action, outcome.buttons);
 				choices = outcome.choices;
 				proposalButtons = outcome.buttons;
 				generated = !("failed" in outcome);
@@ -540,10 +542,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.store.reviews.accepted(
 				messageId,
 				Boolean(questionId ?? proposalButtons),
-				planner.isPlainAnswer(generated, prepared),
+				turn.isPlainAnswer(generated, prepared),
 				log.observations(generated),
-				planner.correctedSearch,
-				planner.rateLimited,
+				turn.correctedSearch,
+				turn.rateLimited,
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = markProposal(
@@ -558,7 +560,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					log.failure("conversation_record_failed");
 					throw new Error("Answer recording failed");
 				});
-			planner.rememberTargets(id, messageId, !!operation, text, generated ? routed : undefined);
+			turn.rememberTargets(id, messageId, !!operation, text, generated);
 		});
 	}
 
@@ -848,7 +850,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now(), improvement);
 	}
 
-	private async canReply(route: Routed, group: string) {
+	private async canReply(route: AcceptedTurn, group: string) {
 		if (route.mode !== "suggest") return true;
 		const now = Date.now();
 		if (route.photo || !this.deliveries.topicAllowed(route.thread, now)) return false;
@@ -858,7 +860,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			: jobs.topicAvailable(route.thread, now);
 		return available && allowParticipation(this.env, this.deliveries, group);
 	}
-	private reserveSuggestion(route: Routed, buttons?: QuickReply[]) {
+	private reserveSuggestion(route: AcceptedTurn, buttons?: QuickReply[]) {
 		if (route.mode !== "suggest") return;
 		const now = Date.now();
 		const slot = inlineSlot(now);
@@ -960,4 +962,21 @@ async function finalRead(
 			failed: true,
 		};
 	}
+}
+
+// Only the application's validated proposal can describe what the buttons do.
+// Keep the entire confirmation visible, including on a long research reply.
+function combineProposal(
+	answer: string,
+	confirmation: string,
+	action: string | undefined,
+	buttons?: QuickReply[],
+) {
+	if (!answer || (action !== "confirm_change" && action !== "confirm_dates")) return confirmation;
+	if (!buttons?.length) return [confirmation, answer].join("\n\n");
+
+	const suffix = `\n\n【ボタンで確認する内容】\n${confirmation}`;
+	const available = 2000 - Array.from(suffix).length;
+	if (available <= 0) return confirmation;
+	return Array.from(answer).slice(0, available).join("") + suffix;
 }

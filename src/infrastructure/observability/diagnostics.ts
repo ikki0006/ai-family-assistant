@@ -110,7 +110,7 @@ export function conversationLog(receivedAt?: number) {
 		at(
 			label:
 				| "Decisions・宛先と意図の判定"
-				| "Decisions・話題の再判定"
+				| "履歴・参照先の選択"
 				| "履歴の検索語生成"
 				| "履歴の検索"
 				| "自動判定の回数制限"

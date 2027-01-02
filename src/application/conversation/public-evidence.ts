@@ -19,15 +19,7 @@ export function publicEvidence(
 	sources: SearchResult[],
 	raw: string,
 ): PublicEvidence {
-	const match = (r: SearchResult) =>
-		r.url.length <= 300 &&
-		/^https?:\/\/\S+$/u.test(r.url) &&
-		[r.title, r.content].some((s) =>
-			s
-				.normalize("NFKC")
-				.split(/[|:「」【】()、。]/u)
-				.some((field) => field.trim() === subject || field.trim().startsWith(`${subject} `)),
-		);
+	const match = (r: SearchResult) => matchesSubject(subject, r);
 	const origin = sources.find(match);
 	const fallback = { subject, at, url: origin?.url };
 	const mixed = sources.filter(match).map((r) => mixedFacility(r.content, subject));
@@ -96,5 +88,17 @@ function mixedFacility(content: string, subject: string) {
 	const label = claim.startsWith(subject) ? claim.slice(subject.length).replace(/^は/, "") : claim;
 	return /^(?:[一-龯ぁ-んァ-ンー・]{1,30}(?:が入る|がある|からなる))?複合(?:商業)?施設(?:です|である)?。?$/.test(
 		label,
+	);
+}
+export function matchesSubject(subject: string, r: SearchResult) {
+	return (
+		r.url.length <= 300 &&
+		/^https?:\/\/\S+$/u.test(r.url) &&
+		[r.title, r.content].some((s) =>
+			s
+				.normalize("NFKC")
+				.split(/[|:「」【】()、。]/u)
+				.some((field) => field.trim() === subject || field.trim().startsWith(`${subject} `)),
+		)
 	);
 }

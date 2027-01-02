@@ -252,7 +252,7 @@ export class LinePostbacks {
 	private async confirmPostback(
 		message: IncomingText,
 		group: string,
-		choice: Extract<ReplyChoice, { kind: "change" | "erase" }>,
+		choice: Extract<ReplyChoice, { kind: "change" | "erase" }> & { origin?: string },
 	) {
 		const sender = this.immediateSender(message);
 		await this.locked(async () => {
@@ -267,6 +267,8 @@ export class LinePostbacks {
 				return;
 			}
 			const now = Date.now();
+			if (choice.origin && !this.store.threads.anchor(choice.origin))
+				return sender.reply(message.replyToken, "元の確認が取り消されたため、操作していません。");
 			if (choice.kind === "erase" && choice.stamp !== this.store.threads.jobs.spaces.stamp())
 				return sender.reply(message.replyToken, "資料が変更されました。もう一度確認してください。");
 			if (choice.kind === "erase") return this.confirmErase(message, group, choice, sender);

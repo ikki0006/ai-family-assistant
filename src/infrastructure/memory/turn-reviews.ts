@@ -669,9 +669,6 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			source,
 		);
 	}
-	hasMonthly(thread: string, before: number) {
-		return this.monthly(thread, before, undefined, 1).length > 0;
-	}
 	interrupted(thread: string, current: string, previous?: string) {
 		if (!previous) return true;
 		return (
@@ -689,7 +686,7 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 				.toArray().length > 0
 		);
 	}
-	monthly(thread: string, before: number, quote?: string, limit = 41) {
+	monthly(thread: string, before: number, quote?: string, limit = 41, goal?: string) {
 		return this.sql
 			.exec<{
 				source: string;
@@ -709,11 +706,13 @@ SELECT * FROM turns CROSS JOIN confirmations`,
  WHERE t.thread=?1 AND m.role='user' AND r.delivery='accepted'
  AND r.asset_result IN ('available','limited','empty') AND a.at<=?2 AND m.at<=?2
  AND (?3 IS NULL OR ?3 IN (m.id,a.id,response.line_id))
+ AND (?5 IS NULL OR m.rowid>=(SELECT rowid FROM family_messages WHERE id=?5))
  ORDER BY m.rowid DESC LIMIT ?4`,
 				thread,
 				before,
 				quote ?? null,
 				limit,
+				goal ?? null,
 			)
 			.toArray();
 	}

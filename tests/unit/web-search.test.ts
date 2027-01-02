@@ -455,6 +455,11 @@ it("checks claims of a new public candidate against attributed answers without b
 			expect(reply.text).toContain("調査対象：海辺館\n");
 			checked.push(`本文の引用\n調査対象：高原館\n参考URL:\n${reply.text}`);
 		}
+		if (subject === "高原館") {
+			expect(reply.text).not.toContain("https://example.test/hall");
+			expect(reply.text).not.toContain("調査対象：高原館");
+			expect(generate).toHaveBeenCalledOnce();
+		}
 		if (subject === "海辺館" && gap === "new") {
 			expect(reply.text).toBe("午前中は休館です。");
 			expect(JSON.stringify(generate.mock.calls.at(-1))).toContain("previousAnswers");
@@ -492,7 +497,7 @@ it.each([
 			.mockResolvedValue("10時です");
 		const search = vi.fn().mockResolvedValue([
 			{ title: "案内", url: "https://example.test/empty", content: "  " },
-			{ title: "現行の公式要項", url: "https://example.test/terms", content: "10時開場" },
+			{ title: "風景展 | 現行の公式要項", url: "https://example.test/terms", content: "10時開場" },
 		]);
 		const reserve = vi.fn().mockResolvedValue(true);
 		const reply = await answerWithSearch(

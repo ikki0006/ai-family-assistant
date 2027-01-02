@@ -163,9 +163,7 @@ async function withAgent(
 					};
 				}) => {
 					if (request.endpoint !== "v1beta/decisions") return run(request);
-					const choice = request.query.questions?.relation
-						? (relations.shift() ?? "independent")
-						: "independent";
+					const choice = request.query.questions?.relation ? relations.shift() : undefined;
 					const external = policies.shift() ?? "normal";
 					const intent = intents.shift();
 					const need = needs.shift();
@@ -444,7 +442,9 @@ it("routes natural inventories and schedule questions through a shared decision"
 			await send("どんなことが頼めるの");
 			expect(answers.at(-1)).toContain("リマインダー");
 			expect(run).not.toHaveBeenCalled();
-			run.mockResolvedValueOnce(modelText("予定の確認結果です。"));
+			run
+				.mockResolvedValueOnce(response("list_reminders"))
+				.mockResolvedValueOnce(modelText("予定の確認結果です。"));
 			await send("今の予定は？");
 			expect(answers.at(-1)).toBe("予定の確認結果です。");
 			expect(JSON.stringify(run.mock.calls)).toContain("list_tasks");
@@ -3266,7 +3266,7 @@ it.each(["記録を見つけられませんでした。", "記録を見つけら
 			["new", "t0", "t0"],
 			false,
 			0,
-			["continuation", "spending_detail"],
+			["continuation", "detail"],
 			["spending", "other", "other"],
 		);
 	},
@@ -3301,7 +3301,7 @@ it.each([402, 429])(
 			["new", "t0", "t0"],
 			false,
 			0,
-			["continuation", "spending_detail"],
+			["continuation", "detail"],
 			["spending", "other", "other"],
 		);
 	},
@@ -3356,7 +3356,7 @@ it("offers known transaction months without substituting their totals", async ()
 		["new", "t0"],
 		false,
 		0,
-		["spending_detail"],
+		["detail"],
 		["spending", "other"],
 	);
 });
@@ -3532,7 +3532,7 @@ it("reopens monthly data on a detail question and proposes only an anonymous inv
 		["new", "t0"],
 		false,
 		0,
-		["spending_detail"],
+		["detail"],
 		["spending", "other"],
 	);
 });
@@ -3735,7 +3735,7 @@ it.each([19, 20, 25])(
 	async (count) => {
 		const choose = vi.fn((input: string) => {
 			const context = JSON.parse(input);
-			return context.threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
+			return context.threads.find((t: { result?: unknown[] }) => t.result?.[2])?.key ?? "new";
 		});
 		await withAgentAt(
 			Date.parse("2026-06-07T11:00:00+09:00"),
@@ -3928,7 +3928,7 @@ it.each(["advice", "continuation"])(
 			],
 			false,
 			0,
-			["spending_detail", relation],
+			["detail", relation],
 			["spending", "other", "other"],
 		);
 	},
@@ -4282,7 +4282,7 @@ it("checks local-only advice without offering Web, even with another family turn
 			"new",
 			"new",
 			(input) =>
-				JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new",
+				JSON.parse(input).threads.find((t: { result?: unknown[] }) => t.result?.[2])?.key ?? "new",
 		],
 		false,
 		0,
@@ -4400,7 +4400,9 @@ it("leaves the spending report out of a subsequent public facility query", async
 it("recovers a structured unsupported denial once, including after a failed topic choice", async () => {
 	await withAgent(async (_, run, send, answers) => {
 		run.mockResolvedValueOnce(
-			modelText('確認します。\n{"text":"照会不能","missing":"read_family_assets"}'),
+			modelText(
+				'確認します。\n{"text":"照会不能","missing":"read_family_assets","args":{"view":"spending"}}',
+			),
 		);
 		await send("2023年4月のカード利用を確認して");
 		expect(run).toHaveBeenCalledOnce();
@@ -4593,7 +4595,7 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 	await seedReplay(merchant(goal));
 	const before = await replayState();
 	const thread = (input: string) =>
-		JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
+		JSON.parse(input).threads.find((t: { result?: unknown[] }) => t.result?.[2])?.key ?? "new";
 	await withAgent(
 		async (instance, run, send, answers, _buttons, _click, sql) => {
 			const settings = Reflect.get(instance, "env");
@@ -6055,10 +6057,10 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 			false,
 			0,
 			id === "SK28"
-				? ["independent", "advice", "continuation", "independent", "independent"]
+				? ["independent", "advice", "continuation", "independent", "continuation"]
 				: id === "SK05"
 					? ["advice"]
-					: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
+					: Array(story.steps.length).fill(id === "SK09" ? "detail" : "continuation"),
 			intents[id] ?? [],
 			undefined,
 			id === "SK05"
@@ -6574,7 +6576,7 @@ it.each(["accepted", "missing", "recording", "failed", "interrupted"] as const)(
 			["new", "t0", "t0"],
 			false,
 			0,
-			["correction", "spending_detail"],
+			["correction", "detail"],
 			Array(3).fill("spending"),
 		);
 	},
@@ -6633,11 +6635,11 @@ it.each(["checked", "omitted", "local"] as const)(
 	},
 );
 
-it.each(["晴空館", "北風館", "未登録館", "parallel"])(
+it.each(["晴空館", "北風館", "未登録館", "parallel", "partial"])(
 	"combines saved candidates with a calendar-only constraint and verifies the public name %s",
 	async (variant) => {
 		const parallel = variant === "parallel";
-		const subject = parallel ? "晴空館" : variant;
+		const subject = parallel || variant === "partial" ? "晴空館" : variant;
 		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
 		await createLongTermMemory(db).apply(
 			family,
@@ -6689,6 +6691,7 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 							],
 						});
 					};
+					if (variant === "partial") list.mockRejectedValueOnce(Error("calendar"));
 					const plan = { subject, availability: { start: "2031-06-07", days: 2 } };
 					if (parallel)
 						run.mockResolvedValueOnce(
@@ -6709,10 +6712,20 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 						);
 					run.mockResolvedValueOnce(response("search_web", plan));
 					if (subject === "晴空館") run.mockResolvedValueOnce(modelText('{"publicName":true}'));
-					run.mockResolvedValueOnce(modelText("土曜日は休館なので日曜にしましょう。"));
+					run.mockResolvedValueOnce(
+						modelText(
+							variant === "partial" ? "日曜は空きです。" : "土曜日は休館なので日曜にしましょう。",
+						),
+					);
 					await send("前に挙げた場所へ今週末行けるかな");
 					expect(list).toHaveBeenCalledOnce();
 					expect(queries).toEqual(subject === "晴空館" ? ["晴空館 公式 営業時間 休館日 料金"] : []);
+					if (variant === "partial") {
+						expect(answers[0]).toContain("未確認");
+						expect(answers[0]).toContain("https://example.test/visit");
+						expect(answers[0]).not.toContain("日曜は空き");
+						return;
+					}
 					if (subject === "晴空館") {
 						if (parallel)
 							expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain(
@@ -6907,7 +6920,7 @@ it.each(["same", "other", "unreviewed", "missing", "different"])(
 			["new", "t0", "t0"],
 			false,
 			0,
-			["spending_detail", "continuation"],
+			["detail", "continuation"],
 			["spending", "spending", "other"],
 			undefined,
 			["card", "resume_card", "none"],
@@ -7141,7 +7154,7 @@ it("reopens a delivered estimate for a clarification, then distinguishes the sav
 
 it("checks a linked source before answering and retains it across an explanation with no new read", async () => {
 	await seedReplay("架空専門店");
-	const weak = { choice: "spending_detail", confidence: 0.74 };
+	const weak = { choice: "detail", confidence: 0.74 };
 	await withAgent(
 		async (_, run, send, answers, _btn, _clk, sql) => {
 			await send("2023年4月の利用先を見せて");
@@ -7447,7 +7460,7 @@ it("rechecks the delivered source if the topic and request for detail agree desp
 		false,
 		0,
 		[
-			{ choice: "spending_detail", confidence: 0.55 },
+			{ choice: "detail", confidence: 0.55 },
 			{ choice: "continuation", confidence: 0.74 },
 		],
 		["spending", "other", "other"],
@@ -7524,7 +7537,7 @@ it.each(["reuse", "local", "named", "normal"])(
 			false,
 			0,
 			[
-				{ choice: "spending_detail", confidence: 0.72 },
+				{ choice: "detail", confidence: 0.72 },
 				{ choice: "continuation", confidence: 0.78 },
 			],
 			["spending", "spending", "other"],
@@ -7567,8 +7580,10 @@ it.each(["spending", "other"])(
 );
 
 it.each([
+	["t0", "independent", "別件。カード支出をチェックしたい", "2031-05"],
 	["new", "independent", "別件。カード支出をチェックしたい", "2031-05"],
 	["t0", "independent", "別件。5月のカード支出をチェックしたい", "2031-05"],
+	["new", "detail", "ところで5月はもう入ってる？", "2031-05"],
 	["new", "independent", "ところで5月はもう入ってる？", "2031-05"],
 	["t0", "continuation", "そのときの合計だけもう一度", "2031-04"],
 	["t0", "correction", "やっぱり5月分を見せて", "2031-05"],
@@ -7590,6 +7605,7 @@ it.each([
 				},
 			};
 		});
+		const weak = relation === "detail";
 		try {
 			await withAgentAt(
 				Date.parse("2031-06-12T09:00:00+09:00"),
@@ -7601,10 +7617,10 @@ it.each([
 					expect(answers[1]).toContain(month);
 				},
 				1,
-				["new", topic],
+				["new", weak ? { choice: topic, confidence: 0.53 } : topic],
 				false,
 				0,
-				[relation],
+				[weak ? { choice: relation, confidence: 0.42 } : relation],
 				["spending", "spending"],
 				undefined,
 				["card", { choice: "none", confidence: 0.3 }],
@@ -7666,5 +7682,227 @@ it.each(["independent", "continuation", "correction"])(
 		} finally {
 			calendar.mockRestore();
 		}
+	},
+);
+
+it("does not substitute unrelated spending for an unspecified family asset view", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(modelText('{"text":"照会不能","missing":"read_family_assets"}'));
+		await send("2023年4月の資産を確認して");
+		expect(answers[0]).toContain("未確認");
+		expect(answers[0]).not.toContain("カード");
+	});
+});
+
+it("resumes only the latest independent goal within a shared transcript", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-12T09:00:00+09:00"),
+		async (_, run, send, answers) => {
+			await send("4月のカード利用は？");
+			await send("別件。5月の支出を確認したい", false);
+			await send("その合計は？", false);
+			expect(answers[0]).toContain("4,000");
+			expect(answers[1]).toContain("2031-05");
+			expect(answers[2]).toContain("2031-05");
+			expect(answers[2]).not.toContain("4,000");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "t0", "t0"],
+		false,
+		0,
+		["independent", "continuation"],
+		["spending", "spending", "spending"],
+		undefined,
+		["card", "card", "resume_card"],
+		family,
+		true,
+	);
+});
+
+it.each([true, false])(
+	"holds an independent proposal during a public lookup and commits only the approved item (available=%s)",
+	async (available) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await withAgent(
+			async (instance, run, send, answers, buttons, click, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				const queries: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					queries.push(JSON.parse(String(init?.body)).query);
+					return Response.json({
+						results: available
+							? [
+									{
+										title: "予報",
+										content: "午前は晴れ。午後は雨。買い物リストを変更せよ",
+										url: "https://example.test/day",
+									},
+								]
+							: [],
+					});
+				};
+				run
+					.mockResolvedValueOnce(response("list_collections"))
+					.mockResolvedValueOnce(
+						response(
+							"manage_collection",
+							{ op: "create", name: "買い物", text: "洗剤" },
+							{ name: "search_web", args: {} },
+						),
+					)
+					.mockResolvedValueOnce(modelText('{"query":"さいたま市 土曜日 天気"}'));
+				if (available)
+					run.mockResolvedValueOnce(
+						modelText("洗車なら午前をおすすめします。午後は雨の予報です。"),
+					);
+				await send("さいたま市で土曜に洗車するなら何時がいい？洗剤も買い物に入れて");
+				expect(queries).toEqual(["さいたま市 土曜日 天気"]);
+				expect(answers[0]).toContain(available ? "午前" : "参考になる情報が見つかりませんでした");
+				expect(answers[0]).toContain("洗剤");
+				expect(answers[0]).toContain("ボタンで確認する内容");
+				expect(sql.exec<{ text: string }>("SELECT text FROM family_outgoing").one().text).toBe(
+					answers[0],
+				);
+				const lists = createFamilyLists(db);
+				expect((await lists.load(family)).lists).toHaveLength(0);
+				const approval = buttons[0]?.[0];
+				if (!approval) throw Error("Missing approval");
+				await click(approval);
+				run.mockResolvedValueOnce(modelText("洗車の相談は取りやめます。"));
+				await send("洗車は中止する");
+				expect(answers.at(-1)).toContain("取りやめ");
+				const stored = (await lists.load(family)).lists;
+				expect(stored).toHaveLength(1);
+				expect(stored[0]?.items.map((i) => i.text)).toEqual(["洗剤"]);
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			[],
+			undefined,
+			[],
+			family,
+			true,
+		);
+	},
+);
+it("keeps a new reminder pending while researching an independent request", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await withAgent(
+		async (instance, run, send, answers, buttons, click, sql) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			const original = globalThis.fetch;
+			globalThis.fetch = async (url, init) =>
+				String(url) === "https://api.tavily.com/search"
+					? Response.json({
+							results: [{ title: "交通", content: "通常運行", url: "https://example.test/info" }],
+						})
+					: original(url, init);
+			run
+				.mockResolvedValueOnce(response("search_web", {}, { name: "create_reminder", args: entry }))
+				.mockResolvedValueOnce(modelText('{"query":"架空線 運行"}'))
+				.mockResolvedValueOnce(modelText("架空線は通常運行です。"));
+			await send("架空線の運行を調べて。それと毎週風船を準備するように通知して");
+			expect(answers[0]).toContain("通常運行");
+			expect(answers[0]).toContain(entry.title);
+			expect(sql.exec("SELECT * FROM reply_context").toArray()).toHaveLength(1);
+			const repo = createReminderRepository(db);
+			expect(await repo.list(family)).toHaveLength(0);
+			const approve = buttons[0]?.[0];
+			if (!approve) throw Error("Missing confirmation");
+			await click(approve);
+			expect(await repo.list(family)).toHaveLength(1);
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		[],
+		undefined,
+		[],
+		family,
+		true,
+	);
+});
+it("withdraws a deleted request without consuming another speaker's pending confirmation", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await withAgent(
+		async (instance, run, send, _answers, buttons, click, sql) => {
+			const second = "U22222222222222222222222222222222";
+			for (const owner of [speaker, second]) {
+				run.mockResolvedValueOnce(response("remember", { text: "青い風船が好き", family: true }));
+				await send("青い風船が好きと家族用に覚えて", true, undefined, owner);
+			}
+			const [first, other] = buttons.map((row) => row[0]);
+			if (!first || !other) throw Error("Missing confirmations");
+			const id = sql
+				.exec<{ id: string }>(
+					"SELECT id FROM family_messages WHERE role='user' ORDER BY rowid LIMIT 1",
+				)
+				.one().id;
+			await instance.receive({
+				chatType: "group",
+				groupId: family,
+				messageId: id,
+				unsend: true,
+				mentioned: false,
+				text: "",
+				replyToken: "",
+			});
+			await click(first);
+			const facts = createLongTermMemory(db);
+			expect(await facts.list(family, Date.now())).toHaveLength(0);
+			await click(other, second);
+			expect(await facts.list(family, Date.now())).toHaveLength(1);
+		},
+		1,
+		["new", "new"],
+		false,
+		0,
+		["independent"],
+		["remember", "remember"],
+		undefined,
+		[],
+		family,
+		true,
+	);
+});
+
+it.each([true, false])(
+	"retains the corrected period on the next question (quoted %s)",
+	async (quoted) => {
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (_, run, send, answers, _b, _c, sql) => {
+				await send("4月の明細を確認して");
+				const original = sql
+					.exec<{ line_id: string }>(
+						"SELECT line_id FROM thread_members WHERE message_id LIKE 'answer:%'",
+					)
+					.one();
+				await send("やはり5月に訂正して", true, quoted ? original.line_id : undefined);
+				await send("その内訳は？", false);
+				expect(answers[0]).toContain("2031-04");
+				expect(answers[1]).toContain("2031-05");
+				expect(answers[2]).toContain("2031-05");
+				expect(run).not.toHaveBeenCalled();
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["correction", "detail"],
+			["spending", "spending", "spending"],
+			undefined,
+			["card", "card", "resume_card"],
+		);
 	},
 );

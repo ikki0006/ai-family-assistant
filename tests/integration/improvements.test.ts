@@ -90,13 +90,10 @@ it("approves a displayed proposal by postback once, and cancellation prevents ap
 				AI: {
 					gateway: () => ({
 						run: async ({ endpoint, query }: { endpoint: string; query: unknown }) => {
-							if (endpoint === "v1beta/decisions")
-								return decision(
-									"new",
-									false,
-									"independent",
-									Boolean(JSON.parse((query as { input: string }).input).quotedBot),
-								);
+							if (endpoint === "v1beta/decisions") {
+								const quoted = Boolean(JSON.parse((query as { input: string }).input).quotedBot);
+								return decision("new", false, quoted ? "continuation" : "independent", quoted);
+							}
 							consultations.push(JSON.stringify(query));
 							switch (++aiCalls % 2) {
 								case 1:

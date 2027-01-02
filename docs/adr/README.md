@@ -11,19 +11,20 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0081](0081-conversation-turn.md) | accept-turn conversation-turn route-conversation run-agent verified-reply | 用件と参照先は受付で確定。履歴検索で権限を変えず、照会と変更案は共通の実行処理に渡す。 |
 | [0080](0080-candidate-evaluation.md) | candidate run-harness conversation live-eval | マージ前の実モデル評価はmainから手動で行い、候補のアプリだけを隔離する。 |
 | [0079](0079-release-source-index.md) | source-repository build-worker | 配備版のソース一覧とコミットをビルド時に固定し、許可した本文だけ取得する。 |
 | [0078](0078-conversation-evidence.md) | answer-with-search turn-reviews scenario-rubric | 家族内の参照を維持する。検索拒否は発言に結び、根拠は送達・取得元・対象を照合する。 |
-| [0077](0077-conversation-reads.md) | route-conversation routing-context continuation route-thread conversation-planner run-agent gemini-decisions | 返信には共通の家族向け参照ツールを渡す。前の取得元は根拠の照合に使う。変更と外部送信は別に検証する。 |
+| [0077](0077-conversation-reads.md) | route-conversation routing-context continuation accept-turn conversation-turn run-agent gemini-decisions | 返信には共通の家族向け参照ツールを渡す。前の取得元は根拠の照合に使う。変更と外部送信は別に検証する。 |
 | [0075](0075-public-comparison.md) | answer-with-search spending-advice | 未分類の比較を明示した調査だけ検証済み公開店名を1件ずつ2件まで。毎回枠と出典を確認する。 |
 | [0074](0074-full-scenarios.md) | live-budget scenario | 手動の通し評価のみ32推論。共有予算を毎回照合し、途中打ち切りを成功に含めない。 |
 | [0072](0072-delivered-order.md) | reply-targets delivered-order review-month | 送達した順番を保ち、現在の対象・期間を再照合する。 |
 | [0073](0073-card-references.md) | spending assets line-finance | 家族内のカードIDと月ごとに照合し、複数枚の取り違えを防ぐ。 |
 | [0067](0067-sent-replies.md) | sent-replies family-conversation-agent | 家族LINEへ送った返信・まとめは本文を履歴に残す。最新の金額・予定は再照会し、以前の発言を承認に使わない。 |
 | [0069](0069-family-rules.md) | memory-rules memory-rule period spending | 休止期間と費目の設定は明示依頼と本人承認後に長期記憶に結ぶ。推定では適用せず、根拠削除で外す。 |
-| [0068](0068-reply-targets.md) | reply-targets route-thread | 送達済みの回答と検証済みの参照先を結ぶ。続きでは最新の値を照会し、操作を再実行しない。 |
+| [0068](0068-reply-targets.md) | reply-targets accept-turn | 送達済みの回答と検証済みの参照先を結ぶ。続きでは最新の値を照会し、操作を再実行しない。 |
 | [0066](0066-automatic-improvements.md) | automatic-improvement investigation turn-reviews | 自動改善は許可した家族の反復した対応漏れに限定し、固定仕様でDraft PRまで。自由記述は個別承認を維持する。 |
-| [0065](0065-routing-errors.md) | route-thread decisions conversation-planner | 宛先判定失敗時は通常の回答や操作に進まず、家族LINEに失敗箇所と確認コードを返す。正常な静観とは区別する。 |
+| [0065](0065-routing-errors.md) | accept-turn decisions conversation-turn | 宛先判定失敗時は通常の回答や操作に進まず、家族LINEに失敗箇所と確認コードを返す。正常な静観とは区別する。 |
 | [0064](0064-inference-retry.md) | inference-retry gemini decisions | 予算付きGatewayの一時エラーだけを家族LINEのテキスト応答内で再試行。宛先判定と生成で回数を共有し、ツールやイベント全体を再実行しない。 |
 | [0062](0062-line-finance.md) | line-finance line-input statement card | LINEの添付を自動判定。CSVは端末またはWorker内で解析。画像・PDFはGatewayで読み取り、口座データはモデルに渡さない。家計の更新は送信者の確認と版照合を必須にする。 |
 | [0061](0061-web-data.md) | web-data web-contract | WebApiは通信アダプター、WebDataはWebのdomain/api.tsだけで型として参照する。公開JSONと入力スキーマを型検査する。 |
@@ -159,6 +160,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 | [0078](0078-conversation-evidence.md) | 相談の根拠と外部検索の制限を分けて記録する | 採用 |
 | [0079](0079-release-source-index.md) | 調査対象を配備版のソース一覧に固定する | 採用 |
 | [0080](0080-candidate-evaluation.md) | 候補の会話処理を本番配備前に検査する | 採用 |
+| [0081](0081-conversation-turn.md) | LINEの用件と参照先を受付で確定する | 採用 |
 
 ## 新規ADRの基準
 

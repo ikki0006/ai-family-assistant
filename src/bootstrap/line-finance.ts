@@ -85,19 +85,19 @@ export class LineFinance {
 	}
 	async preview(kind: "draft" | "finish" | "help", owner: string, source: string) {
 		this.prune();
-		const old = this.inbox.find("owner", owner);
-		const prior = kind === "help" ? undefined : old;
-		const result = prior
-			? this.service().resume(draft(prior))
-			: await this.service().text(kind, "", undefined, crypto.randomUUID());
+		// A conversation can request a preview, never replace an outstanding ticket.
+		if (kind !== "help" && this.inbox.find("owner", owner))
+			return {
+				text: "先に確認待ちの内容を登録またはキャンセルしてください。",
+				choices: [],
+				buttons: undefined,
+			};
+		const result = await this.service().text(kind, "", undefined, crypto.randomUUID());
 		if (this.inbox.seen(`deleted:${source}`)) return null;
-		const state = prior ?? { owner, source, request: source, expires: Date.now() + ttl };
 		return {
-			text: prior
-				? ["先に確認待ちの内容を登録またはキャンセルしてください。", result.text].join("\n")
-				: result.text,
+			text: result.text,
 			choices: [],
-			buttons: this.issue(state, result),
+			buttons: this.issue({ owner, source, request: source, expires: Date.now() + ttl }, result),
 		};
 	}
 	async receive(m: IncomingText, group: string) {

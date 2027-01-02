@@ -19,11 +19,11 @@ import { type Repositories, lineInventory } from "./line-tools";
 import { type DateConfirmation, reminderDates } from "./reminder-dates";
 
 export type ConversationOperation =
-	| DateConfirmation
+	| (DateConfirmation & { withLookup?: true })
 	| { action: "confirm_erase"; target: import("../ports/quick-reply").MemoryRemoval }
 	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
-	| { action: "confirm_change"; question: string; change: ConfirmedChange }
+	| { action: "confirm_change"; question: string; change: ConfirmedChange; withLookup?: true }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
 export type Selection =
@@ -77,7 +77,7 @@ export interface AgentTurn extends ReplyPolicy {
 	input: GenerationInput;
 	historyTools?: ReadTool[];
 	requireApproval?: boolean;
-	allowRemember?: boolean;
+	intent?: import("../decisions/route-conversation").Route["intent"];
 	relatedFacts?: string[];
 
 	search?: (evidence: ReadEvidence[], plan: SearchPlan) => Promise<ConversationReply>;
@@ -92,7 +92,9 @@ export async function runAgent(
 	select: (
 		input: GenerationInput,
 		reads: ReadTool[],
-	) => Promise<{ text: string } | { selected: Selection }>,
+	) => Promise<
+		{ text: string } | { proposal: TurnPlan } | { selected: Selection; lookup?: SearchPlan }
+	>,
 ): Promise<TurnPlan> {
 	const { group, latest, input } = turn;
 	const ctx = {
@@ -110,8 +112,28 @@ export async function runAgent(
 		tools.map((tool) => keepEvidence(tool, evidence, turn)),
 	);
 
+	if ("proposal" in result) return result.proposal;
 	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
-	const { selected } = result;
+	const { selected, lookup } = result;
+	const approval = turn.readOnly || turn.requireApproval || !!lookup;
+	async function proposal(plan: TurnPlan): Promise<TurnPlan> {
+		const op = plan.operation;
+		if (!lookup || (op?.action !== "confirm_change" && op?.action !== "confirm_dates")) return plan;
+		// Freeze the change before any external input. Only the final LINE text can change.
+		const reply = await searchPlan(turn, evidence, tools, { ...lookup, withProposal: true });
+		const room = 2000 - Array.from(op.question).length - 2;
+		const detail = Array.from(reply.answer ?? "");
+		const answer =
+			detail.length > room ? "調査結果が長いため、詳細は別に確認してください。" : detail.join("");
+		return {
+			...plan,
+			operation: {
+				...op,
+				withLookup: true,
+				question: [answer, op.question].join("\n\n"),
+			},
+		};
+	}
 	switch (selected.kind) {
 		case "calendar":
 			if (!turn.calendar) throw Error("Calendar unavailable");
@@ -131,13 +153,13 @@ export async function runAgent(
 			const command = prepareSchedule(selected.command, ctx.now);
 			const title = inventory.validate(command);
 			const dates = reminderDates(command, latest, Date.now(), title);
-			if (dates) return { operation: dates };
-			const confirmation = scheduleConfirmation(command, title, turn.requireApproval);
-			if (confirmation) return confirmation;
+			if (dates) return proposal({ operation: dates });
+			const confirmation = scheduleConfirmation(command, title, approval);
+			if (confirmation) return proposal(confirmation);
 			return { commit: () => manageSchedule({ ...ctx, now: Date.now() }, command) };
 		}
 		case "collection": {
-			return collectionPlan(selected.action, inventory, turn.requireApproval);
+			return proposal(collectionPlan(selected.action, inventory, approval));
 		}
 		case "remember": {
 			return rememberPlan(turn, selected);
@@ -155,12 +177,7 @@ async function rememberPlan(
 ): Promise<TurnPlan> {
 	const { latest } = turn;
 	const { text } = selected;
-	if (
-		!turn.allowRemember ||
-		turn.readOnly ||
-		!latest.text.includes(text) ||
-		latest.speaker === "unknown"
-	)
+	if (turn.intent !== "remember" || !latest.text.includes(text) || latest.speaker === "unknown")
 		return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
 	if (selected.rule)
 		return (
@@ -173,7 +190,7 @@ async function rememberPlan(
 			`「${text}」を家族全員が参照できる記憶として保存しますか？ 集計や通知の設定は変えません。`,
 			{ type: "memory", source: latest.id, text },
 		);
-	if (turn.requireApproval)
+	if (turn.requireApproval || turn.readOnly)
 		return {
 			question: true,
 			answer: "保存していません。ご自身の記憶として残す場合は「覚えて: 内容」と送ってください。",

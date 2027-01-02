@@ -289,7 +289,7 @@ export function bankSummary(last: Data["household"][number] | undefined) {
 		.join("\n");
 }
 async function totalForPeriod(panel: AssetPanel, latest: string, ctx: ReviewContext) {
-	// Decisions selected a recent range. Parse only the explicit duration here.
+	// The read tool selected a recent range. Parse only the explicit duration here.
 	const tokens = [...latest.normalize("NFKC").matchAll(/([0-9]+)\s*(?:か|カ|ケ|ヶ|箇)月/g)];
 	const count = Number(tokens[0]?.[1]);
 	if (tokens.length !== 1 || count < 2 || count > 12)
@@ -403,7 +403,7 @@ function monthlyAnswer(
 	const card = cardSummary(cards, detail);
 	const report = (found: boolean) =>
 		observe?.(limitedBreakdown(cards) ? "limited" : availability(found), { month, view });
-	if (context?.factsOnly && view === "spending") {
+	if (view === "spending" && (context?.factsOnly || context?.compare)) {
 		report(!!card);
 		return [label, card || "この月のカード明細は未登録です。"].join("\n\n");
 	}

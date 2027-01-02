@@ -9,7 +9,7 @@ import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
-import { reviewMonth } from "./assets";
+import { reviewMonth, verifiedMonth } from "./assets";
 import type { Bindings } from "./create-app";
 
 import { isBareUrl, messageUrls } from "../application/conversation/message-url";
@@ -170,7 +170,9 @@ function previousTarget(
 	const previousSource = targets.length === 1 ? targets[0]?.kind : undefined;
 	const previous =
 		((job.passive || priorMonthly || targets.length) && related) || previousNotice(store, snapshot);
-	return { pair, previous, priorMonthly, previousSource, topicHint: related };
+	const prior = snapshot.messages.at(-2);
+	const lastAnswer = prior?.role === "assistant" ? prior.id : undefined;
+	return { pair, previous, priorMonthly, previousSource, topicHint: related, lastAnswer };
 }
 function references(
 	store: SessionConversationStore,
@@ -183,14 +185,16 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const { pair, previous, priorMonthly, previousSource, topicHint } = previousTarget(
+	const { pair, previous, priorMonthly, previousSource, topicHint, lastAnswer } = previousTarget(
 		store,
 		snapshot,
 		job,
 	);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
-	const latest = sameQuestion(store, job, pair?.reply.id);
+	// Recency belongs to the delivered question, even when a different
+	// member responds. Personal references still require the same speaker.
+	const latest = sameQuestion(store, job, lastAnswer);
 	const target =
 		!!thread &&
 		latest &&
@@ -255,6 +259,18 @@ function acknowledgeResend(
 	};
 }
 
+function detachNotice(route: DecisionRoute): DecisionRoute {
+	// An unquoted notice alone cannot authorize an action or bind its subject.
+	// Answer an independent question from the current message and fresh reads.
+	if (route.mode === "observe" || route.mode === "suggest") return { mode: "observe" };
+	return {
+		mode: "read",
+		approval: true,
+		external: route.external ?? "unknown",
+		...(route.directed ? { directed: true } : {}),
+		clarification: route.clarification,
+	};
+}
 export async function routeThread(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -306,6 +322,7 @@ export async function routeThread(
 			);
 		return {
 			passive,
+			period: when,
 			photos,
 			recent: snapshot.messages,
 			moreCandidates: all.length > 8,
@@ -341,11 +358,7 @@ export async function routeThread(
 		route.thread &&
 		threads.onlyNotice(route.thread)
 	) {
-		route = {
-			mode: route.mode === "observe" ? "observe" : "respond",
-			approval: true,
-			clarification: "どの件について確認しましょうか？",
-		};
+		route = detachNotice(route);
 	}
 	const effective = routedJob(job, input, route);
 	const notice = route.collection ? (effective.quotedMessageId ?? recentPush(snapshot)) : undefined;
@@ -358,7 +371,6 @@ export async function routeThread(
 	);
 	const thread = route.thread ?? crypto.randomUUID();
 	const proposal = needsApproval(route);
-	const continues = !!(route.continued || route.answered || effective.quotedMessageId);
 
 	const current = linkRequest(input, route, latest);
 	return locked(async () => {
@@ -367,43 +379,41 @@ export async function routeThread(
 		recordRoute(store, route, effective, input, snapshot, log, env.CF_VERSION_METADATA?.id);
 		if (route.mode === "observe") return observeOnly(store, route, latest.id, thread);
 
-		const { resume, history, context } = await selectedContext(
+		const { messages, context, reference } = await selectedContext(
 			store,
 			route,
 			thread,
-			latest.occurredAt,
+			current,
+			input.period,
+			effective.quotedMessageId ?? recentPush(snapshot),
 			effective.quotedMessageId,
 		);
 		if (!route.photo) threads.assign(latest.id, thread, route.originals);
 		const requireApproval = proposal || threads.needsApproval(thread);
 		return {
 			thread,
-			resume,
 			mode: route.mode,
 			job: effective,
 			notice,
-			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
-			continues,
-			resuming: !!route.thread || !!route.lookup,
+			reference,
 			refersBack: !!(route.refersBack || route.lookup),
 			clarification: route.clarification,
 			asksTarget: route.asksTarget,
 			declineButton: route.declineButton,
 			improvement: route.improvement,
 			intent: route.intent,
-			need: route.need,
 			correction: route.correction,
 			external: route.external,
 			tentative: route.tentative,
-			spendingDetail: route.spendingDetail === true,
-			advice: route.advice === true,
+			advice: false,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
 			photo: route.photo,
 			snapshot: {
 				...snapshot,
 				...context,
-				messages: combine(history, route, current),
+				recent: snapshot.messages.slice(0, -1),
+				messages,
 			},
 		};
 	});
@@ -421,9 +431,7 @@ function observeOnly(
 
 function traceRoute(log: ConversationLog, input: RoutingInput, route: DecisionRoute) {
 	log.trace.topic = input.quotedThread ? "quoted" : route.thread ? "matched" : "new";
-	log.trace.purpose = route.asksTarget
-		? "target"
-		: (route.need ?? route.intent ?? (route.advice ? "advice" : route.mode));
+	log.trace.purpose = route.asksTarget ? "target" : (route.intent ?? route.mode);
 	if (route.mode === "observe") log.trace.stop = "observe";
 }
 function recordRoute(
@@ -523,28 +531,38 @@ async function selectedContext(
 	store: SessionConversationStore,
 	route: Route,
 	thread: string,
-	before: number,
+	latest: ConversationSnapshot["messages"][number],
+	period: RoutingInput["period"],
+	notice: string | undefined,
 	quote?: string,
 ) {
+	const before = latest.occurredAt;
+	// A topic locates history. Only a linked request or a verified reply may supply earlier conditions.
+	const eligible = route.thread && route.mode !== "suggest" && route.continued !== false;
+	const point = eligible ? store.reviews.resume(thread, before, quote) : undefined;
+	// A failed read is not a standing instruction to retry on every visit to a topic.
 	const resume =
-		route.thread && !route.separate && route.mode !== "suggest"
-			? store.reviews.resume(thread, before, quote)
-			: undefined;
+		point?.gap === "read" && !route.continued && !route.answered && !quote ? undefined : point;
 	const summary = store.threads.summaryBefore(thread, before);
 	const history = await store.threadHistory(thread, before, undefined, resume);
+	const messages = combine(history, route, latest);
+	const reference = eligible
+		? deliveredReference(store, route, thread, messages, latest, period, notice, quote, resume)
+		: undefined;
 	return {
-		resume,
-		history,
+		reference,
+		messages,
 		context: {
 			...(resume
 				? {
 						continuation: {
 							goal: resume.goal,
 							basis: resume.basis,
+							source: resume.kind,
 							request: resume.source,
 							purpose: resume.purpose,
 							gap: resume.gap,
-							month: resume.month,
+							month: period === undefined ? (reference?.month?.month ?? null) : period,
 						},
 					}
 				: summary
@@ -552,4 +570,55 @@ async function selectedContext(
 					: {}),
 		},
 	};
+}
+
+function deliveredReference(
+	store: SessionConversationStore,
+	route: Route,
+	thread: string,
+	messages: ConversationSnapshot["messages"],
+	latest: ConversationSnapshot["messages"][number],
+	period: RoutingInput["period"],
+	notice: string | undefined,
+	quote: string | undefined,
+	resume: ReturnType<SessionConversationStore["reviews"]["resume"]>,
+) {
+	const rows = store.reviews.monthly(thread, latest.occurredAt, quote);
+	const basis = resume?.basis ?? quote ?? precedingExchange(messages)?.reply.id;
+	const targets = basis ? store.reviews.targets(thread, basis) : [];
+	if (!(route.continued || route.answered || quote || resume || rows.length || targets.length))
+		return;
+	return {
+		resume,
+		period,
+		targets,
+		order: basis ? store.reviews.order(thread, quote) : [],
+		notices:
+			!targets.length && notice ? store.threads.noticeTargets(thread, notice, Date.now()) : [],
+		hasReports: rows.length > 0,
+		month:
+			period !== undefined
+				? undefined
+				: inheritedMonth(
+						rows,
+						{ messages },
+						resume,
+						() => !quote && store.reviews.interrupted(thread, latest.id, rows[0]?.source),
+					),
+	};
+}
+
+function inheritedMonth(
+	rows: ReturnType<SessionConversationStore["reviews"]["monthly"]>,
+	snapshot: Pick<ConversationSnapshot, "messages">,
+	resume: ReturnType<SessionConversationStore["reviews"]["resume"]>,
+	interrupted: () => boolean,
+) {
+	if (!rows.length) return null;
+	// A correction replaces older targets. Other months in the same request still compete.
+	const correction = rows.findIndex((row) => row.corrected === 1);
+	const prior = verifiedMonth(correction < 0 ? rows : rows.slice(0, correction + 1), snapshot);
+	if (!prior || interrupted()) return null;
+	if (resume?.gap === "read" && resume.month && prior.month !== resume.month) return null;
+	return prior;
 }

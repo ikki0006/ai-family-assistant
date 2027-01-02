@@ -442,9 +442,9 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			routed.mode === "read" &&
 			!job.followupId &&
 			this.questions.hasActive(prepared.owner, Date.now());
-		const { commit, read } = prepared;
-		let { answer, choices, generated } = prepared;
-		const { operation, listVersion, owner } = prepared;
+		const plan = reviewedPlan(prepared, routed.mode, preserveQuestion);
+		const { commit, read, operation, listVersion, owner } = plan;
+		let { answer, choices, generated } = plan;
 		const improvement = operation?.action === "clarify" && !!operation.resumeImprovement;
 		const deliverAnswer = async (
 			text: string,
@@ -557,7 +557,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					log.failure("conversation_record_failed");
 					throw new Error("Answer recording failed");
 				});
-			planner.rememberTargets(id, messageId, !!operation, text, generated ? routed : undefined);
+			planner.rememberTargets(id, messageId, operation, text, generated ? routed : undefined);
 		});
 	}
 
@@ -949,6 +949,33 @@ async function researchKey(input: import("../application/ports/research").Resear
 		...input,
 		key: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
 	};
+}
+
+// Model selection can prepare a proposal. Only validated operations can reach the executor.
+function reviewedPlan(
+	plan: ReturnType<typeof preparedTurn>,
+	mode: Routed["mode"],
+	pending: boolean,
+) {
+	if (mode !== "read") return plan;
+	const { operation, commit } = plan;
+	if (
+		commit ||
+		(operation &&
+			!["clarify", "confirm_change", "confirm_dates", "confirm_erase", "finance_preview"].includes(
+				operation.action,
+			))
+	)
+		throw Error("Unconfirmed change");
+	if (pending && operation && operation.action !== "clarify")
+		return preparedTurn(
+			{
+				answer:
+					"まだ確認待ちの内容があります。先にそちらを確定またはキャンセルしてください。今回の変更はしていません。",
+			},
+			plan.owner,
+		);
+	return plan;
 }
 
 function markProposal(reconfirm: boolean, requireApproval: boolean, question: boolean) {

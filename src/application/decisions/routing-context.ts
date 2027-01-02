@@ -49,6 +49,7 @@ export interface RoutingInput {
 	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
 	previousSource?: string;
 	priorMonthly?: boolean;
+	period?: string | null | undefined;
 	moreCandidates?: boolean;
 	photos?: { id: string; at: number }[];
 }
@@ -80,13 +81,15 @@ export function sharedAnswer(input: RoutingInput) {
 	if (
 		!input.passive ||
 		input.previous ||
-		input.pending ||
+		(input.pending && (input.pending.latest !== false || input.pending.improvement)) ||
 		input.hasQuote ||
 		input.quotedBot ||
 		input.investigation
 	)
 		return;
-	return deliveredPair(input, "other")?.reply.id ?? unansweredReply(input);
+	return (
+		deliveredPair(input, "other")?.reply.id ?? (input.pending ? undefined : unansweredReply(input))
+	);
 }
 function unansweredReply(input: RoutingInput) {
 	const window = input.recent.slice(-priorTurns - 1);

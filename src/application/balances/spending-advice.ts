@@ -85,9 +85,17 @@ function validLabel(s: unknown) {
 	return typeof s === "string" && !!s.trim() && s.length <= 180 && amountsMatch(s, new Set());
 }
 
+function itemLabel(item: { shop: string; yen: number; unclassified: boolean }) {
+	return `${item.shop}（${item.unclassified ? "現在は未分類、" : ""}${item.yen.toLocaleString("ja-JP")}円）`;
+}
 function render(
 	text: string,
-	shops: { shop: string; yen: number; remainingIfClassified: number | undefined }[],
+	shops: {
+		shop: string;
+		yen: number;
+		unclassified: boolean;
+		remainingIfClassified: number | undefined;
+	}[],
 	unknown: number,
 ) {
 	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
@@ -102,12 +110,10 @@ function render(
 			if (!item || !Number.isInteger(id) || rows.has(id)) return;
 			if (![category, reason].every(validLabel)) return;
 			if (include === true) selected.push(id);
-			rows.set(
-				id,
-				`${item.shop}（${item.yen.toLocaleString("ja-JP")}円）の候補は${category}。${reason}`,
-			);
+			rows.set(id, `${itemLabel(item)}の候補は${category}。${reason}`);
 		}
 		const lines = [...rows.values()];
+
 		const remaining = estimate === true && estimateRemainder(shops, selected, unknown);
 		return [...lines, remaining].filter(Boolean).join("\n");
 	} catch {

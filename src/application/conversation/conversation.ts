@@ -22,10 +22,13 @@ export interface MemoryReference {
 	epoch: number;
 }
 export interface ConversationSnapshot {
+	// Context only. Never used to authorize a change or an external query.
+	recent?: ConversationMessage[];
 	threadSummary?: string;
 	continuation?: {
 		goal: string;
 		basis?: string | null;
+		source?: string | null;
 		request: string;
 		purpose: string;
 		gap: string | null;

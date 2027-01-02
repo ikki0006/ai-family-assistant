@@ -26,10 +26,8 @@ import {
 	adjacentMonths,
 	assetPanel,
 	familyAssetQuery,
-	reviewMonth,
 	spendingAdvice,
 	targetMonth,
-	verifiedMonth,
 } from "./assets";
 import { calendarChanges } from "./calendar-changes";
 import { documentAddress, documentLink, privateLinks } from "./document-link";
@@ -49,7 +47,7 @@ import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
 import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
-import { planningPrompts } from "../application/prompts/tool-agent";
+import { combinedPrompt, planningPrompts } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
 import { departure } from "../domain/proactive/home";
@@ -88,20 +86,32 @@ export class ConversationPlanner {
 		private readonly reserve: () => Promise<boolean>,
 	) {}
 	private readonly reads = new Set<string>();
-	private inheritedReads?: string[];
+
 	private candidates: Candidate[] = [];
+	private searchBody: string | undefined;
 	private priorItems: PriorItem[] = [];
-	rememberTargets(reply: string, source: string, operation: boolean, text: string, route?: Routed) {
-		if (!operation && this.directed && !this.rateLimited)
+	rememberTargets(
+		reply: string,
+		source: string,
+		operation: TurnPlan["operation"],
+		text: string,
+		route?: Routed,
+	) {
+		// Only the delivered body supplies ordinals, never citations or confirmation text.
+		if (operation && (!route || !("withLookup" in operation) || text !== operation.question))
+			return;
+		const body = this.searchBody;
+		const displayed = body && text.includes(body) ? body : operation ? "" : text;
+		if (this.directed && !this.rateLimited)
 			this.store.reviews.rememberTargets(
 				reply,
 				source,
 				this.reads,
 				this.localOnly,
-				displayedOrder(text, this.candidates),
+				displayedOrder(displayed, this.candidates),
 			);
 		if (!operation && !this.rateLimited && route && route.mode !== "suggest")
-			this.store.reviews.rememberPoint(reply, source, this.log.trace, route.resume);
+			this.store.reviews.rememberPoint(reply, source, this.log.trace, route.reference?.resume);
 	}
 	private localOnly = false;
 	private canSearch: () => boolean = () => false;
@@ -191,7 +201,7 @@ export class ConversationPlanner {
 			this.analysis ||
 			this.notice ||
 			this.hasReports ||
-			route.resume ||
+			route.reference?.resume ||
 			job.quotedMessageId
 			? []
 			: this.relatedFacts;
@@ -204,7 +214,7 @@ export class ConversationPlanner {
 	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
 	private spendingDetail = false;
 	private directed = false;
-	private assetRead?: () => Promise<string>;
+	private assetRead?: "analysis" | (() => Promise<string>);
 	private usedCalendar = false;
 	private calendarProposal = false;
 	private calendarCurrent?: () => Promise<boolean>;
@@ -239,87 +249,7 @@ export class ConversationPlanner {
 			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		);
 	}
-	private referenceTarget(route: Routed, job: GenerationJob) {
-		const active =
-			route.resume?.basis ??
-			job.quotedMessageId ??
-			precedingExchange(route.snapshot.messages)?.reply.id;
-		if (active) {
-			const targets = this.store.reviews.targets(route.thread, active);
-			// A search restriction belongs to the whole reply, including mixed sources.
-			this.localOnly ||= targets.some((item) => item.local_only === 1);
-			if (!canResume(route)) return;
-			this.priorItems = this.store.reviews.order(route.thread, job.quotedMessageId);
-			if (
-				targets.length > 1 &&
-				usesPreviousResult(route) &&
-				targets.every((t) => inventory(t.kind))
-			)
-				this.inheritedReads = targets.map((t) => t.kind);
-			if (targets.length) return targets.length === 1 ? targets[0] : undefined;
-		}
-		return this.noticeTarget(route);
-	}
-	private noticeTarget(route: Routed) {
-		if (!route.priorNotice || !route.continues) return;
-		const sources = this.store.threads.noticeTargets(route.thread, route.priorNotice, Date.now());
-		const kinds = [...new Set(sources.map((s) => s.kind))];
-		if (kinds.length === 1 && kinds[0]) return { kind: kinds[0] };
-	}
-	private resolveGoal(route: Routed, job: GenerationJob): Routed {
-		if (!route.resuming || route.mode === "suggest") return route;
-		const target = this.referenceTarget(route, job);
-		if (!target || !canResume(route) || (route.intent && route.intent !== target.kind))
-			return route;
-		const retry = retryRead(route, target.kind);
-		if (!retry && !usesPreviousResult(route)) return route;
-		const need = inventory(target.kind);
-		if (need) return { ...route, need, mode: "read", advice: true };
-		const latest = route.snapshot.messages.at(-1);
-		if (target.kind === "spending" && (retry || implicitPeriod(latest)))
-			return {
-				...route,
-				need: "resume_analysis",
-				mode: "read",
-				advice: true,
-			};
-		return route;
-	}
-	private resolveMonthly(route: Routed, job: GenerationJob) {
-		const latest = route.snapshot.messages.at(-1);
-		if (!latest || !route.resuming || route.mode === "suggest") return;
-		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
-		if (!rows.length) return null;
-		this.hasReports = true;
-		// An explicit replacement retires only earlier conditions. Additional targets still compete.
-		const lastCorrection = rows.findIndex((r) => r.corrected === 1);
-		const selected = lastCorrection < 0 ? rows : rows.slice(0, lastCorrection + 1);
-		const verified = verifiedMonth(selected, route.snapshot);
-		if (
-			verified &&
-			!job.quotedMessageId &&
-			implicitPeriod(latest) &&
-			this.store.reviews.interrupted(route.thread, latest.id, rows[0]?.source)
-		)
-			return null;
-		if (
-			verified &&
-			route.resume?.gap === "read" &&
-			route.resume.month &&
-			verified.month !== route.resume.month
-		)
-			return null;
-		if (
-			verified &&
-			this.canReadFamilyData(job, latest.speaker) &&
-			reviewMonth(latest.text, { at: latest.occurredAt }) === undefined
-		) {
-			this.store.reviews.resuming(latest.id, verified.origin);
-		}
-		return verified;
-	}
 	private compare = false;
-	private periodTotal = false;
 	private factsOnly = false;
 	private observedAt?: number | undefined;
 	private readonly checkResult = (status: "verified" | "mismatch" | "incomplete") => {
@@ -331,6 +261,11 @@ export class ConversationPlanner {
 		route: Routed,
 		latest: ConversationSnapshot["messages"][number],
 	) {
+		// Reuse the comparison cutoff on either path into an explanation.
+		if (this.compare && this.monthly) {
+			this.log.trace.purpose = "compare_periods";
+			return this.prepareInquiry(job, latest, "spending");
+		}
 		const db = this.env.DB;
 		const answer = (answer: string) => preparedTurn({ answer }, latest.speaker);
 		if (!db || !this.canReadFamilyData(job, latest.speaker))
@@ -338,7 +273,7 @@ export class ConversationPlanner {
 		const month = targetMonth(latest.text, {
 			at: latest.occurredAt,
 			resolvedMonth: this.monthly === null ? null : this.monthly?.month,
-			detail: route.need !== "analysis",
+			detail: !!this.monthly,
 		});
 		if (!month) return answer("どの月のカード利用を見直しますか？ 明細の再送は不要です。");
 		const panel = assetPanel(db, job.groupId);
@@ -352,12 +287,11 @@ export class ConversationPlanner {
 			return answer("カード集計の取得に失敗しました。登録の有無は未確認です。再送は不要です。");
 		}
 		this.log.evidence("read_family_assets", "returned");
-		const resumed =
-			this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
+
 		this.store.reviews.assetResult(latest.id, data.empty ? "empty" : "available", {
 			month,
 			view: "spending",
-			origin: resumed && this.monthly ? this.monthly.origin : latest.id,
+			origin: this.monthly?.origin ?? latest.id,
 		});
 		if (!data.registered)
 			return answer(`${month}のカード明細は未登録です。利用月と請求月が異なる場合があります。`);
@@ -367,7 +301,7 @@ export class ConversationPlanner {
 			);
 		this.analysis = data;
 		// Keep the resolved purpose when the topic was chosen before its source was known.
-		this.log.trace.purpose = route.need ?? this.log.trace.purpose;
+		this.log.trace.purpose = this.monthly ? "resume_analysis" : "analysis";
 
 		const response = await this.prepareReply(job, {
 			...route,
@@ -390,60 +324,37 @@ export class ConversationPlanner {
 			latest.speaker,
 		);
 	}
-	private readCards(
-		job: GenerationJob,
-		route: Routed,
-		latest: ConversationSnapshot["messages"][number],
-	) {
-		this.compare = route.need === "compare_periods";
-		this.periodTotal = route.need === "period_total";
-		this.factsOnly = route.need === "resume_card" || (route.need === "card" && !!this.monthly);
-		if (this.factsOnly) this.spendingDetail = true;
-		if (!this.canReadFamilyData(job, latest.speaker))
-			return preparedTurn(
-				{ answer: "家族の資産を照会できる送信元を確認できませんでした。" },
-				latest.speaker,
-			);
-		return this.prepareInquiry(job, latest, "spending");
-	}
-	async prepareAnswer(job: GenerationJob, input: Routed) {
-		const route = this.resolveGoal(input, job);
-		// Identifying spending doesn't select a single month or a comparison.
-		// Let the read planner decide before the single-month shortcut can run.
-		const current = route.snapshot.messages.at(-1);
-		if (
-			route.intent === "spending" &&
-			!route.need &&
-			current &&
-			adjacentMonths(current.text, current.occurredAt) &&
-			canResume(route)
-		)
-			return this.prepareRequest(job, { ...route, intent: undefined, mode: "read" });
+	async prepareAnswer(job: GenerationJob, route: Routed) {
+		const source = route.reference;
+		if (source) {
+			this.localOnly ||= source.targets.some((t) => t.local_only === 1);
+			this.priorItems = source.order;
+		}
 		return this.prepareRequest(job, route);
 	}
 	private bindSources(job: GenerationJob, route: Routed) {
 		this.directed = route.mode !== "suggest";
-		this.localOnly ||= route.need === "local" || route.external === "local";
+		this.localOnly ||= route.external === "local";
 		const latest = route.snapshot.messages.at(-1);
 		this.namedOnly = route.external === "named";
 		this.canSearch = () => !!latest && this.permitWeb(route, latest.id);
-		this.monthly = this.resolveMonthly(route, job);
+		this.hasReports = !!route.reference?.hasReports;
+		this.monthly = route.reference ? route.reference.month : route.refersBack ? null : undefined;
+		if (this.monthly && latest && this.canReadFamilyData(job, latest.speaker))
+			this.store.reviews.resuming(latest.id, this.monthly.origin);
 		const origin = this.monthly?.origin;
-		this.observedAt = origin
-			? route.snapshot.messages.find((m) => m.id === origin && m.role === "user")?.occurredAt
+		const request = origin
+			? route.snapshot.messages.find((m) => m.id === origin && m.role === "user")
 			: undefined;
-		this.spendingDetail = route.spendingDetail || !!this.monthly;
-		// A follow-up asking for the underlying numbers should not add unrelated
-		// advice or an unrequested simulation to the answer.
-		this.factsOnly =
-			!!this.monthly &&
-			((route.intent === "spending" && !route.spendingDetail) ||
-				route.resume?.purpose === "resume_card") &&
-			!route.advice &&
-			!route.need;
+		this.observedAt = request?.occurredAt;
+		this.compare =
+			!!request && adjacentMonths(request.text, request.occurredAt) === this.monthly?.month;
+		this.spendingDetail = !!this.monthly;
+		// A request for the numbers alone should not add an unsolicited analysis.
+		this.factsOnly = !!this.monthly;
 	}
 	private async prepareRequest(job: GenerationJob, route: Routed) {
-		const { snapshot, mode, proposeJob, clarification } = route;
+		const { snapshot, proposeJob, clarification } = route;
 		this.bindSources(job, route);
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
@@ -451,18 +362,32 @@ export class ConversationPlanner {
 			return preparedTurn({ answer: clarification, question: route.asksTarget }, latest.speaker);
 
 		if (proposeJob) return this.suggest(snapshot);
-		if (isCardAdvice(route)) return this.analyze(job, route, latest);
-		if (needsCardRead(route)) return this.readCards(job, route, latest);
+
 		const inquiry = directIntent(route.intent);
 		if (inquiry) return this.prepareInquiry(job, latest, inquiry);
+		return this.plannedReply(job, route, latest);
+	}
+	private async plannedReply(
+		job: GenerationJob,
+		route: Routed,
+		latest: ConversationSnapshot["messages"][number],
+	) {
 		const reply = await this.prepareReply(job, route);
-		if (this.assetRead && reply?.generated)
+		if (this.assetRead && reply?.generated) {
+			if (this.assetRead === "analysis") return this.analyze(job, route, latest);
 			return preparedTurn({ read: this.assetRead }, latest.speaker);
-		if ((this.usedCalendar || this.documentStamp !== undefined) && reply?.generated)
+		}
+		if (reply?.generated && this.isolatedAnswer(reply.operation))
 			return preparedTurn({ answer: this.documentQuestion ?? reply.answer }, latest.speaker);
-		if (mode !== "suggest" && reply && this.isPlainAnswer(reply.generated, reply))
+		if (route.mode !== "suggest" && reply && this.isPlainAnswer(reply.generated, reply))
 			return this.correctPlain(reply, latest, route.intent === "once");
 		return reply;
+	}
+	private isolatedAnswer(op: TurnPlan["operation"]) {
+		// A separate proposal was fixed before the calendar was read. No model
+		// can select another operation from calendar or public content.
+		const frozen = op && "withLookup" in op && op.withLookup;
+		return (this.usedCalendar && !frozen) || this.documentStamp !== undefined;
 	}
 	private correctPlain(
 		reply: ReturnType<typeof preparedTurn>,
@@ -717,7 +642,7 @@ export class ConversationPlanner {
 				const tool = this.assetTool(job, latest);
 				if (!tool) return;
 				await tool.read({ view });
-				if (this.assetRead) return { read: this.assetRead };
+				if (typeof this.assetRead === "function") return { read: this.assetRead };
 			},
 			forget:
 				db && latest.speaker !== "unknown"
@@ -752,7 +677,11 @@ export class ConversationPlanner {
 		this.preview = plan.operation?.action === "finance_preview";
 		return preparedTurn(plan, latest.speaker);
 	}
-	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
+	private assetTool(
+		job: GenerationJob,
+		latest: ConversationSnapshot["messages"][number],
+		allowAdvice = false,
+	) {
 		if (!this.env.DB || !this.canReadFamilyData(job, latest.speaker)) return;
 		const context = {
 			at: latest.occurredAt,
@@ -761,15 +690,15 @@ export class ConversationPlanner {
 			detail: this.spendingDetail,
 			check: this.checkResult,
 			compare: this.compare,
-			periodTotal: this.periodTotal,
 			factsOnly: this.factsOnly,
-			observedAt: this.factsOnly ? this.observedAt : undefined,
+			observedAt: this.factsOnly || this.compare ? this.observedAt : undefined,
 		};
 		return familyAssetQuery(
 			this.env.DB,
 			job.groupId,
 			latest.text,
-			(commit) => {
+			(commit, purpose) => {
+				if (purpose) this.log.trace.purpose = purpose;
 				this.assetRead = async () => {
 					this.log.tool("read_family_assets");
 					this.log.evidence("read_family_assets", "selected");
@@ -779,15 +708,22 @@ export class ConversationPlanner {
 				};
 			},
 			(result, target) => {
-				const resumed =
-					this.monthly && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
-				const origin = resumed && this.monthly ? this.monthly.origin : latest.id;
+				const origin = this.monthly?.origin ?? latest.id;
 				this.store.reviews.assetResult(latest.id, result, target && { ...target, origin });
 			},
 			context,
+			allowAdvice
+				? () => {
+						this.assetRead = "analysis";
+					}
+				: undefined,
 		);
 	}
-	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {
+	private referenceTools(
+		snapshot: ConversationSnapshot,
+		job: GenerationJob,
+		allowAdvice = false,
+	): ReadTool[] {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
@@ -812,7 +748,7 @@ export class ConversationPlanner {
 					);
 				},
 			});
-		const asset = this.assetTool(job, latest);
+		const asset = this.assetTool(job, latest, allowAdvice);
 		if (asset) tools.push(this.analysis ? analysisTool(asset, this.analysis.output) : asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
@@ -883,11 +819,9 @@ export class ConversationPlanner {
 	): Promise<TurnPlan> {
 		const { snapshot, requireApproval } = route;
 		const passiveSuggestion = route.mode === "suggest";
-		const { readOnly, required, allowRecovery } = readPolicy(
-			route,
-			!!this.analysis,
-			this.inheritedReads,
-		);
+		const readOnly = route.mode === "read";
+		const allowRecovery =
+			!passiveSuggestion && !route.intent && !route.improvement && !route.notice && !this.analysis;
 		const { DB: db, AI: ai, AI_GATEWAY_ID: gateway } = this.env;
 		const latest = snapshot.messages.at(-1);
 		if (!db || !ai || !gateway || !latest || latest.role !== "user")
@@ -900,6 +834,9 @@ export class ConversationPlanner {
 					.slice(0, 5)
 					.map((s) => s.title);
 		const { instructions, planning } = planningPrompts(readOnly, route);
+		const web = this.webEnabled(route);
+		if (web && !referencesOnly && !this.analysis && !this.blockExternalTools())
+			planning.push(combinedPrompt);
 		const planningInput = context(planning, titles);
 		const calendar = referencesOnly
 			? undefined
@@ -914,9 +851,9 @@ export class ConversationPlanner {
 			onRead: (name) => {
 				if (inventory(name)) this.reads.add(name);
 			},
-			requiredRead: required,
+
 			allowRecovery,
-			settings: route.intent === "preferences",
+			intent: route.intent,
 			readOnly,
 			monthly: !!this.analysis,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
@@ -930,10 +867,9 @@ export class ConversationPlanner {
 				: undefined,
 			passiveSuggestion,
 			requireApproval,
-			allowRemember: route.intent === "remember",
 			historyTools: passiveSuggestion
 				? this.historyTools(snapshot, latest.occurredAt)
-				: this.referenceTools(snapshot, job),
+				: this.referenceTools(snapshot, job, !this.analysis),
 			log: this.log,
 			db,
 			ai,
@@ -944,11 +880,25 @@ export class ConversationPlanner {
 			group: job.groupId,
 			event: job.eventId,
 			localOnly: this.blockExternalTools(),
-			...(this.webEnabled(route)
+			...(web
 				? {
 						relatedFacts: this.searchFacts(route, job),
 						search: (reads, plan) =>
-							this.searchAnswer(context(instructions), deadline, route, job, reads, plan),
+							this.searchAnswer(
+								context(
+									plan.withProposal
+										? [
+												...instructions,
+												"登録はアプリが別途確認する。登録を報告・質問せず調査結果だけを答える。",
+											]
+										: instructions,
+								),
+								deadline,
+								route,
+								job,
+								reads,
+								plan,
+							),
 					}
 				: {}),
 			allowImprovement:
@@ -1028,7 +978,7 @@ export class ConversationPlanner {
 					instructions: this.analysis
 						? [
 								...instructions,
-								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。gap=readなら訂正後の集計でfollowupの依頼まで完了する。未確定の公開店名を調べると分類を進められる場合、まずsearch_webを引数なしで1回だけ呼ぶ。対象の選択は自動。分類提案や仮の残額を答える場合は {"estimate":true,"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。家族の記憶に業種や品目があれば優先し、既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。estimateは残額の試算が必要なときだけtrue。説明は過去に示した案と出典を照合し、候補や保留にした具体的な理由を示す。試算中の補足なら前案と合わせてincludeを更新しestimate=true。金額はアプリで再計算する。',
+								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。gap=readなら訂正後の集計でfollowupの依頼まで完了する。今回求めるのが記録の表示・試算だけなら未分類でも検索しない。分類を進める依頼で家族の記憶や既存資料で足りず、業種が判断を変える時だけsearch_webを引数なしで1回呼ぶ。分類提案や仮の残額を答える場合は {"estimate":true,"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。家族の記憶に業種や品目があれば優先し、既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。estimateは残額の試算が必要なときだけtrue。説明は過去に示した案と出典を照合し、候補や保留にした具体的な理由を示す。試算中の補足なら前案と合わせてincludeを更新しestimate=true。金額はアプリで再計算する。',
 							]
 						: this.spendingDetail
 							? [...instructions, monthlyReadPrompt]
@@ -1063,7 +1013,7 @@ export class ConversationPlanner {
 	private publicContext(route: Routed, job: GenerationJob) {
 		if (this.analysis) return { monthly: true, advice: true, merchants: this.analysis.merchants };
 		if (this.hasReports) return { monthly: route.advice, advice: route.advice };
-		if (route.mode === "suggest" || job.quotedMessageId || this.notice || !this.topic) return;
+		if (!route.reference || job.quotedMessageId || this.notice || !this.topic) return;
 		const pair = precedingExchange(route.snapshot.messages);
 		if (!pair || this.store.threads.replyThread(pair.user.id, pair.reply.id) !== this.topic) return;
 		if (!pair.reply.id.startsWith("answer:")) return;
@@ -1164,7 +1114,7 @@ export class ConversationPlanner {
 						throw Error("Weather area changed");
 					if (!webAllowed()) throw Error("External restriction");
 					this.log.tool("search_web");
-					if (forecast) return forecastSource(forecast);
+					if (forecast) return forecastSource(forecast, this.env.DB, job.groupId);
 					return createTavilyWebSearch(key).search(query);
 				},
 			},
@@ -1177,7 +1127,7 @@ export class ConversationPlanner {
 			},
 			Date.now(),
 			{
-				previous: this.hasReports ? [] : previous,
+				previous: this.hasReports || !route.reference ? [] : previous,
 				constraints: this.review?.texts,
 				checked: this.checkedAnswers(route, !!plan.subject || !!this.analysis),
 				latest: latest.text,
@@ -1213,7 +1163,8 @@ export class ConversationPlanner {
 			{
 				reads,
 				...(this.analysis ? { assess: this.analysis.assess } : {}),
-				included: () => {
+				included: (body) => {
+					this.searchBody = body;
 					for (const item of reads)
 						this.log.evidence(item.name, item.unavailable ? "failed" : "included");
 				},
@@ -1225,21 +1176,6 @@ export class ConversationPlanner {
 		return { ...result, text: `設定地域（${zones[forecast][3]}）\n${result.text}` };
 	}
 }
-function retryRead(route: Routed, kind: string) {
-	// A new, explicit read or simulation takes priority over any unfinished request.
-	if (route.need && route.need !== "previous_result") return false;
-	const prior = route.resume;
-	if (!prior || prior.gap !== "read" || prior.kind !== kind || route.clarification) return false;
-	const latest = route.snapshot.messages.at(-1);
-	if (!latest || latest.speaker === "unknown") return false;
-	if (!prior.month) return !!inventory(kind) && route.continues;
-	// A failed late-bound read may only have a generic purpose. The actual
-	// unanswered request is still present in the pinned followup message.
-	return (
-		reviewMonth(latest.text, { at: latest.occurredAt }) === prior.month &&
-		(route.correction === true || ["analysis", "resume_analysis", "local"].includes(prior.purpose))
-	);
-}
 function directIntent(intent: Routed["intent"]) {
 	if (
 		intent !== "remember" &&
@@ -1248,44 +1184,6 @@ function directIntent(intent: Routed["intent"]) {
 		intent !== "preferences"
 	)
 		return intent;
-}
-function usesPreviousResult(route: Routed) {
-	return (
-		((route.advice || route.external === "named") && !route.need) ||
-		route.need === "previous_result"
-	);
-}
-function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undefined) {
-	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
-}
-function needsCardRead(route: Routed) {
-	return (
-		canResume(route) &&
-		["card", "compare_periods", "resume_card", "period_total"].includes(route.need ?? "")
-	);
-}
-function readPolicy(route: Routed, analysis: boolean, inherited?: string[]) {
-	const allowRecovery = recoverable(route) && !analysis;
-	const required = allowRecovery ? (requiredRead(route) ?? inherited) : undefined;
-	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
-}
-function recoverable(route: Routed) {
-	return !route.intent && canResume(route);
-}
-function canResume(route: Routed) {
-	return (
-		route.mode !== "suggest" &&
-		(!route.intent || route.intent === "spending") &&
-		!route.improvement &&
-		!route.notice
-	);
-}
-function requiredRead(route: Routed) {
-	return inventory(route.need ?? "");
-}
-function isCardAdvice(route: Routed) {
-	if (!canResume(route)) return false;
-	return route.need === "analysis" || route.need === "resume_analysis" || route.need === "local";
 }
 function analysisTool(tool: ReadTool, output: string): ReadTool {
 	return {

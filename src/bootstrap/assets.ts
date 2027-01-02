@@ -26,11 +26,12 @@ export function familyAssetQuery(
 	db: D1Database,
 	group: string,
 	latest: string,
-	select: (fn: () => Promise<string>) => void,
+	select: Parameters<typeof assetQuery>[1],
 	observe: Parameters<typeof assetQuery>[3],
 	context: Parameters<typeof assetQuery>[4],
+	planAdvice?: () => void,
 ) {
-	return assetQuery(assetPanel(db, group), select, latest, observe, context);
+	return assetQuery(assetPanel(db, group), select, latest, observe, context, planAdvice);
 }
 export function assetBriefing(db: D1Database, group: string) {
 	return reportSource(assetStore(db, group));

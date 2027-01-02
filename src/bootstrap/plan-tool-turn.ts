@@ -1,4 +1,5 @@
 import { type AgentTurn, type TurnPlan, runAgent } from "../application/agent/run-agent";
+import type { ToolCall } from "../application/ports/read-tools";
 import { proposeSettings } from "../application/proactive/preferences";
 import { createGeminiToolAgent } from "../infrastructure/ai/gemini-text-generator";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
@@ -19,12 +20,8 @@ export function scheduleRepositories(db: D1Database) {
 		reminders: createReminderRepository(db),
 	};
 }
-async function settingsPlan(
-	turn: Turn,
-	run: ReturnType<typeof createGeminiToolAgent>,
-): Promise<TurnPlan> {
-	const result = await run(turn.input, [], [settingCommand]);
-	const parsed = "call" in result ? settingsInput(result.call) : undefined;
+async function settingsPlan(turn: Turn, call?: ToolCall): Promise<TurnPlan> {
+	const parsed = call && settingsInput(call);
 	if (!parsed || turn.latest.speaker === "unknown")
 		return {
 			answer: "毎日のまとめの時刻や天気の地域など、変更したい項目と内容を教えてください。",
@@ -43,7 +40,7 @@ async function settingsPlan(
 }
 interface Turn extends AgentTurn {
 	monthly?: boolean;
-	settings?: boolean;
+
 	onRegistration?: NonNullable<
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
 	>;
@@ -64,7 +61,6 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		turn.log,
 		Math.max(1, turn.deadline - Date.now()),
 	);
-	if (turn.settings) return settingsPlan(turn, run);
 	return runAgent(
 		{
 			...turn,
@@ -93,19 +89,14 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			const commands = availableCommands(turn);
 			turn.log.trace.web = commands.some((c) => c.name === "search_web") ? "offered" : "absent";
 			const result = await run(input, reads, commands);
-			if ("text" in result) return result;
+			if ("text" in result)
+				return turn.intent === "preferences" ? { proposal: await settingsPlan(turn) } : result;
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))
 					throw Error("Unexpected command");
-				if (
-					turn.monthly &&
-					result.call.name === "search_web" &&
-					Object.keys(result.call.args).length
-				)
-					throw Error("Unexpected search arguments");
-				const selected = parseLineCommand(result.call, turn.event);
-				if (selected.kind !== "search_web") turn.log.tool(result.call.name);
-				return { selected };
+				if (turn.intent === "preferences")
+					return { proposal: await settingsPlan(turn, result.call) };
+				return parseSelection(turn, result.call, result.lookup);
 			} catch {
 				turn.log.failure("conversation_tool_invalid");
 				throw new Error("Invalid tool input");
@@ -114,15 +105,43 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 	);
 }
 
+function parseSelection(turn: Turn, call: ToolCall, query?: ToolCall) {
+	if (turn.monthly && call.name === "search_web" && Object.keys(call.args).length)
+		throw Error("Unexpected search arguments");
+	const selected = parseLineCommand(call, turn.event);
+	if (selected.kind !== "search_web") turn.log.tool(call.name);
+	if (!query) return { selected };
+	if (
+		turn.localOnly ||
+		turn.monthly ||
+		turn.readOnly ||
+		turn.passiveSuggestion ||
+		!turn.search ||
+		!isAddition(selected)
+	)
+		throw Error("Unexpected combined lookup");
+	const lookup = parseLineCommand(query, turn.event);
+	if (lookup.kind !== "search_web") throw Error("Invalid lookup");
+	return { selected, lookup };
+}
+function isAddition(value: ReturnType<typeof parseLineCommand>) {
+	if (value.kind === "collection") return value.action.op === "add" || value.action.op === "create";
+	return (
+		value.kind === "schedule" && ["create_task", "create_reminder"].includes(value.command.type)
+	);
+}
+
 function availableCommands(turn: Turn) {
+	if (turn.intent === "preferences") return [settingCommand];
 	const search = !turn.localOnly && Boolean(turn.search);
 	const calendar = !turn.readOnly && !turn.passiveSuggestion && Boolean(turn.calendar);
+	const requested = turn.intent === "once" ? "create_reminder" : undefined;
 	const commands = lineCommands(search, calendar).filter(({ name }) => {
 		if (name === "inspect_code") return !turn.passiveSuggestion && !turn.localOnly;
-		if (turn.readOnly) return name === "search_web";
+		if (name === "remember") return turn.intent === "remember";
+		if (turn.readOnly) return name === "search_web" || name === requested;
 		if (turn.passiveSuggestion && ["plan_job", "schedule_research", "stop_research"].includes(name))
 			return false;
-		if (name === "remember") return turn.allowRemember;
 		if (name === "propose_improvement")
 			return !turn.localOnly && (turn.allowImprovement ?? !turn.requireApproval);
 		return true;
@@ -136,31 +155,6 @@ function availableCommands(turn: Turn) {
 		web.description =
 			"現在の集計から、判断に必要な公開情報をまとめて確認。対象が複数でも引数なしの {} で単独で1回だけ呼ぶ。店名・検索語は指定しない。";
 		web.parametersJsonSchema = { type: "object", properties: {}, additionalProperties: false };
-	} else
-		web.parametersJsonSchema = {
-			type: "object",
-			additionalProperties: false,
-			properties: {
-				forecastArea: {
-					type: "boolean",
-					description: "指定地域なしの予報のみtrue。施設調査と併用不可。",
-				},
-				subject: {
-					type: "string",
-					description:
-						"依頼や記憶の候補から優先する公開施設・行事名1件。記憶との照合は自動。個人名・住所・私称禁止。",
-				},
-				availability: {
-					type: "object",
-					description: "空き時間の照会期間（日本時間）。外部送信なし。",
-					properties: {
-						start: { type: "string", description: "YYYY-MM-DD" },
-						days: { type: "integer", minimum: 1, maximum: 31 },
-					},
-					required: ["start", "days"],
-					additionalProperties: false,
-				},
-			},
-		};
+	}
 	return commands;
 }

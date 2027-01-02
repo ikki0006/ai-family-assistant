@@ -234,7 +234,7 @@ async function searchTarget(
 type InternalEvidence = {
 	assess?: (...evidence: PublicEvidence[]) => string;
 	reads: readonly { name: string; output: string }[];
-	included(): void;
+	included(displayedBody: string): void;
 };
 function reuseEvidence(context: GenerationInput, request?: SearchContext, internal?: string) {
 	const reuse = {
@@ -295,7 +295,7 @@ export async function answerWithSearch(
 				text: `${reason}\n照会結果が長いため、すべてを合わせて判断できませんでした。`,
 			};
 		const reply = parseReplyChoices(await generator.generate(packed.input));
-		local?.included();
+		local?.included(reply.text);
 		return { ...reply, text: `${reason}\n${reply.text}` };
 	}
 	const target = official
@@ -314,7 +314,7 @@ export async function answerWithSearch(
 		const packed = reuseEvidence(context, request, internal);
 		if (!packed) return unavailable("取得済みの結果をまとめられませんでした。");
 		const reply = parseReplyChoices(await generator.generate(packed.input));
-		local?.included();
+		local?.included(reply.text);
 		return reply;
 	}
 	const timing = `検索時点: ${new Date(now).toISOString().slice(0, 10)}`;
@@ -378,16 +378,17 @@ function renderResult(
 	local?: InternalEvidence,
 	subject?: string,
 ): ConversationReply {
-	local?.included();
 	const sources = rows
 		.slice(0, 3)
 		.filter((r) => r.url.length <= 300)
 		.map((r) => r.url)
 		.join("\n");
 	const { text, ...details } = parseReplyChoices(answer);
+	const body = Array.from(text).slice(0, 750).join("");
+	local?.included(body);
 	return {
 		...details,
-		text: `${Array.from(text).slice(0, 750).join("")}\n\n${timing}${subject ? attribution(subject) : ""}${sourceHeader}${sources}`,
+		text: `${body}\n\n${timing}${subject ? attribution(subject) : ""}${sourceHeader}${sources}`,
 	};
 }
 
@@ -407,7 +408,7 @@ function withEvidence(
 				messages: [{ role: "user", content: JSON.stringify({ subject }) }],
 			}
 		: {
-				system: `${input.system}\n${system}依頼が行動の相談なら、対象日と時間帯を照合し、何をすべきかと理由を具体的に示す。天気なら雨などの現象と降水確率を併記。対象外の情報から断定しない。回答は700文字以内。URLは後から付けるため本文に書かない。`,
+				system: `${input.system}\n${system}依頼が行動の相談なら、対象日と時間帯を照合し、何をすべきかと理由を具体的に示す。天気なら雨などの現象と降水確率を併記。以後の相談に必要な適用日・休止の範囲・料金の単位と合計は資料どおり残す。対象外の情報から断定しない。回答は700文字以内。URLは後から付けるため本文に書かない。`,
 				messages: input.messages,
 			};
 	return fitEvidence(

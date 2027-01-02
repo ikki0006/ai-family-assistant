@@ -16,7 +16,7 @@
 		"preview": "wrangler dev --no-bundle dist/index.js",
 		"check:lint": "biome lint . --error-on-warnings && pnpm check:complexity",
 		"check:format": "biome format .",
-		"check:architecture": "depcruise src web/src --config .dependency-cruiser.cjs",
+		"check:architecture": "depcruise src web/src shared --config .dependency-cruiser.cjs",
 		"adr:context": "node scripts/show-adr-context.mjs",
 		"adr:lint": "node scripts/check-adr.mjs",
 		"check:policy": "node scripts/check-policy.mjs",

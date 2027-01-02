@@ -1,6 +1,14 @@
+const entries = "^(src/index[.]ts|web/src/bootstrap/main[.]tsx)$";
+
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
 	forbidden: [
+		{
+			name: "reachable-from-app-entry",
+			severity: "error",
+			from: { path: entries },
+			to: { path: "^(src|web/src|shared)/.*[.]tsx?$", pathNot: entries, reachable: false },
+		},
 		{
 			name: "shared-card-is-independent",
 			severity: "error",

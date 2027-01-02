@@ -19,6 +19,7 @@ import { type RoutingInput, deliveredPair, routingContext, sharedAnswer } from "
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 const topicThreshold = 0.8;
 export type TurnDecision = {
+	period?: string | null;
 	mode: ConversationMode;
 	separate?: true;
 	settingsSource?: true;
@@ -26,9 +27,9 @@ export type TurnDecision = {
 	correction?: true;
 	external?: keyof typeof externalQuestion.criteria | "unknown" | "review" | "reuse_only";
 	directed?: true;
-	spendingDetail?: boolean;
+	detailRequested?: boolean;
 	advice?: true;
-	need?: Exclude<keyof typeof evidenceQuestion.criteria, "none">;
+	need?: Exclude<keyof typeof evidenceQuestion.criteria, "none"> | "schedule";
 	replyGap?: "context" | "initiative" | "topic";
 	answered?: boolean;
 	continued?: boolean;
@@ -134,11 +135,19 @@ export async function routeConversation(
 	input: RoutingInput,
 	engine: DecisionEngine,
 ): Promise<TurnDecision> {
-	if (input.quotedThread && !input.passive && input.recent.at(-1)?.id.startsWith("postback:"))
-		return { mode: "respond", thread: input.quotedThread };
+	const latest = input.recent.at(-1);
+	const selected = latest && period(latest.text, latest.occurredAt);
+	if (input.quotedThread && !input.passive && latest?.id.startsWith("postback:"))
+		return {
+			mode: "respond",
+			thread: input.quotedThread,
+			...(selected !== undefined ? { period: selected } : {}),
+		};
 	const request = decisionRequest(input);
 	const answers = await engine.decide(request);
-	return finishDecision(input, request, answers);
+	const result = finishDecision({ ...input, period: selected }, request, answers);
+	if (selected !== undefined && result.mode !== "observe") result.period = selected;
+	return result;
 }
 function finishDecision(
 	input: RoutingInput,
@@ -164,7 +173,7 @@ function finishDecision(
 		answers.relation.confidence >= 0.9 &&
 		result.thread &&
 		result.mode === "read" &&
-		!input.hasQuote
+		(!input.hasQuote || input.quotedThread === result.thread)
 	)
 		result.correction = true;
 	return result;
@@ -326,7 +335,7 @@ function bindReference(
 	const anchor = chosen ?? context.previous;
 	const point = checkedReference(
 		context.candidates.find((c) => c.id === anchor),
-		context.recent.at(-1),
+		context.period,
 	);
 	const continuation = linkEvidence(context, a, response, point);
 	if (continuation)
@@ -354,8 +363,8 @@ function unlinkedRequest(
 			approval: true,
 			clarification: "直前の通知の件ですか？ それとも別の話題ですか？",
 		};
-	if (a.relation?.choice === "spending_detail" && response.intent === "spending")
-		return { ...response, tentative: true, approval: true, spendingDetail: true };
+	if (a.relation?.choice === "detail" && response.intent === "spending")
+		return { ...response, tentative: true, approval: true, detailRequested: true };
 	if (context.pending)
 		return {
 			...clarifyTopic("どの相談への返事か、一つだけ教えてください。明細の再送は不要です。"),
@@ -397,14 +406,13 @@ function pendingReply(input: RoutingInput, a: Answers, r: TurnDecision): TurnDec
 		...request,
 		thread: pending.thread,
 		answered: true,
-		...(detail ? { spendingDetail: true } : {}),
+		...(detail ? { detailRequested: true } : {}),
 	};
 }
 
 type Point = RoutingInput["candidates"][number];
-function checkedReference(point: Point | undefined, latest: ConversationMessage | undefined) {
-	if (!point?.resume?.month || !latest) return point;
-	const value = period(latest.text, latest.occurredAt);
+function checkedReference(point: Point | undefined, value?: string | null) {
+	if (!point?.resume?.month) return point;
 	return value ? { ...point, matchesTarget: point.resume.month === value } : point;
 }
 function referenceOnly(input: RoutingInput, a: Answers, r: TurnDecision) {
@@ -450,14 +458,7 @@ function linkEvidence(
 	if (!prior) return;
 	return currentRead(input, a, r, point, matched, link);
 }
-const references = new Set([
-	"continuation",
-	"correction",
-	"advice",
-	"spending_detail",
-	"history",
-	"answer",
-]);
+const references = new Set(["continuation", "correction", "advice", "detail", "history", "answer"]);
 type Link = { thread: string; continued: boolean; approval: boolean };
 function currentRead(
 	input: RoutingInput,
@@ -468,7 +469,7 @@ function currentRead(
 	link: Link,
 ): TurnDecision | undefined {
 	const kind = point?.resume?.kind ?? input.previousSource;
-	if (r.intent && r.intent !== kind && !input.priorMonthly) return;
+	if (r.intent && r.intent !== kind) return;
 	const need = evidenceChoice(a.evidence);
 	const choice = a.relation?.choice;
 	const answer = { ...r, ...link, mode: "read" as const };
@@ -488,27 +489,34 @@ function currentRead(
 		point?.resume &&
 		!point.resume.gap &&
 		proposalPurpose(point.resume.purpose);
-	if (kind && matched && (need === kind || supplement))
+	if (
+		kind &&
+		matched &&
+		(need === kind || supplement || (choice === "detail" && inventory(kind) && !need))
+	)
 		return { ...answer, need: "previous_result" };
-	if (!monthlyContext(input) || !a.intent || a.intent.confidence < 0.9 || !choice) return;
-	return confirmedDetail(a.intent.choice, choice, link, !!kind && matched && !need);
+	return detailRead(a, link, input, matched && !need);
 }
-function confirmedDetail(
-	intent: string,
-	choice: string,
+function detailRead(
+	a: Answers,
 	link: Link,
-	sameSource: boolean,
+	input: RoutingInput,
+	matched: boolean,
 ): TurnDecision | undefined {
-	if (intent !== "other" && intent !== "spending") return;
-	const detail = choice === "spending_detail";
-	const read = detail || intent === "spending";
+	const choice = a.relation?.choice;
+	if (!choice || !a.intent || a.intent.confidence < 0.9 || !monthlyContext(input)) return;
+	const intent = a.intent.choice;
+	const source = input.previousSource;
+	if (source !== "spending" && source !== "household") return;
+	if (intent !== "other" && intent !== source) return;
+	const detail = choice === "detail";
+	const read = detail || intent === source;
 	return {
 		...link,
 		mode: read || choice === "history" ? "read" : "respond",
-		...(read ? { intent: "spending" as const } : {}),
-		spendingDetail: detail || !read,
-		...(choice === "correction" ? { correction: true as const } : {}),
-		...(detail && intent === "spending" && sameSource ? { need: "resume_card" as const } : {}),
+		...(read ? { intent: source } : {}),
+		detailRequested: detail || !read,
+		...(detail && matched && intent === "spending" ? { need: "resume_card" as const } : {}),
 	};
 }
 
@@ -561,8 +569,7 @@ function corroboratedRead(
 		return;
 	const retry = point.matchesTarget && source.gap === "read";
 	const advice =
-		["advice", "spending_detail"].includes(relation.choice) &&
-		a.thread.confidence >= topicThreshold;
+		["advice", "detail"].includes(relation.choice) && a.thread.confidence >= topicThreshold;
 	const target = source.kind && (retry || advice) ? resumeNeed(source.kind) : undefined;
 	return { ...link, ...(target ? { need: target, advice: true as const } : {}) };
 }
@@ -592,7 +599,7 @@ function explicitReference(a: Answers, point: Point, same: boolean, kind: string
 	)
 		return { need: "previous_result" as const };
 	if (need && !compatibleRead(kind, need)) return;
-	return { spendingDetail: true };
+	return { detailRequested: true };
 }
 function compatibleRead(source: string, need: string) {
 	return (
@@ -605,7 +612,7 @@ function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
 	const {
 		pending: _pending,
 		previous: _previous,
-		priorMonthly: _monthly,
+
 		previousSource: _source,
 		...rest
 	} = input;
@@ -688,7 +695,7 @@ function readRequest(response: TurnDecision): TurnDecision {
 		case "once":
 			return response;
 		default:
-			return { mode: response.mode };
+			return { mode: response.mode, ...(response.need ? { need: response.need } : {}) };
 	}
 }
 function passiveRoute(input: RoutingInput, answers: Answers): TurnDecision {
@@ -730,7 +737,7 @@ function responseRoute(
 	improvement?: { noul: number; confidence: number },
 	intent?: { choice: string; confidence: number },
 ): TurnDecision {
-	if (certain(read)) return { mode: "read" };
+	if (certain(read)) return { mode: "read", need: "schedule" };
 	if (improvement && certain(improvement, 0.6, 0.6))
 		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
 	if (intent && intent.confidence >= 0.9) {
@@ -806,7 +813,9 @@ function blocksReview(input: RoutingInput) {
 function monthlyContext(input: RoutingInput) {
 	if (!input.previous || blocksReview(input) || input.hasQuote) return false;
 	const exchange = precedingExchange(input.recent);
-	return !!exchange && !!input.priorMonthly;
+	return (
+		!!exchange && (input.previousSource === "spending" || input.previousSource === "household")
+	);
 }
 function clarifyTopic(
 	clarification = "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",
@@ -842,7 +851,7 @@ function quotedNotice(
 export function acceptedRequest(
 	route: TurnDecision,
 	sources: string[],
-	replaced: boolean,
+	hasPriorPeriod: boolean,
 	gap?: string,
 ) {
 	if (route.mode === "suggest" || route.improvement || route.collection) return {};
@@ -851,7 +860,7 @@ export function acceptedRequest(
 	const requested = route.need;
 	const source = sources.length === 1 ? sources[0] : undefined;
 	const previous = priorEvidence(route, gap);
-	const replaces = replaced && !route.correction;
+	const replaces = hasPriorPeriod && route.period !== undefined && !route.correction;
 	const inferred = previous && source && !replaces ? resumeNeed(source) : undefined;
 	const purpose = inferred ?? requested ?? action;
 	const required = inventory(purpose ?? "");

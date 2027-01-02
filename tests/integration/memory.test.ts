@@ -132,7 +132,7 @@ it("passes saved conversation to AI and records only a successfully delivered an
 					gateway: () => ({
 						run: async (input: unknown) => {
 							if ((input as { endpoint: string }).endpoint === "v1beta/decisions")
-								return decision("t0");
+								return decision("t0", false, "continuation");
 							modelInput = JSON.stringify(input);
 							return Response.json({
 								candidates: [

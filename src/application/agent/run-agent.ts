@@ -13,6 +13,7 @@ import {
 	type SearchPlan,
 	completeSearchReads,
 	incompleteReply,
+	readEvidence,
 	selectedRead,
 	verifiedReply,
 } from "./verified-reply";
@@ -30,7 +31,19 @@ export type ConversationOperation =
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
+const fixed = [
+	"memories",
+	"forget",
+	"tools",
+	"schedule_tools",
+	"draft",
+	"finish",
+	"help",
+	"leave_home",
+] as const;
 type Selection =
+	| { kind: (typeof fixed)[number] }
+	| NonNullable<AgentTurn["preparedRead"]>
 	| { kind: "settings"; proposal: () => Promise<TurnPlan> }
 	| { kind: "calendar"; intent: import("../ports/calendar-accounts").CalendarIntent }
 	| { kind: "research"; plan: import("../../domain/jobs/research").ResearchPlan }
@@ -64,37 +77,18 @@ function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolic
 				throw error;
 			});
 			if (!tool.answerOnly) turn.onRead?.(tool.name);
+			const record = readEvidence(tool, output, args);
 			evidence.push(
 				tool.answerOnly
-					? {
-							name: tool.name,
-							args,
-							output: "",
-							isolated: true,
-							finalRead: tool.finalRead?.(),
-							...(tool.unavailable?.(output) ? { unavailable: true as const } : {}),
-						}
-					: { name: tool.name, output, summary: tool.summary?.(output) },
+					? { ...record, output: "", isolated: true, finalRead: tool.finalRead?.() }
+					: record,
 			);
 			return output;
 		},
 	};
 }
 export interface AgentTurn extends ReplyPolicy {
-	known?:
-		| { kind: "read"; name: string; args: Record<string, unknown> }
-		| {
-				kind:
-					| "memories"
-					| "forget"
-					| "tools"
-					| "schedule_tools"
-					| "draft"
-					| "finish"
-					| "help"
-					| "leave_home";
-		  }
-		| undefined;
+	preparedRead?: { kind: "read"; name: string; args: Record<string, unknown> } | undefined;
 	capabilities?: { search: boolean; calendar: boolean; departure: () => Promise<string> };
 	references?: Parameters<typeof lineInventory>[3];
 	readOnly?: boolean;
@@ -135,21 +129,32 @@ export async function runAgent(
 	const inventory = lineInventory(ctx, latest.text, turn.readOnly, turn.references);
 	const evidence: ReadEvidence[] = [];
 	const tools = [...inventory.reads, ...(turn.historyTools ?? [])];
-	const known = turn.known;
-	if (known) return invoke(known, turn, ctx, tools);
-	const result = await select(
-		input,
-		tools.map((tool) => keepEvidence(tool, evidence, turn)),
-	);
-
+	const kind = fixed.find((k) => k === turn.purpose);
+	const bound = turn.preparedRead ?? (kind ? { kind } : undefined);
+	const result = bound
+		? { selected: bound }
+		: await select(
+				input,
+				tools.map((tool) => keepEvidence(tool, evidence, turn)),
+			);
 	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected } = result;
-	if (selected.kind !== "search_web" && selected.kind !== "inspect_code" && turn.readOnly)
+	if (!bound && selected.kind !== "search_web" && selected.kind !== "inspect_code" && turn.readOnly)
 		throw Error("Read only");
 	if (selected.kind === "collection" || selected.kind === "schedule") {
 		return planChange(turn, selected, result.lookup, evidence, tools, inventory, ctx);
 	}
 	if (result.lookup) throw Error("Unexpected combined request");
+	return dispatch(turn, selected, tools, ctx, evidence);
+}
+async function dispatch(
+	turn: AgentTurn,
+	selected: Exclude<Selection, { kind: "collection" | "schedule" }>,
+	tools: ReadTool[],
+	ctx: Repositories,
+	evidence: ReadEvidence[],
+): Promise<TurnPlan> {
+	const { latest, capabilities } = turn;
 	switch (selected.kind) {
 		case "settings":
 			return selected.proposal();
@@ -173,7 +178,32 @@ export async function runAgent(
 		case "search_web": {
 			return searchPlan(turn, evidence, tools, selected);
 		}
-		default:
+		case "read": {
+			const tool = tools.find((t) => t.name === selected.name && t.answerOnly === "direct");
+			if (!tool) return { answer: "家族の資産を照会できる送信元を確認できませんでした。" };
+			return selectedRead(tool, selected.args);
+		}
+		case "memories":
+		case "forget":
+			return memoryRequest(selected.kind === "forget", turn, ctx);
+		case "leave_home":
+			if (!capabilities) throw Error("Unavailable");
+			return { answer: await capabilities.departure() };
+		case "tools":
+		case "schedule_tools":
+			return {
+				answer: scheduleHelp(
+					selected.kind === "tools",
+					!!capabilities?.search,
+					!!capabilities?.calendar,
+				),
+			};
+		case "help":
+		case "draft":
+		case "finish":
+			return { operation: { action: "finance_preview", kind: selected.kind } };
+		case "inspect_code":
+		case "propose_improvement":
 			return { operation: await turn.consult(selected.kind === "propose_improvement") };
 	}
 }
@@ -304,48 +334,22 @@ function proposedAddition(collection: ListAction, approval: boolean) {
 	return approval && (collection.op === "create" || collection.op === "add");
 }
 
-async function invoke(
-	request: NonNullable<AgentTurn["known"]>,
+async function memoryRequest(
+	remove: boolean,
 	turn: AgentTurn,
 	ctx: Repositories,
-	tools: ReadTool[],
 ): Promise<TurnPlan> {
-	const { latest, diagnostic, capabilities } = turn;
-	switch (request.kind) {
-		case "read": {
-			const tool = tools.find((t) => t.name === request.name && t.answerOnly === "direct");
-			if (!tool) return { answer: "家族の資産を照会できる送信元を確認できませんでした。" };
-			return selectedRead(tool, request.args);
-		}
-		case "memories":
-		case "forget": {
-			const load = async () => {
-				diagnostic?.tool?.("list_memories");
-				return ctx.memory.list(ctx.group, Date.now());
-			};
-			if (request.kind === "memories")
-				return {
-					read: async () =>
-						memoryInventory(scopedFacts(await load(), latest.speaker, Date.now()), 1),
-				};
-			if (turn.readOnly || !ctx.actor) return { answer: "今は記憶を確認できません。" };
-			return proposeRemoval(await load(), latest, Date.now());
-		}
-		case "leave_home":
-			if (!capabilities) throw Error("Unavailable");
-			return { answer: await capabilities.departure() };
-		case "schedule_tools":
-		case "tools":
-			return {
-				answer: scheduleHelp(
-					request.kind === "tools",
-					!!capabilities?.search,
-					!!capabilities?.calendar,
-				),
-			};
-		default:
-			return { operation: { action: "finance_preview", kind: request.kind } };
-	}
+	const { latest, diagnostic } = turn;
+	const load = async () => {
+		diagnostic?.tool?.("list_memories");
+		return ctx.memory.list(ctx.group, Date.now());
+	};
+	if (!remove)
+		return {
+			read: async () => memoryInventory(scopedFacts(await load(), latest.speaker, Date.now()), 1),
+		};
+	if (turn.readOnly || !ctx.actor) return { answer: "今は記憶を確認できません。" };
+	return proposeRemoval(await load(), latest, Date.now());
 }
 
 async function planChange(

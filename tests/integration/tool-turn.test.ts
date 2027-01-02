@@ -442,7 +442,9 @@ it("routes natural inventories and schedule questions through a shared decision"
 			await send("どんなことが頼めるの");
 			expect(answers.at(-1)).toContain("リマインダー");
 			expect(run).not.toHaveBeenCalled();
-			run.mockResolvedValueOnce(modelText("予定の確認結果です。"));
+			run
+				.mockResolvedValueOnce(response("list_reminders"))
+				.mockResolvedValueOnce(modelText("予定の確認結果です。"));
 			await send("今の予定は？");
 			expect(answers.at(-1)).toBe("予定の確認結果です。");
 			expect(JSON.stringify(run.mock.calls)).toContain("list_tasks");
@@ -3264,7 +3266,7 @@ it.each(["記録を見つけられませんでした。", "記録を見つけら
 			["new", "t0", "t0"],
 			false,
 			0,
-			["continuation", "spending_detail"],
+			["continuation", "detail"],
 			["spending", "other", "other"],
 		);
 	},
@@ -3299,7 +3301,7 @@ it.each([402, 429])(
 			["new", "t0", "t0"],
 			false,
 			0,
-			["continuation", "spending_detail"],
+			["continuation", "detail"],
 			["spending", "other", "other"],
 		);
 	},
@@ -3354,7 +3356,7 @@ it("offers known transaction months without substituting their totals", async ()
 		["new", "t0"],
 		false,
 		0,
-		["spending_detail"],
+		["detail"],
 		["spending", "other"],
 	);
 });
@@ -3530,7 +3532,7 @@ it("reopens monthly data on a detail question and proposes only an anonymous inv
 		["new", "t0"],
 		false,
 		0,
-		["spending_detail"],
+		["detail"],
 		["spending", "other"],
 	);
 });
@@ -3733,7 +3735,7 @@ it.each([19, 20, 25])(
 	async (count) => {
 		const choose = vi.fn((input: string) => {
 			const context = JSON.parse(input);
-			return context.threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
+			return context.threads.find((t: { result?: unknown[] }) => t.result?.[2])?.key ?? "new";
 		});
 		await withAgentAt(
 			Date.parse("2026-06-07T11:00:00+09:00"),
@@ -3926,7 +3928,7 @@ it.each(["advice", "continuation"])(
 			],
 			false,
 			0,
-			["spending_detail", relation],
+			["detail", relation],
 			["spending", "other", "other"],
 		);
 	},
@@ -4280,7 +4282,7 @@ it("checks local-only advice without offering Web, even with another family turn
 			"new",
 			"new",
 			(input) =>
-				JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new",
+				JSON.parse(input).threads.find((t: { result?: unknown[] }) => t.result?.[2])?.key ?? "new",
 		],
 		false,
 		0,
@@ -4593,7 +4595,7 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 	await seedReplay(merchant(goal));
 	const before = await replayState();
 	const thread = (input: string) =>
-		JSON.parse(input).threads.find((t: { monthly?: boolean }) => t.monthly)?.key ?? "new";
+		JSON.parse(input).threads.find((t: { result?: unknown[] }) => t.result?.[2])?.key ?? "new";
 	await withAgent(
 		async (instance, run, send, answers, _buttons, _click, sql) => {
 			const settings = Reflect.get(instance, "env");
@@ -6058,7 +6060,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				? ["independent", "advice", "continuation", "independent", "continuation"]
 				: id === "SK05"
 					? ["advice"]
-					: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
+					: Array(story.steps.length).fill(id === "SK09" ? "detail" : "continuation"),
 			intents[id] ?? [],
 			undefined,
 			id === "SK05"
@@ -6574,7 +6576,7 @@ it.each(["accepted", "missing", "recording", "failed", "interrupted"] as const)(
 			["new", "t0", "t0"],
 			false,
 			0,
-			["correction", "spending_detail"],
+			["correction", "detail"],
 			Array(3).fill("spending"),
 		);
 	},
@@ -6918,7 +6920,7 @@ it.each(["same", "other", "unreviewed", "missing", "different"])(
 			["new", "t0", "t0"],
 			false,
 			0,
-			["spending_detail", "continuation"],
+			["detail", "continuation"],
 			["spending", "spending", "other"],
 			undefined,
 			["card", "resume_card", "none"],
@@ -7152,7 +7154,7 @@ it("reopens a delivered estimate for a clarification, then distinguishes the sav
 
 it("checks a linked source before answering and retains it across an explanation with no new read", async () => {
 	await seedReplay("架空専門店");
-	const weak = { choice: "spending_detail", confidence: 0.74 };
+	const weak = { choice: "detail", confidence: 0.74 };
 	await withAgent(
 		async (_, run, send, answers, _btn, _clk, sql) => {
 			await send("2023年4月の利用先を見せて");
@@ -7458,7 +7460,7 @@ it("rechecks the delivered source if the topic and request for detail agree desp
 		false,
 		0,
 		[
-			{ choice: "spending_detail", confidence: 0.55 },
+			{ choice: "detail", confidence: 0.55 },
 			{ choice: "continuation", confidence: 0.74 },
 		],
 		["spending", "other", "other"],
@@ -7535,7 +7537,7 @@ it.each(["reuse", "local", "named", "normal"])(
 			false,
 			0,
 			[
-				{ choice: "spending_detail", confidence: 0.72 },
+				{ choice: "detail", confidence: 0.72 },
 				{ choice: "continuation", confidence: 0.78 },
 			],
 			["spending", "spending", "other"],
@@ -7581,7 +7583,7 @@ it.each([
 	["t0", "independent", "別件。カード支出をチェックしたい", "2031-05"],
 	["new", "independent", "別件。カード支出をチェックしたい", "2031-05"],
 	["t0", "independent", "別件。5月のカード支出をチェックしたい", "2031-05"],
-	["new", "spending_detail", "ところで5月はもう入ってる？", "2031-05"],
+	["new", "detail", "ところで5月はもう入ってる？", "2031-05"],
 	["new", "independent", "ところで5月はもう入ってる？", "2031-05"],
 	["t0", "continuation", "そのときの合計だけもう一度", "2031-04"],
 	["t0", "correction", "やっぱり5月分を見せて", "2031-05"],
@@ -7603,7 +7605,7 @@ it.each([
 				},
 			};
 		});
-		const weak = relation === "spending_detail";
+		const weak = relation === "detail";
 		try {
 			await withAgentAt(
 				Date.parse("2031-06-12T09:00:00+09:00"),
@@ -7873,3 +7875,34 @@ it("withdraws a deleted request without consuming another speaker's pending conf
 		true,
 	);
 });
+
+it.each([true, false])(
+	"retains the corrected period on the next question (quoted %s)",
+	async (quoted) => {
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (_, run, send, answers, _b, _c, sql) => {
+				await send("4月の明細を確認して");
+				const original = sql
+					.exec<{ line_id: string }>(
+						"SELECT line_id FROM thread_members WHERE message_id LIKE 'answer:%'",
+					)
+					.one();
+				await send("やはり5月に訂正して", true, quoted ? original.line_id : undefined);
+				await send("その内訳は？", false);
+				expect(answers[0]).toContain("2031-04");
+				expect(answers[1]).toContain("2031-05");
+				expect(answers[2]).toContain("2031-05");
+				expect(run).not.toHaveBeenCalled();
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["correction", "detail"],
+			["spending", "spending", "spending"],
+			undefined,
+			["card", "card", "resume_card"],
+		);
+	},
+);

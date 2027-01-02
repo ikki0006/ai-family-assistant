@@ -4,7 +4,6 @@ import type { ConversationSnapshot } from "../application/conversation/conversat
 import { acceptedRequest } from "../application/decisions/route-conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type TurnDecision, routeConversation } from "../application/decisions/route-conversation";
-import { period } from "../domain/threads/period";
 
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
@@ -183,11 +182,15 @@ function previousTarget(
 ) {
 	const pair = precedingExchange(snapshot.messages);
 	const related = pair && store.threads.replyThread(pair.user.id, pair.reply.id);
-	const priorMonthly = !!(related && store.reviews.hasMonthly(related, pair.latest.occurredAt));
 	const targets = related && pair ? store.reviews.targets(related, pair.reply.id) : [];
-	const previousSource = targets.length === 1 ? targets[0]?.kind : undefined;
+	const previousSource =
+		targets.length === 1
+			? targets[0]?.kind
+			: !targets.length && related && pair
+				? store.reviews.resume(related, pair.latest.occurredAt, pair.reply.id)?.kind
+				: undefined;
 	const previous = ((job.passive || targets.length) && related) || previousNotice(store, snapshot);
-	return { pair, previous, priorMonthly, previousSource, topicHint: related };
+	return { pair, previous, previousSource, topicHint: related };
 }
 function references(
 	store: SessionConversationStore,
@@ -200,11 +203,7 @@ function references(
 		const quotedThread = store.threads.anchor(job.quotedMessageId, job.followupId);
 		return quotedContext(store, button ? undefined : job.quotedMessageId, quotedThread, question);
 	}
-	const { pair, previous, priorMonthly, previousSource, topicHint } = previousTarget(
-		store,
-		snapshot,
-		job,
-	);
+	const { pair, previous, previousSource, topicHint } = previousTarget(store, snapshot, job);
 	const thread = question && store.threads.anchor(undefined, job.followupId);
 	if (question && !thread) return;
 	const latest = sameQuestion(store, job, pair?.reply.id);
@@ -215,7 +214,7 @@ function references(
 		store.reviews.resume(thread, pair.latest.occurredAt, pair.reply.id)?.purpose === "target";
 	const prior = target ? thread : previous;
 	return {
-		...(prior ? { previous: prior, priorMonthly } : {}),
+		...(prior ? { previous: prior } : {}),
 		...(previousSource ? { previousSource } : {}),
 		...(topicHint && !prior ? { topicHint } : {}),
 		...(thread && question
@@ -313,6 +312,7 @@ export async function acceptTurn(
 		const candidates = all.slice(0, 8);
 		return {
 			passive,
+
 			photos,
 			recent: snapshot.messages,
 			moreCandidates: all.length > 8,
@@ -382,7 +382,7 @@ export async function acceptTurn(
 		const request = acceptedRequest(
 			route,
 			evidence.sources,
-			evidence.replaced,
+			evidence.periodRows.length > 0,
 			resume?.gap ?? undefined,
 		);
 		log.trace.purpose = request.purpose ?? log.trace.purpose;
@@ -393,11 +393,12 @@ export async function acceptTurn(
 			localOnly: evidence.localOnly,
 			...request,
 			periodRows: evidence.periodRows,
+			period: route.period,
 			mode: route.mode,
 			job: effective,
 			notice,
 
-			reference: route.separate ? undefined : route.thread,
+			reference: evidence.reference,
 			refersBack: !!(route.refersBack || route.lookup),
 			clarification: route.clarification,
 			asksTarget: route.asksTarget,
@@ -406,7 +407,7 @@ export async function acceptTurn(
 
 			external: route.external,
 			tentative: route.tentative,
-			spendingDetail: route.spendingDetail === true,
+			detailRequested: route.detailRequested === true,
 			advice: route.advice === true,
 			proposeJob: route.mode === "suggest" && !!route.proposeJob,
 			requireApproval,
@@ -433,9 +434,7 @@ function observeOnly(
 
 function traceRoute(log: ConversationLog, input: RoutingInput, route: DecisionRoute) {
 	log.trace.topic = input.quotedThread ? "quoted" : route.thread ? "matched" : "new";
-	log.trace.purpose = route.asksTarget
-		? "target"
-		: (route.need ?? route.intent ?? (route.advice ? "advice" : route.mode));
+	log.trace.purpose = route.asksTarget ? "target" : route.advice ? "advice" : route.mode;
 	if (route.mode === "observe") log.trace.stop = "observe";
 }
 function recordRoute(
@@ -537,7 +536,9 @@ async function selectedContext(
 	before: number,
 	quote?: string,
 ) {
-	if (route.separate)
+	// A matching excerpt is evidence only for that excerpt. A later task may
+	// have reused this thread. Never add that task's summary or reply pointer.
+	if (route.separate || route.originals?.length)
 		return {
 			resume: undefined,
 			history: [],
@@ -580,16 +581,20 @@ function acceptedEvidence(
 	resume?: import("../infrastructure/memory/reply-context").ResumePoint,
 ) {
 	const use = !!route.thread && !route.separate && route.mode !== "suggest";
-	const reply = quote ?? resume?.basis ?? precedingExchange(messages)?.reply.id;
+	const reply =
+		quote ??
+		resume?.basis ??
+		(route.originals?.length ? undefined : precedingExchange(messages)?.reply.id);
 	const targets = use && reply ? store.reviews.targets(thread, reply) : [];
 	const notice =
 		use && quote && !targets.length ? store.threads.noticeTargets(thread, quote, Date.now()) : [];
 	const sources = [...new Set([...targets, ...notice].map((t) => t.kind))];
 	const periods = use ? verifiedPeriods(store, thread, messages, reply, quote, resume?.goal) : [];
 	return {
+		reference: use && !route.originals?.length ? thread : undefined,
 		prior: use && reply ? store.reviews.order(thread, reply) : [],
 		periodRows: periods,
-		replaced: explicitPeriod(periods, messages.at(-1)),
+
 		sources,
 		localOnly:
 			route.external === "local" ||
@@ -610,11 +615,4 @@ function verifiedPeriods(
 	const rows = store.reviews.monthly(thread, messages.at(-1)?.occurredAt ?? 0, quote, 41, goal);
 	// Older rows can disambiguate a verified answer, never create a reference.
 	return quote || rows.some((r) => r.reply === reply) ? rows : [];
-}
-
-function explicitPeriod(
-	rows: { month: string | null }[],
-	latest?: ConversationSnapshot["messages"][number],
-) {
-	return !!latest && rows.length > 0 && period(latest.text, latest.occurredAt) !== undefined;
 }

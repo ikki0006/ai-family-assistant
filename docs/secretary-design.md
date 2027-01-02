@@ -1,5 +1,7 @@
 # くろひつじ　家族秘書の会話と行動の設計
 
+> 会話処理の置換前に作成した資料です。現在の役割分担は[ADR-0081](adr/0081-conversation-turn.md)を参照してください。
+
 > #177以降の実行計画は[相談を引き継ぐ会話設計](secretary-continuity.md)を参照。以下は前回の設計と当時の計画。
 
 **前回の再設計案**　基準は [#156](https://github.com/ikki0006/ai-family-assistant/pull/156)。実装順は[第12節](#phases)、判定条件は[第13節](#evaluation)。第16・17節は当時の移行と機能の記録。
@@ -113,8 +115,8 @@
 
 | 観測したこと | コードから検証すべき仮説と設計上の対応 |
 | --- | --- |
-| [SK09](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999700420)は2店を取得後に資料照会へ移り、支出の続きと判定した平均額の質問を見送った。SK04は同じ話題でも見送り | [宛先の判定](../src/application/decisions/route-conversation.ts)と[話題の確定](../src/bootstrap/route-thread.ts)で、関係・分野により早期終了する。最終的に誰宛てと解釈したか、何を理由に止めたかを分けて測る |
-| [SK01](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999880349)は受付資料、[SK13](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999988352)は公式の休館情報を取得せず。SK14は登録した明細を参照せず | [回答準備](../src/bootstrap/conversation-planner.ts)が回答方法で早く分岐し、[回答検査](../src/application/agent/verified-reply.ts)は単一ツール名に依存する。達成に必要な根拠を先に決め、どの経路でも照合する |
+| [SK09](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999700420)は2店を取得後に資料照会へ移り、支出の続きと判定した平均額の質問を見送った。SK04は同じ話題でも見送り | [宛先の判定](../src/application/decisions/route-conversation.ts)と[話題の確定](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/route-thread.ts)で、関係・分野により早期終了する。最終的に誰宛てと解釈したか、何を理由に止めたかを分けて測る |
+| [SK01](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999880349)は受付資料、[SK13](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999988352)は公式の休館情報を取得せず。SK14は登録した明細を参照せず | [回答準備](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/conversation-planner.ts)が回答方法で早く分岐し、[回答検査](../src/application/agent/verified-reply.ts)は単一ツール名に依存する。達成に必要な根拠を先に決め、どの経路でも照合する |
 | [SK05](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999569428)は2回とも初回の集計が正しい。検索を試みても2店の根拠を得られず、残額の質問を見送った | [検索処理](../src/application/conversation/answer-with-search.ts)は1回答1検索、対象の店名も1件に制限。検索したか、対象が合ったか、提案に使ったかを別に測る。観測印 `unexpected` は複数の条件を含み、送出内容を特定できない |
 | [SK25](https://github.com/ikki0006/ai-family-assistant/actions/runs/52999607870)の実モデル初回は再照会に進まず、誤月を注入できなかった。別の固定判定試験では5月の空結果を4月未登録と断定 | [分析用集計](../src/application/balances/spending-advice.ts)で実際の `current.month` を落とし依頼月を付ける。手段を選ぶ失敗と、取得後に別対象を正しいと扱う失敗を別々に直す |
 | SK21は同月の2枚目を保存できない。SK29は11時に15時の通院が標準設定の候補外 | [保存キー](../migrations/0024_family_asset_spending.sql)と[予定抽出](../src/application/proactive/suggest.ts)の制約。記憶力や提案文を採点する前に、扱える対象を増やす |
@@ -352,7 +354,7 @@
 
 ### 既存の型と処理をどう変えるか
 
-1. [振り分け結果](../src/bootstrap/route-thread.ts)で応答範囲と、依頼元・選んだ参照・必要な成果をまとめる。読み取り限定では変更ツールを渡さない。呼びかけがあっても、利用条件や書き込みの承認は別に確認する。
+1. [振り分け結果](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/route-thread.ts)で応答範囲と、依頼元・選んだ参照・必要な成果をまとめる。読み取り限定では変更ツールを渡さない。呼びかけがあっても、利用条件や書き込みの承認は別に確認する。
 2. [ReadTool](../src/application/ports/read-tools.ts) のモデル向け文字列は維持する。アプリ側に残す[ReadEvidence](../src/application/agent/verified-reply.ts)に、実対象・版・取得範囲を付ける。通常の文字列だけの結果は参考として使い、未登録や完了の証明にしない。未開示の値をモデル入力に戻さない。
 3. [TurnPlan](../src/application/agent/run-agent.ts) の回答・確認・操作を返す直前に、根拠の充足と未完部分を判定する。直接表示のために実行を遅らせる `commit` は、取得後に同じ検査を通す。操作では確定前に版と権限を再検査し、結果を確認するまで「実行済み」と表示しない。
 4. [家族DO](../src/bootstrap/family-conversation-agent.ts)は送信時に、対象の取消や差し替え、配信結果を確認する。順序を持つ参照を残すのは送達成功分だけ。未達の理由は照合に使った内容を含めず固定値で残す。
@@ -404,7 +406,7 @@
 
 ### Ph2　宛先と継続の判断を一本化する
 
-- [Decisionsの変換](../src/infrastructure/ai/gemini-decisions.ts)で三択の意味を保持し、[振り分け](../src/application/decisions/route-conversation.ts)で応答範囲を一度だけ決める。[話題の確定](../src/bootstrap/route-thread.ts)以降は範囲を消費する。下流で宛先を再推測しない。
+- [Decisionsの変換](../src/infrastructure/ai/gemini-decisions.ts)で三択の意味を保持し、[振り分け](../src/application/decisions/route-conversation.ts)で応答範囲を一度だけ決める。[話題の確定](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/route-thread.ts)以降は範囲を消費する。下流で宛先を再推測しない。
 - 直前に誰に何を答え、何を尋ねて待っているかを候補として示す。家族宛て・新規・訂正を対照にして質問を簡素化する。分野ごとの宛先例外と同じ意味の判定を順に削る。既存の話者条件と数値閾値は維持する。
 
 **完了条件**　承認や対象の不足を無言終了にした固定ケースがゼロ。家族同士、宛先不明、話者変更、別件の対照で不正な開示・実行ゼロ。実モデルではPh1で固定した発言ごとに、最終宛先と応答要否が正しくなった件数が悪化した件数を上回り、家族への誤介入が増えないことを確認する。観測が欠けた発言の改善は未判定。正答、聞き返し、エラーは別掲し、対象と回答内容はPh3〜4で判定する。差が出なければ判定結果とアプリ側の変換を分けて見直す。
@@ -419,7 +421,7 @@
 
 ### Ph4　必要な情報を集めて提案まで進める
 
-- [会話実行](../src/bootstrap/conversation-planner.ts)の直接照会、分析、一般回答、検索の終了条件を第5節に統合。取得元が一意なら直読し、複数の手段を選ぶ場合は現行のツール選択を使う。最初の実装で予定＋資料と集計＋家族の記憶の両方を通す。
+- [会話実行](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/conversation-planner.ts)の直接照会、分析、一般回答、検索の終了条件を第5節に統合。取得元が一意なら直読し、複数の手段を選ぶ場合は現行のツール選択を使う。最初の実装で予定＋資料と集計＋家族の記憶の両方を通す。
 - 比較・提案の根拠を候補単位で照合する。平均、同期間差、返金前後、目標別の配分はドメインで計算し、期間・計算の前提と結び付ける。例として7〜9月は修繕3万円＋教育1万円、10〜12月は教育3万円なら両方の期限に間に合う。仮案の計算で実績を更新しない。
 - 公開情報は、手元の候補から公開先を選び、必要な事実だけを取得。本文が空なら許可済みの別の公式資料を確認する。計算、分類の根拠、参照した出典をアプリで合わせる。
 - **検索の範囲**　通常は1件。未分類の業種比較は最大2件。両名称を一つのクエリにまとめず、検索ごとに月間枠を使い、各店の出典・未確認を別々に示す。

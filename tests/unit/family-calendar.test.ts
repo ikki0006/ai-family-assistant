@@ -156,3 +156,31 @@ it.each(["明日の予定", "1月2日の予定", "2027-01-02の予定"])(
 		expect(tool.unavailable?.(await tool.read({ start: "2027-01-02", days: 1 }))).toBe(false);
 	},
 );
+
+it("keeps the confirmed part of a calendar separate from members whose calendars failed", async () => {
+	const list = vi.fn().mockResolvedValue({
+		events: [
+			{
+				title: "架空の用事",
+				start: "2027-01-01 09:00",
+				endExclusive: "2027-01-01 10:00",
+				allDay: false,
+			},
+		],
+		unavailable: ["別の人"],
+		truncated: true,
+	});
+	const tool = calendarTool(
+		{ list },
+		{ list: async () => [] },
+		"group",
+		"今日の予定",
+		now,
+		vi.fn(),
+	);
+	const output = await tool.read({ start: "2027-01-01", days: 1 });
+	expect(tool.unavailable?.(output)).toBe(true);
+	expect(tool.summary?.(output)).toContain("予定を取得できなかった人：別の人");
+	expect(tool.summary?.(output)).toContain("09:00");
+	expect(tool.summary?.(output)).not.toContain("予定はありません");
+});

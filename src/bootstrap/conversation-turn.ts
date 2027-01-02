@@ -70,13 +70,10 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 	let candidates: Candidate[] = [];
 	const assets =
 		env.DB && directed && canReadFamilyData(job, latest.speaker)
-			? assetEvidence(env.DB, store, log, route, latest, purpose)
+			? assetEvidence(env.DB, store, log, route, latest)
 			: undefined;
-	const known = assets?.view
-		? { kind: "read" as const, name: assets.tool.name, args: { view: assets.view } }
-		: knownRequest(purpose);
 	const monthly = assets?.period;
-	const spendingDetail = assets?.detail;
+	const detailRequested = assets?.detail;
 	let loaded: Awaited<ReturnType<NonNullable<typeof assets>["load"]>>;
 	let analysis: Awaited<ReturnType<typeof spendingAdvice>> | undefined;
 	let relatedFacts: string[] = [];
@@ -264,8 +261,8 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 			);
 		}
 	}
-	function researchRows(id: string) {
-		const topic = store.threads.anchor(id);
+	function researchRows() {
+		const topic = route.reference;
 
 		if (!topic) return [];
 		return store.threads.jobs
@@ -510,7 +507,6 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 		const titles = spaceTitles(referencesOnly);
 		const { instructions, planning } = planningPrompts(readOnly, {
 			...route,
-			intent: purpose,
 			advice: route.advice || !!analysis,
 		});
 		const planningInput = context(planning, titles);
@@ -532,7 +528,8 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 				departure: async () =>
 					departure(await briefingSettings(db, job.groupId).load(), latest.text),
 			},
-			known,
+			purpose,
+			preparedRead: assets?.request,
 			settings: purpose === "preferences",
 			readOnly,
 			monthly: !!analysis,
@@ -624,7 +621,7 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 		relatedFacts = selected.filter((f) => f.subject === "family").map((f) => f.text);
 		const quote = followup?.text ?? quoted(job);
 		const now = Date.now();
-		const jobs = researchRows(latest.id);
+		const jobs = researchRows();
 		return (instructions, spaces = []) =>
 			buildContext(
 				snapshot,
@@ -643,7 +640,7 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 								...instructions,
 								'今回は取得済みのカード集計を使う。金額は集計の値と試算だけを使用する。gap=readなら訂正後の集計でfollowupの依頼まで完了する。未確定の公開店名を調べると分類を進められる場合、まずsearch_webを引数なしで1回だけ呼ぶ。対象の選択は自動。分類提案や仮の残額を答える場合は {"estimate":true,"recommendations":[{"id":0,"category":"候補または保留","reason":"判断の根拠","include":true}]} のJSONのみ。idは今回のshopsから選ぶ。家族の記憶に業種や品目があれば優先し、既存の提案と今回の補足を照合し、仮に分類する分だけinclude=true、保留はfalse。estimateは残額の試算が必要なときだけtrue。説明は過去に示した案と出典を照合し、候補や保留にした具体的な理由を示す。試算中の補足なら前案と合わせてincludeを更新しestimate=true。金額はアプリで再計算する。',
 							]
-						: spendingDetail
+						: detailRequested
 							? [...instructions, monthlyReadPrompt]
 							: instructions,
 				},
@@ -662,19 +659,6 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 			return rateLimited;
 		},
 	};
-}
-function knownRequest(purpose: AcceptedTurn["purpose"]) {
-	switch (purpose) {
-		case "tools":
-		case "schedule_tools":
-		case "memories":
-		case "forget":
-		case "leave_home":
-		case "help":
-		case "draft":
-		case "finish":
-			return { kind: purpose };
-	}
 }
 function unsupportedSearchStatus(text: string) {
 	return /(?:Web検索|ウェブ検索|新しい検索|検索機能|検索サービス)(?:が|は|を)?(?:今は|現在|一時的に|今なら|今であれば|利用|使用|実行|使え|使える|復旧|でき|出来|停止|障害|不具合|不可能|可能){1,6}(?:ません|ない|なかった|ます|しました|です|中)/iu.test(

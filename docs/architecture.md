@@ -79,7 +79,7 @@ applicationはLINE APIもWorkersのBindingsも知らず、portsの契約だけ�
 署名検証器と返信処理はbootstrapからrouterへ注入する。
 依存方向は[dependency-cruiser](../.dependency-cruiser.cjs)で検査する。ツールの定義と入力スキーマは実行処理に依存しない。仕事の実行処理には読み取り関数を注入し、予定変更や改善実行への直接依存を禁止する。
 
-家族DOが会話単位の状態と排他制御を持つ。回答の計画は `conversation-planner.ts`、LINEで確定した操作は `line-operations.ts`、記憶の整理は `conversation-memory.ts`、通知配信は `family-notifications.ts` が担当する。LINEとMCPの操作範囲は[ツール対応表](conversation-threads.md#ツール)、承認と再開は[仕事と資料](jobs.md)を参照。
+家族DOが会話単位の状態と排他制御を持つ。[受付で文脈と目的を確定](adr/0081-conversation-turn.md)するのは `accept-turn.ts`、回答に必要な依存の組み立ては `conversation-turn.ts`、ツールの選択と実行計画は `run-agent.ts`、LINEで確定した操作は `line-operations.ts`、記憶の整理は `conversation-memory.ts`、通知配信は `family-notifications.ts` が担当する。LINEとMCPの操作範囲は[ツール対応表](conversation-threads.md#ツール)、承認と再開は[仕事と資料](jobs.md)を参照。
 coreは他層や外部パッケージに依存しない。domainはcoreを参照できる。
 
 ## LINEの処理

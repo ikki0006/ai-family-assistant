@@ -1,5 +1,7 @@
 # くろひつじの会話エージェント設計
 
+> 会話処理の置換前に作成した資料です。現在の役割分担は[ADR-0081](adr/0081-conversation-turn.md)を参照してください。
+
 設計と検証記録　｜　改修前の調査対象は [main 61d50a5・PR #141](https://github.com/ikki0006/ai-family-assistant/tree/61d50a5200103bbe31dba246c99e32a95252c78a)。Ph1〜4を実装し、Ph5で会話評価を追加した。予定・ごみ・天気・おしごとへの一律適用は実モデル評価を待つ。
 
 **結論は、1人の秘書が、必要な事実を確認しながら次の行動を選ぶ設計を維持すること。** 最初の判定に失敗しても、途中で根拠を取り直せるようにする。家族が「調べて」「明細は渡した」と言い直す前に、できるところまで進める。
@@ -29,7 +31,7 @@
 
 ### コード上の原因
 
-- [会話の準備](../src/bootstrap/conversation-planner.ts)の `prepareInquiry` と [家族資産](../src/application/balances/asset-report.ts) の `answerOnly: "direct"` は配信直前に正確な金額を組み立てる。生成途中で集計を観察する手段がない。
+- [会話の準備](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/conversation-planner.ts)の `prepareInquiry` と [家族資産](../src/application/balances/asset-report.ts) の `answerOnly: "direct"` は配信直前に正確な金額を組み立てる。生成途中で集計を観察する手段がない。
 - [モデル実行](../src/infrastructure/ai/gemini-text-generator.ts)の `runTurns` は内部参照を保持するが、検索を選ぶと呼び出しだけを返す。`planDirect` の `searchAnswer(context(instructions), ...)` は検索前の会話から入力を組み直す。Aの情報はここで途切れる。
 - [検索](../src/application/conversation/answer-with-search.ts)は前の返信の箇条書きから店名を再抽出する。表記変更や数字入りの店名で候補が消え得る。過去に家計相談があっただけで、別の公開情報の検索まで店名向けに狭める可能性もある。
 - [回答の配信](../src/bootstrap/family-conversation-agent.ts)で取消・版・二重送信を検査している。一方、必要な参照をしたかの検査は一部に限られる。[実モデル評価](improvements.md)も現在の検索ケースではツール選択までを測る。
@@ -42,7 +44,7 @@
 | --- | --- | --- |
 | 受信 | 最新の発言、メンション、引用、返答待ちの質問 | 明示的な呼びかけか、宛先を推定する発言かを分ける |
 | [話題と意図の判定](../src/application/decisions/routing-context.ts) | 今の発言と、その前の家族・bot合計最大20発言。初回の話題候補は最大8件。文字量に応じて抜粋 | 共有のDecisionsで宛先、話題、依頼の種類、直前の回答との関係などを判定。家族同士の会話を見守る場合は返信しない |
-| [話題の確定](../src/bootstrap/route-thread.ts) | 選んだ話題の履歴・要約、必要なら検索した発言 | 回答用の履歴を組み直す。直近20発言すべてを回答側に渡す保証はない。逆に同じ話題の古い発言も参照できる |
+| [話題の確定](https://github.com/ikki0006/ai-family-assistant/blob/53c2f1989e2795464236f9c590833ca552e0c043/src/bootstrap/route-thread.ts) | 選んだ話題の履歴・要約、必要なら検索した発言 | 回答用の履歴を組み直す。直近20発言すべてを回答側に渡す保証はない。逆に同じ話題の古い発言も参照できる |
 | 回答の準備 | 確定した話題、依頼の種類、取得可能な情報源 | 月次集計の直接回答か、ツールで調べながら答えるか等を選ぶ。ここが話題選びとは別の分岐 |
 | 配信と保存 | 取消・版・確認状態、実際の返信 | 通常の返信はLINE送信成功後に送った本文を保存。過去に定型文だけを記録した箇所は元の本文に戻せない |
 

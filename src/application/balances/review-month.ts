@@ -4,6 +4,7 @@ import { formatJst } from "../../core/jst";
 import { shiftMonth } from "../../domain/assets/spending";
 export type MonthlyTarget = { month: string; view: "spending" | "household" };
 export type ReviewContext = {
+	requested?: string | null | undefined;
 	at: number;
 	check?: Checked;
 	compare?: boolean;
@@ -14,7 +15,7 @@ export type ReviewContext = {
 	resolvedMonth?: string | null | undefined;
 };
 export function reviewMonth(text: string, ctx?: ReviewContext) {
-	const selected = period(text, ctx?.at ?? Date.now());
+	const selected = ctx && "requested" in ctx ? ctx.requested : period(text, ctx?.at ?? Date.now());
 	if (selected !== undefined) return selected;
 	if (ctx?.resolvedMonth !== undefined) return ctx.resolvedMonth;
 	return ctx?.detail ? null : undefined;

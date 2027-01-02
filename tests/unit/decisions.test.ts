@@ -83,7 +83,9 @@ it("uses the same recipient rules for family finance and schedule reads", async 
 		const { intent: finance, ...route } = await routeConversation(input, { decide });
 		if (directed_to_bot === no) expect(route.mode).toBe("observe");
 		decide.mockResolvedValue({ ...result, directed_to_bot, schedule_read: yes });
-		expect(route).toEqual(await routeConversation(input, { decide }));
+		const { need, ...schedule } = await routeConversation(input, { decide });
+		expect(need).toBe(route.mode === "read" ? "schedule" : undefined);
+		expect(route).toEqual(schedule);
 		expect(finance).toBe(route.mode === "read" ? "spending" : undefined);
 	}
 	for (const override of [
@@ -193,6 +195,7 @@ it("routes a confident schedule query to the read tools even with an explicit me
 	const decide = vi.fn().mockResolvedValue({ ...result, schedule_read: yes });
 	expect(await routeConversation({ ...input, passive: false }, { decide })).toEqual({
 		mode: "read",
+		need: "schedule",
 		thread: "internal-thread",
 	});
 });
@@ -405,17 +408,17 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 	const current = {
 		...input,
 		previous: "internal-thread",
-		priorMonthly: true,
+		previousSource: "spending",
 		recent: [message, reply, next],
 	};
 	expect(
-		JSON.parse(decisionRequest({ ...current, priorMonthly: false }).input).monthlyReview,
+		JSON.parse(decisionRequest({ ...current, previousSource: "" }).input).monthlyReview,
 	).toBeUndefined();
 	const answers = {
 		...result,
 		directed_to_bot: yes,
 		intent: { choice: "other", confidence: 1 },
-		relation: { choice: "spending_detail", confidence: 1 },
+		relation: { choice: "detail", confidence: 1 },
 	};
 	const decide = vi.fn().mockResolvedValue(answers);
 	expect(await routeConversation(current, { decide })).toMatchObject({
@@ -423,6 +426,13 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		continued: true,
 	});
 	expect(JSON.parse(decisionRequest(current).input).monthlyReview).toBe(true);
+	expect(
+		await routeConversation({ ...current, previousSource: "household" }, { decide }),
+	).toMatchObject({ intent: "household", mode: "read" });
+	expect(
+		(await routeConversation({ ...current, previousSource: "" }, { decide })).intent,
+	).toBeUndefined();
+
 	expect(
 		JSON.parse(
 			decisionRequest({
@@ -445,12 +455,12 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		mode: "read",
 		approval: true,
 		intent: "spending",
-		spendingDetail: true,
+		detailRequested: true,
 	});
 	decide.mockResolvedValueOnce({ ...answers, relation: { choice: "history", confidence: 1 } });
 	expect(await routeConversation(current, { decide })).toMatchObject({
 		mode: "read",
-		spendingDetail: true,
+		detailRequested: true,
 	});
 	for (const choice of ["history", "answer", "continuation"]) {
 		const relation = { choice, confidence: 1 };
@@ -462,14 +472,14 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		expect(await routeConversation({ ...current, pending }, { decide })).toMatchObject({
 			mode: "read",
 			intent: "spending",
-			spendingDetail: true,
+			detailRequested: true,
 			answered: true,
 		});
 		decide.mockResolvedValueOnce({ ...answers, relation });
 		const planned = await routeConversation({ ...current, pending }, { decide });
 		expect(planned).toMatchObject({
 			mode: choice === "history" ? "read" : "respond",
-			spendingDetail: true,
+			detailRequested: true,
 			answered: true,
 		});
 		expect(planned.intent).toBeUndefined();
@@ -480,7 +490,7 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 	);
 	for (const change of [{ latest: false }, { thread: "another" }, { improvement: true }]) {
 		const held = await routeConversation(
-			{ ...current, priorMonthly: true, pending: { ...pending, ...change } },
+			{ ...current, previousSource: "spending", pending: { ...pending, ...change } },
 			{ decide },
 		);
 		expect(held.intent).toBeUndefined();
@@ -513,7 +523,7 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		{ schedule_read: yes },
 		{ improvement_request: yes },
 		{ directed_to_bot: no },
-		{ relation: { choice: "spending_detail", confidence: 0.8 } },
+		{ relation: { choice: "detail", confidence: 0.8 } },
 		{ intent: { choice: "other", confidence: 0.4 } },
 	]) {
 		decide.mockResolvedValueOnce({ ...answers, ...change });
@@ -526,13 +536,13 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		decide.mockResolvedValueOnce({
 			...answers,
 			intent: { choice: "spending", confidence: 1 },
-			relation: { choice: "spending_detail", confidence: variant === current ? 0.7 : 1 },
+			relation: { choice: "detail", confidence: variant === current ? 0.7 : 1 },
 		});
 		const decision = await routeConversation(variant, { decide });
-		expect(decision).toMatchObject({ mode: "read", tentative: true, spendingDetail: true });
+		expect(decision).toMatchObject({ mode: "read", tentative: true, detailRequested: true });
 		expect(decision.thread).toBeUndefined();
 		expect(
-			reviewMonth(next.text, { at: next.occurredAt, detail: !!decision.spendingDetail }),
+			reviewMonth(next.text, { at: next.occurredAt, detail: !!decision.detailRequested }),
 		).toBeNull();
 	}
 	decide.mockRejectedValueOnce(new Error("timeout"));
@@ -782,7 +792,7 @@ it("distinguishes the recipient of a verified follow-up and connects a goal even
 	const current = {
 		...input,
 		previous: "internal-thread",
-		priorMonthly: true,
+		previousSource: "spending",
 		recent: [
 			message,
 			{
@@ -1157,7 +1167,6 @@ it("accepts a verified repeated read when the answer format is uncertain but the
 		...input,
 		previous: "internal-thread",
 		previousSource: "spending",
-		priorMonthly: true,
 		recent: [
 			message,
 			{ ...message, role: "assistant" as const, id: "answer:prior", text: "前月との比較です" },
@@ -1167,7 +1176,7 @@ it("accepts a verified repeated read when the answer format is uncertain but the
 	const agree = {
 		...result,
 		directed_to_bot: { choice: "assistant", noul: 0.92, confidence: 0.92 },
-		relation: { choice: "spending_detail", confidence: 0.92 },
+		relation: { choice: "detail", confidence: 0.92 },
 		intent: { choice: "spending", confidence: 0.91 },
 		evidence: { choice: "none", confidence: 0.6 },
 	};
@@ -1327,7 +1336,6 @@ it("uses agreement between the selected topic, source and request when only the 
 		...input,
 		previous: "internal-thread",
 		previousSource: "spending",
-		priorMonthly: true,
 		candidates: [
 			{
 				id: "internal-thread",
@@ -1354,33 +1362,33 @@ it("uses agreement between the selected topic, source and request when only the 
 				directed_to_bot: yes,
 				thread: { choice, confidence: 0.97 },
 				intent: { choice: "spending", confidence: 0.99 },
-				relation: { choice: "spending_detail", confidence: 0.72 },
+				relation: { choice: "detail", confidence: 0.72 },
 			}),
 		});
 	expect(await route("t0")).toMatchObject({
 		mode: "read",
 		thread: "internal-thread",
 		approval: true,
-		spendingDetail: true,
+		detailRequested: true,
 	});
 	expect((await route("t0", "none")).thread).toBeUndefined();
 	expect(await route("t0", "card")).toMatchObject({
 		mode: "read",
 		need: "card",
 		thread: "internal-thread",
-		spendingDetail: true,
+		detailRequested: true,
 	});
 	for (const evidence of ["list_tasks", "none"]) {
 		const decision = await route("t0", evidence);
-		expect(decision).toMatchObject({ mode: "read", tentative: true, spendingDetail: true });
+		expect(decision).toMatchObject({ mode: "read", tentative: true, detailRequested: true });
 		expect(decision.thread).toBeUndefined();
 		expect(
-			reviewMonth("5月は？", { at: Date.parse("2031-06-15"), detail: !!decision.spendingDetail }),
+			reviewMonth("5月は？", { at: Date.parse("2031-06-15"), detail: !!decision.detailRequested }),
 		).toBe("2031-05");
 		expect(
 			reviewMonth("その分だけ", {
 				at: Date.parse("2031-06-15"),
-				detail: !!decision.spendingDetail,
+				detail: !!decision.detailRequested,
 			}),
 		).toBeNull();
 	}
@@ -1573,7 +1581,6 @@ it("uses the latest verified purpose only for a compatible supplement", async ()
 		...input,
 		previous: "internal-thread",
 		previousSource: "spending",
-		priorMonthly: true,
 		recent: exchange({ id: "answer:old" }, { id: "now", text: "その分を補足するね" }),
 		candidates: [
 			{
@@ -1790,4 +1797,26 @@ it("binds only the requested subject even when a previous answer or open questio
 	});
 	expect(consult.settingsSource).toBe(true);
 	expect(consult.intent).toBeUndefined();
+});
+
+it("binds a signed choice to its period before applying previous defaults", async () => {
+	const decide = vi.fn();
+	const selected = await routeConversation(
+		{
+			...input,
+			quotedThread: "t",
+			passive: false,
+			recent: [
+				{
+					...message,
+					id: "postback:choice",
+					text: "選択した回答: 5月",
+					occurredAt: Date.parse("2031-06-02"),
+				},
+			],
+		},
+		{ decide },
+	);
+	expect(selected).toMatchObject({ thread: "t", period: "2031-05" });
+	expect(decide).not.toHaveBeenCalled();
 });

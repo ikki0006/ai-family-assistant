@@ -669,9 +669,6 @@ SELECT * FROM turns CROSS JOIN confirmations`,
 			source,
 		);
 	}
-	hasMonthly(thread: string, before: number) {
-		return this.monthly(thread, before, undefined, 1).length > 0;
-	}
 	interrupted(thread: string, current: string, previous?: string) {
 		if (!previous) return true;
 		return (

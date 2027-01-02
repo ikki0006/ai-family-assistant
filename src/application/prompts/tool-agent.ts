@@ -14,7 +14,7 @@ export function planningPrompts(
 	request: {
 		requireApproval?: boolean | undefined;
 		advice?: boolean | undefined;
-		intent?: string | undefined;
+		purpose?: string | undefined;
 	},
 ) {
 	const instructions = readOnly
@@ -25,7 +25,7 @@ export function planningPrompts(
 	if (request.advice) instructions.push(advicePrompt);
 	const planning = [...instructions];
 	if (!readOnly) {
-		if (request.intent === "remember")
+		if (request.purpose === "remember")
 			planning.push(
 				"今回は記憶の依頼。対象と範囲が分かればrememberを使う。textは今回の原文から抜粋し、ルールのtargetは本人が指定した対象の正式名。",
 			);

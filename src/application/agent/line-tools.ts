@@ -34,6 +34,7 @@ export function lineInventory(
 	const inventory: ReadTool[] = [
 		{
 			name: "list_tasks",
+			confirms: "schedule",
 			description: scheduleTools.list_tasks.description,
 			summary: (out) => `タスクは${JSON.parse(out).length}件を確認しました。`,
 			async read() {
@@ -48,6 +49,7 @@ export function lineInventory(
 		},
 		{
 			name: "list_reminders",
+			confirms: "schedule",
 			description: scheduleTools.list_reminders.description,
 			summary: (out) => `通知は${JSON.parse(out).length}件を確認しました。`,
 			async read() {

@@ -14,6 +14,7 @@ export function scheduleReadTools(
 ): ReadTool[] {
 	const tools: ReadTool[] = scheduleReads().map(({ name, description, command }) => ({
 		name,
+		confirms: "schedule",
 		description,
 		summary: (output) => {
 			const data = JSON.parse(output);

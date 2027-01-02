@@ -184,3 +184,52 @@ it("does not deliver deferred evidence for a different request or infer absence 
 	expect(partial.answer).toContain("未確認");
 	expect(partial.answer).not.toContain("全部なし");
 });
+
+it("retains successful inventories even if a required sibling fails first", async () => {
+	const finishRead = vi.fn();
+	const checked = vi.fn().mockResolvedValue("[]");
+	const reply = await verifiedReply(
+		{
+			input: { system: "", messages: [] },
+			requiredRead: ["list_tasks", "list_collections"],
+			finishRead,
+		},
+		"全部なし",
+		[],
+		[
+			{ name: "list_tasks", description: "", read: vi.fn().mockRejectedValue(Error("offline")) },
+			{
+				name: "list_collections",
+				description: "",
+				read: checked,
+				summary: () => "確認済みのリストは0件",
+			},
+		],
+	);
+	expect(checked).toHaveBeenCalledOnce();
+	expect(finishRead).not.toHaveBeenCalled();
+	expect(reply.answer).toContain("リストは0件");
+	expect(reply.answer).toContain("未確認");
+});
+it("does not claim availability based only on a previous message", async () => {
+	const turn = { purpose: "schedule", input: { system: "", messages: [] } };
+	for (const rows of [[], [{ name: "search_conversations", output: "空いていた" }]]) {
+		const reply = await verifiedReply(turn, "終日空きです", rows, []);
+		expect(reply.answer).toContain("未確認");
+		expect(reply.answer).not.toContain("終日空き");
+	}
+});
+
+it("cannot assert availability through a question or an unrelated inventory", async () => {
+	const turn = { purpose: "schedule", input: { system: "", messages: [] } };
+	const unrelated = [{ name: "get_garbage_schedule", output: "[]" }];
+	const reply = await verifiedReply(
+		turn,
+		'{"text":"終日空きです。何時にしますか？","question":true}',
+		unrelated,
+		[],
+	);
+	expect(reply.answer).not.toContain("空きです");
+	expect(reply.answer).toContain("いつの予定");
+	expect((await verifiedReply(turn, "空きです", unrelated, [])).answer).toContain("未確認");
+});

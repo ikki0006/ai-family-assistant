@@ -1,5 +1,7 @@
 # くろひつじの話題選択と作業再開の設計と検証
 
+> 会話処理の置換前に作成した資料です。現在の役割分担は[ADR-0081](adr/0081-conversation-turn.md)を参照してください。
+
 家族LINEの #133 時点を基準にした5段階の変更記録。現在の仕様は[話題別会話](conversation-threads.md)、[家族の資産](family-assets.md)、[自動改善](improvements.md)を参照する。
 
 ## 検証範囲

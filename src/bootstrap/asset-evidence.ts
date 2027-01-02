@@ -6,7 +6,6 @@ import {
 	adjacentMonths,
 	assetPanel,
 	familyAssetQuery,
-	reviewMonth,
 	spendingAdvice,
 	targetMonth,
 	verifiedMonth,
@@ -40,24 +39,25 @@ export function assetEvidence(
 	log: ConversationLog,
 	route: AcceptedTurn,
 	latest: Latest,
-	purpose: string | undefined,
 ) {
+	const { purpose } = route;
 	const at = latest.occurredAt;
-	const implicit = reviewMonth(latest.text, { at }) === undefined;
+	const implicit = route.period === undefined;
 	const period = previousPeriod(route, latest, store, implicit);
 	const origin = implicit && period ? period.origin : latest.id;
 	const group = route.job.groupId;
 	const factsOnly =
 		purpose === "resume_card" ||
 		(!!period &&
-			(purpose === "card" || (purpose === "spending" && !route.advice && !route.spendingDetail)));
-	const detail = route.spendingDetail || !!period || factsOnly;
+			(purpose === "card" || (purpose === "spending" && !route.advice && !route.detailRequested)));
+	const detail = route.detailRequested || !!period || factsOnly;
 	const check = (status: "verified" | "mismatch" | "incomplete") => {
 		if (status === "mismatch") log.trace.mismatch = true;
 		log.trace.result = status;
 	};
 	const context = {
 		at,
+		requested: route.period,
 		check,
 		detail,
 		factsOnly,
@@ -90,7 +90,7 @@ export function assetEvidence(
 	const view = reportView(purpose, latest);
 	return {
 		tool,
-		view,
+		request: view ? { kind: "read" as const, name: tool.name, args: { view } } : undefined,
 		detail,
 		period,
 

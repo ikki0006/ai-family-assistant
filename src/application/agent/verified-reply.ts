@@ -9,6 +9,7 @@ export type SearchPlan = {
 	availability?: { start: string; days: number } | undefined;
 };
 export type ReadEvidence = {
+	confirms?: ReadTool["confirms"];
 	name: string;
 	output: string;
 	summary?: string | undefined;
@@ -19,6 +20,7 @@ export type ReadEvidence = {
 	unavailable?: true;
 };
 export interface ReplyPolicy {
+	purpose?: string | undefined;
 	onRead?: (name: string) => void;
 	input: GenerationInput;
 	requiredRead?: string | readonly string[] | undefined;
@@ -52,7 +54,7 @@ export async function verifiedReply(
 	tools: ReadTool[],
 ) {
 	const names = missingReads(turn.requiredRead ?? replyReference(raw)?.name, evidence);
-	if (!names.length) return checkReply(raw, evidence);
+	if (!names.length) return checkedResponse(turn, raw, evidence);
 	const reference = replyReference(raw);
 	if (!evidence.length && !turn.requiredRead && reference?.args && reference.missing) {
 		const tool = tools.find((t) => t.name === reference.name && t.answerOnly === "direct");
@@ -61,7 +63,19 @@ export async function verifiedReply(
 	if (!turn.finishRead) return unconfirmed;
 	const results = await collect(turn, evidence, tools, names);
 	if (!results) return unconfirmed;
-	return recoverInventory({ ...turn, finishRead: turn.finishRead }, names, results);
+	return (
+		incompleteReply(results) ??
+		recoverInventory({ ...turn, finishRead: turn.finishRead }, names, results)
+	);
+}
+
+function checkedResponse(turn: ReplyPolicy, raw: string, evidence: ReadEvidence[]) {
+	if (turn.purpose !== "schedule" || evidence.some((item) => item.confirms === turn.purpose))
+		return checkReply(raw, evidence);
+	// A model can ask for a date but cannot establish availability by attaching a question.
+	if (parseReplyChoices(raw).question)
+		return { answer: "いつの予定を確認しますか？", question: true, choices: ["今日", "明日"] };
+	return unconfirmed;
 }
 
 export async function selectedRead(tool: ReadTool, args: Record<string, unknown>) {
@@ -88,7 +102,7 @@ async function recoverInventory(
 	if (!pack) return unconfirmed;
 	const raw = await turn.finishRead(pack.input);
 	for (const name of names) log?.evidence?.(name, "included");
-	return checkReply(raw, results);
+	return checkedResponse(turn, raw, results);
 }
 
 function checkReply(raw: string, results: ReadEvidence[]) {
@@ -115,11 +129,19 @@ async function supplement(turn: ReplyPolicy, tool: ReadTool, args?: Record<strin
 	log?.evidence?.(tool.name, "returned");
 	turn.onRead?.(tool.name);
 
+	return readEvidence(tool, output, args);
+}
+export function readEvidence(
+	tool: ReadTool,
+	output: string,
+	args?: Record<string, unknown>,
+): ReadEvidence {
 	return {
 		name: tool.name,
 		output,
-		summary: tool.summary?.(output),
 		args,
+		confirms: tool.confirms,
+		summary: tool.summary?.(output),
 		...(tool.unavailable?.(output) ? { unavailable: true as const } : {}),
 	};
 }
@@ -172,21 +194,20 @@ async function collect(
 		const tool = tools.find((t) => t.name === name && !t.answerOnly);
 		if (!tool) return;
 		const item = await supplement(turn, tool);
-		if (!item) return;
-		results.push(item);
+		results.push(item ?? { name, output: "", unavailable: true });
 	}
 	return results;
 }
 
-// Only summarize successful inventories with trustworthy counts. Do not quote
+// Summaries are built by the tool from verified rows only. Do not quote
 // unchecked model conclusions about availability following a failed source.
 export function incompleteReply(rows: ReadEvidence[]) {
 	if (!rows.some((r) => r.unavailable)) return;
-	const counts = rows.flatMap((r) => (r.summary && !r.unavailable ? [r.summary] : []));
+	const summaries = rows.flatMap((r) => (r.summary ? [r.summary] : []));
 	return {
 		answer: [
 			"必要な情報をすべて取得できませんでした。未取得分の空きや登録の有無は未確認です。",
-			...counts,
+			...summaries,
 		].join("\n"),
 	};
 }

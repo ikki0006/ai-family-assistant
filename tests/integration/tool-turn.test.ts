@@ -3675,7 +3675,8 @@ it("resumes a verified month across a calendar boundary and narrows competing mo
 		["new", "t0", "t0", "t0", "t0", "t0"],
 		false,
 		0,
-		[],
+		// The mock otherwise labels every follow-up as an unrelated request.
+		Array(5).fill("continuation"),
 		Array(6).fill("spending"),
 	);
 });
@@ -4656,7 +4657,7 @@ it.each(conversationCases)("conversation trial %s", async (id, text, goal) => {
 		["new", thread],
 		false,
 		0,
-		goal === "resumeAdvice" ? ["advice"] : [],
+		goal === "resumeAdvice" ? ["advice"] : goal === "resume" ? ["continuation"] : [],
 		[],
 		undefined,
 		needsFor(goal),
@@ -7527,7 +7528,7 @@ it.each([
 			return {
 				...panel,
 				monthlyReview(m, at) {
-					months.push(m);
+					months.push(m ?? "omitted");
 					return panel.monthlyReview(m, at);
 				},
 			};

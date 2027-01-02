@@ -9,7 +9,7 @@ import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
-import { reviewMonth } from "./assets";
+import { reviewMonth, verifiedMonth } from "./assets";
 import type { Bindings } from "./create-app";
 
 import { isBareUrl, messageUrls } from "../application/conversation/message-url";
@@ -306,6 +306,7 @@ export async function routeThread(
 			);
 		return {
 			passive,
+			period: when,
 			photos,
 			recent: snapshot.messages,
 			moreCandidates: all.length > 8,
@@ -358,7 +359,6 @@ export async function routeThread(
 	);
 	const thread = route.thread ?? crypto.randomUUID();
 	const proposal = needsApproval(route);
-	const continues = !!(route.continued || route.answered || effective.quotedMessageId);
 
 	const current = linkRequest(input, route, latest);
 	return locked(async () => {
@@ -367,24 +367,23 @@ export async function routeThread(
 		recordRoute(store, route, effective, input, snapshot, log, env.CF_VERSION_METADATA?.id);
 		if (route.mode === "observe") return observeOnly(store, route, latest.id, thread);
 
-		const { resume, history, context } = await selectedContext(
+		const { messages, context, reference } = await selectedContext(
 			store,
 			route,
 			thread,
-			latest.occurredAt,
+			current,
+			input.period,
+			effective.quotedMessageId ?? recentPush(snapshot),
 			effective.quotedMessageId,
 		);
 		if (!route.photo) threads.assign(latest.id, thread, route.originals);
 		const requireApproval = proposal || threads.needsApproval(thread);
 		return {
 			thread,
-			resume,
 			mode: route.mode,
 			job: effective,
 			notice,
-			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
-			continues,
-			resuming: !!route.thread || !!route.lookup,
+			reference,
 			refersBack: !!(route.refersBack || route.lookup),
 			clarification: route.clarification,
 			asksTarget: route.asksTarget,
@@ -403,7 +402,7 @@ export async function routeThread(
 			snapshot: {
 				...snapshot,
 				...context,
-				messages: combine(history, route, current),
+				messages,
 			},
 		};
 	});
@@ -523,18 +522,54 @@ async function selectedContext(
 	store: SessionConversationStore,
 	route: Route,
 	thread: string,
-	before: number,
+	latest: ConversationSnapshot["messages"][number],
+	period: RoutingInput["period"],
+	notice: string | undefined,
 	quote?: string,
 ) {
-	const resume =
-		route.thread && !route.separate && route.mode !== "suggest"
-			? store.reviews.resume(thread, before, quote)
-			: undefined;
+	const before = latest.occurredAt;
+	// A topic locates history. Only a linked request or a verified reply may supply earlier conditions.
+	const eligible = route.thread && route.mode !== "suggest" && route.continued !== false;
+	const resume = eligible ? store.reviews.resume(thread, before, quote) : undefined;
 	const summary = store.threads.summaryBefore(thread, before);
 	const history = await store.threadHistory(thread, before, undefined, resume);
+	const messages = combine(history, route, latest);
+	const rows = eligible ? store.reviews.monthly(thread, before, quote) : [];
+	const basis = resume?.basis ?? quote ?? precedingExchange(messages)?.reply.id;
+	const targets = eligible && basis ? store.reviews.targets(thread, basis) : [];
+	const linked =
+		eligible &&
+		(route.continued ||
+			route.answered ||
+			quote ||
+			resume ||
+			route.originals?.length ||
+			rows.length ||
+			targets.length);
+	// The same binding supplies the prompt, direct reads and tool reads. A missing or
+	// conflicting reference must not silently become the default for a new request.
+	const reference = linked
+		? {
+				resume,
+				targets,
+				order: basis ? store.reviews.order(thread, quote) : [],
+				notices:
+					!targets.length && notice ? store.threads.noticeTargets(thread, notice, Date.now()) : [],
+				hasReports: rows.length > 0,
+				month:
+					period !== undefined
+						? undefined
+						: inheritedMonth(
+								rows,
+								{ messages },
+								resume,
+								() => !quote && store.reviews.interrupted(thread, latest.id, rows[0]?.source),
+							),
+			}
+		: undefined;
 	return {
-		resume,
-		history,
+		reference,
+		messages,
 		context: {
 			...(resume
 				? {
@@ -544,7 +579,7 @@ async function selectedContext(
 							request: resume.source,
 							purpose: resume.purpose,
 							gap: resume.gap,
-							month: resume.month,
+							month: period === undefined ? (reference?.month?.month ?? null) : period,
 						},
 					}
 				: summary
@@ -552,4 +587,19 @@ async function selectedContext(
 					: {}),
 		},
 	};
+}
+
+function inheritedMonth(
+	rows: ReturnType<SessionConversationStore["reviews"]["monthly"]>,
+	snapshot: Pick<ConversationSnapshot, "messages">,
+	resume: ReturnType<SessionConversationStore["reviews"]["resume"]>,
+	interrupted: () => boolean,
+) {
+	if (!rows.length) return null;
+	// A correction replaces older targets. Other months in the same request still compete.
+	const correction = rows.findIndex((row) => row.corrected === 1);
+	const prior = verifiedMonth(correction < 0 ? rows : rows.slice(0, correction + 1), snapshot);
+	if (!prior || interrupted()) return null;
+	if (resume?.gap === "read" && resume.month && prior.month !== resume.month) return null;
+	return prior;
 }

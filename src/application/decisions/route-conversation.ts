@@ -19,7 +19,6 @@ export type { RoutingInput, ThreadCandidate } from "./routing-context";
 const topicThreshold = 0.8;
 export type Route = {
 	mode: ConversationMode;
-	separate?: true;
 	tentative?: true;
 	correction?: true;
 	external?: keyof typeof externalQuestion.criteria | "unknown" | "review" | "reuse_only";
@@ -72,8 +71,7 @@ function reviewable(input: RoutingInput) {
 	return !!deliveredPair(input);
 }
 
-export function decisionRequest(input: RoutingInput): DecisionRequest {
-	const { candidates, photos = [], pending, previous } = input;
+function threadQuestion({ candidates, photos = [] }: RoutingInput) {
 	const criteria: Record<string, string> = {
 		search: "過去の話を指すが、根拠の発言が足りない。原文を検索",
 		new: "新規の話題",
@@ -91,7 +89,15 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		criteria[`t${i}`] = `threadsのt${i}の続き ${purpose}`.trim();
 	});
 	criteria.ambiguous = "複数の相談が同程度に当てはまり、対象を一つに絞れない";
-	const questions: DecisionRequest["questions"] = {
+	return { type: "choice" as const, instructions: routingQuestions.thread, criteria };
+}
+function requestFor<Q extends DecisionRequest["questions"]>(input: RoutingInput, questions: Q) {
+	const limit = 19900 - contextSize(JSON.stringify(questions));
+	return { questions, input: routingContext(input, monthlyContext(input), limit) };
+}
+export function decisionRequest(input: RoutingInput) {
+	const { pending, previous } = input;
+	const questions = {
 		directed_to_bot:
 			input.passive && (addressedExchange(input) || !!sharedAnswer(input))
 				? replyRecipient
@@ -114,10 +120,21 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		},
 		schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
 		needs_history: { type: "noul", instructions: routingQuestions.needs_history },
-		thread: { type: "choice", instructions: routingQuestions.thread, criteria },
-	};
-	const limit = 19900 - contextSize(JSON.stringify(questions));
-	return { questions, input: routingContext(input, monthlyContext(input), limit) };
+		thread: threadQuestion(input),
+	} satisfies DecisionRequest["questions"];
+	return requestFor(input, questions);
+}
+
+// History can refine which thread supplies context. It does not reopen the request.
+export async function refineTopic(
+	input: RoutingInput,
+	engine: DecisionEngine,
+): Promise<Partial<Route>> {
+	const request = requestFor(input, { thread: threadQuestion(input) });
+	if (JSON.parse(request.input).truncated) return {};
+	const { thread } = await engine.decide(request);
+	if (thread.choice === "ambiguous") return clarifyTopic();
+	return matchThread(input, thread);
 }
 function certain(value: { noul: number; confidence: number }, minimum = 0.95, confidence = 0.9) {
 	return value.noul >= minimum && value.confidence >= confidence;
@@ -179,11 +196,13 @@ function finishDecision(input: RoutingInput, request: DecisionRequest, answers: 
 		route.correction = true;
 	if (
 		route.thread &&
+		route.thread === input.previous &&
+		!input.hasQuote &&
 		!route.continued &&
 		relation?.choice === "independent" &&
 		relation.confidence >= 0.9
 	)
-		route.separate = true;
+		route.continued = false;
 	return route;
 }
 function constrain(route: Route, answers: Answers) {
@@ -1005,6 +1024,7 @@ function resolveFollowup(
 	if (followup) return followup;
 	if (
 		input.pending &&
+		input.period === undefined &&
 		monthlyContext(input) &&
 		(!answers.relation ||
 			answers.relation.confidence < 0.9 ||
@@ -1017,8 +1037,12 @@ function resolveFollowup(
 			...clarifyTopic("支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。"),
 			thread: input.pending.thread,
 		};
-	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
-		return clarifyTopic("どの月の支出を確認しましょうか？");
+	if (
+		input.period === undefined &&
+		answers.relation?.choice === "spending_detail" &&
+		monthlyIntent(response)
+	)
+		return clarifyTopic("どの月の内訳ですか？");
 }
 function clarifyTopic(
 	clarification = "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",

@@ -1715,3 +1715,51 @@ it("only bridges a weak follow-up on the owner's latest delivered question witho
 		expect(route.tentative).toBeUndefined();
 	}
 });
+
+it("resolves only the topic after retrieving history, preserving the original request and restrictions", async () => {
+	const { run, ai } = binding();
+	const initial = {
+		mode: "read" as const,
+		directed: true as const,
+		external: "local" as const,
+		lookup: true,
+		thread: "internal-thread",
+		continued: false,
+		intent: "household" as const,
+	};
+	const resolve = () =>
+		resolveContext(
+			input,
+			initial,
+			createDecisionEngine(ai, "test"),
+			{ generate: async () => "手がかり" },
+			async () => input.candidates,
+		);
+	run.mockResolvedValueOnce(
+		Response.json({ answers: { thread: { choice: "t0", confidence: 1 } } }),
+	);
+	expect(await resolve()).toMatchObject({ ...initial, thread: "internal-thread" });
+	expect(Object.keys(run.mock.calls[0]?.[0].query.questions)).toEqual(["thread"]);
+	run.mockResolvedValueOnce(
+		Response.json({
+			answers: {
+				thread: { choice: "new", confidence: 1 },
+				intent: { choice: "forget", confidence: 1 },
+				external: { choice: "normal", confidence: 1 },
+				relation: { choice: "answer", confidence: 1 },
+			},
+		}),
+	);
+	const fresh = await resolve();
+	expect(fresh).toMatchObject({
+		mode: "read",
+		intent: "household",
+		external: "local",
+		directed: true,
+	});
+	expect(fresh.thread).toBeUndefined();
+	expect(fresh.continued).toBeUndefined();
+	expect(fresh.answered).toBeUndefined();
+	run.mockResolvedValueOnce(Response.json({ answers: {} }));
+	await expect(resolve()).rejects.toThrow();
+});

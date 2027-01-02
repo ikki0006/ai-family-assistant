@@ -1692,3 +1692,34 @@ it("keeps emptied drafts editable without blocking other comparisons, including 
 	expect(await add("2023-05", "青カード", blue, 2, true, 900)).toBe(true);
 	expect((await panel.spending("2023-06")).previous).toBeNull();
 });
+
+it("separates two-month comparisons from optional classification estimates", async () => {
+	const store = assetStore(db, "comparison-only");
+	const at = Date.parse("2031-08-07");
+	const panel = familyAssets(store, () => at);
+	for (const month of ["2031-06", "2031-07"]) {
+		await store.saveSpending({
+			month,
+			version: 0,
+			source: "橙カード",
+			complete: true,
+			entries: Array.from({ length: 12 }, (_, i) => ({
+				day: `${month}-08`,
+				key: `${month}-${i}`,
+				shop: "夕空堂",
+				yen: month === "2031-06" ? 300 : 500,
+			})),
+		});
+	}
+	const text = "7月と6月の利用額を比べて";
+	const result = await consult(panel, "spending", text, undefined, {
+		at,
+		compare: true,
+		detail: true,
+	});
+	expect(result).toContain("6,000円");
+	expect(result).toContain("2,400円");
+	expect(result).not.toContain("ここを分類できれば");
+	const review = await consult(panel, "spending", "7月の支出", undefined, { at, detail: true });
+	expect(review).toContain("ここを分類できれば");
+});

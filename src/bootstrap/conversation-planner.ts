@@ -1178,7 +1178,7 @@ export class ConversationPlanner {
 						throw Error("Weather area changed");
 					if (!webAllowed()) throw Error("External restriction");
 					this.log.tool("search_web");
-					if (forecast) return forecastSource(forecast);
+					if (forecast) return forecastSource(forecast, this.env.DB, job.groupId);
 					return createTavilyWebSearch(key).search(query);
 				},
 			},

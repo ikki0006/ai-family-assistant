@@ -20,12 +20,21 @@ const continuation = z
 	}));
 // Unasked questions confer no authority. Missing requested answers still fail.
 const inactive = { noul: 0, confidence: 0 };
-const resultSchema = (directed: typeof binary | typeof continuation | undefined, passive = true) =>
+const omitted = z
+	.unknown()
+	.optional()
+	.transform(() => inactive);
+const resultSchema = (questions: DecisionRequest["questions"]) =>
 	z.object({
 		answers: z.object({
-			directed_to_bot: directed ?? binary.default(inactive),
-			should_participate: passive ? binary : binary.default(inactive),
-			schedule_read: binary,
+			directed_to_bot:
+				questions.directed_to_bot?.type === "choice"
+					? continuation
+					: questions.directed_to_bot
+						? binary
+						: omitted,
+			should_participate: questions.should_participate ? binary : omitted,
+			schedule_read: questions.schedule_read ? binary : omitted,
 			should_propose_job: binary.optional(),
 			improvement_request: binary.optional(),
 			needs_history: binary.optional(),
@@ -50,16 +59,6 @@ const resultSchema = (directed: typeof binary | typeof continuation | undefined,
 		}),
 	});
 
-const results = {
-	noul: resultSchema(binary),
-	choice: resultSchema(continuation),
-	explicit: resultSchema(undefined, false),
-	decline: resultSchema(binary, false),
-};
-function responseSchema({ directed_to_bot, should_participate }: DecisionRequest["questions"]) {
-	if (should_participate) return results[directed_to_bot?.type ?? "noul"];
-	return directed_to_bot ? results.decline : results.explicit;
-}
 export function createDecisionEngine(
 	ai: Pick<Ai, "gateway">,
 	gatewayId: string,
@@ -95,7 +94,7 @@ export function createDecisionEngine(
 				checkResponse(response, log);
 				const raw = await response.json<{ usageMetadata?: unknown }>();
 				log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
-				return responseSchema(request.questions).parse(raw).answers;
+				return resultSchema(request.questions).parse(raw).answers;
 			} catch (error) {
 				if (signal.aborted) log?.failure("llm_timeout");
 				if (error instanceof z.ZodError || error instanceof SyntaxError)

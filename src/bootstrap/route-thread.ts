@@ -86,7 +86,7 @@ async function decide(
 		},
 	);
 	log.context(result.rounds, !!result.thread);
-	return { ...result, lookup: true, offered: [...offered] };
+	return { ...result, offered: [...offered] };
 }
 function needsApproval(route: Route) {
 	return route.mode === "suggest" || !!route.approval || !!route.lookup || !!route.originals;

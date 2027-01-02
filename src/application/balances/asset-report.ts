@@ -120,8 +120,17 @@ export function assetQuery(
 ): ReadTool {
 	// An explicit pair can also be selected by the read planner when routing
 	// left the user's goal open. Never infer a comparison from two dates alone.
-	const comparison =
-		context && adjacentMonths(latest, context.at) ? { ...context, compare: true } : undefined;
+	const periods = {
+		period_total: context && { ...context, periodTotal: true },
+		compare_periods:
+			context && adjacentMonths(latest, context.at) ? { ...context, compare: true } : undefined,
+	};
+	const comparison = periods.compare_periods;
+	function selectPeriod(view: "period_total" | "compare_periods") {
+		const range = periods[view];
+		if (!range) throw Error("Invalid period");
+		select(() => consult(panel, "spending", latest, observe, range), view);
+	}
 	return {
 		name: "read_family_assets",
 		answerOnly: "direct",
@@ -149,13 +158,8 @@ export function assetQuery(
 			const question = questions.find((v) => v === args.view);
 			if (planAdvice && args.view === "analysis") planAdvice();
 			else if (view) select(async () => assetAnswer(await panel.load(), view));
-			else if (context && args.view === "period_total")
-				select(
-					() => consult(panel, "spending", latest, observe, { ...context, periodTotal: true }),
-					"period_total",
-				);
-			else if (comparison && args.view === "compare_periods")
-				select(() => consult(panel, "spending", latest, observe, comparison), "compare_periods");
+			else if (args.view === "period_total" || args.view === "compare_periods")
+				selectPeriod(args.view);
 			else if (question) select(() => consult(panel, question, latest, observe, context));
 			else throw Error("Invalid asset view");
 			return "家族の資産を確認します。";

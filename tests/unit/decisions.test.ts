@@ -1763,3 +1763,66 @@ it("resolves only the topic after retrieving history, preserving the original re
 	run.mockResolvedValueOnce(Response.json({ answers: {} }));
 	await expect(resolve()).rejects.toThrow();
 });
+
+it("does not replace a clear family request with tentative product feedback", async () => {
+	const answers = {
+		...result,
+		directed_to_bot: yes,
+		improvement_request: { noul: 0.7, confidence: 0.8 },
+	};
+	const decide = vi.fn();
+	for (const choice of ["remember", "preferences", "spending"]) {
+		decide.mockResolvedValue({ ...answers, intent: { choice, confidence: 0.99 } });
+		const route = await routeConversation({ ...input, passive: false }, { decide });
+		expect(route).toMatchObject({ intent: choice, approval: true });
+		expect(route.improvement).toBeUndefined();
+	}
+	for (const choice of ["read_link", "once", "other"]) {
+		decide.mockResolvedValue({ ...answers, intent: { choice, confidence: 1 } });
+		expect(await routeConversation({ ...input, passive: false }, { decide })).toMatchObject({
+			improvement: "ask",
+		});
+	}
+});
+
+it.each(["advice", "answer"])(
+	"keeps restrictions on tentative feedback when resolving %s",
+	async (relation) => {
+		const pending = relation === "answer";
+		const current = {
+			...input,
+			passive: false,
+			previous: "internal-thread",
+			previousSource: "spending",
+			priorMonthly: true,
+			recent: exchange(
+				{ id: "answer:1", text: monthlyHistory },
+				{ id: "more", text: "内訳の扱いを変えたい" },
+			),
+			...(pending
+				? {
+						pending: {
+							thread: "internal-thread",
+							latest: true,
+							improvement: false,
+							text: "どんな扱いにしますか？",
+						},
+					}
+				: {}),
+		};
+		const decide = vi.fn().mockResolvedValue({
+			...result,
+			directed_to_bot: yes,
+			improvement_request: { noul: 0.7, confidence: 0.8 },
+			intent: { choice: pending ? "remember" : "spending", confidence: 0.99 },
+			relation: { choice: relation, confidence: 0.99 },
+			evidence: { choice: pending ? "none" : "analysis", confidence: 0.99 },
+			external: { choice: "normal", confidence: 0.99 },
+		});
+		expect(await routeConversation(current, { decide })).toMatchObject({
+			tentative: true,
+			approval: true,
+			thread: "internal-thread",
+		});
+	},
+);

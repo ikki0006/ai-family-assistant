@@ -112,10 +112,11 @@ export function monthlyReport(data: Data, day: string) {
 import type { AssetResult } from "../../core/diagnostics";
 export function assetQuery(
 	panel: AssetPanel,
-	select: (commit: () => Promise<string>) => void,
+	select: (commit: () => Promise<string>, purpose?: "compare_periods") => void,
 	latest: string,
 	observe?: (result: AssetResult, target?: import("./review-month").MonthlyTarget) => void,
 	context?: import("./review-month").ReviewContext,
+	planAdvice?: () => void,
 ): ReadTool {
 	// An explicit pair can also be selected by the read planner when routing
 	// left the user's goal open. Never infer a comparison from two dates alone.
@@ -124,13 +125,18 @@ export function assetQuery(
 	return {
 		name: "read_family_assets",
 		answerOnly: "direct",
-		description: `${comparison ? "2か月の支出比較・節約額にはcompare_periodsを選ぶ。" : ""}単独照会。店の利用履歴・月別カード明細・内訳spending、家計収支household、目的別の積立確保額・配分allocation、積立計画plan、月の余力を仮定capacity。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。試算は単発expense、毎月積立extra。`,
+		description: `${planAdvice ? "費目確認・見直し・分類理由や提案はanalysisで記憶と照合。" : ""}${comparison ? "2か月の支出比較・節約額にはcompare_periodsを選ぶ。" : ""}単独照会。店の利用履歴・月別カード明細・内訳spending、家計収支household、目的別の積立確保額・配分allocation、積立計画plan、月の余力を仮定capacity。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。試算は単発expense、毎月積立extra。`,
 		parametersJsonSchema: {
 			type: "object",
 			properties: {
 				view: {
 					type: "string",
-					enum: [...views, ...questions, ...(comparison ? ["compare_periods"] : [])],
+					enum: [
+						...views,
+						...questions,
+						...(planAdvice ? ["analysis"] : []),
+						...(comparison ? ["compare_periods"] : []),
+					],
 				},
 			},
 			required: ["view"],
@@ -140,9 +146,10 @@ export function assetQuery(
 			if (!args || Object.keys(args).length !== 1) throw Error("Invalid asset view");
 			const view = views.find((v) => v === args.view);
 			const question = questions.find((v) => v === args.view);
-			if (view) select(async () => assetAnswer(await panel.load(), view));
+			if (planAdvice && args.view === "analysis") planAdvice();
+			else if (view) select(async () => assetAnswer(await panel.load(), view));
 			else if (comparison && args.view === "compare_periods")
-				select(() => consult(panel, "spending", latest, observe, comparison));
+				select(() => consult(panel, "spending", latest, observe, comparison), "compare_periods");
 			else if (question) select(() => consult(panel, question, latest, observe, context));
 			else throw Error("Invalid asset view");
 			return "家族の資産を確認します。";

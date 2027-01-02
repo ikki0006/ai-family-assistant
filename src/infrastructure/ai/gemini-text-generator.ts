@@ -223,7 +223,7 @@ function combineLookup(
 	requests: ModelCall[],
 	allowed: CommandTool[],
 	reads: ReadTool[],
-): AgentResult | undefined {
+): Exclude<AgentResult, { text: string }> | undefined {
 	const search = requests.find((c) => c.name === "search_web");
 	if (!search || !allowed.some((t) => t.name === search.name && !t.singleLookup)) return;
 	const lookup = { name: search.name, args: { ...search.args } };
@@ -244,7 +244,7 @@ function selectedCommand(
 	raw: unknown,
 	allowed: CommandTool[],
 	reads: ReadTool[],
-): AgentResult | undefined {
+): Exclude<AgentResult, { text: string }> | undefined {
 	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
 	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	const call = requests[0];
@@ -269,6 +269,48 @@ function sameLookup(
 		requests.every((r) => r.name === command.name && Object.keys(r.args ?? {}).length === 0)
 	);
 }
+type ReadRequest = { tool: ReadTool; call: ModelCall };
+type DeferredWindow = ReadRequest & { response: { output: string } };
+// A window read would close the tool round. When paired with one prerequisite,
+// resolve that prerequisite alone before an independent, confirmable proposal.
+// No calendar result is available to the model selecting a change.
+function deferredWindow(batch: ReadRequest[], initial: CommandTool[], lookupAllowed: boolean) {
+	if (!lookupAllowed || batch.length !== 2) return;
+	if (!batch.some(({ tool }) => initial.some((cmd) => cmd.afterRead === tool.name))) return;
+	const entry = batch.find(({ tool }) => tool.lookupArgument && tool.answerOnly === true);
+	if (entry)
+		return {
+			...entry,
+			response: {
+				output: `未実行。調査にはsearch_web（独立した追加は同時指定）。${entry.tool.lookupArgument}はサーバーが補う。照会だけなら再指定。`,
+			},
+		};
+}
+function completeLookup(result: Exclude<AgentResult, { text: string }>, pending?: DeferredWindow) {
+	const key = pending?.tool.lookupArgument;
+	if (!key || !pending) return result;
+	const lookup = result.lookup ?? result.call;
+	if (lookup.name !== "search_web" || !pending.call.args)
+		throw new ModelFailure("llm_tool_combination");
+	const supplied = lookup.args[key];
+	if (supplied !== undefined && !sameArguments(supplied, pending.call.args))
+		throw new ModelFailure("llm_tool_combination");
+	lookup.args[key] = pending.call.args;
+	return result;
+}
+function sameArguments(value: unknown, args: Record<string, unknown>) {
+	return (
+		!!value &&
+		typeof value === "object" &&
+		Object.keys(value).length === Object.keys(args).length &&
+		Object.entries(args).every(
+			([key, v]) => Object.hasOwn(value, key) && Reflect.get(value, key) === v,
+		)
+	);
+}
+function offerTools(tools: CommandTool[], diagnostics?: Diagnostics) {
+	for (const tool of tools) diagnostics?.tool?.(tool.name, true);
+}
 async function runTurns(
 	request: (history: unknown[], declarations: CommandTool[]) => Promise<Response>,
 	history: unknown[],
@@ -278,41 +320,66 @@ async function runTurns(
 ): Promise<AgentResult> {
 	let turns = history;
 	let available = tools;
+	let initial = commands;
 	let allowed = commands.filter((t) => !t.afterRead);
 	const seen = new Set<string>();
 	let repaired = false;
+	let postponed: DeferredWindow | undefined;
 	const inputs: string[] = [];
 	function completed(result: AgentResult) {
 		for (const name of inputs) diagnostics?.evidence?.(name, "included");
 		return result;
 	}
-	for (const tool of [...tools, ...allowed]) diagnostics?.tool?.(tool.name, true);
+	offerTools([...tools, ...allowed], diagnostics);
 	// Reads can refine the next lookup. A write can only follow its own initial inventory.
 	for (let round = 0; round < 3; round++) {
 		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
 		const command = selectedCommand(raw, allowed, available);
-		if (command) return command;
+		if (command) return completeLookup(command, postponed);
 		const next = await readCalls(
 			raw,
 			available,
 			allowed,
 			seen,
 			!repaired && round < 2,
+			initial,
 			diagnostics,
 		);
-		if (!next) return completed({ text: readCompletion(raw) });
-		if (next === "repeat") break;
+		initial = [];
+		if (!next && !postponed) return completed({ text: readCompletion(raw) });
+		if (!next || next === "repeat") break;
 		if (next.directReply !== undefined) return { text: next.directReply };
 		repaired ||= "replan" in next;
+		postponed = remainingWindow(postponed, next.postponed, next.names);
 		inputs.push(...next.names);
 		turns = [...turns, ...next.turns];
 		if (next.answerOnly) break;
 		allowed = followupCommands(commands, next.names, round, next.deferred);
 		available = remainingReads(tools, seen);
 	}
+	await finishWindow(postponed, inputs, diagnostics);
 	return completed(finalAnswer(await readResponse(await request(turns, []), diagnostics)));
 }
 
+async function finishWindow(
+	pending: DeferredWindow | undefined,
+	inputs: string[],
+	diagnostics?: Diagnostics,
+) {
+	if (!pending) return;
+	// Discard premature text and complete the original read for the tools-off answer.
+	pending.response.output = await executeRead(pending, diagnostics);
+	diagnostics?.tool?.(pending.tool.name);
+	diagnostics?.evidence?.(pending.tool.name, "returned");
+	inputs.push(pending.tool.name);
+}
+function remainingWindow(
+	previous: DeferredWindow | undefined,
+	current: DeferredWindow | undefined,
+	names: string[],
+) {
+	return previous && !names.includes(previous.tool.name) ? previous : current;
+}
 function finalAnswer(final: unknown): AgentResult {
 	if (calls.parse(final).candidates[0]?.content.parts.some((part) => part.functionCall))
 		throw new ModelFailure("llm_tool_after_read");
@@ -399,6 +466,7 @@ function replanReads(
 	}));
 	return {
 		replan: true,
+		postponed: undefined,
 		turns: [turn, { role: "user", parts }],
 		names: [],
 		deferred: true,
@@ -406,12 +474,23 @@ function replanReads(
 		directReply: undefined,
 	};
 }
+async function executeRead({ tool, call }: ReadRequest, diagnostics?: Diagnostics) {
+	diagnostics?.evidence?.(tool.name, "selected");
+	try {
+		return await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read());
+	} catch {
+		diagnostics?.evidence?.(tool.name, "failed");
+		diagnostics?.failure("conversation_tool_read_failed");
+		throw new Error("Tool read failed");
+	}
+}
 async function readCalls(
 	raw: unknown,
 	tools: ReadTool[],
 	commands: CommandTool[],
 	seen: Set<string>,
 	canRepair: boolean,
+	initial: CommandTool[],
 	diagnostics?: Diagnostics,
 ) {
 	const turn = calls.parse(raw).candidates[0]?.content;
@@ -449,28 +528,27 @@ async function readCalls(
 		validated.some(({ tool }) => tool === deferredLookup)
 	)
 		throw new ModelFailure("llm_unexpected_tool");
+	const later = deferredWindow(validated, initial, lookupAllowed);
 	// The previous responses are already in the model history. Close a repeated
 	// read-only round with a final answer, without replaying the same reads.
 	if (keys.every((key) => seen.has(key))) return "repeat";
-	for (const key of keys) seen.add(key);
-	const active = validated.filter(({ tool }) => tool !== deferredLookup);
-	for (const { tool } of active) diagnostics?.evidence?.(tool.name, "selected");
+	const active = validated.filter(({ tool }) => tool !== later?.tool && tool !== deferredLookup);
 	const parts = await Promise.all(
-		validated.map(async ({ tool, call }) => ({
-			functionResponse: {
-				name: tool.name,
-				...(call.id ? { id: call.id } : {}),
-				response: {
-					output: await (tool.parametersJsonSchema ? tool.read(call.args) : tool.read()).catch(
-						() => {
-							diagnostics?.evidence?.(tool.name, "failed");
-							diagnostics?.failure("conversation_tool_read_failed");
-							throw new Error("Tool read failed");
-						},
-					),
-				},
-			},
-		})),
+		validated.map(async (entry, i) => {
+			const { tool, call } = entry;
+			const key = keys[i];
+			const held = later?.tool === tool;
+			if (!held && key) seen.add(key);
+			const response = held
+				? later.response
+				: {
+						output:
+							tool === deferredLookup ? await tool.read() : await executeRead(entry, diagnostics),
+					};
+			return {
+				functionResponse: { name: tool.name, ...(call.id ? { id: call.id } : {}), response },
+			};
+		}),
 	);
 	for (const { tool } of active) {
 		diagnostics?.tool?.(tool.name);
@@ -481,9 +559,10 @@ async function readCalls(
 			validated[0]?.tool.answerOnly === "direct"
 				? parts[0]?.functionResponse.response.output
 				: undefined,
-		answerOnly: validated.some(({ tool }) => tool.answerOnly),
+		answerOnly: active.some(({ tool }) => tool.answerOnly),
+		postponed: later,
 		turns: [turn, { role: "user", parts }],
 		names: active.map(({ tool }) => tool.name),
-		deferred: active.length !== validated.length,
+		deferred: validated.some(({ tool }) => tool === deferredLookup),
 	};
 }

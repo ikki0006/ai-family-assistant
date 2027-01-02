@@ -312,6 +312,8 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 	const need = evidenceChoice(answers.evidence);
 	if (need) route.need = need;
 	if (need === "consult" || need === "previous_result") route = consultation(route);
+	// Resolving a continuation or pending answer must not remove constraints on this request.
+	if (response.tentative) route = { ...route, tentative: true, approval: true };
 	if (readOnly) return { ...route, mode: "read", approval: true, directed: true };
 	return input.passive ? { ...route, directed: true } : route;
 }
@@ -735,22 +737,30 @@ function responseRoute(
 	intent?: { choice: string; confidence: number },
 ): Route {
 	if (certain(read)) return { mode: "read" };
-	if (improvement && certain(improvement, 0.6, 0.6))
-		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
-	if (intent && intent.confidence >= 0.9) {
-		const choice = Object.keys(intentCriteria).find(
-			(key): key is NonNullable<Route["intent"]> =>
-				key !== "other" && key !== "investigate" && key === intent.choice,
-		);
-		if (choice)
-			return {
-				mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
-					? "respond"
-					: "read",
-				intent: choice,
-			};
-	}
-	return { mode: "respond" };
+	if (improvement && certain(improvement)) return { mode: "respond", improvement: "consult" };
+	const feedback = improvement && certain(improvement, 0.6, 0.6);
+	const choice = confirmedIntent(intent);
+	// Resolve uncertain feedback only with local reads or confirmed settings.
+	if (
+		feedback &&
+		(!choice || !["remember", "preferences", "spending", "household", "memories"].includes(choice))
+	)
+		return { mode: "respond", improvement: "ask" };
+	if (!choice) return { mode: "respond" };
+	return {
+		mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
+			? "respond"
+			: "read",
+		intent: choice,
+		...(feedback ? { tentative: true as const } : {}),
+	};
+}
+function confirmedIntent(intent: Answers["intent"]) {
+	if (!intent || !(intent.confidence >= 0.9)) return;
+	return Object.keys(intentCriteria).find(
+		(key): key is NonNullable<Route["intent"]> =>
+			key !== "other" && key !== "investigate" && key === intent.choice,
+	);
 }
 
 function matchThread(

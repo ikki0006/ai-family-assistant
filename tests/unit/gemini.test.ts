@@ -558,3 +558,92 @@ it("requires text after final evidence and never executes a late tool", async ()
 	expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
 	expect(read).not.toHaveBeenCalled();
 });
+
+it.each(["lookup", "only", "read-only", "change-alone", "text", "indirect", "conflict"])(
+	"orders a prerequisite before an isolated lookup (%s)",
+	async (variant) => {
+		const read = vi.fn().mockResolvedValue("isolated contents");
+		const inventory = vi.fn().mockResolvedValue("available");
+		const { run, ai } = binding(
+			Response.json({
+				candidates: [
+					{ finishReason: "STOP", content: { role: "model", parts: [{ text: "確認済み" }] } },
+				],
+			}),
+		);
+		run.mockResolvedValueOnce(callPacket("window", "inventory"));
+		if (variant === "lookup")
+			run.mockResolvedValueOnce(callPacket("search_web", "change", "window"));
+		if (variant === "only") run.mockResolvedValueOnce(callPacket("window"));
+		if (variant === "text")
+			run.mockResolvedValueOnce(
+				Response.json({
+					candidates: [
+						{ finishReason: "STOP", content: { role: "model", parts: [{ text: "未確認" }] } },
+					],
+				}),
+			);
+		if (variant === "indirect")
+			run
+				.mockResolvedValueOnce(callPacket("memory"))
+				.mockResolvedValueOnce(callPacket("search_web"));
+		if (variant === "conflict")
+			run.mockResolvedValueOnce(
+				Response.json({
+					candidates: [
+						{
+							finishReason: "STOP",
+							content: {
+								role: "model",
+								parts: [
+									{ functionCall: { name: "search_web", args: { availability: { days: 3 } } } },
+								],
+							},
+						},
+					],
+				}),
+			);
+		if (variant === "change-alone") run.mockResolvedValueOnce(callPacket("change"));
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{ system: "test", messages: [{ role: "user", content: "準備の相談" }] },
+			[
+				{
+					name: "window",
+					description: "空き",
+					lookupArgument: "availability",
+					answerOnly: true,
+					parametersJsonSchema: {},
+					read,
+				},
+				{ name: "inventory", description: "一覧", read: inventory },
+				{ name: "memory", description: "記憶", read: async () => "家族" },
+			],
+			[
+				{ name: "search_web", description: "検索" },
+				...(variant === "read-only"
+					? []
+					: [{ name: "change", description: "提案", afterRead: "inventory" }]),
+			],
+		);
+		if (variant === "change-alone" || variant === "conflict") await expect(task).rejects.toThrow();
+		else if (variant === "indirect")
+			expect(await task).toEqual({ call: { name: "search_web", args: { availability: {} } } });
+		else if (variant === "lookup")
+			expect(await task).toEqual({
+				call: { name: "change", args: {} },
+				lookup: { name: "search_web", args: { availability: {} } },
+			});
+		else expect(await task).toEqual({ text: "確認済み" });
+		expect(inventory).toHaveBeenCalledOnce();
+		expect(read).toHaveBeenCalledTimes(
+			["lookup", "change-alone", "indirect", "conflict"].includes(variant) ? 0 : 1,
+		);
+		if (variant !== "read-only" && variant !== "text")
+			expect(JSON.stringify(run.mock.calls[1]?.[0].query)).not.toContain("isolated contents");
+	},
+);

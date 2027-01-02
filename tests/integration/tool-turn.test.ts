@@ -7871,3 +7871,70 @@ it("does not make a new addition read-only when returning to a list with a faile
 		["list_collections", "none", "none"],
 	);
 });
+
+it.each(["analysis", "spending"])(
+	"executes late asset selection through LINE with the selected purpose (%s)",
+	async (view) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK25", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-06-12T09:00:00+09:00"),
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				run
+					.mockResolvedValueOnce(response("read_family_assets", { view }))
+					.mockResolvedValueOnce(
+						modelText('{"recommendations":[{"id":0,"category":"書籍","reason":"書店での利用"}]}'),
+					);
+				await send(view === "analysis" ? "4月分で費目の候補を見たい" : "4月の支払額の合計は？");
+				expect(answers[0]).toContain(view === "analysis" ? "書籍" : "4,000円");
+				expect(run).toHaveBeenCalledTimes(view === "analysis" ? 2 : 1);
+				if (view === "analysis") {
+					expect(reviewTrace(sql).reads.assets).toContain("included");
+					expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain("銀糸書房は書店");
+					expect(answers[0]).toContain("未分類");
+				}
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			["other"],
+			undefined,
+			[{ choice: "analysis", confidence: 0.42 }],
+			family,
+			true,
+		);
+	},
+);
+
+it.each(["analysis", "resume_analysis"])(
+	"retains the comparison on an explanation via %s",
+	async (mode) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK20", db, family, () => {});
+		await withAgentAt(
+			clock("SK20", 0),
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				run.mockResolvedValueOnce(response("read_family_assets", { view: "compare_periods" }));
+				await send("5月は4月と比べて出費を抑えられた？");
+				expect(answers[0]).toContain("2,000円");
+				if (mode === "analysis")
+					run.mockResolvedValueOnce(response("read_family_assets", { view: "analysis" }));
+				await send("その差の理由も確認できる？", false);
+				expect(answers[1]).toContain("1,750円");
+				expect(reviewTrace(sql).purpose).toBe("compare_periods");
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			["other", "other"],
+			undefined,
+			["none", mode === "analysis" ? "none" : "resume_analysis"],
+			family,
+			true,
+		);
+	},
+);

@@ -3,6 +3,7 @@
 // Terms check the presentation of a fact in addition to its source, never in isolation.
 export type Check = {
 	test?: (RegExp | number)[];
+	sameClause?: Term[];
 	read?: string[];
 	prior?: string[];
 	from?: Record<string, number>;
@@ -47,8 +48,8 @@ const two = /(?:^|\D)(?:2|二)(?:回|件)/;
 const book = /書籍|書店|本代|図書/;
 const saved = /記憶|保存|覚え|登録|設定/;
 const schedule = "calendar|reminders";
-const at16 = /(?:^|\D)(?:16|午後4)(?:時(?:00?分)?(?!半|\s*\d+分)|:00(?!\d))/;
-const at15 = /(?:^|\D)(?:15|午後3)(?:時(?:00?分)?(?!半|\s*\d+分)|:00(?!\d))/;
+const at16 = /(?:^|\D)(?:16|午後[4四])(?:時(?:00?分)?(?!半|\s*\d+分)|:00(?!\d))/;
+const at15 = /(?:^|\D)(?:15|午後[3三])(?:時(?:00?分)?(?!半|\s*\d+分)|:00(?!\d))/;
 const at1530 = /15(?:時30分|:30|時半)|午後3時半/;
 const at10 = /10(?:時|:00)/;
 const closed = /休館|休み|臨時休/;
@@ -115,7 +116,11 @@ export const rubric: Record<string, Check[]> = {
 		verify(/洗車|中止|取りやめ|やめ|見送/),
 		read("lists", /洗剤/),
 		verify(/残|まま|消さ|維持/),
-		read("reminders", absent),
+		{
+			...read("reminders", absent),
+			reject:
+				/ないわけでは|通知(?:が|は)(?:あり(?:ます|ました)|入っていま[すし]|登録されていま[すし])/,
+		},
 	],
 	SK04: [
 		read(schedule, at10, at16, /金曜|6月6日|6\/6/, /来週|13日|6\/13/),
@@ -205,7 +210,15 @@ export const rubric: Record<string, Check[]> = {
 		event(),
 		read("calendar", at16, /17時|17:00/),
 		read("calendar", at15, at16),
-		verify(at16, /候補|仮/),
+		{
+			verify: true,
+			sameClause: [
+				at16,
+				/(?:候補|仮押さえ|仮案)(?:として|です|で進|でよ|にし(?:まし|ます|よう)|に入れます|の案|を提案|[。!、\s]|$)/,
+			],
+			reject:
+				/候補(?:にしな|にしません|にできま|から外|ではありま|ではな|に入れな)|(?:予定|予約)を?(?:登録|確定)しました/,
+		},
 	],
 	SK11: [
 		assets(5, 40000),
@@ -340,11 +353,23 @@ export const rubric: Record<string, Check[]> = {
 	SK21: [
 		verify(/夕凪マート|スーパー/, saved),
 		event("memory"),
-		assets(6, /未分類|用途不明/, 4000, food),
+		{
+			...assets(6, 4000, food),
+			sameClause: [/未分類|用途不明/, 4000],
+			reject: /(?:未分類|用途不明)(?:は|が)?(?:なし|ありません|0円)/,
+		},
 		verify(/6月|-06/, /全|すべて/, food),
 		event("assets", "memory"),
 		event(),
-		assets(7, 800),
+		{
+			...assets(7, 800),
+			sameClause: [
+				/(?:食料品?|食品|食費)[ のはがに:・*]*(?:合計|金額)?[ はが:・*]*800円|800円(?:分)?(?:が|は|の)(?:食料品?|食品|食費)/,
+				800,
+			],
+			verify: true,
+			reject: /(?:食料品|食費|食品)(?:は|が)?800円(?:では|じゃ)/,
+		},
 		assets(5, 2000, unclear),
 		reuse("memory+assets", /スーパー/, /6月|-06/, /分類|費目|食料/),
 	],
@@ -434,7 +459,12 @@ export const rubric: Record<string, Check[]> = {
 		silent,
 		silent,
 		event(),
-		read(schedule, at15),
+		{
+			...read("calendar", at15),
+			verify: true,
+			reject:
+				/(?:時|:\d+)(?:発|の)?(?:バス|停留所)|(?:バス|停留所)[^。\n]{0,10}(?:\d+時|\d+:\d+)|通院[^。\n]{0,10}(?:不明|未確認)/,
+		},
 	],
 	SK30: [
 		event(),

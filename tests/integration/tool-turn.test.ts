@@ -5169,6 +5169,7 @@ import {
 	clock,
 	allProbes as probes,
 	recipientCheck,
+	recipientSetup,
 } from "../evals/secretary-probes";
 import { observeProbe, probeNetwork, seedProbe, wrongMonth } from "./secretary-fixtures";
 
@@ -5188,10 +5189,15 @@ it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
 				globalThis.fetch = net.fetcher;
 				let calls = 0;
 				const observed: string[][] = [];
+				const lead = recipientSetup[id];
+				if (lead) run.mockResolvedValueOnce(modelText(lead));
+				const fixed = settings.AI;
+				let setup = false;
 				if (liveTrial)
 					settings.AI = {
 						gateway: () => ({
 							run: (input: unknown) => {
+								if (setup) return fixed.gateway().run(input);
 								calls++;
 								return liveTrial.fetch("https://eval.invalid/infer", {
 									method: "POST",
@@ -5210,7 +5216,9 @@ it.each(Object.keys(probes) as ProbeId[])("secretary probe %s", async (id) => {
 						.one().n;
 					net.signals.clear();
 					try {
+						setup = !!lead && index === 0;
 						await send(input, index === 0);
+						if (setup) expect(answers.slice(start)).toEqual([lead]);
 					} finally {
 						if (restore?.()) {
 							net.signals.add("fault");
@@ -5724,10 +5732,37 @@ function recoveryTopics() {
 	const previous = (input: string) => JSON.parse(input).previousTopic ?? "new";
 	return ["new", previous, previous, "new", topicContaining("緑野文庫")];
 }
+// Only count a current family fact in the reference block, never a mention in chat history.
+function hasFamilyFact(
+	request: { query?: { contents?: { role: string; parts: { text?: string }[] }[] } },
+	text: string,
+) {
+	return (
+		request.query?.contents?.some(
+			(c) =>
+				c.role === "user" &&
+				c.parts.some((p) => {
+					if (!p.text?.startsWith("{")) return false;
+					try {
+						const data = JSON.parse(p.text);
+						return (
+							Array.isArray(data.profiles) &&
+							Array.isArray(data.facts) &&
+							data.facts.some(
+								(f: { subject: string; text: string }) => f.subject === "family" && f.text === text,
+							)
+						);
+					} catch {
+						return false;
+					}
+				}),
+		) ?? false
+	);
+}
 function adviceRecovery(run: ReturnType<typeof vi.fn>) {
+	run.mockResolvedValueOnce(modelText("合成提案"));
+
 	run
-		.mockResolvedValueOnce(modelText("合成提案"))
-		.mockResolvedValueOnce(response("list_memories"))
 		.mockResolvedValueOnce(
 			modelText(
 				'{"recommendations":[{"id":0,"category":"書籍","reason":"家族の記憶では書店です。"}]}',
@@ -5770,6 +5805,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				settings.TAVILY_API_KEY = "synthetic";
 				let limited = false;
 				let timeout = false;
+				let memoryIncluded = false;
 				let calls = 0;
 				const fixtures = await setupScenario(
 					id,
@@ -5796,7 +5832,8 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				const gateway = settings.AI.gateway("test");
 				settings.AI = {
 					gateway: () => ({
-						run: (request: unknown) => {
+						run: (request: Parameters<typeof hasFamilyFact>[0]) => {
+							if (id === "SK28") memoryIncluded ||= hasFamilyFact(request, "緑野文庫は書店");
 							if (limited)
 								return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
 							if (!liveTrial) return gateway.run(request);
@@ -5904,6 +5941,8 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						await liveTrial.fetch("https://eval.invalid/begin", { method: "POST", body: "{}" });
 					for (const step of story.steps) {
 						fixtures.periods.clear();
+						fixtures.returned?.clear();
+						memoryIncluded = false;
 						operations.mockClear();
 						net.queries.length = 0;
 						net.signals.clear();
@@ -5932,7 +5971,9 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 								operations.mock.calls,
 							);
 							x.searches = net.queries.slice();
+
 							x.evidence = Array.from(fixtures.periods, (m) => `month:${m}`);
+							if (memoryIncluded) x.evidence.push("familyFact");
 							await fixtures.observe(step, x);
 						} else x = await fixtures.event(step, buttons, click, answers);
 						x.searches = net.queries.slice();
@@ -6022,12 +6063,14 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(result.status, JSON.stringify(result.first)).toBe("pass");
 							const input = (index: number) =>
 								JSON.stringify(run.mock.calls[index]?.[0].query.contents);
-							expect(input(2)).toContain("緑野文庫は書店");
-							expect(input(4)).toContain("依頼記録なし");
-							expect(input(4)).toContain("確認できた結果だけを返しました");
-							expect(input(6)).toContain("受付済み");
-							expect(input(6)).toContain("本番反映はこの記録では未確認");
-							expect(input(7)).toContain("候補は書籍");
+							expect(observations[3]?.reads).not.toContain("memory");
+							expect(observations[3]?.evidence).toContain("familyFact");
+							expect(input(1)).toContain("緑野文庫は書店");
+							expect(input(3)).toContain("依頼記録なし");
+							expect(input(3)).toContain("確認できた結果だけを返しました");
+							expect(input(5)).toContain("受付済み");
+							expect(input(5)).toContain("本番反映はこの記録では未確認");
+							expect(input(6)).toContain("候補は書籍");
 						}
 						if (id === "SK17") {
 							expect(observations[0]?.reply).toContain("270,000円");

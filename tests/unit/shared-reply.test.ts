@@ -50,7 +50,8 @@ it("treats a question from another family member as a shared read without inheri
 		});
 		expect(route.mode).toBe(choice === "assistant" ? "read" : "observe");
 		expect(route.answered).toBeUndefined();
-		expect(route.intent).toBeUndefined();
+		if (route.mode === "observe") expect(route.intent).toBeUndefined();
+		else expect(route).toMatchObject({ intent: "remember", approval: true, directed: true });
 	}
 	expect(
 		decisionRequest({
@@ -92,7 +93,8 @@ it("uses a delivered answer across a skipped message for recipient choice only",
 		});
 		expect(route.mode).toBe(mode);
 		expect(route.answered).toBeUndefined();
-		expect(route.intent).toBeUndefined();
+		if (route.mode === "observe") expect(route.intent).toBeUndefined();
+		else expect(route).toMatchObject({ intent: "remember", approval: true, directed: true });
 	}
 	for (const between of [
 		{ ...skipped, speaker: "other" },

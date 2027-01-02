@@ -3,7 +3,7 @@ import { type Reminder, formatJst, nextOccurrence } from "./recurrence";
 // Whole JST calendar days, including both endpoints. A period never repeats by itself.
 export type Period = { from: string; through: string };
 export type Pause = Period & { target: string; label: string };
-export function validDay(day: unknown): day is string {
+function validDay(day: unknown): day is string {
 	return (
 		typeof day === "string" &&
 		/^\d{4}-\d\d-\d\d$/u.test(day) &&
@@ -25,15 +25,6 @@ function matchingPause(periods: Pause[], r: Reminder) {
 		(p) => p.target === `reminder/${r.id}` && p.label === r.title && covers(p, day),
 	);
 }
-export function shiftDay(day: string, by: number) {
-	return new Date(Date.parse(day) + by * 86400000).toISOString().slice(0, 10);
-}
-export function daysIn(period: Period) {
-	const days = [];
-	for (let d = period.from; d <= period.through; d = shiftDay(d, 1)) days.push(d);
-	return days;
-}
-
 export function onBreak(r: Reminder, periods: Pause[]) {
 	return r.kind !== "once" && !!matchingPause(periods, r);
 }

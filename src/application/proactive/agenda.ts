@@ -11,7 +11,7 @@ export type DaySource =
 	| "get_garbage_schedule";
 type Item = { time: string; label: string; source: DaySource };
 type CalendarPage = Awaited<ReturnType<FamilyCalendar["list"]>>;
-export interface Agenda {
+interface Agenda {
 	day: string;
 	calendar: CalendarPage | null;
 	notifications: Reminder[];

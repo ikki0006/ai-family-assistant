@@ -1,4 +1,4 @@
-export type ReleaseStats = {
+type ReleaseStats = {
 	release: string;
 	evaluated: number;
 	missed: number;

@@ -25,7 +25,7 @@ export interface ReplyPolicy {
 }
 
 // Only application-issued tool names can support an absence claim. No free-form text triggers.
-export const inventories = [
+const inventories = [
 	"list_tasks",
 	"list_reminders",
 	"get_garbage_schedule",

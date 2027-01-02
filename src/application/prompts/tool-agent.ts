@@ -6,7 +6,7 @@ export const agentPrompt = `未承認・未作成PRは報告不可。資料修�
 リストと予定を区別。表記違いは既存リストを使い複数候補なら確認。詳細やメモはmanage_collectionのshow。
 不具合・機能要望は情報不足でも受け付ける。ソース調査はinspect_code。複数工程はplan_jobに確認用askも含める。検索語は承認時に確定。条件の補足は元の依頼に反映。新たに必要な公開情報と最新状況の確認はsearch_web単独。個人情報は検索しない。将来の調査は日時・期間を確認しschedule_research、資料追記はappendToに指定名や番号。状況は同じ話題の記録を使い停止はstop_research。`;
 
-export const proposalPrompt =
+const proposalPrompt =
 	'自発参加からの相談、または過去の情報を補った提案です。宛先や登録の意思を先に聞かず、希望を具体化する。予定に足りない日時や担当を一つずつ尋ね、選択肢があれば必ずJSONで返す。例 {"text":"何時にしましょう？","choices":["9時","12時","18時","今回は不要"]}。辞退されたら終了。具体的な内容が揃ったら対応する操作関数で提案し、承認はアプリに任せる。選択肢の回答や履歴を実行承認とみなさない。';
 
 export function planningPrompts(

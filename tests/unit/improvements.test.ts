@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	handleImprovement,
-	isImprovementRequest,
+	improvementSpecification,
 } from "../../src/application/improvements/handle-improvement";
 import type {
 	Improvement,
@@ -99,11 +99,12 @@ it("parses a contextual proposal but cannot turn it into an approved execution",
 });
 
 it("routes explicit changes and requests quoting a bot proposal, never ordinary agreement alone", () => {
-	expect(isImprovementRequest("改善：選択肢の表示を直す")).toBe(true);
-	expect(isImprovementRequest("表示を修正してPRを上げて")).toBe(false);
-	expect(isImprovementRequest("お願い。選択肢が見えない")).toBe(false);
-	expect(isImprovementRequest("承認してPR作成")).toBe(false);
-	expect(isImprovementRequest("お願い")).toBe(false);
-	expect(isImprovementRequest("お願いしません")).toBe(false);
-	expect(isImprovementRequest("キャンセル")).toBe(false);
+	expect(improvementSpecification("改善：選択肢の表示を直す")).toBe("選択肢の表示を直す");
+	expect(improvementSpecification("「改善：表示を直す」")).toBe("表示を直す");
+	expect(improvementSpecification("表示を修正してPRを上げて")).toBeNull();
+	expect(improvementSpecification("お願い。選択肢が見えない")).toBeNull();
+	expect(improvementSpecification("承認してPR作成")).toBeNull();
+	expect(improvementSpecification("お願い")).toBeNull();
+	expect(improvementSpecification("お願いしません")).toBeNull();
+	expect(improvementSpecification("キャンセル")).toBeNull();
 });

@@ -1,8 +1,7 @@
+import { type GarbageSchedule, collectionDays } from "../../domain/reminders/collection";
 import { eventTime } from "../../domain/reminders/event-time";
 import type { Reminder } from "../../domain/reminders/recurrence";
 import { describeRecurrence, formatJst } from "../../domain/reminders/recurrence";
-import type { GarbageSchedule } from "../ports/garbage-schedule";
-import { collectionDays } from "../reminder/garbage-reminder";
 import { contextSize } from "./build-context";
 
 function eventContext(r: Reminder) {

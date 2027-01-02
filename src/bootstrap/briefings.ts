@@ -29,6 +29,7 @@ import { fingerprint } from "../infrastructure/privacy/fingerprint";
 import { prepareFinance } from "./asset-briefing";
 import { assetBriefing } from "./assets";
 import { collectionStore } from "./collection-check";
+import { recordNotice } from "./family-notifications";
 import { canOffer, offerJob } from "./suggest-job";
 
 import {
@@ -351,16 +352,11 @@ async function send(
 				: undefined;
 	const sender = createLinePushSender(token, fetch, diagnostics, async (id, text) => {
 		ctx.replies.link(buttons, `push:${id}`);
-		await store.appendAssistant(
-			`push:${id}`,
-			text,
-			Date.now(),
-			id,
-			subjectOf(choice)?.thread,
-			undefined,
-			selected,
-		);
-		store.threads.linkNotice(id, notice.day, notice.sources);
+		await recordNotice(store, id, text, {
+			...notice,
+			thread: subjectOf(choice)?.thread,
+			proposal: selected,
+		});
 		const revision =
 			choice?.kind === "revision"
 				? choice.ref

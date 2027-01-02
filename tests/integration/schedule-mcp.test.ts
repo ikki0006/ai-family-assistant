@@ -16,7 +16,7 @@ import moneytreeIdMigration from "../../migrations/0020_moneytree_account_id.sql
 import balanceVersion from "../../migrations/0021_balance_account_version.sql?raw";
 import weeklySettings from "../../migrations/0022_weekly_asset_suggestions.sql?raw";
 import { getHealth } from "../../src/application/health/get-health";
-import { manageReminders } from "../../src/application/reminders/manage-reminders";
+import { executeReminder } from "../../src/application/reminders/manage-reminders";
 import { manageTasks } from "../../src/application/tasks/manage-tasks";
 import { assetPanel } from "../../src/bootstrap/assets";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
@@ -185,8 +185,8 @@ it("only exposes the two schedule lists in read-only mode and excludes private t
 	}
 });
 it("shares LINE reminders, checks versions, and leaves scheduled delivery to the same repository", async () => {
-	await manageReminders(repo, group, "line-item", { action: "create", ...entry }, Date.now());
-	await manageReminders(
+	await executeReminder(repo, group, "line-item", { action: "create", ...entry }, Date.now());
+	await executeReminder(
 		repo,
 		"other",
 		"hidden",
@@ -216,9 +216,9 @@ it("shares LINE reminders, checks versions, and leaves scheduled delivery to the
 			(await c.callTool({ name: "list_reminders", arguments: {} })).structuredContent,
 		).toMatchObject({ ok: true });
 		expect(await repo.due(group, Date.parse(at))).toHaveLength(2);
-		expect(await manageReminders(repo, group, "list", { action: "list" }, Date.now())).toContain(
-			"変更後",
-		);
+		expect(
+			(await executeReminder(repo, group, "list", { action: "list" }, Date.now())).text,
+		).toContain("変更後");
 		for (const [i, op] of ["pause", "resume", "delete"].entries())
 			await call(c, "change_reminder", { ...target, key: `change-key-${i}`, version: 2 + i, op });
 		expect((await repo.list(group)).map((r) => r.title)).toEqual([entry.title]);

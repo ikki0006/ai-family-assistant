@@ -1,6 +1,6 @@
 import type { FamilyProfile, FamilyProfiles } from "../ports/family-profiles";
 
-export type ProfileCommand =
+type ProfileCommand =
 	| { type: "list" | "remove" | "clear" }
 	| { type: "confirm"; version: number }
 	| { type: "register"; names: string[] };

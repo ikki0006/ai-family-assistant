@@ -39,7 +39,7 @@ function serialize(
 	};
 }
 
-export interface ConversationReferences {
+interface ConversationReferences {
 	facts: readonly unknown[];
 	profiles: readonly unknown[];
 	quotedBotMessage?: string;
@@ -96,7 +96,7 @@ function reserveExchange(window: ContextWindow, turns: Turn[], quote?: string) {
 	window.take(previous.at(-1), reserve);
 }
 
-export interface ContextOptions {
+interface ContextOptions {
 	instructions?: string[];
 	required?: string | undefined;
 	jobs?: readonly unknown[];

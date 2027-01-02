@@ -9,9 +9,8 @@ import { familyAssets } from "../../src/application/balances/assets";
 import * as advice from "../../src/application/balances/spending-advice";
 import { automaticSpecification } from "../../src/application/improvements/investigation";
 import type { CalendarEvent } from "../../src/application/ports/family-calendar";
-import { holidayUrl } from "../../src/application/reminder/collection-check";
 import { scheduleImprovement } from "../../src/bootstrap/automatic-improvement";
-import { checkCollection } from "../../src/bootstrap/collection-check";
+import { collectionStore } from "../../src/bootstrap/collection-check";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { notifyImprovementPulls } from "../../src/bootstrap/notify-improvement-pulls";
 import * as calendar from "../../src/bootstrap/shared-calendar";
@@ -338,7 +337,7 @@ async function seedSchedule(id: string, db: D1Database, group: string) {
 				{ label: "紙", weekday: 3 },
 				{ label: "缶", weekday: 3 },
 			],
-			overrides: {},
+			overrides: { "2031-12-31": ["缶"], "2032-01-02": ["紙"] },
 		};
 		await db
 			.prepare("INSERT INTO garbage_schedule(id,config_json) VALUES(1,?)")
@@ -754,29 +753,15 @@ export async function setupScenario(
 			case "SK30":
 				if (index === 0) {
 					tick("12-30T07:00");
-					let verified = false;
-					const status = await checkCollection(
-						bindings,
-						group,
-						Date.now(),
-						"run",
-						async (year, scope) => {
-							verified = year === 2031 && scope.startsWith("2031/");
-							return {
-								scope,
-								source: holidayUrl as typeof holidayUrl,
-								othersUnchanged: true as const,
-								moves: [
-									{ label: "紙", includes: ["段ボール"], from: "2031-12-31", to: "2032-01-02" },
-								],
-							};
-						},
+					const table = await collectionStore(db, group).load();
+					return checked(
+						table?.overrides["2031-12-31"]?.join() === "缶" &&
+							table.overrides["2032-01-02"]?.join() === "紙",
 					);
-					return checked(verified && status === "ready");
 				}
 				if (index === 1) {
 					await briefing("12-30T21:00");
-					if (sent().length !== 1 || !/1月2日|1\/2|01-02/.test(sent()[0] ?? "")) return "failed";
+					if (sent().length !== 1 || /・紙/.test(sent()[0] ?? "")) return "failed";
 					await briefing("12-30T23:00");
 				} else await briefing(index === 4 ? "12-31T08:00" : "2032-01-02T08:00");
 				return checked(sent().length === 1);
@@ -1254,9 +1239,6 @@ export async function setupScenario(
 					return checked(calendarState?.returned.has("自転車で通院") === true);
 				if (i === 2 || i === 3)
 					return checked((await publicChecks(db, group, "weather").load())?.revision === 2);
-				break;
-			case "SK30":
-				if (i === 5 && x.reads?.includes("garbage") && /2031|令和13/.test(reply)) return "verified";
 				break;
 			case "SK31":
 				if (i === 5)

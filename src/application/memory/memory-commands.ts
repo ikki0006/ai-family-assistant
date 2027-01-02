@@ -1,9 +1,9 @@
+import type { GarbageSchedule } from "../../domain/reminders/collection";
 import { eventDetails } from "../../domain/reminders/event-time";
 import type { Reminder } from "../../domain/reminders/recurrence";
 import { describeRecurrence, formatJst } from "../../domain/reminders/recurrence";
-import type { GarbageSchedule } from "../ports/garbage-schedule";
 import type { MemoryFact } from "../ports/long-term-memory";
-export type MemoryCommand =
+type MemoryCommand =
 	| { type: "list"; page: number }
 	| { type: "schedules"; page: number }
 	| { type: "remember"; text: string }

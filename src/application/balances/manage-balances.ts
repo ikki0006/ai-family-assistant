@@ -10,7 +10,7 @@ import {
 	type MonthlyImport,
 } from "../ports/balances";
 
-export function balanceDate(value: string): string {
+function balanceDate(value: string): string {
 	const match =
 		/^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
 	if (!match || !Number.isFinite(Date.parse(value))) throw new BalanceError("invalid_datetime");

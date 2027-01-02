@@ -94,7 +94,7 @@ function extra(funds: Funds, text: string, amount: number, available: string) {
 	const left = BigInt(available) - BigInt(funds.monthly) - BigInt(amount);
 	return `${g.name}の月の目安に${yen(amount)}上乗せすると、月${yen(pace)}で${shiftMonth(funds.month, months)}に目標に届く計算です。ほかの積立目安も続けると、先月の余力に対して月${yen(left < 0 ? -left : left)}${left < 0 ? "不足します" : "残ります"}。期限到来分は別途必要です。登録内容は変更していません。`;
 }
-export function simulate(
+function simulate(
 	data: Pick<Data, "household" | "funds">,
 	view: "expense" | "extra" | "plan",
 	text: string,

@@ -6,12 +6,12 @@ export type AssetSettings = Portfolio["settings"];
 export type Account = Portfolio["accounts"][number];
 export type Profile = Account["profile"];
 export type Label = Pick<Profile, "category" | "plan" | "liquid">;
-export type Target = Pick<Account, "id" | "version" | "head">;
-export type Snapshot = Account["history"][number];
-export type Summary = Portfolio["summary"];
+type Target = Pick<Account, "id" | "version" | "head">;
+type Snapshot = Account["history"][number];
+type Summary = Portfolio["summary"];
 export type Bucket = Summary["category"];
 export type Period = Summary["trend"][number];
-export type Change = Command["assets"];
+type Change = Command["assets"];
 export type Entry = Extract<Change, { type: "record" }>;
 export type SpendingView = Payload["spending"];
 export interface AssetApi {

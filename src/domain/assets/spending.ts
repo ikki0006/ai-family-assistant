@@ -1,4 +1,4 @@
-export type Purchase = {
+type Purchase = {
 	key: string;
 	day: string;
 	shop: string;

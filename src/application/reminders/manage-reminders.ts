@@ -10,7 +10,7 @@ import type { Recurrence, Reminder, Schedule } from "../../domain/reminders/recu
 import { type ToolResult, rejected, success } from "../tools/result";
 
 import type { ReminderRepository } from "../ports/reminder-repository";
-export type ReminderAction = Partial<Recurrence> & {
+type ReminderAction = Partial<Recurrence> & {
 	action: "list" | "create" | "update" | "pause" | "resume" | "delete";
 	id?: string;
 	version?: number;
@@ -180,9 +180,6 @@ async function changeStatus(
 
 export function registrationResult(result: Awaited<ReturnType<typeof createReminder>>) {
 	return result.registered ? success(result.text) : rejected(result.text, result.code);
-}
-export async function manageReminders(...args: Parameters<typeof executeReminder>) {
-	return (await executeReminder(...args)).text;
 }
 export async function executeReminder(
 	repo: ReminderRepository,

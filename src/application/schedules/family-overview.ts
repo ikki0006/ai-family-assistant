@@ -1,9 +1,9 @@
+import { collectionDays } from "../../domain/reminders/collection";
 import { describeRecurrence } from "../../domain/reminders/recurrence";
 import { taskAt } from "../../domain/tasks/task";
 import type { FamilyLists } from "../ports/family-lists";
 import type { FamilyTasks } from "../ports/family-tasks";
 import type { GarbageScheduleStore } from "../ports/garbage-schedule";
-import { collectionDays } from "../reminder/garbage-reminder";
 
 export async function familyLists(repo: Pick<FamilyLists, "load">, group: string) {
 	const { lists } = await repo.load(group);

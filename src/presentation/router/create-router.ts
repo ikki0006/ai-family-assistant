@@ -9,7 +9,7 @@ import { type McpDependencies, handleMcp } from "./mcp";
 
 import { type WebDependencies, webRouter } from "./web";
 
-export interface RouterDependencies {
+interface RouterDependencies {
 	web?: WebDependencies | undefined;
 	mcp?: McpDependencies | undefined;
 	getHealth: typeof getHealth;

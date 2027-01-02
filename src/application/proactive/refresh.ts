@@ -1,5 +1,5 @@
 import type { CheckState, PublicChecks } from "../ports/public-checks";
-export type Opportunity = {
+type Opportunity = {
 	scope: string;
 	window: string;
 	until: number;

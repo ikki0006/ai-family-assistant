@@ -1,4 +1,5 @@
 import type { ReminderJob } from "../application/ports/reminder-repository";
+import type { DaySource } from "../application/proactive/agenda";
 import { deliverReminder } from "../application/reminders/deliver-reminder";
 import { deliverTasks } from "../application/tasks/deliver-tasks";
 import { formatJst } from "../core/jst";
@@ -11,6 +12,29 @@ import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createFamilyTasks, familyTasksReady } from "../infrastructure/persistence/d1/family-tasks";
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import type { Bindings } from "./create-app";
+
+export async function recordNotice(
+	store: SessionConversationStore,
+	id: string,
+	text: string,
+	notice: {
+		day: string;
+		sources: readonly DaySource[];
+		thread?: string | undefined;
+		proposal?: boolean;
+	},
+) {
+	await store.appendAssistant(
+		`push:${id}`,
+		text,
+		Date.now(),
+		id,
+		notice.thread,
+		undefined,
+		notice.proposal,
+	);
+	store.threads.linkNotice(id, notice.day, notice.sources);
+}
 
 export class FamilyNotifications {
 	constructor(
@@ -33,10 +57,11 @@ export class FamilyNotifications {
 			this.env.LINE_CHANNEL_ACCESS_TOKEN,
 			fetch,
 			diagnostics,
-			async (id, text) => {
-				await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
-				this.store.threads.linkNotice(id, formatJst(job.at).slice(0, 10), ["list_reminders"]);
-			},
+			(id, text) =>
+				recordNotice(this.store, id, text, {
+					day: formatJst(job.at).slice(0, 10),
+					sources: ["list_reminders"],
+				}),
 		);
 		await this.locked(async () =>
 			deliverReminder(repo, sender, job, group, Date.now(), await rules(db, group, "pause")),
@@ -58,8 +83,10 @@ export class FamilyNotifications {
 					diagnostics,
 					async (id, text, buttons) => {
 						this.quickReplies.link(buttons, `push:${id}`);
-						await this.store.appendAssistant(`push:${id}`, text, Date.now(), id);
-						this.store.threads.linkNotice(id, formatJst(now).slice(0, 10), ["list_tasks"]);
+						await recordNotice(this.store, id, text, {
+							day: formatJst(now).slice(0, 10),
+							sources: ["list_tasks"],
+						});
 					},
 				),
 				group,

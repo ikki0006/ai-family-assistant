@@ -1,7 +1,7 @@
-import type { CollectionRule, GarbageSchedule } from "../../application/ports/garbage-schedule";
+import { CALENDAR_URL } from "../../application/ports/garbage-schedule";
+import type { CollectionRule, GarbageSchedule } from "../../domain/reminders/collection";
 import { publicBytes } from "./response";
 const pages = ["a", "ka", "sa", "ta", "na", "ha", "maya"];
-const url = "https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/";
 const labels = ["可燃ごみ", "不燃ごみ", "容器包装プラスチック・古紙", "びん・缶", "ペットボトル"];
 function rows(html: string, year: number) {
 	const data = html.normalize("NFKC").replace(/\s/g, "");
@@ -55,10 +55,10 @@ export function weeklySchedule(
 	html: string[],
 	district: string,
 	year: number,
-): GarbageSchedule | null {
+): GarbageSchedule | "unmatched" | null {
 	const tables = html.map((h) => rows(h, year));
 	if (tables.some((t) => !t.length)) return null;
-	return matchDistrict(tables, district, year);
+	return matchDistrict(tables, district, year) ?? "unmatched";
 }
 function matchDistrict(tables: string[][][], district: string, year: number) {
 	const town = district.replace(/\d+丁目$/, "");
@@ -80,11 +80,9 @@ export async function nerimaWeekly(district: string, year: number, fetcher: type
 	const html = await Promise.all(
 		pages.map(async (page) =>
 			new TextDecoder().decode(
-				await publicBytes(`${url}${page}_gyochiiki.html`, "text/html", 200000, fetcher),
+				await publicBytes(`${CALENDAR_URL}${page}_gyochiiki.html`, "text/html", 200000, fetcher),
 			),
 		),
 	);
-	const tables = html.map((h) => rows(h, year));
-	if (tables.some((t) => !t.length)) return null;
-	return matchDistrict(tables, district, year) ?? "unmatched";
+	return weeklySchedule(html, district, year);
 }

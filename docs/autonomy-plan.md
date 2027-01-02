@@ -20,7 +20,7 @@
 | `route-thread.ts`、`route-conversation.ts`、`run-agent.ts` | 共通Decisionsで宛先・意図・話題を分類し、ツールで詳細を決める | その場の返信後に残る用事を同じ話題で追う |
 | `domain/threads/thread.ts`、`application/proactive/suggest.ts` | 話題ごとに根拠付きの次の行動を最大1件、再確認時刻も保持 | 定型の「準備しましょう」を、根拠のある具体案や質問に置き換える |
 | `bootstrap/briefings.ts`、`proactive/deliver.ts`、`delivery-log.ts` | 定時と追加の配信枠、優先順位、重複抑止、送信直前の再確認 | 情報取得と配信の間で、どこで見送ったか追えるようにする |
-| `proactive/refresh.ts`、`bootstrap/weather.ts`、`collection-check.ts` | 有効期限、取得予約、設定の版、失敗時の再試行。天気と年末年始は既に自動確認する | 天気は4地域から手動選択。ごみの通常日程はD1の1設定、年末年始の判定は練馬区専用 |
+| `proactive/refresh.ts`、`bootstrap/weather.ts`、`collection-check.ts` | 有効期限、取得予約、設定の版、失敗時の再試行。天気と通常の収集表を確認する | 天気は4地域から手動選択。ごみの自動取得は練馬区の通常日程に限る |
 | `application/jobs/run-workflow.ts`、`bootstrap/workflow.ts` | 承認済み工程の再開、質問、時刻待ち、条件付き参照、完了判定 | 会話中に既にある計画提案を、後日再開する話題でも使いたい。補足は許可済みの内部参照に限られる |
 | `improvements/investigation.ts`、`assistant-review.md` | 集計から改善を提案し、承認後にActionsでDraft PRを作る | 必要な提案が出なかった場合と、正常な静観を分けて評価する |
 
@@ -121,9 +121,9 @@ LINEの発言 → Decisions → 明示依頼は既存ツールへ
 
 合格条件は、転居と旅行の区別、既存家庭の無変更、同時更新の競合、旧版の応答破棄、転居時の旧地区の配信停止。
 
-**4b　収集表の更新**　はじめは[練馬区の町丁目別公式表](https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/)に限定。設定時・年度更新時に通常表を取得し、特別日程は既存の年末年始の確認期間に取得する。地区や年度が一致しなければ保留。同じ地区の手動例外を優先し、旧地区の例外を転用しない。
+**4b　収集表の更新**　はじめは[練馬区の町丁目別公式表](https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/)に限定。設定時・年度更新時に通常表を取得する。地区や年度が一致しなければ保留。同じ地区の手動例外を優先し、旧地区の例外を転用しない。
 
-年末年始の確認結果は現在、年度だけで照合している。自治体・対象地区・設定版も照合し、`collectionOpportunity`、`applyClosure`、`holidayReference` で同じ有効性判定を使う。古い結果は再取得まで使わない。
+日付指定と家族が覚えさせた休止を年間共通で使う。
 
 合格条件は、未対応地域で推測しないこと、手動例外と年越しでLINE・Web・MCP・Cronが一致すること。
 

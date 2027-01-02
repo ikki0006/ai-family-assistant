@@ -1,7 +1,7 @@
 import { type Account, type Target, parts } from "./value";
 type Share = { id: string; yen: number };
 type Goal = { id: string; name: string; yen: number; month: string; shares: Share[] };
-export type Fund = Goal & { start: string; initial: number; confirmed: string; closed: boolean };
+type Fund = Goal & { start: string; initial: number; confirmed: string; closed: boolean };
 export type Funds = { version: number; goals: Fund[] };
 export type FundEdit = {
 	type: "fund";

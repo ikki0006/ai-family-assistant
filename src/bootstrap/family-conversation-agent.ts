@@ -710,19 +710,8 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 	async organize(token: string) {
 		return this.memory.organize(token);
 	}
-	async recordSent(id: string, text: string, garbageDay?: string) {
-		await this.locked(async () => {
-			await this.store.appendAssistant(
-				`push:${id}`,
-				text,
-				Date.now(),
-				id,
-				undefined,
-				undefined,
-				!!garbageDay,
-			);
-			if (garbageDay) this.store.threads.linkNotice(id, garbageDay, ["get_garbage_schedule"]);
-		});
+	async recordSent(id: string, text: string) {
+		await this.locked(() => this.store.appendAssistant(`push:${id}`, text, Date.now(), id));
 	}
 	async schedule(
 		command: ScheduleCommand,

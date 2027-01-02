@@ -124,11 +124,11 @@ it("accepts list deletion from another family member but not another group and c
 });
 
 it("detects incomplete schema without treating it as empty lists", async () => {
-	const { familyListsReady } = await import("../../src/infrastructure/persistence/d1/family-lists");
-	expect(await familyListsReady(db)).toBe(true);
+	const repo = createFamilyLists(db);
+	expect(await repo.applied("demo", "event")).toBe(false);
 	await db.exec("DROP TABLE family_list_events");
 	try {
-		expect(await familyListsReady(db)).toBe(false);
+		await expect(repo.applied("demo", "event")).rejects.toThrow(/family_list_events/);
 	} finally {
 		await db.exec(
 			"CREATE TABLE family_list_events(group_id TEXT NOT NULL,event_id TEXT NOT NULL,PRIMARY KEY(group_id,event_id))",

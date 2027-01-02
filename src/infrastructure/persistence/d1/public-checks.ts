@@ -47,7 +47,7 @@ export async function checkCounts(db: D1Database, family: string, now: number) {
  count(*) FILTER(WHERE outcome='stale') stale,
  count(*) FILTER(WHERE outcome='reused') reused,
  count(DISTINCT date(at/1000,'unixepoch','+9 hours')) FILTER(WHERE outcome='failed') failureDays
- FROM public_check_activity WHERE family=? AND at BETWEEN ? AND ?`)
+ FROM public_check_activity WHERE family=? AND source IN ('district','weather') AND at BETWEEN ? AND ?`)
 		.bind(family, now - period, now)
 		.first<CheckCounts>()
 		.catch(() => null);

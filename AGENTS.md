@@ -19,6 +19,7 @@
 
 ## Self-review for Codex and improvement generation
 
+- When a failure occurs, avoid optimizing for the failing example alone. Before editing, trace the end-to-end flow, identify the root cause and check which other features share it. Choose the simplest fix that addresses the whole class of failures. Verify it against the original case and a different case that should keep working.
 - In local Codex sessions, review the actual diff before delivery without waiting for a separate request. Include staged changes and relevant new files. Preserve unrelated edits. Compare behavior to the request, callers and tests. Fix concrete findings, rerun affected checks and review the resulting changes.
 - For feature additions and bug fixes, check the Decisions route with paraphrases, omitted words, unmentioned bot requests, family chatter, conflicting intents and classifier failure. Reject fixes that only add another trigger phrase. Exercise the actual LINE path and distinguish fixed classifier fixtures from live evaluations.
 - For LLM changes, inspect explicit and inferred requests, Decisions routing, thread isolation, recipient confidence thresholds, family handoff within the same group, independent LINE confirmation for deletion or overwrite, unsend before commit, target versions, user-message provenance and LINE/MCP identity boundaries. Keep undisclosed balances and execution approval out of model tools. Check malformed outputs, timeouts and Gateway budgets.

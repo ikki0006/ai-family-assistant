@@ -35,8 +35,8 @@ export type Label = {
 };
 export type Profile = Label & { bank: string; holder: string; included: boolean };
 export type Part = Label & { yen: number };
-export type Quote = { usd: string; rate: string; at: string };
-export type Details = { parts: Part[]; fx: Quote | null };
+type Quote = { usd: string; rate: string; at: string };
+type Details = { parts: Part[]; fx: Quote | null };
 export type Snapshot = {
 	sync?: { observed: string; updated: string | null; version: number | null };
 	seq: number;
@@ -71,11 +71,11 @@ function fixed(value: string, precision: number) {
 	const [whole, fraction = ""] = value.split(".");
 	return BigInt(whole + fraction.padEnd(precision, "0"));
 }
-export function converted(fx: Quote) {
+function converted(fx: Quote) {
 	const product = fixed(fx.usd, 2) * fixed(fx.rate, 6);
 	return (product + 50000000n) / 100000000n;
 }
-export function pension(label: Label) {
+function pension(label: Label) {
 	return ["企業型DC", "iDeCo", "米国401(k)"].includes(label.plan);
 }
 function invalidPart(p: Part, profile: Profile) {

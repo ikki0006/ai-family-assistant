@@ -1,7 +1,7 @@
 import { type Preferences, type Slot, fresh, slots } from "../../domain/proactive/schedule";
 import type { BriefingSettings, Decision, DeliveryLog } from "../ports/briefings";
 
-export interface Delivery {
+interface Delivery {
 	trace?: import("../../domain/proactive/schedule").WeatherTrace | undefined;
 	subject?: import("../ports/briefings").TopicDelivery | undefined;
 	decision?: Decision;

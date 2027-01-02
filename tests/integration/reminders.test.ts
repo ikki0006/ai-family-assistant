@@ -98,13 +98,7 @@ it("records the correct collection date after a year boundary and deduplicates a
 		)
 		.run();
 	const recordSent = vi.fn();
-	const namespace = {
-		idFromName: () => bindings.LINE_ALLOWED_GROUP_ID,
-		get: () => ({ recordSent }),
-	};
-	const runtime = { ...bindings, CONVERSATIONS: namespace } as unknown as Parameters<
-		typeof exerciseTransport
-	>[1];
+	const runtime = { ...bindings, recordSent };
 	const fetcher = vi
 		.fn<typeof fetch>()
 		.mockImplementation(async () => Response.json({ sentMessages: [{ id: "m1" }] }));
@@ -121,9 +115,7 @@ it("records the correct collection date after a year boundary and deduplicates a
 async function exerciseTransport(
 	tick: number,
 	runtime: typeof bindings & {
-		CONVERSATIONS?: {
-			get: (id: string) => { recordSent: (id: string, text: string, date: string) => void };
-		};
+		recordSent?: (id: string, text: string, date: string) => void;
 	},
 	fetcher: typeof fetch,
 ) {
@@ -146,7 +138,7 @@ async function exerciseTransport(
 		runtime.LINE_CHANNEL_ACCESS_TOKEN,
 		fetcher,
 		undefined,
-		async (id, text) => runtime.CONVERSATIONS?.get(group).recordSent(id, text, day),
+		async (id, text) => runtime.recordSent?.(id, text, day),
 	);
 	await sender.push(
 		group,
@@ -223,9 +215,10 @@ function table(...parts: string[]) {
 }
 it("rejects mismatched years, incomplete headings, building exceptions and overlapping rows", () => {
 	const read = (page: string) => weeklySchedule([page], "架空町3丁目", 2026);
-	expect(read(table("1・3丁目", "2丁目"))?.rules[2]).toMatchObject({ weeks: [1, 3], weekday: 2 });
-	expect(read(table("1~3丁目", "3丁目"))).toBeNull();
-	expect(read(table("全域", "3丁目1番"))).toBeNull();
+	const match = read(table("1・3丁目", "2丁目"));
+	expect(match !== "unmatched" && match?.rules[2]).toMatchObject({ weeks: [1, 3], weekday: 2 });
+	expect(read(table("1~3丁目", "3丁目"))).toBe("unmatched");
+	expect(read(table("全域", "3丁目1番"))).toBe("unmatched");
 	expect(read(table("全域").replace("びん", "別"))).toBeNull();
 	expect(weeklySchedule([table("全域")], "架空町", 2027)).toBeNull();
 });

@@ -1,4 +1,4 @@
-export type DecisionQuestion =
+type DecisionQuestion =
 	| { type: "noul"; instructions: string }
 	| { type: "choice"; instructions: string; criteria: Record<string, string> };
 export interface DecisionRequest {

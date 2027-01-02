@@ -3,7 +3,7 @@ import { type Reminder, formatJst, nextOccurrence } from "./recurrence";
 // Whole JST calendar days, including both endpoints. A period never repeats by itself.
 export type Period = { from: string; through: string };
 export type Pause = Period & { target: string; label: string };
-export function validDay(day: unknown): day is string {
+function validDay(day: unknown): day is string {
 	return (
 		typeof day === "string" &&
 		/^\d{4}-\d\d-\d\d$/u.test(day) &&

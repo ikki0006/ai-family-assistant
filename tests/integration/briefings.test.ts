@@ -1950,12 +1950,12 @@ it.each([
 		});
 	},
 );
-import { collectionDays } from "../../src/application/reminder/garbage-reminder";
 import {
 	checkCollection,
 	collectionStore,
 	currentCollectionReply,
 } from "../../src/bootstrap/collection-check";
+import { collectionDays } from "../../src/domain/reminders/collection";
 it("SK30 shares a family date override with the evening, morning, dated reply and schedule reads", async () => {
 	await db.exec(checksMigration.replaceAll("\n", " "));
 	for (const statement of activityMigration.split(";").filter((s) => s.trim()))

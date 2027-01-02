@@ -1,17 +1,14 @@
 import { rules } from "../infrastructure/persistence/d1/memory-rules";
 
-import { CALENDAR_URL, collectionOn } from "../application/reminder/garbage-reminder";
+import { CALENDAR_URL, type GarbageScheduleStore } from "../application/ports/garbage-schedule";
 import { formatJst } from "../core/jst";
 import { fresh } from "../domain/proactive/schedule";
+import { collectionOn } from "../domain/reminders/collection";
 import { briefingSettings } from "../infrastructure/persistence/d1/briefings";
 import { collectionArea } from "./collection-area";
 type Bindings = { DB?: D1Database; LINE_ALLOWED_GROUP_ID?: string; JOBS_QUEUE?: Queue };
 
-export function collectionStore(
-	db: D1Database,
-	group: string,
-	day?: string,
-): import("../application/ports/garbage-schedule").GarbageScheduleStore {
+export function collectionStore(db: D1Database, group: string, day?: string): GarbageScheduleStore {
 	return {
 		async load() {
 			const area = await collectionArea(db, group, day ?? formatJst(Date.now()).slice(0, 10));

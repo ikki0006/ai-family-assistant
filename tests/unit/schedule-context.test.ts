@@ -40,15 +40,15 @@ it("keeps closure and unconfirmed days distinct at JST midnight", () => {
 		[],
 		{
 			validFrom: "2030-01-01",
-			validThrough: "2031-01-31",
-			rules: [],
+			validThrough: "2031-01-01",
+			rules: [{ weekday: 3, label: "古紙" }],
 			overrides: { "2030-12-31": [] },
 		},
 		"",
 		Date.parse("2030-12-30T15:00:00Z"),
 	);
-	expect(data.collectionDays?.slice(0, 2)).toEqual([
-		{ date: "2030-12-31", labels: [], unconfirmed: false },
-		{ date: "2031-01-01", labels: [], unconfirmed: true },
+	expect(data.collectionDays).toEqual([
+		{ date: "2030-12-31", labels: [] },
+		{ date: "2031-01-01", labels: ["古紙"] },
 	]);
 });

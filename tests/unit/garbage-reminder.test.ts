@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vitest";
-import type { GarbageSchedule } from "../../src/application/ports/garbage-schedule";
 import { agendaDay, renderAgenda } from "../../src/application/proactive/agenda";
 import {
 	collectionNotice,
 	pendingCollections,
 } from "../../src/application/reminder/garbage-reminder";
 import { defaults, fresh, slots } from "../../src/domain/proactive/schedule";
+import type { GarbageSchedule } from "../../src/domain/reminders/collection";
 const settings = { ...defaults, evening: true, eveningAt: "23:00", level: "quiet" as const };
 function planGarbageReminder(data: GarbageSchedule, at: number) {
 	const slot = slots(settings, at)[0];

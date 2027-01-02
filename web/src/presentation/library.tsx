@@ -66,7 +66,7 @@ function JobStatus({ job }: { job: Research }) {
 		</>
 	);
 }
-export function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
+function ResearchJobs({ jobs }: { jobs: import("../domain/family").Research[] }) {
 	if (!jobs.length)
 		return (
 			<Empty text="まだおしごとはありません。LINEで「明日の朝9時に週末のイベントを調べて」と頼んでみてください。" />

@@ -10,9 +10,6 @@ export function improvementSpecification(text: string): string | null {
 	if (command) return command[1]?.trim() ?? null;
 	return null;
 }
-export function isImprovementRequest(text: string): boolean {
-	return improvementSpecification(text) !== null || /^改善承認(?:\s|$)/.test(text.trim());
-}
 export async function handleImprovement(
 	input: { text: string; groupId: string; eventId: string },
 	dependencies: {

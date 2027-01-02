@@ -84,7 +84,7 @@ function Classification({
 		</div>
 	);
 }
-export function AccountEditor({
+function AccountEditor({
 	account,
 	api,
 	data,
@@ -162,7 +162,7 @@ export function AccountEditor({
 	);
 }
 type Line = { id: string; label: Label; raw: string };
-export function BalanceEditor({
+function BalanceEditor({
 	account,
 	data,
 	stage,

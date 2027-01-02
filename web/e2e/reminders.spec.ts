@@ -156,7 +156,7 @@ test("family views keep schedules, assignments, lists and collections separate",
 				{ date: "2026-05-16", labels: ["古紙"] },
 				{ date: "2026-05-19", labels: ["びん・缶"] },
 				{ date: "2026-05-26", labels: [] },
-			].map((d) => ({ ...d, unconfirmed: false })),
+			],
 		},
 	};
 	for (const [key, value] of Object.entries(data))

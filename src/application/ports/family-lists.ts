@@ -7,7 +7,7 @@ export type ListAction = {
 	note?: string;
 	page?: number;
 };
-export interface ListItem {
+interface ListItem {
 	id: string;
 	text: string;
 	note: string;

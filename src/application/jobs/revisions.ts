@@ -12,7 +12,7 @@ export function revisionTerm(text: string, term: string) {
 	);
 }
 
-export function revisionRequest(request: RevisionRequest, update: DocumentRef): RevisionRequest {
+function revisionRequest(request: RevisionRequest, update: DocumentRef): RevisionRequest {
 	const { revise, once, space, ...plan } = request.plan;
 	return { ...request, plan: { ...plan, update } };
 }

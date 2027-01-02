@@ -4,7 +4,7 @@ import type { planReview, spendingReview } from "../../domain/assets/review";
 import type { Spending, SpendingSummary, spendingView } from "../../domain/assets/spending";
 import type { AssetSettings, goalProgress, summarize } from "../../domain/assets/summary";
 import type { Account, Entry, Profile, Target } from "../../domain/assets/value";
-export type HouseholdChange = Household & { fromBank?: boolean | undefined };
+type HouseholdChange = Household & { fromBank?: boolean | undefined };
 export type AssetChange =
 	| ({ type: "household" } & HouseholdChange)
 	| FundEdit

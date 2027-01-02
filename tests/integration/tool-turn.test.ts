@@ -20,6 +20,7 @@ import type { GenerationJob } from "../../src/application/ports/generation-queue
 import { assistantConfig } from "../../src/application/prompts/assistant-config";
 import type { Bindings } from "../../src/bootstrap/create-app";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
+import { recordNotice } from "../../src/bootstrap/family-notifications";
 import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -3074,10 +3075,11 @@ it.each([true, false])(
 					seen.push(body.urls[0]);
 					return Response.json({ results: [{ url: body.urls[0], raw_content: "架空の案内" }] });
 				};
-				await instance.recordSent(
+				await recordNotice(
+					new SessionConversationStore(sql, instance.sessions),
 					"notice",
-					"年末の収集は未確認です。非公開の情報 https://example.test/",
-					"2030-12-31",
+					"収集の案内。非公開の情報 https://example.test/",
+					{ day: "2030-12-31", sources: ["get_garbage_schedule"], proposal: true },
 				);
 				run
 					.mockResolvedValueOnce(response("search_web"))
@@ -3095,6 +3097,9 @@ it.each([true, false])(
 				expect(seen).toEqual(["https://www.city.nerima.tokyo.jp/kurashi/gomi/wakekata/ichiran/"]);
 				sql.exec("DELETE FROM family_messages WHERE id='push:notice'");
 				expect(sql.exec("SELECT * FROM collection_notices").toArray()).toHaveLength(0);
+				expect(
+					sql.exec("SELECT * FROM notice_targets WHERE message_id='push:notice'").toArray(),
+				).toHaveLength(0);
 			},
 			1,
 			[],
@@ -3107,8 +3112,13 @@ it.each([true, false])(
 
 it("does not follow a notification during family chatter", async () => {
 	await withAgent(
-		async (instance, run, send, answers) => {
-			await instance.recordSent("notice", "収集の案内", "2030-12-31");
+		async (instance, run, send, answers, _, __, sql) => {
+			await recordNotice(
+				new SessionConversationStore(sql, instance.sessions),
+				"notice",
+				"収集の案内",
+				{ day: "2030-12-31", sources: ["get_garbage_schedule"] },
+			);
 			await send("お父さんが見ておいて", false);
 			expect(answers).toHaveLength(0);
 			expect(run).not.toHaveBeenCalled();
@@ -3123,8 +3133,13 @@ it("does not follow a notification during family chatter", async () => {
 
 it("keeps unrelated requests independent even with an explicit collection quote", async () => {
 	await withAgent(
-		async (instance, run, send, answers) => {
-			await instance.recordSent("notice", "架空のごみ通知", "2030-12-31");
+		async (instance, run, send, answers, _, __, sql) => {
+			await recordNotice(
+				new SessionConversationStore(sql, instance.sessions),
+				"notice",
+				"架空のごみ通知",
+				{ day: "2030-12-31", sources: ["get_garbage_schedule"] },
+			);
 			run.mockResolvedValueOnce(modelText("別件の回答"));
 			await send("別件だけど料理のコツは？", true, "notice");
 			expect(answers[0]).toBe("別件の回答");

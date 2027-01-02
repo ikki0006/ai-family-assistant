@@ -1,5 +1,6 @@
 import type { LookupResolution } from "../ports/diagnostics";
 
+import { CALENDAR_URL } from "../ports/garbage-schedule";
 import type { TextGenerator } from "../ports/text-generator";
 import type { SearchResult } from "../ports/web-search";
 import type { WebSearch } from "../ports/web-search";
@@ -12,7 +13,6 @@ import {
 	restrictionsPrompt,
 	searchAdvicePrompt,
 } from "../prompts/search";
-import { CALENDAR_URL } from "../reminder/garbage-reminder";
 import { fitEvidence } from "./build-context";
 import { type PublicEvidence, publicEvidence } from "./public-evidence";
 

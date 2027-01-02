@@ -35,7 +35,7 @@ export const scheduleTools = {
 	complete_task: { description: "本人が完了したと伝えた期限の担当分だけを完了。", effect: "write" },
 } as const;
 export type ScheduleTool = keyof typeof scheduleTools;
-export type ReadCommand = Extract<ScheduleCommand, { type: "tasks" | "reminders" }>;
+type ReadCommand = Extract<ScheduleCommand, { type: "tasks" | "reminders" }>;
 
 export const garbageTool = {
 	name: "get_garbage_schedule",

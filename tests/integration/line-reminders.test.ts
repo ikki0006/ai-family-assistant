@@ -9,7 +9,7 @@ import listMigration from "../../migrations/0008_family_lists.sql?raw";
 import eventTimeMigration from "../../migrations/0011_reminder_event_time.sql?raw";
 import briefingMigration from "../../migrations/0015_family_briefings.sql?raw";
 import { deliverReminder } from "../../src/application/reminders/deliver-reminder";
-import { manageReminders } from "../../src/application/reminders/manage-reminders";
+import { executeReminder } from "../../src/application/reminders/manage-reminders";
 import { dispatchReminders } from "../../src/bootstrap/dispatch-reminders";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { briefingSettings } from "../../src/infrastructure/persistence/d1/briefings";
@@ -62,18 +62,20 @@ it("creates idempotently, lists, rejects past dates and isolates groups", async 
 		kind: "once" as const,
 		at: "2026-10-04T18:00:00+09:00",
 	};
-	expect(await manageReminders(repo, group, "fictional-event", action, now)).toContain(
+	expect((await executeReminder(repo, group, "fictional-event", action, now)).text).toContain(
 		"登録しました",
 	);
-	await manageReminders(repo, group, "fictional-event", action, now);
+	await executeReminder(repo, group, "fictional-event", action, now);
 	expect(await repo.list(group)).toHaveLength(1);
 	expect(await repo.list("other")).toEqual([]);
-	expect(await manageReminders(repo, group, "past", action, now + 7200000)).toContain("未来");
+	expect((await executeReminder(repo, group, "past", action, now + 7200000)).text).toContain(
+		"未来",
+	);
 });
 it("pause invalidates queued jobs and resume skips past repeating times", async () => {
 	const r = await create("daily");
 	const sender = { push: vi.fn() };
-	await manageReminders(repo, group, "pause", { action: "pause", id: r.id, version: 1 }, now);
+	await executeReminder(repo, group, "pause", { action: "pause", id: r.id, version: 1 }, now);
 	await deliverReminder(
 		repo,
 		sender,
@@ -82,7 +84,7 @@ it("pause invalidates queued jobs and resume skips past repeating times", async 
 		r.next_at,
 	);
 	expect(sender.push).not.toHaveBeenCalled();
-	await manageReminders(
+	await executeReminder(
 		repo,
 		group,
 		"resume",
@@ -93,17 +95,19 @@ it("pause invalidates queued jobs and resume skips past repeating times", async 
 });
 it("version checks prevent stale edits and deletion clears the title", async () => {
 	const r = await create();
-	await manageReminders(repo, group, "pause", { action: "pause", id: r.id, version: 1 }, now);
+	await executeReminder(repo, group, "pause", { action: "pause", id: r.id, version: 1 }, now);
 	expect(
-		await manageReminders(
-			repo,
-			group,
-			"delete-old",
-			{ action: "delete", id: r.id, version: 1 },
-			now,
-		),
+		(
+			await executeReminder(
+				repo,
+				group,
+				"delete-old",
+				{ action: "delete", id: r.id, version: 1 },
+				now,
+			)
+		).text,
 	).toContain("状態が変わりました");
-	await manageReminders(repo, group, "delete", { action: "delete", id: r.id, version: 2 }, now);
+	await executeReminder(repo, group, "delete", { action: "delete", id: r.id, version: 2 }, now);
 	expect(await repo.list(group)).toEqual([]);
 	expect((await repo.get(group, r.id))?.title).toBe("");
 });
@@ -310,19 +314,21 @@ it("sends the saved action sentence without losing drop-off versus collection in
 it("registers monthly rules, delivers, pauses and resumes preserving the requested day", async () => {
 	const start = Date.parse("2027-02-01T00:00:00+09:00");
 	expect(
-		await manageReminders(
-			repo,
-			group,
-			"month",
-			{
-				action: "create",
-				title: "請求書を確認する時間ですよ。",
-				kind: "monthly",
-				day: 31,
-				at: "2027-02-28T08:00:00+09:00",
-			},
-			start,
-		),
+		(
+			await executeReminder(
+				repo,
+				group,
+				"month",
+				{
+					action: "create",
+					title: "請求書を確認する時間ですよ。",
+					kind: "monthly",
+					day: 31,
+					at: "2027-02-28T08:00:00+09:00",
+				},
+				start,
+			)
+		).text,
 	).toContain("毎月");
 	const r = await repo.get(group, "month");
 	if (!r) throw new Error("Missing reminder");
@@ -335,14 +341,14 @@ it("registers monthly rules, delivers, pauses and resumes preserving the request
 		r.next_at,
 	);
 	expect((await repo.get(group, r.id))?.next_at).toBe(Date.parse("2027-03-31T08:00:00+09:00"));
-	await manageReminders(
+	await executeReminder(
 		repo,
 		group,
 		"pause-month",
 		{ action: "pause", id: r.id, version: 2 },
 		r.next_at,
 	);
-	await manageReminders(
+	await executeReminder(
 		repo,
 		group,
 		"resume-month",
@@ -363,41 +369,45 @@ it("lists and edits annual recurrence without losing leap day or interval", asyn
 		day: 29,
 		at: Date.parse("2027-02-28T08:00:00+09:00"),
 	});
-	expect(await manageReminders(repo, group, "list", { action: "list" }, now)).toContain(
+	expect((await executeReminder(repo, group, "list", { action: "list" }, now)).text).toContain(
 		"2年ごと 2月29日",
 	);
 	expect(
-		await manageReminders(
-			repo,
-			group,
-			"edit",
-			{
-				action: "update",
-				id: r.id,
-				version: 1,
-				title: "設備を点検する時間ですよ。",
-				kind: "yearly",
-				at: "2027-02-28T09:00:00+09:00",
-			},
-			now,
-		),
+		(
+			await executeReminder(
+				repo,
+				group,
+				"edit",
+				{
+					action: "update",
+					id: r.id,
+					version: 1,
+					title: "設備を点検する時間ですよ。",
+					kind: "yearly",
+					at: "2027-02-28T09:00:00+09:00",
+				},
+				now,
+			)
+		).text,
 	).toContain("変更しました");
 	expect(await repo.get(group, r.id)).toMatchObject({ interval: 2, month: 2, day: 29 });
 	expect(
-		await manageReminders(
-			repo,
-			group,
-			"invalid",
-			{
-				action: "create",
-				title: "点検",
-				kind: "yearly",
-				month: 4,
-				day: 31,
-				at: "2027-04-30T08:00:00+09:00",
-			},
-			now,
-		),
+		(
+			await executeReminder(
+				repo,
+				group,
+				"invalid",
+				{
+					action: "create",
+					title: "点検",
+					kind: "yearly",
+					month: 4,
+					day: 31,
+					at: "2027-04-30T08:00:00+09:00",
+				},
+				now,
+			)
+		).text,
 	).toContain("確認");
 	expect(await repo.get(group, "invalid")).toBeNull();
 });
@@ -819,13 +829,9 @@ it("renders the event day at delivery instead of registration and keeps the noti
 		["explicit", { eventAt, title: "展示会へ出発しましょう。" }],
 		["inline", { title: "明日19時からの展示会へ出発しましょう。" }],
 	] as const) {
-		const result = await manageReminders(
-			repo,
-			group,
-			id,
-			{ action: "create", kind: "once", at, ...fields },
-			now,
-		);
+		const result = (
+			await executeReminder(repo, group, id, { action: "create", kind: "once", at, ...fields }, now)
+		).text;
 		expect(result).toContain("18:30");
 		expect(result).toContain("開始: 2026-10-05 19:00");
 		const r = await repo.get(group, id);
@@ -856,7 +862,7 @@ it("preserves the event when moving a notice and rejects a start before the noti
 		at: "2026-10-05T18:30:00+09:00",
 		eventAt: "2026-10-05T19:00:00+09:00",
 	};
-	await manageReminders(repo, group, "plan", { action: "create", ...entry }, now);
+	await executeReminder(repo, group, "plan", { action: "create", ...entry }, now);
 	const edit = {
 		action: "update" as const,
 		id: "plan",
@@ -865,20 +871,22 @@ it("preserves the event when moving a notice and rejects a start before the noti
 		kind: entry.kind,
 	};
 	expect(
-		await manageReminders(
-			repo,
-			group,
-			"too-late",
-			{ ...edit, at: "2026-10-05T20:00:00+09:00" },
-			now,
-		),
+		(
+			await executeReminder(
+				repo,
+				group,
+				"too-late",
+				{ ...edit, at: "2026-10-05T20:00:00+09:00" },
+				now,
+			)
+		).text,
 	).toContain("通知より前");
-	await manageReminders(repo, group, "move", { ...edit, at: "2026-10-05T18:00:00+09:00" }, now);
+	await executeReminder(repo, group, "move", { ...edit, at: "2026-10-05T18:00:00+09:00" }, now);
 	expect(await repo.get(group, "plan")).toMatchObject({
 		event_at: Date.parse(entry.eventAt),
 		version: 2,
 	});
-	await manageReminders(repo, group, "remove", { action: "delete", id: "plan", version: 2 }, now);
+	await executeReminder(repo, group, "remove", { action: "delete", id: "plan", version: 2 }, now);
 	expect((await repo.get(group, "plan"))?.event_at).toBeNull();
 });
 it("keeps finished history out of the limit and rejects conflicting retries", async () => {
@@ -895,9 +903,9 @@ it("keeps finished history out of the limit and rejects conflicting retries", as
 		kind: "once" as const,
 	};
 	const add = (title: string) =>
-		manageReminders(repo, group, "fictional", { ...request, title }, now);
-	expect(await add("展示")).toContain("登録しました");
-	expect(await add("別の予定")).toContain("同じ操作キー");
+		executeReminder(repo, group, "fictional", { ...request, title }, now);
+	expect((await add("展示")).text).toContain("登録しました");
+	expect((await add("別の予定")).text).toContain("同じ操作キー");
 	expect((await repo.list(group))[0]?.title).toBe("展示");
 	expect(await repo.active(group)).toHaveLength(1);
 });

@@ -16,7 +16,7 @@ import {
 import type { FamilyProfile } from "../ports/family-profiles";
 import type { FamilyTasks } from "../ports/family-tasks";
 import { type ToolResult, rejected, success } from "../tools/result";
-export type TaskAction = {
+type TaskAction = {
 	op: "create" | "list" | "complete" | "pause" | "resume" | "delete";
 	id?: string;
 	occurrenceId?: string;

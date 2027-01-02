@@ -43,10 +43,7 @@ export async function collectionArea(db: D1Database, group: string, day: string)
 		async update(tick: number, queue?: () => Promise<void>) {
 			const state = await store.load();
 			if (evidence(state, scope, tick) || !due(state, op, tick)) return;
-			if (queue) {
-				await queue();
-				return true;
-			}
+			if (queue) return queue();
 			await refresh(
 				store,
 				op,

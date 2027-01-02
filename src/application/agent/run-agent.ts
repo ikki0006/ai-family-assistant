@@ -26,7 +26,7 @@ export type ConversationOperation =
 	| { action: "confirm_change"; question: string; change: ConfirmedChange }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
-export type Selection =
+type Selection =
 	| { kind: "calendar"; intent: import("../ports/calendar-accounts").CalendarIntent }
 	| { kind: "research"; plan: import("../../domain/jobs/research").ResearchPlan }
 	| { kind: "stop_research"; id: string; version: number }

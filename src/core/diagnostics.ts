@@ -50,6 +50,7 @@ export type FailureCode =
 export type ConfigurationIssue =
 	| "missing_channel_secret"
 	| "missing_access_token"
-	| "invalid_group_id";
+	| "invalid_group_id"
+	| "missing_conversations";
 
 export type AssetResult = "limited" | "available" | "empty" | "failed";

@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseReplyChoices } from "../../src/application/conversation/reply-choices";
 import { createRespondToMention } from "../../src/application/conversation/respond-to-mention";
 import { createApp } from "../../src/bootstrap/create-app";
 import { createLineReplySender } from "../../src/infrastructure/line/reply-sender";
@@ -14,6 +15,19 @@ const bindings = {
 	LINE_CHANNEL_ACCESS_TOKEN: "test-only-token",
 	LINE_ALLOWED_GROUP_ID: group,
 };
+
+function appWithConversation(fetcher: typeof fetch, enqueue = vi.fn()) {
+	const receive = createRespondToMention(
+		createLineReplySender(bindings.LINE_CHANNEL_ACCESS_TOKEN, fetcher),
+		group,
+		{ enqueue },
+	);
+	const conversations = {
+		idFromName: vi.fn(),
+		get: vi.fn().mockReturnValue({ receive }),
+	};
+	return createApp({ ...bindings, CONVERSATIONS: conversations });
+}
 
 function event(text: string, isSelf?: boolean) {
 	return {
@@ -49,7 +63,7 @@ function signedRequest(body: string) {
 describe("signed LINE webhook", () => {
 	it("replies to a native bot mention with the injected LINE transport", async () => {
 		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}"));
-		const app = createApp(bindings, fetcher);
+		const app = appWithConversation(fetcher);
 		const body = JSON.stringify({ events: [event("@bot ping", true)] });
 		expect((await app.request(signedRequest(body))).status).toBe(200);
 		expect(fetcher).toHaveBeenCalledOnce();
@@ -74,26 +88,18 @@ describe("signed LINE webhook", () => {
 		{ type: "follow" },
 	])("ignores an event that should not produce a reply", async (value) => {
 		const fetcher = vi.fn<typeof fetch>();
-		const response = await createApp(
-			{
-				...bindings,
-				AI: { run: vi.fn() } as unknown as Ai,
-				AI_GATEWAY_ID: "test-gateway",
-				JOBS_QUEUE: {
-					send: () => {
-						throw new Error("Unexpected enqueue");
-					},
-				} as unknown as Queue,
-			},
-			fetcher,
-		).request(signedRequest(JSON.stringify({ events: [value] })));
+		const enqueue = vi.fn();
+		const response = await appWithConversation(fetcher, enqueue).request(
+			signedRequest(JSON.stringify({ events: [value] })),
+		);
+		expect(enqueue).not.toHaveBeenCalled();
 		expect(response.status).toBe(200);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
 	it("accepts LINE's empty verification request", async () => {
 		const fetcher = vi.fn<typeof fetch>();
-		const response = await createApp(bindings, fetcher).request(signedRequest('{"events":[]}'));
+		const response = await appWithConversation(fetcher).request(signedRequest('{"events":[]}'));
 		expect(response.status).toBe(200);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
@@ -106,12 +112,12 @@ describe("signed LINE webhook", () => {
 			headers: original.headers,
 			body: JSON.stringify({ events: [event("@bot ping", true)] }),
 		});
-		expect((await createApp(bindings, fetcher).request(changed)).status).toBe(401);
+		expect((await appWithConversation(fetcher).request(changed)).status).toBe(401);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
 	it("rejects a missing signature", async () => {
-		const response = await createApp(bindings).request("/webhooks/line", {
+		const response = await appWithConversation(vi.fn()).request("/webhooks/line", {
 			method: "POST",
 			body: '{"events":[]}',
 		});
@@ -120,7 +126,7 @@ describe("signed LINE webhook", () => {
 
 	it("rejects signed invalid JSON and invalid envelopes", async () => {
 		for (const body of ["{", '{"events":null}', "[]"]) {
-			expect((await createApp(bindings).request(signedRequest(body))).status).toBe(400);
+			expect((await appWithConversation(vi.fn()).request(signedRequest(body))).status).toBe(400);
 		}
 	});
 
@@ -129,6 +135,7 @@ describe("signed LINE webhook", () => {
 			{},
 			{ ...bindings, LINE_CHANNEL_ACCESS_TOKEN: "" },
 			{ ...bindings, LINE_ALLOWED_GROUP_ID: "bad" },
+			bindings,
 		]) {
 			expect((await createApp(env).request(signedRequest('{"events":[]}'))).status).toBe(503);
 			expect((await createApp(env).request("/health")).status).toBe(200);
@@ -139,7 +146,7 @@ describe("signed LINE webhook", () => {
 		const fetcher = vi
 			.fn<typeof fetch>()
 			.mockResolvedValue(new Response("private", { status: 500 }));
-		const response = await createApp(bindings, fetcher).request(
+		const response = await appWithConversation(fetcher).request(
 			signedRequest(JSON.stringify({ events: [event("@bot ping", true)] })),
 		);
 		expect(response.status).toBe(502);
@@ -170,7 +177,7 @@ describe("group-only access", () => {
 		const value = { ...event("@bot ping", true), source: { type: "group", groupId: group } };
 		expect(
 			(
-				await createApp(bindings, fetcher).request(
+				await appWithConversation(fetcher).request(
 					signedRequest(JSON.stringify({ events: [value] })),
 				)
 			).status,
@@ -183,6 +190,7 @@ describe("group-only access", () => {
 		await createRespondToMention(
 			{ reply },
 			"",
+			undefined,
 		)({ chatType: "group", groupId: group, mentioned: true, text: "ping", replyToken: "reply" });
 		expect(reply).not.toHaveBeenCalled();
 	});
@@ -190,7 +198,7 @@ describe("group-only access", () => {
 	it("logs only the group ID for a signed setup command and never replies in setup mode", async () => {
 		const output = vi.spyOn(console, "info").mockImplementation(() => {});
 		const fetcher = vi.fn<typeof fetch>();
-		const app = createApp({ ...bindings, LINE_ALLOWED_GROUP_ID: "" }, fetcher);
+		const app = createApp({ ...bindings, LINE_ALLOWED_GROUP_ID: "" });
 		const values = [
 			event("@bot ping", true),
 			event("グループID"),
@@ -219,77 +227,58 @@ describe("group-only access", () => {
 		const output = vi.spyOn(console, "info").mockImplementation(() => {});
 		const fetcher = vi.fn<typeof fetch>();
 		const body = JSON.stringify({ events: [event("@bot グループID", true)] });
-		const setup = createApp({ ...bindings, LINE_ALLOWED_GROUP_ID: "" }, fetcher);
+		const setup = createApp({ ...bindings, LINE_ALLOWED_GROUP_ID: "" });
 		expect((await setup.request("/webhooks/line", { method: "POST", body })).status).toBe(401);
-		await createApp(bindings, fetcher).request(signedRequest(body));
+		await appWithConversation(fetcher).request(signedRequest(body));
 		expect(output).not.toHaveBeenCalled();
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 });
 
+it("fails the webhook if durable enqueue fails", async () => {
+	const receive = vi.fn().mockRejectedValue(new Error("queue unavailable"));
+	const get = vi.fn().mockReturnValue({ receive });
+	const app = createApp({ ...bindings, CONVERSATIONS: { idFromName: vi.fn(), get } });
+	const body = JSON.stringify({
+		events: [{ ...event("@bot こんにちは", true), webhookEventId: "test-event" }],
+	});
+	expect((await app.request(signedRequest(body))).status).toBe(502);
+	expect(receive).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ eventId: "test-event", text: " こんにちは", mentioned: true }),
+	);
+});
+
 it("enqueues a signed mention without waiting for or calling Workers AI", async () => {
-	const send = vi.fn().mockResolvedValue(undefined);
-	const fetcher = vi.fn<typeof fetch>();
-	const app = createApp(
-		{
-			...bindings,
-			AI: { run: vi.fn() } as unknown as Ai,
-			AI_GATEWAY_ID: "test-gateway",
-			JOBS_QUEUE: { send } as unknown as Queue,
-		},
-		fetcher,
-	);
-	const message = { ...event("@bot こんにちは", true), webhookEventId: "test-event" };
-	expect((await app.request(signedRequest(JSON.stringify({ events: [message] })))).status).toBe(
-		200,
-	);
-	expect(send).toHaveBeenCalledExactlyOnceWith({
-		eventId: "test-event",
+	const enqueue = vi.fn();
+	const receive = createRespondToMention({ reply: vi.fn() }, group, { enqueue });
+	const memory = { messageId: "msg", epoch: 2 };
+	const get = vi.fn().mockReturnValue({
+		receive: (message: Parameters<typeof receive>[0]) => receive({ ...message, memory }),
+	});
+	const gateway = vi.fn();
+	const app = createApp({
+		...bindings,
+		AI: { gateway } as unknown as Ai,
+		CONVERSATIONS: { idFromName: vi.fn(), get },
+	});
+	const body = JSON.stringify({
+		events: [{ ...event("@bot こんにちは", true), webhookEventId: "event" }],
+	});
+	expect((await app.request(signedRequest(body))).status).toBe(200);
+	expect(enqueue).toHaveBeenCalledExactlyOnceWith({
+		eventId: "event",
 		groupId: group,
+		text: "",
+		memory,
 		replyToken: "test-reply",
-		text: "こんにちは",
 		receivedAt: expect.any(Number),
 	});
-	expect(fetcher).not.toHaveBeenCalled();
+	expect(gateway).not.toHaveBeenCalled();
 });
 
-it("fails the webhook if durable enqueue fails", async () => {
-	const send = vi.fn().mockRejectedValue(new Error("queue unavailable"));
-	const fetcher = vi.fn<typeof fetch>();
-	const app = createApp(
-		{
-			...bindings,
-			AI: { run: vi.fn() } as unknown as Ai,
-			AI_GATEWAY_ID: "test-gateway",
-			JOBS_QUEUE: { send } as unknown as Queue,
-		},
-		fetcher,
-	);
-	expect(
-		(
-			await app.request(
-				signedRequest(
-					JSON.stringify({
-						events: [{ ...event("@bot こんにちは", true), webhookEventId: "test-event" }],
-					}),
-				),
-			)
-		).status,
-	).toBe(502);
-	expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("shows readable options when replying without a conversation store", async () => {
-	const reply = vi.fn();
-	const respond = createRespondToMention({ reply }, group, {
-		generate: async () => '{"text":"**いつ？**","choices":["今日","明日"]}',
-	});
-	await respond({
-		chatType: "group",
-		groupId: group,
-		mentioned: true,
-		text: "予定",
-		replyToken: "token",
-	});
-	expect(reply).toHaveBeenCalledWith("token", "いつ？\n今日\n明日");
+it("shows readable options when replying without a conversation store", () => {
+	// Formatting is independent of storage. The webhook itself requires a store.
+	const reply = parseReplyChoices('{"text":"**いつ？**","choices":["今日","明日"]}');
+	expect(reply.text).toBe("いつ？");
+	expect(reply.choices).toEqual(["今日", "明日"]);
 });

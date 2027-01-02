@@ -1,12 +1,10 @@
 import type { ConversationStore } from "../ports/conversation-store";
-import type { ReplySender } from "../ports/reply-sender";
 import type { IncomingText } from "./respond-to-mention";
 
 export function receiveConversation(
 	store: ConversationStore,
 	allowedGroup: string,
 	respond: (message: IncomingText) => Promise<void>,
-	sender: ReplySender,
 	now: () => number = Date.now,
 ) {
 	return async (message: IncomingText) => {
@@ -16,14 +14,6 @@ export function receiveConversation(
 			return;
 		}
 		if (!message.eventId || !message.messageId || message.occurredAt === undefined) return;
-		if (message.mentioned && message.text.trim() === "履歴リセット") {
-			await store.reset(message.eventId, message.occurredAt, now());
-			await sender.reply(
-				message.replyToken,
-				"会話履歴と要約を削除しました。長期記憶の削除も処理します。登録した通知・家族プロフィールとLINE上のメッセージは残ります。",
-			);
-			return;
-		}
 		await recordAndRespond(
 			store,
 			{

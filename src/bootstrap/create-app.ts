@@ -1,15 +1,11 @@
-import { createRespondToMention } from "../application/conversation/respond-to-mention";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
 import { getHealth } from "../application/health/get-health";
 import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReminderJob } from "../application/ports/reminder-repository";
 import type { ScheduleCommand } from "../application/ports/schedule-command";
 import type { ConfigurationIssue } from "../core/diagnostics";
-import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
-import { createLineReplySender } from "../infrastructure/line/reply-sender";
 import { createSignatureVerifier } from "../infrastructure/line/verify-signature";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
-import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { createRouter } from "../presentation/router/create-router";
 import { type McpBindings, createMcp } from "./mcp";
 import { type WebBindings, createWeb } from "./web";
@@ -50,7 +46,7 @@ export interface Bindings extends McpBindings, WebBindings {
 	LINE_ALLOWED_GROUP_ID?: string;
 }
 
-export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
+export function createApp(env: Bindings = {}) {
 	const mcp = createMcp(env);
 	const web = createWeb(env);
 	const conversations = env.CONVERSATIONS;
@@ -62,6 +58,7 @@ export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
 	if (!secret) configurationIssues.push("missing_channel_secret");
 	if (!token) configurationIssues.push("missing_access_token");
 	if (groupId && !/^C[0-9a-f]{32}$/.test(groupId)) configurationIssues.push("invalid_group_id");
+	else if (groupId && !conversations) configurationIssues.push("missing_conversations");
 	if (!secret || !token || configurationIssues.length > 0) {
 		return createRouter({ getHealth, version, diagnostics, configurationIssues, mcp, web });
 	}
@@ -73,30 +70,21 @@ export function createApp(env: Bindings = {}, fetcher: typeof fetch = fetch) {
 		diagnostics,
 		line: {
 			verifySignature: createSignatureVerifier(secret),
-			respond: groupId
-				? conversations
+			respond:
+				groupId && conversations
 					? async (message) => {
 							if (message.chatType === "group" && message.groupId === groupId)
 								await conversations.get(conversations.idFromName(groupId)).receive(message);
 						}
-					: createRespondToMention(
-							createLineReplySender(token, fetcher, diagnostics),
-							groupId,
-							env.AI && env.AI_GATEWAY_ID?.trim()
-								? createGeminiTextGenerator(env.AI, env.AI_GATEWAY_ID.trim(), diagnostics)
-								: undefined,
-							diagnostics,
-							createGenerationQueue(env.JOBS_QUEUE),
-						)
-				: async (message) => {
-						if (
-							message.chatType === "group" &&
-							message.mentioned &&
-							message.groupId &&
-							message.text.trim().toLowerCase() === "グループid"
-						)
-							diagnostics.groupSetup(message.groupId);
-					},
+					: async (message) => {
+							if (
+								message.chatType === "group" &&
+								message.mentioned &&
+								message.groupId &&
+								message.text.trim().toLowerCase() === "グループid"
+							)
+								diagnostics.groupSetup(message.groupId);
+						},
 		},
 	});
 }

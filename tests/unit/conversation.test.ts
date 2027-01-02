@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { createRespondToMention } from "../../src/application/conversation/respond-to-mention";
+import { analyzePhoto } from "../../src/application/photos/analyze-photo";
+import { createGeminiTextGenerator } from "../../src/infrastructure/ai/gemini-text-generator";
+import { createLineAnswerSender } from "../../src/infrastructure/line/answer-sender";
 
 const incoming = {
 	chatType: "group" as const,
@@ -7,6 +10,8 @@ const incoming = {
 	mentioned: true,
 	text: "  今日のおすすめ料理は？  ",
 	replyToken: "reply",
+	eventId: "evt",
+	memory: { messageId: "m", epoch: 1 },
 };
 
 it.each([
@@ -17,66 +22,51 @@ it.each([
 	{ ...incoming, text: "  " },
 ])("does not send excluded messages to the model", async (message) => {
 	const reply = vi.fn();
-	const generate = vi.fn();
-	await createRespondToMention({ reply }, "family", { generate })(message);
-	expect(generate).not.toHaveBeenCalled();
+	const enqueue = vi.fn();
+	await createRespondToMention({ reply }, "family", { enqueue })(message);
+	expect(enqueue).not.toHaveBeenCalled();
 	expect(reply).not.toHaveBeenCalled();
 });
 
-it("sends only the current trimmed text to the model", async () => {
-	const reply = vi.fn();
-	const generate = vi.fn().mockResolvedValue("  カレーはいかがですか？  ");
-	await createRespondToMention({ reply }, "family", { generate })(incoming);
-	expect(generate).toHaveBeenCalledExactlyOnceWith({
-		system: expect.any(String),
-		messages: [{ role: "user", content: "今日のおすすめ料理は？" }],
-	});
-	expect(reply).toHaveBeenCalledExactlyOnceWith("reply", "カレーはいかがですか？");
+it("does not queue unrecorded text", async () => {
+	const enqueue = vi.fn();
+	const { memory: _memory, ...unrecorded } = incoming;
+	const failure = vi.fn();
+	await createRespondToMention(
+		{ reply: vi.fn() },
+		"family",
+		{ enqueue },
+		{ failure, groupSetup: vi.fn() },
+	)(unrecorded);
+	expect(enqueue).not.toHaveBeenCalled();
+	expect(failure).toHaveBeenCalledWith("invalid_payload");
 });
 
 it.each(["ping", "x".repeat(2001)])(
 	"handles ping and overlong input without paying for generation",
 	async (text) => {
 		const reply = vi.fn();
-		const generate = vi.fn();
-		await createRespondToMention({ reply }, "family", { generate })({ ...incoming, text });
-		expect(generate).not.toHaveBeenCalled();
+		const enqueue = vi.fn();
+		await createRespondToMention({ reply }, "family", { enqueue })({ ...incoming, text });
+		expect(enqueue).not.toHaveBeenCalled();
 		expect(reply).toHaveBeenCalledOnce();
 	},
 );
 
 it("explains missing AI configuration without affecting ping", async () => {
 	const reply = vi.fn();
-	await createRespondToMention({ reply }, "family")(incoming);
+	await createRespondToMention({ reply }, "family", undefined)(incoming);
 	expect(reply).toHaveBeenCalledWith("reply", "AIの接続設定がまだ完了していません。");
 });
 
-it("sends a safe fallback on generation failure without echoing the exception", async () => {
+it("propagates queue failures without sending an untracked reply", async () => {
 	const reply = vi.fn();
-	const generate = vi.fn().mockRejectedValue(new Error("private key"));
-	await createRespondToMention({ reply }, "family", { generate })(incoming);
-	expect(reply).toHaveBeenCalledOnce();
-	expect(reply.mock.calls[0]?.[1]).not.toContain("private");
-});
-
-it("limits long answers without splitting emoji surrogate pairs", async () => {
-	const reply = vi.fn();
-	const generate = vi.fn().mockResolvedValue("🐟".repeat(3000));
-	await createRespondToMention({ reply }, "family", { generate })(incoming);
-	const answer = String(reply.mock.calls[0]?.[1]);
-	expect(answer.length).toBeLessThan(5000);
-	expect(answer.startsWith("🐟".repeat(2000))).toBe(true);
-	expect(answer).toContain("ここまで表示");
-});
-
-it("does not call the model again or send a second reply after a LINE error", async () => {
-	const reply = vi.fn().mockRejectedValue(new Error("LINE failure"));
-	const generate = vi.fn().mockResolvedValue("回答");
-	await expect(createRespondToMention({ reply }, "family", { generate })(incoming)).rejects.toThrow(
-		"LINE failure",
+	const enqueue = vi.fn().mockRejectedValue(new Error("queue unavailable"));
+	await expect(createRespondToMention({ reply }, "family", { enqueue })(incoming)).rejects.toThrow(
+		"queue unavailable",
 	);
-	expect(generate).toHaveBeenCalledOnce();
-	expect(reply).toHaveBeenCalledOnce();
+	expect(enqueue).toHaveBeenCalledOnce();
+	expect(reply).not.toHaveBeenCalled();
 });
 
 import { verifiedReply } from "../../src/application/agent/verified-reply";
@@ -118,4 +108,53 @@ it("checks all delivered lists before answering a combined follow-up and only su
 		expect(JSON.stringify(finishRead.mock.calls)).toContain(item);
 	expect((await verifiedReply(turn, "確認済み", supplied, [])).answer).toContain("未確認");
 	expect(finishRead).toHaveBeenCalledOnce();
+});
+
+it("sends only the current trimmed text to the model", async () => {
+	const run = vi.fn(async () =>
+		Response.json({
+			candidates: [
+				{ finishReason: "STOP", content: { parts: [{ text: "  カレーはいかがですか？  " }] } },
+			],
+		}),
+	);
+	const generate = createGeminiTextGenerator({ gateway: () => ({ run }) } as unknown as Ai, "test");
+	const answer = await generate.generate({
+		system: "test",
+		messages: [{ role: "user", content: incoming.text.trim() }],
+	});
+	expect(run).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			query: expect.objectContaining({
+				contents: [{ role: "user", parts: [{ text: "今日のおすすめ料理は？" }] }],
+			}),
+		}),
+		expect.anything(),
+	);
+	expect(answer).toBe("カレーはいかがですか？");
+});
+
+const reader = { read: async () => ({ mimeType: "image/jpeg" as const, data: "image" }) };
+it("sends a safe fallback on generation failure without echoing the exception", async () => {
+	const generate = vi.fn().mockRejectedValue(new Error("private key"));
+	const text = await analyzePhoto("123", reader, { generate });
+	expect(generate).toHaveBeenCalledOnce();
+	expect(text).not.toContain("private");
+	expect(text).toContain("読み取れません");
+});
+
+it("limits long answers without splitting emoji surrogate pairs", async () => {
+	const answer = await analyzePhoto("123", reader, { generate: async () => "🐟".repeat(3000) });
+	expect(answer.length).toBeLessThan(5000);
+	expect(answer).toBe("🐟".repeat(2000));
+	expect(Array.from(answer)).toHaveLength(2000);
+});
+
+it("does not call the model again or send a second reply after a LINE error", async () => {
+	const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("LINE failure"));
+	const generate = vi.fn().mockResolvedValue("回答");
+	const sender = createLineAnswerSender("token", { ...incoming, receivedAt: Date.now() }, fetcher);
+	await expect(sender.reply("reply", await generate())).rejects.toThrow("LINE failure");
+	expect(generate).toHaveBeenCalledOnce();
+	expect(fetcher).toHaveBeenCalledOnce();
 });

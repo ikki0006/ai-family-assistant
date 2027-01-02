@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import {
 	RETENTION_MS,
@@ -8,6 +8,9 @@ import {
 } from "../../src/infrastructure/memory/session-conversation-store";
 import { reserveSearch } from "../../src/infrastructure/search/search-quota";
 import { decision } from "./gemini-fixtures";
+import { prepareConversationDb } from "./queued-agent";
+const db = (env as unknown as { DB: D1Database }).DB;
+beforeAll(() => prepareConversationDb(db));
 const namespace = (
 	env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> }
 ).CONVERSATIONS;
@@ -123,6 +126,7 @@ it("passes saved conversation to AI and records only a successfully delivered an
 			value: {
 				LINE_ALLOWED_GROUP_ID: "family",
 				LINE_CHANNEL_ACCESS_TOKEN: "test-token",
+				DB: db,
 				AI_GATEWAY_ID: "test-gateway",
 				AI: {
 					gateway: () => ({
@@ -186,6 +190,7 @@ it("drops an in-flight answer if an unsend invalidates its context", async () =>
 			value: {
 				LINE_ALLOWED_GROUP_ID: "family",
 				LINE_CHANNEL_ACCESS_TOKEN: "test-token",
+				DB: db,
 				AI_GATEWAY_ID: "test",
 				AI: {
 					gateway: () => ({

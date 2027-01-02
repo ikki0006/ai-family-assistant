@@ -20,7 +20,7 @@ const jobSchema = z.object({
 	followupId: z.string().uuid().optional(),
 	quotedMessageId: z.string().min(1).optional(),
 	groupId: z.string().regex(/^C[0-9a-f]{32}$/),
-	text: z.string().trim().max(2000),
+	text: z.literal(""),
 	memory: z
 		.object({ messageId: z.string().min(1), epoch: z.number().int().nonnegative() })
 		.optional(),
@@ -30,10 +30,8 @@ const jobSchema = z.object({
 
 export function parseGenerationJob(value: unknown) {
 	const result = jobSchema.parse(value);
-	if (!result.text && !result.memory && !result.imageId && !result.attachment)
+	if ([result.memory, result.imageId, result.attachment].filter(Boolean).length !== 1)
 		throw new Error("Invalid job");
-	if (result.attachment && (result.imageId || result.memory || result.text))
-		throw Error("Invalid job");
 	const {
 		photoOwner,
 		attachment,

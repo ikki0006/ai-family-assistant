@@ -7,7 +7,7 @@ Workers Buildsのビルドログと、Workerの実行時ログは別のもの。
 
 | event | 確認する内容 |
 | --- | --- |
-| `line_not_configured` | `issues`: `missing_channel_secret` / `missing_access_token` / `invalid_group_id` |
+| `line_not_configured` | `issues`: `missing_channel_secret` / `missing_access_token` / `invalid_group_id` / `missing_conversations`。グループ設定後は `CONVERSATIONS` が必須。未設定の場合はWebhookが503を返す |
 | `group_setup_required` | 初回取得した`groupId`を`LINE_ALLOWED_GROUP_ID`へ設定 |
 | `invalid_signature` | Channel secretとWebhook送信元 |
 | `invalid_payload` | WebhookのJSON形式 |

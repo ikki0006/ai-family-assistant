@@ -47,7 +47,7 @@ interface Turn extends AgentTurn {
 	onRegistration?: NonNullable<
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
 	>;
-	allowImprovement?: boolean;
+	allowImprovement: boolean;
 	localOnly?: boolean;
 	passiveSuggestion?: boolean;
 	log: ConversationLog;
@@ -123,8 +123,7 @@ function availableCommands(turn: Turn) {
 		if (turn.passiveSuggestion && ["plan_job", "schedule_research", "stop_research"].includes(name))
 			return false;
 		if (name === "remember") return turn.allowRemember;
-		if (name === "propose_improvement")
-			return !turn.localOnly && (turn.allowImprovement ?? !turn.requireApproval);
+		if (name === "propose_improvement") return !turn.localOnly && turn.allowImprovement;
 		return true;
 	});
 	const web = commands.find((tool) => tool.name === "search_web");

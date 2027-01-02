@@ -73,7 +73,7 @@ it("keeps profiles on history reset but clears them with the explicit combined c
 	).CONVERSATIONS;
 	await runInDurableObject(
 		namespace.get(namespace.idFromName(crypto.randomUUID())),
-		async (instance) => {
+		async (instance, state) => {
 			Object.defineProperty(instance, "env", {
 				value: { DB: db, LINE_ALLOWED_GROUP_ID: "g", LINE_CHANNEL_ACCESS_TOKEN: "test" },
 				configurable: true,
@@ -103,9 +103,15 @@ it("keeps profiles on history reset but clears them with the explicit combined c
 				};
 				await send("プロフィール登録: テスト太郎、たろう");
 				expect((await repo.list("g"))[0]?.names).toEqual(["テスト太郎", "たろう"]);
+				const resets = () => state.storage.sql.exec("SELECT id FROM family_resets").toArray();
 				await send("履歴リセット");
-				expect(approval).toBeTruthy();
-				await send("", approval);
+				expect(resets()).toHaveLength(0);
+				const confirm = approval;
+				expect(confirm).toBeTruthy();
+				await send("", confirm);
+				expect(resets()).toHaveLength(1);
+				await send("", confirm);
+				expect(resets()).toHaveLength(1);
 				expect(await repo.list("g")).toHaveLength(1);
 				await send("記憶・プロフィール全消去");
 				expect(await repo.list("g")).toHaveLength(1);

@@ -1,7 +1,4 @@
-import { createRespondToMention } from "../application/conversation/respond-to-mention";
 import { type GenerationJob, generationInWindow } from "../application/ports/generation-queue";
-import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
-import { createLineAnswerSender } from "../infrastructure/line/answer-sender";
 import { diagnostics } from "../infrastructure/observability/diagnostics";
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { parseGenerationJob } from "../presentation/queue/generation-job";
@@ -80,42 +77,29 @@ async function dispatchText(env: Bindings, job: GenerationJob, db: D1Database) {
 	}
 }
 
-async function processGeneration(body: unknown, env: Bindings, fetcher: typeof fetch) {
+async function processGeneration(body: unknown, env: Bindings) {
 	const job = parseGenerationJob(body);
 	if (job.threadScan && (!env.CONVERSATIONS || !job.passive)) return;
 	const now = Date.now();
 	if (job.groupId !== env.LINE_ALLOWED_GROUP_ID?.trim() || !generationInWindow(job.receivedAt, now))
 		return;
-	const gatewayId = env.AI_GATEWAY_ID?.trim();
-	const token = env.LINE_CHANNEL_ACCESS_TOKEN?.trim();
-	if (!env.AI || !gatewayId || !token || !env.DB)
+	if (
+		!env.AI ||
+		!env.AI_GATEWAY_ID?.trim() ||
+		!env.LINE_CHANNEL_ACCESS_TOKEN?.trim() ||
+		!env.DB ||
+		!env.CONVERSATIONS
+	)
 		throw new Error("Missing generation configuration");
-	const attachment = job.imageId ?? job.attachment;
-	if (env.CONVERSATIONS && job.memory && !attachment) return dispatchText(env, job, env.DB);
-	if (!(await createGenerationClaims(env.DB).claim(job.eventId, now))) return;
-	if (env.CONVERSATIONS) {
-		if (attachment) await conversation(env, job.groupId).answer(job);
-		return;
-	}
-	if (attachment) throw new Error("Missing conversations binding for image");
-	const respond = createRespondToMention(
-		createLineAnswerSender(token, job, fetcher, diagnostics),
-		job.groupId,
-		createGeminiTextGenerator(env.AI, gatewayId, diagnostics),
-		diagnostics,
-	);
-	await respond({ ...job, chatType: "group", mentioned: true });
+	if (job.memory) return dispatchText(env, job, env.DB);
+	if (await createGenerationClaims(env.DB).claim(job.eventId, now))
+		await conversation(env, job.groupId).answer(job);
 }
 
-export async function processGenerationBatch(
-	batch: MessageBatch<unknown>,
-	env: Bindings,
-	fetcher: typeof fetch = fetch,
-) {
+export async function processGenerationBatch(batch: MessageBatch<unknown>, env: Bindings) {
 	for (const message of batch.messages) {
 		try {
-			if (!(await processTypedJob(message.body, env)))
-				await processGeneration(message.body, env, fetcher);
+			if (!(await processTypedJob(message.body, env))) await processGeneration(message.body, env);
 			message.ack();
 		} catch {
 			// Do not log the queued message or exception, both may contain personal data.

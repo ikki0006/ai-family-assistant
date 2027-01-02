@@ -34,6 +34,8 @@ import { assetStore } from "../../src/infrastructure/persistence/d1/assets";
 import { createBalanceRepository } from "../../src/infrastructure/persistence/d1/balances";
 import { registerBalanceTools } from "../../src/presentation/mcp/assets";
 import { createRouter } from "../../src/presentation/router/create-router";
+import { withDecisions } from "./gemini-fixtures";
+import { prepareConversationDb, withConversation } from "./queued-agent";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const resource = "https://balances.example.test/mcp";
@@ -72,6 +74,7 @@ beforeAll(async () => {
 	await db.exec(moneytreeMigration.replaceAll("\n", " "));
 	await db.exec(moneytreeIdMigration.replaceAll("\n", " "));
 	await db.exec(balanceVersion);
+	await prepareConversationDb(db);
 	await db.exec(claimsMigration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	keys = await generateKeyPair("RS256", { extractable: true });
 	jwks = createLocalJWKSet({
@@ -425,7 +428,6 @@ it("keeps recorded balances out of the existing LINE generation input", async ()
 		Response.json({ candidates: [{ content: { parts: [{ text: "記録は参照できません。" }] } }] }),
 	);
 	const send = vi.fn<typeof fetch>(async () => Response.json({}));
-	const group = `C${"1".repeat(32)}`;
 	const queued: unknown[] = [];
 	const bindings: Bindings = {
 		JOBS_QUEUE: {
@@ -438,62 +440,65 @@ it("keeps recorded balances out of the existing LINE generation input", async ()
 		LINE_CHANNEL_ACCESS_TOKEN: "fictional-token",
 		LINE_ALLOWED_GROUP_ID: group,
 		AI_GATEWAY_ID: "fake-gateway",
-		AI: { gateway: () => ({ run }) } as unknown as Ai,
+		AI: withDecisions(run) as unknown as Ai,
 	};
-	const router = createApp(bindings, send);
-	const body = JSON.stringify({
-		events: [
-			{
-				type: "message",
-				webhookEventId: "fake-finance-isolation",
-				replyToken: "fake-reply",
-				source: { type: "group", groupId: group, userId: "fake-user" },
-				message: {
-					type: "text",
-					text: "@bot 残高を教えて",
-					mention: { mentionees: [{ type: "user", isSelf: true, index: 0, length: 4 }] },
+	await withConversation(bindings, send, async (active) => {
+		const router = createApp(active);
+		const body = JSON.stringify({
+			events: [
+				{
+					type: "message",
+					timestamp: Date.now(),
+					webhookEventId: "fake-finance-isolation",
+					replyToken: "fake-reply",
+					source: { type: "group", groupId: group, userId: "fake-user" },
+					message: {
+						type: "text",
+						id: "12345",
+						text: "@bot 残高を教えて",
+						mention: { mentionees: [{ type: "user", isSelf: true, index: 0, length: 4 }] },
+					},
 				},
-			},
-		],
+			],
+		});
+		const key = await crypto.subtle.importKey(
+			"raw",
+			new TextEncoder().encode("fictional-secret"),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["sign"],
+		);
+		const signature = btoa(
+			String.fromCharCode(
+				...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))),
+			),
+		);
+		expect(
+			(
+				await router.request("https://balances.example.test/webhooks/line", {
+					method: "POST",
+					headers: { "x-line-signature": signature },
+					body,
+				})
+			).status,
+		).toBe(200);
+		expect(queued).toHaveLength(1);
+		const ack = vi.fn();
+		const retry = vi.fn();
+		await processGenerationBatch(
+			{
+				queue: "fake",
+				messages: [{ body: queued[0], ack, retry }],
+			} as unknown as MessageBatch<unknown>,
+			active,
+		);
+		expect(retry).not.toHaveBeenCalled();
+		expect(ack).toHaveBeenCalledOnce();
+		expect(run).toHaveBeenCalledOnce();
+		expect(JSON.stringify(run.mock.calls)).not.toContain("PRIVATE_FINANCE_MARKER");
+		expect(JSON.stringify(run.mock.calls)).not.toContain("987654321");
+		expect(send).toHaveBeenCalledOnce();
 	});
-	const key = await crypto.subtle.importKey(
-		"raw",
-		new TextEncoder().encode("fictional-secret"),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const signature = btoa(
-		String.fromCharCode(
-			...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))),
-		),
-	);
-	expect(
-		(
-			await router.request("https://balances.example.test/webhooks/line", {
-				method: "POST",
-				headers: { "x-line-signature": signature },
-				body,
-			})
-		).status,
-	).toBe(200);
-	expect(queued).toHaveLength(1);
-	const ack = vi.fn();
-	const retry = vi.fn();
-	await processGenerationBatch(
-		{
-			queue: "fake",
-			messages: [{ body: queued[0], ack, retry }],
-		} as unknown as MessageBatch<unknown>,
-		bindings,
-		send,
-	);
-	expect(retry).not.toHaveBeenCalled();
-	expect(ack).toHaveBeenCalledOnce();
-	expect(run).toHaveBeenCalledOnce();
-	expect(JSON.stringify(run.mock.calls)).not.toContain("PRIVATE_FINANCE_MARKER");
-	expect(JSON.stringify(run.mock.calls)).not.toContain("987654321");
-	expect(send).toHaveBeenCalledOnce();
 });
 
 it("wires family /mcp without LINE credentials and obtains only the configured public JWKS", async () => {

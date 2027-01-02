@@ -871,9 +871,16 @@ it("backs off once on network failure and never treats unpublished as confirmed"
 	expect(await check(3600000)).toBe("skipped");
 });
 
-import { refreshWeather, scheduleWeather, weatherFor } from "../../src/bootstrap/weather";
+import {
+	forecastSource,
+	refreshWeather,
+	scheduleWeather,
+	weatherFor,
+} from "../../src/bootstrap/weather";
 import { slots } from "../../src/domain/proactive/schedule";
 it("reuses a single public forecast and isolates new settings", async () => {
+	for (const stmt of activityMigration.split(";").filter((s) => s.trim()))
+		await db.prepare(stmt).run();
 	await db.exec(checksMigration.replaceAll("\n", " "));
 	const group = "weather-test";
 	await db
@@ -922,10 +929,27 @@ it("reuses a single public forecast and isolates new settings", async () => {
 			"https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json",
 		);
 		expect((await weatherFor(db, group, p, slot, now))?.message).toContain("傘");
+		for (let i = 0; i < 2; i++)
+			expect((await forecastSource("tokyo", db, group))[0]?.content).toContain("80%");
+		expect(
+			await db
+				.prepare(
+					"SELECT COUNT(*) AS n FROM public_check_activity WHERE family=? AND sample LIKE 'request/%'",
+				)
+				.bind(group)
+				.first("n"),
+		).toBe(1);
+		expect(request).toHaveBeenCalledOnce();
 		await repo.save({ ...p, level: "active" });
 		expect((await weatherFor(db, group, await repo.load(), slot, now))?.message).toContain("傘");
 		await repo.save({ ...(await repo.load()), weather: "chiba" });
 		expect(await weatherFor(db, group, await repo.load(), slot, now)).toBeUndefined();
+		request.mockRejectedValue(Error("offline"));
+		await expect(forecastSource("chiba", db, group)).rejects.toThrow();
+		await expect(forecastSource("tokyo", db, "other-family")).rejects.toThrow();
+		vi.mocked(Date.now).mockReturnValue(tick + 4 * 3600000);
+		await expect(forecastSource("tokyo", db, group)).rejects.toThrow();
+		expect(request).toHaveBeenCalledTimes(4);
 	} finally {
 		vi.restoreAllMocks();
 	}

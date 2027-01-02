@@ -14,7 +14,7 @@ import {
 	searchAdvicePrompt,
 } from "../prompts/search";
 import { fitEvidence } from "./build-context";
-import { type PublicEvidence, publicEvidence } from "./public-evidence";
+import { type PublicEvidence, matchesSubject, publicEvidence } from "./public-evidence";
 
 import type { GenerationInput } from "./conversation";
 import { type ConversationReply, parseReplyChoices } from "./reply-choices";
@@ -277,7 +277,7 @@ export async function answerWithSearch(
 				results: local.reads,
 			})
 		: undefined;
-	const proposal = request?.advice || request?.monthly || !!internal;
+	const proposal = needsAdvice(request, internal);
 	const context = proposal ? { ...input, system: `${input.system}\n${searchAdvicePrompt}` } : input;
 	async function unavailable(reason: string) {
 		if (local?.assess) return { choices: [], text: local.assess({ unavailable: reason }) };
@@ -352,7 +352,9 @@ export async function answerWithSearch(
 	}
 	const response = await retrieve("query" in target ? target.query : "");
 	if (!response.results) return unavailable(response.unavailable);
-	const evidence = withEvidence(context, response.results, now, internal);
+	const relevant = forTarget(response.results, target.facility);
+	if (!relevant.length) return { choices: [], text: "検索結果で対象を確認できませんでした。" };
+	const evidence = withEvidence(context, relevant, now, internal);
 	if (!evidence) return unavailable("検索資料が収まりませんでした。");
 	const answer = await generator.generate(evidence.input);
 	request?.onEvidence?.("included");
@@ -494,4 +496,11 @@ async function checkBusinesses(
 		findings.push(publicEvidence(name, response.at, packet.sources, raw));
 	}
 	return findings;
+}
+
+function needsAdvice(request?: SearchContext, internal?: string) {
+	return request?.advice || request?.monthly || !!internal;
+}
+function forTarget(rows: SearchResult[], facility?: string) {
+	return facility ? rows.filter((row) => matchesSubject(facility, row)) : rows;
 }

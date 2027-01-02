@@ -53,7 +53,7 @@ import { createGenerationClaims } from "../infrastructure/persistence/d1/generat
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
 import { type AcceptedTurn, acceptTurn } from "./accept-turn";
-import { ConversationPlanner, preparedTurn } from "./conversation-planner";
+import { conversationTurn, preparedTurn } from "./conversation-turn";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
 import { runResearch } from "./run-research";
@@ -374,7 +374,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
 	}
-	private prepareReply(planner: ConversationPlanner, routed: AcceptedTurn) {
+	private prepareReply(turn: ReturnType<typeof conversationTurn>, routed: AcceptedTurn) {
 		const { declineButton } = routed;
 		const speakerId = routed.snapshot.messages.at(-1)?.speaker ?? "unknown";
 		return declineButton
@@ -382,7 +382,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					{ commit: async () => this.postbacks.decline(declineButton, speakerId) },
 					speakerId,
 				)
-			: planner.prepareAnswer(routed.job, routed);
+			: turn.prepareAnswer();
 	}
 	private async respondToText(
 		incoming: GenerationJob,
@@ -424,15 +424,18 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				sentId = id;
 			},
 		);
-		const planner = new ConversationPlanner(
-			this.env,
-			log,
-			this.store,
-			this.questions,
-			(timeout) => this.generator(timeout, [], log),
-			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
+		const turn = conversationTurn(
+			{
+				env: this.env,
+				log,
+				store: this.store,
+				questions: this.questions,
+				generator: (timeout) => this.generator(timeout, [], log),
+				reserve: () => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
+			},
+			routed,
 		);
-		const prepared = await this.prepareReply(planner, routed);
+		const prepared = await this.prepareReply(turn, routed);
 		if (!prepared) {
 			if (routed.mode === "suggest") return;
 			throw Error("Missing answer plan");
@@ -491,8 +494,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 							};
 						});
 		};
-		const ready = async () =>
-			(await this.canReply(routed, job.groupId)) && planner.sourcesCurrent();
+		const ready = async () => (await this.canReply(routed, job.groupId)) && turn.sourcesCurrent();
 		await this.locked(async () => {
 			await this.store.prune(Date.now());
 			if (!this.answerIsCurrent(snapshot, job.followupId) || !(await ready())) return;
@@ -540,10 +542,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			this.store.reviews.accepted(
 				messageId,
 				Boolean(questionId ?? proposalButtons),
-				planner.isPlainAnswer(generated, prepared),
+				turn.isPlainAnswer(generated, prepared),
 				log.observations(generated),
-				planner.correctedSearch,
-				planner.rateLimited,
+				turn.correctedSearch,
+				turn.rateLimited,
 			);
 			const id = `answer:${job.eventId}`;
 			const proposal = markProposal(
@@ -558,7 +560,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 					log.failure("conversation_record_failed");
 					throw new Error("Answer recording failed");
 				});
-			planner.rememberTargets(id, messageId, !!operation, text, generated ? routed : undefined);
+			turn.rememberTargets(id, messageId, !!operation, text, generated);
 		});
 	}
 

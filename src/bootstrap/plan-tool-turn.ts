@@ -19,11 +19,10 @@ export function scheduleRepositories(db: D1Database) {
 		reminders: createReminderRepository(db),
 	};
 }
-async function settingsPlan(
+async function settingsProposal(
 	turn: Turn,
-	run: ReturnType<typeof createGeminiToolAgent>,
+	result: import("../application/ports/read-tools").AgentResult,
 ): Promise<TurnPlan> {
-	const result = await run(turn.input, [], [settingCommand]);
 	const parsed = "call" in result ? settingsInput(result.call) : undefined;
 	if (!parsed || turn.latest.speaker === "unknown")
 		return {
@@ -64,7 +63,7 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		turn.log,
 		Math.max(1, turn.deadline - Date.now()),
 	);
-	if (turn.settings) return settingsPlan(turn, run);
+
 	return runAgent(
 		{
 			...turn,
@@ -93,28 +92,16 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			const commands = availableCommands(turn);
 			turn.log.trace.web = commands.some((c) => c.name === "search_web") ? "offered" : "absent";
 			const result = await run(input, reads, commands);
+			if (turn.settings)
+				return { selected: { kind: "settings", proposal: () => settingsProposal(turn, result) } };
 			if ("text" in result) return result;
-			try {
-				if (!commands.some((tool) => tool.name === result.call.name))
-					throw Error("Unexpected command");
-				if (
-					turn.monthly &&
-					result.call.name === "search_web" &&
-					Object.keys(result.call.args).length
-				)
-					throw Error("Unexpected search arguments");
-				const selected = parseLineCommand(result.call, turn.event);
-				if (selected.kind !== "search_web") turn.log.tool(result.call.name);
-				return { selected };
-			} catch {
-				turn.log.failure("conversation_tool_invalid");
-				throw new Error("Invalid tool input");
-			}
+			return validateSelection(turn, result, commands);
 		},
 	);
 }
 
 function availableCommands(turn: Turn) {
+	if (turn.settings && !turn.readOnly) return [settingCommand];
 	const search = !turn.localOnly && Boolean(turn.search);
 	const calendar = !turn.readOnly && !turn.passiveSuggestion && Boolean(turn.calendar);
 	const commands = lineCommands(search, calendar).filter(({ name }) => {
@@ -162,4 +149,29 @@ function availableCommands(turn: Turn) {
 			},
 		};
 	return commands;
+}
+
+function validateSelection(
+	turn: Turn,
+	result: Exclude<import("../application/ports/read-tools").AgentResult, { text: string }>,
+	commands: ReturnType<typeof availableCommands>,
+) {
+	try {
+		if (!commands.some((tool) => tool.name === result.call.name)) throw Error("Unexpected command");
+		if (turn.monthly && result.call.name === "search_web" && Object.keys(result.call.args).length)
+			throw Error("Unexpected search arguments");
+		const selected = parseLineCommand(result.call, turn.event);
+		if (selected.kind !== "search_web") turn.log.tool(result.call.name);
+		if (!result.lookup) return { selected };
+		const lookup = parseLineCommand(result.lookup, turn.event);
+		if (
+			lookup.kind !== "search_web" ||
+			!commands.some((c) => c.name === "search_web" && !c.singleLookup)
+		)
+			throw Error("Unexpected lookup");
+		return { selected, lookup };
+	} catch {
+		turn.log.failure("conversation_tool_invalid");
+		throw new Error("Invalid tool input");
+	}
 }

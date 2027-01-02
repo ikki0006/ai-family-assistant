@@ -1,8 +1,10 @@
 import { originalCandidates, resolveContext } from "../application/context/resolve-context";
 import { linkedAnswers, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
+import { acceptedRequest } from "../application/decisions/route-conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
 import { type TurnDecision, routeConversation } from "../application/decisions/route-conversation";
+import { period } from "../domain/threads/period";
 
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
@@ -368,22 +370,40 @@ export async function acceptTurn(
 		);
 		if (!route.photo) threads.assign(latest.id, thread, route.originals);
 		const requireApproval = proposal || threads.needsApproval(thread);
+		const messages = combine(history, route, current);
+		const evidence = acceptedEvidence(
+			store,
+			route,
+			thread,
+			messages,
+			effective.quotedMessageId ?? recentPush(snapshot),
+			resume,
+		);
+		const request = acceptedRequest(
+			route,
+			evidence.sources,
+			evidence.replaced,
+			resume?.gap ?? undefined,
+		);
+		log.trace.purpose = request.purpose ?? log.trace.purpose;
 		return {
 			thread,
 			resume,
+			prior: evidence.prior,
+			localOnly: evidence.localOnly,
+			...request,
+			periodRows: evidence.periodRows,
 			mode: route.mode,
 			job: effective,
 			notice,
-			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
+
 			reference: route.separate ? undefined : route.thread,
 			refersBack: !!(route.refersBack || route.lookup),
 			clarification: route.clarification,
 			asksTarget: route.asksTarget,
 			declineButton: route.declineButton,
 			improvement: route.improvement,
-			intent: route.intent,
-			need: route.need,
-			correction: route.correction,
+
 			external: route.external,
 			tentative: route.tentative,
 			spendingDetail: route.spendingDetail === true,
@@ -395,7 +415,7 @@ export async function acceptTurn(
 				revision: snapshot.revision,
 				epoch: snapshot.epoch,
 				...context,
-				messages: combine(history, route, current),
+				messages,
 			},
 		};
 	});
@@ -549,4 +569,52 @@ async function selectedContext(
 					: {}),
 		},
 	};
+}
+
+function acceptedEvidence(
+	store: SessionConversationStore,
+	route: TurnDecision,
+	thread: string,
+	messages: ConversationSnapshot["messages"],
+	quote?: string,
+	resume?: import("../infrastructure/memory/reply-context").ResumePoint,
+) {
+	const use = !!route.thread && !route.separate && route.mode !== "suggest";
+	const reply = quote ?? resume?.basis ?? precedingExchange(messages)?.reply.id;
+	const targets = use && reply ? store.reviews.targets(thread, reply) : [];
+	const notice =
+		use && quote && !targets.length ? store.threads.noticeTargets(thread, quote, Date.now()) : [];
+	const sources = [...new Set([...targets, ...notice].map((t) => t.kind))];
+	const periods = use ? verifiedPeriods(store, thread, messages, reply, quote, resume?.goal) : [];
+	return {
+		prior: use && reply ? store.reviews.order(thread, reply) : [],
+		periodRows: periods,
+		replaced: explicitPeriod(periods, messages.at(-1)),
+		sources,
+		localOnly:
+			route.external === "local" ||
+			route.need === "local" ||
+			targets.some((t) => t.local_only === 1),
+	};
+}
+
+function verifiedPeriods(
+	store: SessionConversationStore,
+	thread: string,
+	messages: ConversationSnapshot["messages"],
+	reply?: string,
+	quote?: string,
+	goal?: string,
+) {
+	if (!reply) return [];
+	const rows = store.reviews.monthly(thread, messages.at(-1)?.occurredAt ?? 0, quote, 41, goal);
+	// Older rows can disambiguate a verified answer, never create a reference.
+	return quote || rows.some((r) => r.reply === reply) ? rows : [];
+}
+
+function explicitPeriod(
+	rows: { month: string | null }[],
+	latest?: ConversationSnapshot["messages"][number],
+) {
+	return !!latest && rows.length > 0 && period(latest.text, latest.occurredAt) !== undefined;
 }

@@ -1,5 +1,5 @@
-import { removalTarget } from "../application/agent/direct-inquiry";
 import type { IncomingText } from "../application/conversation/respond-to-mention";
+import { removalTarget } from "../application/memory/memory-commands";
 import {
 	memoryCommand,
 	memoryInventory,

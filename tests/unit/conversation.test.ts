@@ -74,7 +74,7 @@ it("accepts the actual isolated source and refuses a second read after isolation
 	const read = vi.fn();
 	const tools = [{ name: "list_tasks", read, description: "" }];
 	const evidence = [{ name: "read_family_calendar", isolated: true as const, output: "" }];
-	const turn = { input: { system: "", messages: [] }, allowRecovery: true };
+	const turn = { input: { system: "", messages: [] } };
 	expect(
 		(
 			await verifiedReply(
@@ -95,7 +95,7 @@ it("checks all delivered lists before answering a combined follow-up and only su
 	const finishRead = vi.fn().mockResolvedValue("両方を確認");
 	const turn = {
 		input: { system: "", messages: [{ role: "user" as const, content: "両方は？" }] },
-		allowRecovery: true,
+
 		requiredRead: ["list_tasks", "list_collections"],
 		finishRead,
 	};
@@ -157,4 +157,30 @@ it("does not call the model again or send a second reply after a LINE error", as
 	await expect(sender.reply("reply", await generate())).rejects.toThrow("LINE failure");
 	expect(generate).toHaveBeenCalledOnce();
 	expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("does not deliver deferred evidence for a different request or infer absence from partial results", async () => {
+	const input = { system: "", messages: [] };
+	const read = vi.fn(async () => "not for this request");
+	const task = { input, requiredRead: "list_tasks" };
+	const wrong = await verifiedReply(
+		task,
+		"結果",
+		[{ name: "read_family_assets", isolated: true, output: "", finalRead: read }],
+		[],
+	);
+	expect(wrong.answer).toContain("未確認");
+	expect(wrong).not.toHaveProperty("read");
+	expect(read).not.toHaveBeenCalled();
+	const partial = await verifiedReply(
+		task,
+		"全部なし",
+		[
+			{ name: "list_tasks", unavailable: true, output: "" },
+			{ name: "list_collections", output: "[]" },
+		],
+		[],
+	);
+	expect(partial.answer).toContain("未確認");
+	expect(partial.answer).not.toContain("全部なし");
 });

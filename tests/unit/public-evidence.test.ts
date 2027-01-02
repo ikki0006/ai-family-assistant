@@ -38,7 +38,7 @@ it("does not subtract from an incomplete or refunded period", () => {
 it("does not use an unrelated isolated read to prove a required inventory is empty", async () => {
 	const read = vi.fn();
 	const reply = await verifiedReply(
-		{ input: { system: "", messages: [] }, requiredRead: "list_tasks", allowRecovery: true },
+		{ input: { system: "", messages: [] }, requiredRead: "list_tasks" },
 		"登録はありません",
 		[{ name: "read_saved_document", output: "", isolated: true }],
 		[{ name: "list_tasks", description: "一覧", read }],

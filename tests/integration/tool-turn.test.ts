@@ -4398,7 +4398,9 @@ it("leaves the spending report out of a subsequent public facility query", async
 it("recovers a structured unsupported denial once, including after a failed topic choice", async () => {
 	await withAgent(async (_, run, send, answers) => {
 		run.mockResolvedValueOnce(
-			modelText('確認します。\n{"text":"照会不能","missing":"read_family_assets"}'),
+			modelText(
+				'確認します。\n{"text":"照会不能","missing":"read_family_assets","args":{"view":"spending"}}',
+			),
 		);
 		await send("2023年4月のカード利用を確認して");
 		expect(run).toHaveBeenCalledOnce();
@@ -7669,3 +7671,40 @@ it.each(["independent", "continuation", "correction"])(
 		}
 	},
 );
+
+it("does not substitute unrelated spending for an unspecified family asset view", async () => {
+	await withAgent(async (_, run, send, answers) => {
+		run.mockResolvedValueOnce(modelText('{"text":"照会不能","missing":"read_family_assets"}'));
+		await send("2023年4月の資産を確認して");
+		expect(answers[0]).toContain("未確認");
+		expect(answers[0]).not.toContain("カード");
+	});
+});
+
+it("resumes only the latest independent goal within a shared transcript", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-12T09:00:00+09:00"),
+		async (_, run, send, answers) => {
+			await send("4月のカード利用は？");
+			await send("別件。5月の支出を確認したい", false);
+			await send("その合計は？", false);
+			expect(answers[0]).toContain("4,000");
+			expect(answers[1]).toContain("2031-05");
+			expect(answers[2]).toContain("2031-05");
+			expect(answers[2]).not.toContain("4,000");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "t0", "t0"],
+		false,
+		0,
+		["independent", "continuation"],
+		["spending", "spending", "spending"],
+		undefined,
+		["card", "card", "resume_card"],
+		family,
+		true,
+	);
+});

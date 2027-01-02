@@ -11,6 +11,8 @@ export type SearchPlan = {
 export type ReadEvidence = {
 	name: string;
 	output: string;
+	args?: Record<string, unknown> | undefined;
+	finalRead?: (() => Promise<string>) | undefined;
 	current?: () => Promise<boolean>;
 	isolated?: true;
 	unavailable?: true;
@@ -19,7 +21,7 @@ export interface ReplyPolicy {
 	onRead?: (name: string) => void;
 	input: GenerationInput;
 	requiredRead?: string | readonly string[] | undefined;
-	allowRecovery?: boolean;
+
 	diagnostic?: import("../ports/diagnostics").Diagnostics;
 	finishRead?: (input: GenerationInput) => Promise<string>;
 }
@@ -34,7 +36,7 @@ const inventories = [
 export function inventory(name: string) {
 	return inventories.find((k) => k === name);
 }
-const safeReads = new Set<string>([...inventories, "read_family_assets"]);
+
 const unconfirmed = {
 	answer: "必要なデータを確認できませんでした。登録の有無は未確認です。再提出は不要です。",
 };
@@ -48,12 +50,12 @@ export async function verifiedReply(
 	evidence: ReadEvidence[],
 	tools: ReadTool[],
 ) {
-	if (!turn.allowRecovery) return reply(raw);
 	const names = missingReads(turn.requiredRead ?? replyReference(raw)?.name, evidence);
 	if (!names.length) return checkReply(raw, evidence);
-	if (names.length === 1 && names[0] === "read_family_assets" && !evidence.length) {
-		const tool = tools.find((t) => t.name === names[0] && t.answerOnly === "direct");
-		return tool ? { answer: await tool.read({ view: "spending" }) } : unconfirmed;
+	const reference = replyReference(raw);
+	if (!evidence.length && !turn.requiredRead && reference?.args && reference.missing) {
+		const tool = tools.find((t) => t.name === reference.name && t.answerOnly === "direct");
+		if (tool) return selectedRead(tool, reference.args);
 	}
 	if (!turn.finishRead) return unconfirmed;
 	const results = await collect(turn, evidence, tools, names);
@@ -61,6 +63,11 @@ export async function verifiedReply(
 	return recoverInventory({ ...turn, finishRead: turn.finishRead }, names, results);
 }
 
+export async function selectedRead(tool: ReadTool, args: Record<string, unknown>) {
+	const answer = await tool.read(args);
+	const read = tool.finalRead?.();
+	return read ? { read, answer: "" } : { answer };
+}
 function missingReads(required: ReplyPolicy["requiredRead"], evidence: ReadEvidence[]) {
 	const names = typeof required === "string" ? [required] : (required ?? []);
 	return [...new Set(names)].filter((name) => !evidence.some((item) => item.name === name));
@@ -85,8 +92,14 @@ async function recoverInventory(
 
 function checkReply(raw: string, results: ReadEvidence[]) {
 	const cited = replyReference(raw);
-	if (cited && (cited.missing || !results.some((r) => r.name === cited.name))) return unconfirmed;
-	return reply(raw);
+	const deferred = results.find((r) => r.finalRead);
+	const partial = incompleteReply(results);
+	if (partial) return partial;
+	if (cited && (cited.missing || !results.some((r) => r.name === cited.name && !r.unavailable)))
+		return unconfirmed;
+	if (deferred?.finalRead) return { read: deferred.finalRead, answer: "" };
+	const result = reply(raw);
+	return results.some((r) => r.isolated) ? { answer: result.answer } : result;
 }
 
 async function supplement(turn: ReplyPolicy, tool: ReadTool, args?: Record<string, unknown>) {
@@ -101,7 +114,12 @@ async function supplement(turn: ReplyPolicy, tool: ReadTool, args?: Record<strin
 	log?.evidence?.(tool.name, "returned");
 	turn.onRead?.(tool.name);
 
-	return { name: tool.name, output };
+	return {
+		name: tool.name,
+		output,
+		args,
+		...(tool.unavailable?.(output) ? { unavailable: true as const } : {}),
+	};
 }
 export async function completeSearchReads(
 	turn: ReplyPolicy,
@@ -145,10 +163,10 @@ async function collect(
 ) {
 	if (evidence.some((e) => e.isolated)) return;
 	if (!names.length) return evidence;
-	if (!turn.allowRecovery || evidence.length + names.length > 3) return;
+	if (evidence.length + names.length > 3) return;
 	const results = [...evidence];
 	for (const name of names) {
-		if (!safeReads.has(name)) return;
+		if (!inventory(name)) return;
 		const tool = tools.find((t) => t.name === name && !t.answerOnly);
 		if (!tool) return;
 		const item = await supplement(turn, tool);
@@ -156,4 +174,32 @@ async function collect(
 		results.push(item);
 	}
 	return results;
+}
+
+// Only summarize successful inventories with trustworthy counts. Do not quote
+// unchecked model conclusions about availability following a failed source.
+export function incompleteReply(rows: ReadEvidence[]) {
+	if (!rows.some((r) => r.unavailable)) return;
+	const counts = rows.flatMap((row) => {
+		if (row.unavailable || row.isolated || !inventory(row.name)) return [];
+		try {
+			const result = JSON.parse(row.output);
+			const list = Array.isArray(result) ? result : result.lists;
+			if (!Array.isArray(list)) return [];
+			const label: Record<string, string> = {
+				list_tasks: "タスク",
+				list_collections: "共有リスト",
+				list_reminders: "通知",
+			};
+			return label[row.name] ? [`${label[row.name]}は${list.length}件を確認しました。`] : [];
+		} catch {
+			return [];
+		}
+	});
+	return {
+		answer: [
+			...counts,
+			"必要な情報をすべて取得できませんでした。未取得分の空きや登録の有無は未確認です。",
+		].join("\n"),
+	};
 }

@@ -145,3 +145,14 @@ it("checks actual access without revealing whether the calendar contains appoint
 	expect(list).toHaveBeenCalledWith("2027-01-01", "2027-01-02");
 	expect(list).toHaveBeenCalledTimes(2);
 });
+
+it.each(["明日の予定", "1月2日の予定", "2027-01-02の予定"])(
+	"rejects a range missing the requested day (%s)",
+	async (question) => {
+		const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
+		const tool = calendarTool({ list }, { list: async () => [] }, "group", question, now, vi.fn());
+		expect(tool.unavailable?.(await tool.read({ start: "2027-01-01", days: 1 }))).toBe(true);
+		expect(list).not.toHaveBeenCalled();
+		expect(tool.unavailable?.(await tool.read({ start: "2027-01-02", days: 1 }))).toBe(false);
+	},
+);

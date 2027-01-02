@@ -1,5 +1,5 @@
+import { period } from "../../domain/threads/period";
 import { inventory } from "../agent/verified-reply";
-import { reviewMonth } from "../balances/review-month";
 import { contextSize } from "../conversation/build-context";
 import { clarification, precedingExchange } from "../conversation/continuation";
 import type { ConversationMessage, ConversationMode } from "../conversation/conversation";
@@ -404,7 +404,7 @@ function pendingReply(input: RoutingInput, a: Answers, r: TurnDecision): TurnDec
 type Point = RoutingInput["candidates"][number];
 function checkedReference(point: Point | undefined, latest: ConversationMessage | undefined) {
 	if (!point?.resume?.month || !latest) return point;
-	const value = reviewMonth(latest.text, { at: latest.occurredAt });
+	const value = period(latest.text, latest.occurredAt);
 	return value ? { ...point, matchesTarget: point.resume.month === value } : point;
 }
 function referenceOnly(input: RoutingInput, a: Answers, r: TurnDecision) {
@@ -835,4 +835,32 @@ function quotedNotice(
 		approval: true,
 		clarification: "引用した通知の件ですか？ それとも別の話題ですか？",
 	};
+}
+
+// Collapse the classifier's purpose and its evidence hint at the acceptance boundary.
+// Explicit actions and a read-only request never increase each other's authority.
+export function acceptedRequest(
+	route: TurnDecision,
+	sources: string[],
+	replaced: boolean,
+	gap?: string,
+) {
+	if (route.mode === "suggest" || route.improvement || route.collection) return {};
+	const action = route.intent;
+	if (action && action !== "spending") return { purpose: action };
+	const requested = route.need;
+	const source = sources.length === 1 ? sources[0] : undefined;
+	const previous = priorEvidence(route, gap);
+	const replaces = replaced && !route.correction;
+	const inferred = previous && source && !replaces ? resumeNeed(source) : undefined;
+	const purpose = inferred ?? requested ?? action;
+	const required = inventory(purpose ?? "");
+	const combined =
+		previous && sources.length > 1 && sources.every((k) => inventory(k)) ? sources : undefined;
+	return { purpose, required: required ?? combined };
+}
+
+function priorEvidence({ intent, need, advice, external, correction }: TurnDecision, gap?: string) {
+	if (need) return need === "previous_result";
+	return advice || external === "named" || (gap === "read" && (!intent || correction));
 }

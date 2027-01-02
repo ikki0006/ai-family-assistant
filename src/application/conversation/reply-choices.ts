@@ -54,7 +54,15 @@ export function replyReference(raw: string) {
 	try {
 		const body = JSON.parse(block?.[1] ?? value);
 		if (typeof body?.text !== "string") return;
-		if (typeof body.missing === "string") return { name: body.missing, missing: true };
+		if (typeof body.missing === "string")
+			return {
+				name: body.missing,
+				missing: true,
+				args:
+					body.args && typeof body.args === "object" && !Array.isArray(body.args)
+						? (body.args as Record<string, unknown>)
+						: undefined,
+			};
 		if (typeof body.source === "string") return { name: body.source, missing: false };
 	} catch {
 		return;

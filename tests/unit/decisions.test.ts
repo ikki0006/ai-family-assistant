@@ -119,10 +119,12 @@ it("follows explicit anchors without asking a model and isolates fallback turns"
 	expect(
 		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
 	).toEqual({ thread: "q", mode: "respond", intent: "remember" });
-	expect(await routeConversation(input, undefined)).toEqual({ mode: "observe" });
-	expect(await routeConversation({ ...input, passive: false }, undefined)).toEqual({
-		mode: "respond",
-	});
+	decide.mockRejectedValueOnce(new Error("unavailable"));
+	await expect(routeConversation(input, { decide })).rejects.toThrow("unavailable");
+	decide.mockRejectedValueOnce(new Error("unavailable"));
+	await expect(routeConversation({ ...input, passive: false }, { decide })).rejects.toThrow(
+		"unavailable",
+	);
 });
 it.each([429, 500, 200])(
 	"rejects bad Decisions replies without leaking the response (%i)",
@@ -527,7 +529,8 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 		});
 		expect((await routeConversation(variant, { decide })).clarification).toContain("どの月");
 	}
-	expect((await routeConversation(current, undefined)).mode).toBe("observe");
+	decide.mockRejectedValueOnce(new Error("timeout"));
+	await expect(routeConversation(current, { decide })).rejects.toThrow("timeout");
 });
 
 it("scores a correction in the same request without changing intent or granting approval", async () => {

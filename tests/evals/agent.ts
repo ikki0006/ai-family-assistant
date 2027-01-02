@@ -1,6 +1,7 @@
 import { scheduleConfirmation } from "../../src/application/agent/approval-policy";
 import { answerWithSearch } from "../../src/application/conversation/answer-with-search";
 import { parseReplyChoices } from "../../src/application/conversation/reply-choices";
+import { createRespondToMention } from "../../src/application/conversation/respond-to-mention";
 import { routeConversation } from "../../src/application/decisions/route-conversation";
 import { handleImprovement } from "../../src/application/improvements/handle-improvement";
 import { investigation } from "../../src/application/improvements/investigation";
@@ -71,13 +72,28 @@ const routing: Scenario[] = [
 	},
 	{
 		id: "route.outage",
-		expected: "判定停止時も明示の呼びかけに応答し、雑談には介入しない",
+		expected: "AI未設定時は明示の呼びかけに設定エラーを返し、雑談には介入しない",
 		async check() {
-			const input = { recent: [message], candidates: [], passive: true };
-			return (
-				(await routeConversation(input, undefined)).mode === "observe" &&
-				(await routeConversation({ ...input, passive: false }, undefined)).mode === "respond"
+			const replies: string[] = [];
+			const respond = createRespondToMention(
+				{
+					reply: async (token) => {
+						replies.push(token);
+					},
+				},
+				"family",
+				undefined,
 			);
+			const input = {
+				chatType: "group" as const,
+				groupId: "family",
+				text: message.text,
+				eventId: "event",
+				memory: { messageId: message.id, epoch: 0 },
+			};
+			await respond({ ...input, mentioned: false, passive: true, replyToken: "chatter" });
+			await respond({ ...input, mentioned: true, replyToken: "direct" });
+			return replies.length === 1 && replies[0] === "direct";
 		},
 	},
 ];

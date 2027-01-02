@@ -130,22 +130,10 @@ function worthwhile(
 }
 export async function routeConversation(
 	input: RoutingInput,
-	engine: DecisionEngine | undefined,
+	engine: DecisionEngine,
 ): Promise<Route> {
-	if (!engine && input.previous && input.quotedThread)
-		return {
-			mode: "respond",
-			approval: true,
-			clarification: "通知に関する確認ですか？ 調べたい対象を教えてください。",
-		};
-	if (!engine && (input.pending || input.investigation)) return { mode: "observe" };
-	if (
-		input.quotedThread &&
-		!input.passive &&
-		(!engine || input.recent.at(-1)?.id.startsWith("postback:"))
-	)
+	if (input.quotedThread && !input.passive && input.recent.at(-1)?.id.startsWith("postback:"))
 		return { mode: "respond", thread: input.quotedThread };
-	if (!engine) return fallbackRoute(input.passive || !!input.pending);
 	const request = decisionRequest(input);
 	const answers = await engine.decide(request);
 	return finishDecision(input, request, answers);
@@ -757,10 +745,6 @@ function matchThread(
 		...(candidate.originals ? { originals: candidate.originals } : {}),
 	};
 }
-function fallbackRoute(passive: boolean): Route {
-	return { mode: passive ? "observe" : "respond" };
-}
-
 function answerHint(improvement: boolean, choice: string, response: Route) {
 	if (!improvement && choice === "answer" && response.intent === "preferences")
 		return { intent: "preferences" as const };

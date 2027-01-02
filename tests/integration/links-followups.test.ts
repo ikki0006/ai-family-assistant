@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import reminders from "../../migrations/0003_reminders.sql?raw";
 import memorySchema from "../../migrations/0005_long_term_memories.sql?raw";
 import calendar from "../../migrations/0006_calendar_reminders.sql?raw";
@@ -14,6 +14,11 @@ import { PendingQuestions } from "../../src/infrastructure/memory/pending-questi
 import { createFamilyLists } from "../../src/infrastructure/persistence/d1/family-lists";
 import { createTavilyPageReader } from "../../src/infrastructure/search/tavily-page-reader";
 import { toolCall, withDecisions } from "./gemini-fixtures";
+const db = (env as unknown as { DB: D1Database }).DB;
+beforeAll(async () => {
+	for (const migration of [reminders, calendar, eventTimeMigration, profiles, lists, memorySchema])
+		await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
+});
 const ns = (env as unknown as { CONVERSATIONS: DurableObjectNamespace<FamilyConversationAgent> })
 	.CONVERSATIONS;
 const group = `C${"1".repeat(32)}`;
@@ -70,6 +75,7 @@ it("reads a bare URL, asks confirmation, and handles a plain answer without ment
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
 				AI: withDecisions(run, ["unclear", "answer"], ["read_link", "", "other"]),
+				DB: db,
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -128,6 +134,7 @@ it("does not answer a queued reply after the pending question was replaced or cl
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				AI: { gateway: () => ({ run }) },
+				DB: db,
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -149,9 +156,6 @@ it("does not answer a queued reply after the pending question was replaced or cl
 });
 
 it("accepts a second family member’s plain confirmation and ignores another queued reply to the same question", async () => {
-	const db = (env as unknown as { DB: D1Database }).DB;
-	for (const migration of [reminders, calendar, eventTimeMigration, profiles, lists, memorySchema])
-		await db.exec(migration.replace(/--[^\n]*/g, "").replace(/\n/g, " "));
 	await runInDurableObject(ns.get(ns.idFromName(crypto.randomUUID())), async (instance) => {
 		const jobs: GenerationJob[] = [];
 		const run = vi
@@ -168,11 +172,11 @@ it("accepts a second family member’s plain confirmation and ignores another qu
 		Object.defineProperty(instance, "env", {
 			configurable: true,
 			value: {
-				DB: db,
 				LINE_ALLOWED_GROUP_ID: group,
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
 				AI: withDecisions(run, ["answer"], ["read_link", "other"]),
+				DB: db,
 				AI_GATEWAY_ID: "test",
 				JOBS_QUEUE: {
 					send: async (j: GenerationJob) => {
@@ -254,6 +258,7 @@ it("does not fetch private links or another person's URL", async () => {
 				LINE_CHANNEL_ACCESS_TOKEN: "test",
 				TAVILY_API_KEY: "test",
 				AI: withDecisions(run, [], Array(5).fill("read_link")),
+				DB: db,
 				AI_GATEWAY_ID: "test",
 				MCP_RESOURCE: "https://assistant.example/mcp",
 				JOBS_QUEUE: {

@@ -15,7 +15,6 @@ import { precedingExchange } from "../application/conversation/continuation";
 import type { GenerationInput } from "../application/conversation/conversation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import { readLink } from "../application/conversation/read-link";
-import { parseReplyChoices } from "../application/conversation/reply-choices";
 import { consultSource } from "../application/improvements/consult-source";
 import { improvementSpecification } from "../application/improvements/handle-improvement";
 import {
@@ -48,7 +47,7 @@ import type { GenerationJob } from "../application/ports/generation-queue";
 import type { ReadTool } from "../application/ports/read-tools";
 import { AiUsageLimitError } from "../application/ports/text-generator";
 import { assistantNames } from "../application/prompts/identity";
-import { monthlyReadPrompt, readToolsPrompt } from "../application/prompts/read-tools";
+import { monthlyReadPrompt } from "../application/prompts/read-tools";
 import { planningPrompts } from "../application/prompts/tool-agent";
 import type { FailureCode } from "../core/diagnostics";
 import { progress } from "../domain/jobs/workflow";
@@ -83,7 +82,6 @@ export class ConversationPlanner {
 		private readonly questions: PendingQuestions,
 		private readonly generator: (
 			timeoutMs: number,
-			tools?: ReadTool[],
 		) => import("../application/ports/text-generator").TextGenerator,
 		private readonly reserve: () => Promise<boolean>,
 	) {}
@@ -538,16 +536,8 @@ export class ConversationPlanner {
 			const local = await this.noticeReply(job.groupId, latest.id);
 			if (local) return preparedTurn({ answer: local.text }, owner);
 			const context = await this.conversationInput(job, snapshot, latest, followup);
-			if (this.env.DB) {
-				stage = "conversation_tool_failed";
-				return preparedTurn(await this.planDirect(job, route, context, deadline), owner);
-			}
-			stage = "conversation_answer_failed";
-			const reply = await this.readAnswer(job, context, route, deadline);
-			return preparedTurn(
-				{ answer: reply.text, choices: reply.choices, question: reply.question },
-				owner,
-			);
+			stage = "conversation_tool_failed";
+			return preparedTurn(await this.planDirect(job, route, context, deadline), owner);
 		} catch (error) {
 			this.log.failure(
 				error instanceof MessageTooLongError ? "conversation_message_too_long" : stage,
@@ -559,7 +549,6 @@ export class ConversationPlanner {
 				conversation_context_failed: "会話の準備",
 				conversation_link_failed: "リンクの読み取り",
 				conversation_tool_failed: "回答生成・ツール",
-				conversation_answer_failed: "回答生成",
 			}[stage];
 			return {
 				...preparedTurn({ answer: this.log.notice(generationFailure(error), label) }, owner),
@@ -586,22 +575,6 @@ export class ConversationPlanner {
 				last: last.slice(0, 180),
 			}));
 	}
-	private async readAnswer(
-		job: GenerationJob,
-		context: BuildInput,
-		route: Routed,
-		deadline: number,
-	) {
-		const { snapshot, mode } = route;
-		const latest = snapshot.messages.at(-1);
-		if (!latest) throw new Error("Missing latest message");
-		const tools = mode === "suggest" ? [] : this.referenceTools(snapshot, job);
-		const input = context(tools.length ? [readToolsPrompt] : []);
-		return parseReplyChoices(
-			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
-		);
-	}
-
 	private async prepareImprovement(
 		job: GenerationJob,
 		route: Routed,

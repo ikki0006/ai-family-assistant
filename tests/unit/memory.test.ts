@@ -4,6 +4,7 @@ import {
 	contextSize,
 	recentContext,
 } from "../../src/application/conversation/build-context";
+import { eraseRequest } from "../../src/application/conversation/confirmation";
 import type { ConversationSnapshot } from "../../src/application/conversation/conversation";
 import { receiveConversation } from "../../src/application/conversation/receive-conversation";
 import { createRespondToMention } from "../../src/application/conversation/respond-to-mention";
@@ -37,8 +38,7 @@ function store(): ConversationStore {
 it("saves ordinary messages without invoking the response flow; excludes other groups", async () => {
 	const memory = store();
 	const respond = vi.fn();
-	const reply = vi.fn();
-	const receive = receiveConversation(memory, "family", respond, { reply }, () => now);
+	const receive = receiveConversation(memory, "family", respond, () => now);
 	const input = {
 		eventId: "event",
 		messageId: "m",
@@ -62,8 +62,7 @@ it("saves ordinary messages without invoking the response flow; excludes other g
 it("reset and unsend do not become conversation messages", async () => {
 	const memory = store();
 	const respond = vi.fn();
-	const reply = vi.fn();
-	const receive = receiveConversation(memory, "family", respond, { reply }, () => now);
+	const receive = receiveConversation(memory, "family", respond, () => now);
 	const input = {
 		eventId: "event",
 		messageId: "m",
@@ -74,12 +73,13 @@ it("reset and unsend do not become conversation messages", async () => {
 		text: "履歴リセット",
 		replyToken: "token",
 	};
-	await receive(input);
-	expect(memory.reset).toHaveBeenCalledOnce();
-	expect(reply).toHaveBeenCalledOnce();
 	await receive({ ...input, unsend: true });
 	expect(memory.forget).toHaveBeenCalledOnce();
 	expect(memory.append).not.toHaveBeenCalled();
+	expect(eraseRequest(input.text)).toEqual(eraseRequest("記憶全消去"));
+	expect(eraseRequest(input.text)?.subject).toContain("家族の会話履歴");
+	expect(memory.reset).not.toHaveBeenCalled();
+	expect(respond).not.toHaveBeenCalled();
 });
 it("bounds Japanese input and keeps the latest question with a separate trusted system prompt", () => {
 	const source = snapshot();
@@ -138,15 +138,13 @@ it("does not overwrite a summary when deletion changes its revision, or when inf
 	expect(batch.previousSummary).toBe("");
 });
 it("does not call the model for small histories", async () => {
-	const generate = vi.fn();
 	const enqueue = vi.fn();
 	const sender = { reply: vi.fn() };
-	const respond = createRespondToMention(sender, "family", { generate }, undefined, { enqueue });
+	const respond = createRespondToMention(sender, "family", { enqueue });
 	await receiveConversation(
 		store(),
 		"family",
 		respond,
-		sender,
 		() => now,
 	)({
 		groupId: "family",
@@ -161,7 +159,7 @@ it("does not call the model for small histories", async () => {
 	expect(enqueue).toHaveBeenCalledWith(
 		expect.objectContaining({ memory: { messageId: "m", epoch: 0 }, text: "" }),
 	);
-	expect(generate).not.toHaveBeenCalled();
+	expect(sender.reply).not.toHaveBeenCalled();
 });
 
 it("reserves space for the latest question and quoted context before less relevant facts", () => {

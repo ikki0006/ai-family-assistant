@@ -162,9 +162,10 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			const respond = createRespondToMention(
 				sender,
 				group,
-				this.env.AI && this.env.AI_GATEWAY_ID ? this.generator() : undefined,
+				this.env.AI && this.env.AI_GATEWAY_ID?.trim()
+					? createGenerationQueue(this.env.JOBS_QUEUE)
+					: undefined,
 				diagnostics,
-				createGenerationQueue(this.env.JOBS_QUEUE),
 			);
 			if (
 				incoming.mentioned &&
@@ -185,7 +186,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			if (await this.askBeforeErase(incoming, group, now, sender)) return;
 			if (await this.memory.handleProfileCommand(incoming, group, now, sender)) return;
 			if (await this.memory.handleMemoryCommand(incoming, group, now, sender)) return;
-			await receiveConversation(this.store, group, respond, sender)(incoming);
+			await receiveConversation(this.store, group, respond)(incoming);
 			await this.memory.flushMemoryDeletions(group);
 		});
 	}
@@ -428,7 +429,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			log,
 			this.store,
 			this.questions,
-			(timeout, tools) => this.generator(timeout, tools, log),
+			(timeout) => this.generator(timeout, [], log),
 			() => this.locked(async () => reserveSearch(this.ctx.storage.sql, Date.now())),
 		);
 		const prepared = await this.prepareReply(planner, routed);

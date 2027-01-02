@@ -467,6 +467,7 @@ it("delegates search and source review without exposing dispatch or taking model
 	}));
 	const run = vi.fn();
 	const turn = {
+		allowImprovement: true,
 		log: conversationLog(),
 		db,
 		ai: { gateway: () => ({ run }) } as unknown as Ai,

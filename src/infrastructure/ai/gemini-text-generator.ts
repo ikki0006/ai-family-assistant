@@ -216,28 +216,29 @@ const calls = z.object({
 		)
 		.length(1),
 });
-// Both calls must already be available in this exact round. Never execute either here.
-function paired(
+// Normalize only offered calls, without executing any of them. A local window
+// and one independent addition may accompany a single public lookup. The command
+// parser still validates both before any external input or operation.
+function combineLookup(
 	requests: ModelCall[],
 	allowed: CommandTool[],
 	reads: ReadTool[],
 ): AgentResult | undefined {
 	const search = requests.find((c) => c.name === "search_web");
-	const change = requests.find((c) => c.name !== "search_web");
-	if (!search || !change || !allowed.some((t) => t.name === "search_web" && !t.singleLookup))
-		return;
-	const argument = reads.find((t) => t.name === change.name)?.lookupArgument;
-	if (argument) {
-		// Collapse two equivalent plans before accessing either source. The command
-		// parser still validates the whole request and keeps local evidence private.
-		if (!change.args || Object.hasOwn(search.args ?? {}, argument)) return;
-		return { call: { name: search.name, args: { ...search.args, [argument]: change.args } } };
+	if (!search || !allowed.some((t) => t.name === search.name && !t.singleLookup)) return;
+	const lookup = { name: search.name, args: { ...search.args } };
+	const change = requests.find(
+		(c) => c.name !== search.name && allowed.some((t) => t.name === c.name),
+	);
+	for (const call of requests) {
+		if (call === search || call === change) continue;
+		const key = reads.find((t) => t.name === call.name)?.lookupArgument;
+		if (!key || !call.args || Object.hasOwn(lookup.args, key)) return;
+		lookup.args[key] = call.args;
 	}
-	if (!allowed.some((t) => t.name === change.name)) return;
-	return {
-		call: { name: change.name, args: change.args ?? {} },
-		lookup: { name: search.name, args: search.args ?? {} },
-	};
+	return change
+		? { call: { name: change.name, args: change.args ?? {} }, lookup }
+		: { call: lookup };
 }
 function selectedCommand(
 	raw: unknown,
@@ -252,7 +253,7 @@ function selectedCommand(
 	// Some models emit one empty call per candidate. The server selects all
 	// candidates in one pass. Never coalesce distinct arguments or operations.
 	if (requests.length !== 1 && !(command && sameLookup(command, requests)))
-		return requests.length === 2 ? paired(requests, allowed, reads) : undefined;
+		return requests.length <= 3 ? combineLookup(requests, allowed, reads) : undefined;
 	if (!command) return;
 	return { call: { name: call.name, args: call.args ?? {} } };
 }

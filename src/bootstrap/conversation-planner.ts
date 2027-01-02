@@ -1229,11 +1229,15 @@ export class ConversationPlanner {
 					if (this.analysis && !(await this.analysis.current())) throw Error("Selection changed");
 					if (plan.subject && !(await reads.find((r) => r.name === "list_memories")?.current?.()))
 						throw Error("Memory changed");
-					if (forecast && (await this.forecastArea(job.groupId)) !== forecast)
-						throw Error("Weather area changed");
 					if (!webAllowed()) throw Error("External restriction");
 					this.log.tool("search_web");
-					if (forecast) return forecastSource(forecast);
+					if (forecast)
+						return forecastSource(
+							forecast,
+							this.env.DB,
+							job.groupId,
+							async () => (await this.forecastArea(job.groupId)) === forecast && webAllowed(),
+						);
 					return createTavilyWebSearch(key).search(query);
 				},
 			},

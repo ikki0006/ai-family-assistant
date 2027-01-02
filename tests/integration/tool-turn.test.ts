@@ -7628,7 +7628,17 @@ it("delivers lookup and an independent confirmation together even after checking
 									name: "準備",
 									text: "タオル",
 								},
-								{ name: "search_web", args: { availability: { start: "2031-06-07", days: 1 } } },
+								...(ordered
+									? [
+											{ name: "read_family_calendar", args: { start: "2031-06-07", days: 1 } },
+											{ name: "search_web", args: {} },
+										]
+									: [
+											{
+												name: "search_web",
+												args: { availability: { start: "2031-06-07", days: 1 } },
+											},
+										]),
 							),
 						)
 						.mockResolvedValueOnce(modelText(JSON.stringify({ query: "さいたま市 天気" })))

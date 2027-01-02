@@ -3,7 +3,7 @@ import {
 	type Route,
 	type RoutingInput,
 	type ThreadCandidate,
-	routeConversation,
+	refineTopic,
 } from "../decisions/route-conversation";
 import { routingContext } from "../decisions/routing-context";
 import type { DecisionEngine } from "../ports/decision-engine";
@@ -27,38 +27,29 @@ export async function resolveContext(
 		.filter((q) => q && q.length <= 60)
 		.slice(0, 3);
 	const matches = queries.length ? await find(queries) : [];
-	let best = initial;
-	if (matches.length) {
-		const all = [
-			...matches,
-			...input.candidates.filter((t) => !matches.some((m) => m.id === t.id)),
-		];
-		const candidates = all.slice(0, 12);
-		offered?.(candidates);
-		const { pending: _pending, previous: _previous, declinable: _declinable, ...topic } = input;
-		const next = await routeConversation(
-			{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
-			engine,
-		);
-		if (!next.lookup || next.thread) best = next;
-	}
-	// A lookup can refine the topic, never the authority or intent of the turn.
-	const {
-		improvement: _ignored,
-		intent: _intent,
-		need: _need,
-		external: _policy,
-		...resolved
-	} = best;
+	const rounds = queries.length;
+	if (!matches.length) return { ...initial, rounds };
+	const all = [...matches, ...input.candidates.filter((t) => !matches.some((m) => m.id === t.id))];
+	const candidates = all.slice(0, 12);
+	offered?.(candidates);
+	const { pending: _pending, previous: _previous, declinable: _declinable, ...topic } = input;
+	const selected = await refineTopic(
+		{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
+		engine,
+	);
+	if (selected.lookup) return { ...initial, rounds };
+	const { mode, external, need, directed, improvement, intent } = initial;
 	return {
-		...resolved,
-		mode: initial.mode,
-		...(initial.external ? { external: initial.external } : {}),
-		...(initial.need ? { need: initial.need } : {}),
-		...(initial.directed ? { directed: true as const } : {}),
-		...(initial.improvement ? { improvement: initial.improvement } : {}),
-		...(initial.intent ? { intent: initial.intent } : {}),
-		rounds: queries.length,
+		...selected,
+		mode,
+		rounds,
+		lookup: true,
+		...(initial.separate && selected.thread === initial.thread && { separate: true as const }),
+		...(external && { external }),
+		...(need && { need }),
+		...(directed && { directed }),
+		...(improvement && { improvement }),
+		...(intent && { intent }),
 	};
 }
 

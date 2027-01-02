@@ -47,19 +47,8 @@ export type Route = {
 };
 
 function addressedExchange(input: RoutingInput) {
-	if (
-		!input.previous ||
-		input.hasQuote ||
-		input.quotedBot ||
-		input.investigation ||
-		(blocksReview(input) &&
-			!(
-				input.pending?.explained &&
-				!input.pending.improvement &&
-				input.pending.thread === input.previous
-			))
-	)
-		return;
+	if (!input.previous || input.hasQuote || input.quotedBot || input.investigation) return;
+	if (blocksReview(input, true)) return;
 	return deliveredPair(input);
 }
 function reviewable(input: RoutingInput) {
@@ -72,8 +61,7 @@ function reviewable(input: RoutingInput) {
 	return !!deliveredPair(input);
 }
 
-export function decisionRequest(input: RoutingInput): DecisionRequest {
-	const { candidates, photos = [], pending, previous } = input;
+function threadQuestion({ candidates, photos = [] }: RoutingInput) {
 	const criteria: Record<string, string> = {
 		search: "過去の話を指すが、根拠の発言が足りない。原文を検索",
 		new: "新規の話題",
@@ -83,19 +71,20 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		criteria[`p${i}`] = `画像を再確認 ${new Date(photo.at).toISOString()}`;
 	});
 	candidates.forEach((_, i) => {
-		const topic = candidates[i];
-		const result = topic?.resume;
-		const purpose = result
-			? [result.purpose, result.month, result.gap].filter(Boolean).join(" ")
-			: "";
-		criteria[`t${i}`] = `threadsのt${i}の続き ${purpose}`.trim();
+		criteria[`t${i}`] = `threadsのt${i}の続き`;
 	});
 	criteria.ambiguous = "複数の相談が同程度に当てはまり、対象を一つに絞れない";
+	return { type: "choice" as const, instructions: routingQuestions.thread, criteria };
+}
+function requestFor(input: RoutingInput, questions: DecisionRequest["questions"]): DecisionRequest {
+	const limit = 19900 - contextSize(JSON.stringify(questions));
+	return { questions, input: routingContext(input, monthlyContext(input), limit) };
+}
+
+export function decisionRequest(input: RoutingInput): DecisionRequest {
+	const { pending, previous } = input;
 	const questions: DecisionRequest["questions"] = {
-		directed_to_bot:
-			input.passive && (addressedExchange(input) || !!sharedAnswer(input))
-				? replyRecipient
-				: { type: "noul", instructions: routingQuestions.directed_to_bot },
+		thread: threadQuestion(input),
 		evidence: evidenceQuestion,
 		external: externalQuestion,
 		...(reviewable(input) ? { reply_quality: replyQualityQuestion } : {}),
@@ -104,9 +93,7 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 			: pending || previous
 				? { relation: relationQuestion }
 				: {}),
-		should_participate: { type: "noul", instructions: routingQuestions.should_participate },
 		improvement_request: { type: "noul", instructions: routingQuestions.improvement_request },
-		should_propose_job: { type: "noul", instructions: routingQuestions.should_propose_job },
 		intent: {
 			type: "choice",
 			instructions: routingQuestions.intent,
@@ -114,10 +101,39 @@ export function decisionRequest(input: RoutingInput): DecisionRequest {
 		},
 		schedule_read: { type: "noul", instructions: routingQuestions.schedule_read },
 		needs_history: { type: "noul", instructions: routingQuestions.needs_history },
-		thread: { type: "choice", instructions: routingQuestions.thread, criteria },
 	};
-	const limit = 19900 - contextSize(JSON.stringify(questions));
-	return { questions, input: routingContext(input, monthlyContext(input), limit) };
+	// A direct request already has a recipient. Declines still require explicit attribution.
+	if (input.passive || input.declinable) {
+		questions.directed_to_bot =
+			input.passive && (addressedExchange(input) || sharedAnswer(input))
+				? replyRecipient
+				: { type: "noul", instructions: routingQuestions.directed_to_bot };
+	}
+	// During an exchange the recipient question already covers both reply and silence.
+	if (input.passive && questions.directed_to_bot?.type === "noul") {
+		questions.should_participate = {
+			type: "noul",
+			instructions: routingQuestions.should_participate,
+		};
+		if (!pending)
+			questions.should_propose_job = {
+				type: "noul",
+				instructions: routingQuestions.should_propose_job,
+			};
+	}
+	return requestFor(input, questions);
+}
+
+// History can refine which thread supplies context. It does not reopen the request.
+export async function refineTopic(
+	input: RoutingInput,
+	engine: DecisionEngine,
+): Promise<Partial<Route>> {
+	const request = requestFor(input, { thread: threadQuestion(input) });
+	if (JSON.parse(request.input).truncated) return {};
+	const { thread } = await engine.decide(request);
+	if (thread.choice === "ambiguous") return clarifyTopic();
+	return matchThread(input, thread);
 }
 function certain(value: { noul: number; confidence: number }, minimum = 0.95, confidence = 0.9) {
 	return value.noul >= minimum && value.confidence >= confidence;
@@ -177,22 +193,21 @@ function finishDecision(input: RoutingInput, request: DecisionRequest, answers: 
 		!input.hasQuote
 	)
 		route.correction = true;
-	if (
-		route.thread &&
-		!route.continued &&
-		relation?.choice === "independent" &&
-		relation.confidence >= 0.9
-	)
-		route.separate = true;
+	if (route.thread && !route.continued && independent(relation)) route.separate = true;
 	return route;
 }
 function constrain(route: Route, answers: Answers) {
 	// A history hint can prompt a local check. It cannot choose the topic or authorise a search.
 	if (answers.thread.choice === "search") route.refersBack = true;
 	const policy = answers.external;
-	if (route.mode !== "observe" && (policy || route.need === "local"))
-		route.external =
-			route.need === "local" || policy?.choice === "local" ? "local" : externalPolicy(policy);
+	if (route.mode === "observe") return route;
+	if (
+		route.need === "local" ||
+		policy?.choice === "local" ||
+		evidenceChoice(answers.evidence) === "local"
+	)
+		route.external = "local";
+	else if (policy) route.external = externalPolicy(policy);
 	return route;
 }
 
@@ -258,9 +273,13 @@ function evidenceChoice(evidence: Answers["evidence"]) {
 // are shared. A conversational reply alone never grants authority to make changes.
 function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): Route {
 	const direct = answers.directed_to_bot;
-	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
-		return { mode: "observe", ...observedTopic(input, answers.thread) };
-	if (input.passive && !certain(direct, 0.6, 0.6)) return passiveRoute(input, answers);
+	if (
+		input.passive &&
+		(!certain(direct, 0.6, 0.6) || (direct.choice && direct.choice !== "assistant"))
+	)
+		return direct.choice
+			? { mode: "observe", ...observedTopic(input, answers.thread) }
+			: passiveRoute(input, answers);
 	const independent = answers.thread.choice === "new" && answers.thread.confidence >= 0.9;
 	const readOnly = input.passive && (!certain(direct) || (!independent && !!sharedAnswer(input)));
 	if (readOnly && input.pending && !addressedExchange(input)) return { mode: "observe" };
@@ -317,11 +336,8 @@ function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
 function differentTopic(input: RoutingInput, answers: Answers) {
 	if (independent(answers.relation)) return true;
 	if (answers.thread.confidence < 0.9) return false;
-	const selected = matchThread(input, answers.thread);
-	return (
-		answers.thread.choice === "new" ||
-		("thread" in selected && selected.thread !== input.pending?.thread)
-	);
+	const selected = selectedThread(input, answers.thread);
+	return answers.thread.choice === "new" || (!!selected && selected.id !== input.pending?.thread);
 }
 // A question asking for the missing target is not an approval or a new task.
 // The reply goes back to the request that prompted the question, never to a
@@ -367,9 +383,7 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 		return;
 	const latest = input.recent.at(-1);
 	if (!latest || latest.speaker === "unknown" || a.thread.choice === "ambiguous") return;
-	const match = matchThread(input, a.thread);
-	const selected =
-		"thread" in match ? input.candidates.find((c) => c.id === match.thread) : undefined;
+	const selected = selectedThread(input, a.thread);
 	if (
 		selected &&
 		selected.id === input.previous &&
@@ -404,7 +418,7 @@ function resumeAfterFailure(
 	if (
 		!["continuation", "correction"].includes(a.relation.choice) ||
 		!(a.relation.confidence >= 0.6 || a.thread.confidence >= 0.9) ||
-		(a.needs_history && certain(a.needs_history, 0.7, 0.7)) ||
+		needsHistory(a) ||
 		(a.evidence && a.evidence.choice !== "none" && a.evidence.confidence >= 0.9)
 	)
 		return;
@@ -541,7 +555,7 @@ function matchingRead(input: RoutingInput, a: Answers, point: RoutingInput["cand
 		return false;
 	if (!deliveredPair(input) || !a.relation || a.relation.confidence >= 0.9) return false;
 	if (!["spending_detail", "continuation"].includes(a.relation.choice)) return false;
-	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
+	if (needsHistory(a)) return false;
 	if (a.evidence && a.evidence.confidence >= 0.9 && !sameRead(input, a.evidence, source))
 		return false;
 	return a.intent?.choice === source && a.intent.confidence >= 0.9;
@@ -634,6 +648,9 @@ function provisionalRead(input: RoutingInput, a: Answers, r: Route): Route | und
 		}
 	);
 }
+function needsHistory({ needs_history }: Answers) {
+	return !!needs_history && certain(needs_history, 0.7, 0.7);
+}
 function weakLink(a: Answers, pending: boolean) {
 	if (
 		!(a.thread.confidence >= 0.6 && (pending || a.thread.confidence < topicThreshold)) ||
@@ -641,7 +658,7 @@ function weakLink(a: Answers, pending: boolean) {
 		!(a.relation.confidence >= 0.6)
 	)
 		return false;
-	if (a.needs_history && certain(a.needs_history, 0.7, 0.7)) return false;
+	if (needsHistory(a)) return false;
 	if (a.evidence && a.evidence.confidence >= 0.9) return false;
 	return ["advice", "spending_detail", "continuation", "correction"].includes(a.relation.choice);
 }
@@ -661,8 +678,8 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 }
 
 function observedTopic(input: RoutingInput, thread: Answers["thread"]) {
-	const match = matchThread(input, thread);
-	return "thread" in match ? { thread: match.thread } : {};
+	const candidate = selectedThread(input, thread);
+	return candidate ? { thread: candidate.id } : {};
 }
 // Keep only non-mutating shortcuts. A one-off reminder hint is also used to
 // correct false success claims, but cannot issue a command in read mode.
@@ -715,30 +732,41 @@ function investigationRoute(
 			}
 		: { mode: "read", ...anchor };
 }
+function selectedIntent(intent?: { choice: string; confidence: number }) {
+	if (!intent || !(intent.confidence >= 0.9)) return;
+	return Object.keys(intentCriteria).find(
+		(key): key is NonNullable<Route["intent"]> =>
+			key !== "other" && key !== "investigate" && key === intent.choice,
+	);
+}
 function responseRoute(
 	read: { noul: number; confidence: number },
 	improvement?: { noul: number; confidence: number },
 	intent?: { choice: string; confidence: number },
 ): Route {
 	if (certain(read)) return { mode: "read" };
-	if (improvement && certain(improvement, 0.6, 0.6))
-		return { mode: "respond", improvement: certain(improvement) ? "consult" : "ask" };
-	if (intent && intent.confidence >= 0.9) {
-		const choice = Object.keys(intentCriteria).find(
-			(key): key is NonNullable<Route["intent"]> =>
-				key !== "other" && key !== "investigate" && key === intent.choice,
-		);
-		if (choice)
-			return {
-				mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
-					? "respond"
-					: "read",
-				intent: choice,
-			};
+	if (improvement && certain(improvement)) return { mode: "respond", improvement: "consult" };
+	const mixed = improvement && certain(improvement, 0.6, 0.6);
+	const choice = selectedIntent(intent);
+	// A tentative improvement request cannot authorize a one-off action, deletion or URL fetch.
+	if (choice && !(mixed && ["once", "forget", "read_link"].includes(choice))) {
+		return {
+			...(mixed ? { approval: true } : {}),
+			mode: ["preferences", "remember", "forget", "once", "read_link"].includes(choice)
+				? "respond"
+				: "read",
+			intent: choice,
+		};
 	}
+	if (mixed) return { mode: "respond", improvement: "ask" };
 	return { mode: "respond" };
 }
 
+function selectedThread(input: RoutingInput, thread: Answers["thread"]) {
+	return thread.confidence >= topicThreshold
+		? input.candidates.find((_, i) => thread.choice === `t${i}`)
+		: undefined;
+}
 function matchThread(
 	input: RoutingInput,
 	thread: { choice: string; confidence: number },
@@ -749,7 +777,7 @@ function matchThread(
 	if (thread.choice === "search") return { lookup: true };
 	const photo = input.photos?.find((_, i) => thread.choice === `p${i}`);
 	if (photo) return { photo: photo.id };
-	const candidate = input.candidates.find((_, i) => thread.choice === `t${i}`);
+	const candidate = selectedThread(input, thread);
 	if (!candidate) return lookup;
 	return {
 		thread: candidate.id,
@@ -815,11 +843,11 @@ function continuedRoute(
 	};
 }
 
-function blocksReview(input: RoutingInput) {
+function blocksReview(input: RoutingInput, allowExplanation = false) {
 	return (
 		input.quotedThread ||
 		(input.pending &&
-			(!input.pending.latest ||
+			((!input.pending.latest && !(allowExplanation && input.pending.explained)) ||
 				input.pending.improvement ||
 				input.pending.thread !== input.previous))
 	);
@@ -954,7 +982,7 @@ function supplement(input: RoutingInput, a: Answers) {
 function compatiblePriorGoal(answers: Answers) {
 	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))
 		return false;
-	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
+	if (needsHistory(answers)) return false;
 	return (
 		!answers.intent ||
 		answers.intent.confidence < 0.9 ||
@@ -968,8 +996,8 @@ function conflictingTopic(
 	const { thread, relation } = answers;
 	if (independent(relation)) return true;
 	if (thread.choice === "ambiguous" || certain(answers.schedule_read)) return true;
-	const match = matchThread(input, thread);
-	return "thread" in match && match.thread && match.thread !== input.previous;
+	const selected = selectedThread(input, thread);
+	return !!selected && selected.id !== input.previous;
 }
 // A verified reply supplies the topic when Decisions confidently requests the previous
 // result but cannot independently name the topic. Explicit and conflicting topics win.
@@ -1054,7 +1082,7 @@ function compatibleAdvice(
 function canAdvise(input: RoutingInput, answers: Answers, response: Route) {
 	if (!compatibleAdvice(input, answers.intent, response) || input.hasQuote || blocksReview(input))
 		return false;
-	if (answers.needs_history && certain(answers.needs_history, 0.7, 0.7)) return false;
+	if (needsHistory(answers)) return false;
 	return precedingExchange(input.recent)?.reply.id.startsWith("answer:");
 }
 function relatedTopic(

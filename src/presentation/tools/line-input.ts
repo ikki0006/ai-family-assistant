@@ -79,6 +79,29 @@ export function settingsInput(call: ToolCall) {
 	if (call.name !== settingCommand.name) return;
 	return settings.safeParse(call.args).data;
 }
+// The model declaration and the runtime parser must agree on optional fields and bounds.
+const publicLookup = z
+	.strictObject({
+		forecastArea: z.boolean().optional().describe("地域指定なしの天気だけtrue。施設と併用不可。"),
+		subject: z
+			.string()
+			.trim()
+			.min(2)
+			.max(45)
+			.optional()
+			.describe("公開施設・行事名1件。記憶との照合は自動。地域・個人名・住所・私称禁止。"),
+		availability: z
+			.strictObject({
+				start: z
+					.string()
+					.regex(/^\d{4}-\d{2}-\d{2}$/)
+					.pipe(z.iso.date()),
+				days: z.number().int().min(1).max(31),
+			})
+			.optional()
+			.describe("空きの照合期間。日本時間、外部送信なし。"),
+	})
+	.refine(({ forecastArea, subject }) => !forecastArea || !subject);
 export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 	const tools: CommandTool[] = (Object.keys(scheduleInputs) as WriteName[]).map((name) => {
 		const afterRead = requires[name];
@@ -110,7 +133,13 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		},
 	);
 	for (const name of ["inspect_code", "propose_improvement", "search_web"] as const) {
-		if (name !== "search_web" || search) tools.push({ name, description: lineTools[name] });
+		if (name !== "search_web") tools.push({ name, description: lineTools[name] });
+		else if (search)
+			tools.push({
+				name,
+				description: lineTools[name],
+				parametersJsonSchema: parameters(publicLookup),
+			});
 	}
 	tools.push({
 		name: "plan_job",
@@ -154,23 +183,7 @@ export function parseLineCommand({ name, args }: ToolCall, event: string) {
 		return { kind: "schedule" as const, command: scheduleCommand(name as WriteName, args, event) };
 	if (name === "manage_collection")
 		return { kind: "collection" as const, action: collection.parse(args) };
-	if (name === "search_web")
-		return {
-			kind: name,
-			...z
-				.strictObject({
-					forecastArea: z.boolean().optional(),
-					subject: z.string().trim().min(2).max(45).optional(),
-					availability: z
-						.strictObject({
-							start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-							days: z.number().int().min(1).max(31),
-						})
-						.optional(),
-				})
-				.refine(({ forecastArea, subject }) => !forecastArea || !subject)
-				.parse(args),
-		} as const;
+	if (name === "search_web") return { kind: name, ...publicLookup.parse(args) } as const;
 	if (name === "remember") return { kind: "remember" as const, ...remember.parse(args) };
 	z.strictObject({}).parse(args);
 	if (name === "inspect_code" || name === "propose_improvement") return { kind: name } as const;

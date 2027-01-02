@@ -2126,3 +2126,41 @@ it("SK32 separates a declined suggestion and a failed AI choice from a promised 
 		}
 	});
 });
+it("reuses only this family's current published forecast and its actual rain window", async () => {
+	await db.exec(checksMigration.replaceAll("\n", " "));
+	const { forecastSource } = await import("../../src/bootstrap/weather");
+	const group = crypto.randomUUID();
+	const now = Date.parse("2031-06-03T11:00:00+09:00");
+	const store = publicChecks(db, group, "weather");
+	const value = {
+		issued: now,
+		rain: [{ at: now + 3 * 3600000, end: now + 5 * 3600000, chance: 90 }],
+		temperatures: [],
+	};
+	await refresh(
+		store,
+		{ scope: "tokyo", window: String(now), until: now + 600000 },
+		async () => ({ expires: now + 13 * 3600000, value }),
+		async () => true,
+		() => now,
+	);
+	const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60000);
+	const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+	try {
+		const allowed = async () => true;
+		await expect(forecastSource("saitama", db, group, async () => false)).rejects.toThrow(
+			"Weather request changed",
+		);
+		const rows = await forecastSource("tokyo", db, group, allowed);
+		expect(rows[0]?.content).toMatch(/14:00.*16:00.*90%/);
+		expect(fetcher).not.toHaveBeenCalled();
+		await expect(forecastSource("saitama", db, group, allowed)).rejects.toThrow();
+		await expect(forecastSource("tokyo", db, "another-family", allowed)).rejects.toThrow();
+		clock.mockReturnValue(now + 7 * 3600000);
+		await expect(forecastSource("tokyo", db, group, allowed)).rejects.toThrow();
+		expect(fetcher).toHaveBeenCalledTimes(3);
+	} finally {
+		clock.mockRestore();
+		fetcher.mockRestore();
+	}
+});

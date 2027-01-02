@@ -62,7 +62,7 @@ export class ConversationMemory {
 	async scheduleMemory(now: number) {
 		const group = this.env.LINE_ALLOWED_GROUP_ID?.trim();
 		if (!group || !this.env.DB || !this.env.JOBS_QUEUE) return;
-		await this.locked(async () => {
+		const failure = await this.locked(async () => {
 			await this.store.prune(now);
 			await this.flushMemoryDeletions(group);
 			await createLongTermMemory(this.env.DB as D1Database).list(group, now);
@@ -76,10 +76,12 @@ export class ConversationMemory {
 				} satisfies MemoryJob);
 			} catch (error) {
 				this.store.releaseMemory(token);
-				throw error;
+				return { error };
 			}
 		});
+		// Once deletions have settled, a queue outage must not suppress the hourly review.
 		await scheduleImprovement(this.env, this.store.reviews, now);
+		if (failure) throw failure.error;
 	}
 	async organize(token: string) {
 		if (this.organizing) return;

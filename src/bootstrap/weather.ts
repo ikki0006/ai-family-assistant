@@ -70,11 +70,11 @@ export async function assessWeather(
 	if (!state || state.scope !== scope) return { trace: { revision: null, reason: "missing" } };
 	const revision = state.revision;
 	const saved = evidence(state, scope, now);
-	const forecast = forecastSchema.safeParse(saved?.value);
-	if (!forecast.success || !currentForecast(forecast.data, now))
+	const forecast = currentValue(saved?.value, now);
+	if (!forecast)
 		return { trace: { revision, reason: state.status === "ready" ? "expired" : state.status } };
 	if (countUse) await recordCheck(db, group, "weather", `use/${slot.key}`, "reused", now);
-	const advice = weatherAdvice(p, slot, now, forecast.data);
+	const advice = weatherAdvice(p, slot, now, forecast);
 	return {
 		trace: {
 			revision: saved?.revision ?? (state.status === "ready" ? revision : null),
@@ -84,13 +84,34 @@ export async function assessWeather(
 	};
 }
 
+function currentValue(value: unknown, now: number) {
+	const parsed = forecastSchema.safeParse(value);
+	return parsed.success && currentForecast(parsed.data, now) ? parsed.data : undefined;
+}
+
 // The same prefectural feed serves scheduled checks and conversational reads.
 // A conversation never supplies an address, arbitrary search text or station.
-export async function forecastSource(zone: Zone) {
-	const data = await readWeather(zone);
+export async function forecastSource(
+	zone: Zone,
+	db: D1Database | undefined,
+	group: string,
+	allowed: () => Promise<boolean>,
+) {
+	const state = db
+		? await publicChecks(db, group, "weather")
+				.load()
+				.catch(() => null)
+		: null;
+	if (!(await allowed())) throw Error("Weather request changed");
+	const now = Date.now();
+	const saved = evidence(state, zone, now);
+	const data = currentValue(saved?.value, now) ?? (await readWeather(zone));
 	if (!currentForecast(data, Date.now())) throw Error("Outdated forecast");
 	const rows = [
-		...data.rain.map((r) => `${formatJst(r.at)}から6時間の降水確率（雨や雪）${r.chance}%`),
+		...data.rain.map(
+			(r) =>
+				`${formatJst(r.at)}から${r.end ? `${formatJst(r.end)}まで` : "6時間"}の降水確率（雨や雪）${r.chance}%`,
+		),
 		...data.temperatures
 			.filter((t) => formatJst(t.at).endsWith(" 09:00"))
 			.map((t) => `${formatJst(t.at).slice(0, 10)}の代表地点の予想最高気温${t.c}℃`),

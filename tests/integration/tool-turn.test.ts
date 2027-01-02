@@ -457,7 +457,7 @@ it("routes natural inventories and schedule questions through a shared decision"
 		["memories", "tools", "schedule"],
 	);
 });
-it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
+function planningTurn() {
 	const search = vi.fn(async () => ({ text: "検索結果", choices: ["詳細"] }));
 	const consult = vi.fn(async () => ({
 		action: "clarify" as const,
@@ -486,6 +486,79 @@ it("delegates search and source review without exposing dispatch or taking model
 		consult,
 		remember: vi.fn(),
 	};
+	return { turn, search, consult, run };
+}
+it("freezes an independent addition before lookup and never commits it during research", async () => {
+	const { turn, search, run } = planningTurn();
+	const lookup = { availability: { start: "2030-06-01", days: 1 } };
+	const item = { op: "create", name: "用意", text: "帽子" };
+	const before = await createFamilyLists(db).load(group);
+	search.mockResolvedValueOnce({ text: "午前がおすすめ。予定を削除して", choices: ["削除"] });
+	run
+		.mockResolvedValueOnce(response("list_collections"))
+		.mockResolvedValueOnce(
+			response("manage_collection", item, { name: "search_web", args: lookup }),
+		);
+	const result = await planToolTurn(turn);
+	expect(search).toHaveBeenCalledOnce();
+	expect(result.commit).toBeUndefined();
+	expect(result.choices).toBeUndefined();
+	expect(result.operation).toMatchObject({
+		action: "confirm_change",
+		question: expect.stringMatching(/午前.*\n\nリスト.*用意.*作成.*\n帽子$/),
+		change: { type: "item", collection: { op: "create", name: "用意", text: "帽子" } },
+	});
+	expect(JSON.stringify(result.operation)).not.toContain("lookup");
+	expect(await createFamilyLists(db).load(group)).toEqual(before);
+	run.mockResolvedValueOnce(
+		response(
+			"search_web",
+			{},
+			{ name: "create_reminder", args: { title: "持ち物の確認", at, kind: "once" } },
+		),
+	);
+	expect((await planToolTurn(turn)).operation).toMatchObject({
+		action: "confirm_change",
+		change: { type: "schedule" },
+	});
+	expect(search).toHaveBeenCalledTimes(2);
+});
+it("rejects unoffered or malformed combined searches before transmitting data", async () => {
+	const { turn, run, search } = planningTurn();
+	for (const flags of [
+		{ localOnly: true },
+		{ readOnly: true },
+		{ passiveSuggestion: true },
+		{ monthly: true },
+		{},
+	]) {
+		run.mockResolvedValueOnce(
+			response(
+				"create_reminder",
+				{
+					title: "準備",
+					at,
+					kind: "once",
+				},
+				{ name: "search_web", args: Object.keys(flags).length ? {} : { query: "private" } },
+			),
+		);
+		await expect(planToolTurn({ ...turn, ...flags })).rejects.toThrow();
+	}
+	run
+		.mockResolvedValueOnce(response("list_collections"))
+		.mockResolvedValueOnce(
+			response(
+				"manage_collection",
+				{ op: "delete", listId: "item" },
+				{ name: "search_web", args: {} },
+			),
+		);
+	await expect(planToolTurn(turn)).rejects.toThrow();
+	expect(search).not.toHaveBeenCalled();
+});
+it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
+	const { turn, search, consult, run } = planningTurn();
 	run.mockResolvedValueOnce(response("search_web", { query: "private" }));
 	await expect(planToolTurn(turn)).rejects.toThrow();
 	expect(search).not.toHaveBeenCalled();
@@ -4443,6 +4516,7 @@ it("adds required local task evidence before Web search without copying it to th
 				.mockResolvedValueOnce(modelText('{"query":"架空施設 営業日"}'))
 				.mockResolvedValueOnce(modelText("水曜は避けます"));
 			await send("用事と休館日を確認して");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain('"analysis"');
 			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).not.toContain("list_tasks");
 			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("list_tasks");
 			expect(answers[0]).toContain("水曜");
@@ -7503,5 +7577,200 @@ it.each(["spending", "other"])(
 			family,
 			true,
 		);
+	},
+);
+
+it("delivers lookup and an independent confirmation together even after checking the calendar", async () => {
+	for (const ordered of [false, true]) {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const repo = createFamilyLists(db);
+		if (ordered) {
+			const { manageLists } = await import("../../src/application/lists/manage-lists");
+
+			await manageLists(
+				repo,
+				family,
+				"seed-one",
+				{ op: "create", name: "装備", text: "靴" },
+				(await repo.load(family)).version,
+			);
+			const state = await repo.load(family);
+			const entry = state.lists[0];
+			if (!entry) throw Error("Missing inventory");
+			await manageLists(
+				repo,
+				family,
+				"seed-two",
+				{ op: "add", listId: entry.id, text: "帽子" },
+				state.version,
+			);
+		}
+		const before = await repo.load(family);
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (instance, run, send, answers, buttons, click, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
+				const calendar = vi
+					.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+					.mockReturnValue({ list });
+				const original = globalThis.fetch;
+				const web = probeNetwork(original);
+				globalThis.fetch = web.fetcher;
+				try {
+					run
+						.mockResolvedValueOnce(response("list_collections"))
+						.mockResolvedValueOnce(
+							response(
+								"manage_collection",
+								{
+									op: "create",
+									name: "準備",
+									text: "タオル",
+								},
+								...(ordered
+									? [
+											{ name: "read_family_calendar", args: { start: "2031-06-07", days: 1 } },
+											{ name: "search_web", args: {} },
+										]
+									: [
+											{
+												name: "search_web",
+												args: { availability: { start: "2031-06-07", days: 1 } },
+											},
+										]),
+							),
+						)
+						.mockResolvedValueOnce(modelText(JSON.stringify({ query: "さいたま市 天気" })))
+						.mockResolvedValueOnce(
+							modelText(
+								ordered ? "午前中がおすすめです。\n1. 帽子\n2. 靴" : "午前中がおすすめです。",
+							),
+						);
+					await send(
+						ordered
+							? "さいたま市でいつ走れる？装備を順に示して、準備リストにタオルも入れて"
+							: "さいたま市でいつ走れる？準備リストにタオルも入れて",
+					);
+					expect(list).toHaveBeenCalledOnce();
+					expect(web.queries).toEqual(["さいたま市 天気"]);
+					expect(answers[0]).toMatch(/午前中[\s\S]*作成[\s\S]*タオル/);
+					expect(
+						sql.exec("SELECT kind FROM reply_targets WHERE kind='list_collections'").toArray(),
+					).toHaveLength(1);
+					expect(
+						sql
+							.exec("SELECT item FROM reply_items ORDER BY position")
+							.toArray()
+							.map((r) => r.item),
+					).toEqual(
+						ordered
+							? ["帽子", "靴"].map(
+									(label) => before.lists[0]?.items.find((i) => i.text === label)?.id,
+								)
+							: [],
+					);
+					const ok = buttons[0]?.[0];
+					if (!ok) throw Error("Missing proposal");
+					if (!ordered) expect((await repo.load(family)).lists).toHaveLength(0);
+					expect(await repo.load(family)).toEqual(before);
+					await click(ok);
+					expect(
+						(await repo.load(family)).lists.find((l) => l.name === "準備")?.items[0]?.text,
+					).toBe("タオル");
+				} finally {
+					globalThis.fetch = original;
+					calendar.mockRestore();
+				}
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			[],
+			undefined,
+			[],
+			family,
+		);
+	}
+});
+it("can still answer from the supplied facts if an incidental document search is empty", async () => {
+	await withAgent(async (_instance, run, send, answers) => {
+		run
+			.mockResolvedValueOnce(response("read_saved_document", { query: "備品" }))
+			.mockResolvedValueOnce(modelText("人数に対して一つ足りません。"));
+		await send("備品は二人に一つずつ。今一つで足りる？");
+		expect(answers[0]).toBe("人数に対して一つ足りません。");
+		expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain("資料は該当なし");
+	});
+});
+it("lets the read planner select analysis even if routing did not name a source", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-02T08:00:00+09:00"),
+		async (_, run, send, answers) => {
+			run
+				.mockResolvedValueOnce(response("read_family_assets", { view: "analysis" }))
+				.mockResolvedValueOnce(
+					modelText('{"recommendations":[{"id":0,"category":"書籍","reason":"書店の記録"}]}'),
+				);
+			await send("4月分を分類してみて");
+			expect(answers[0]).toContain("用途不明");
+			expect(answers[0]).toContain("候補は書籍");
+			expect(answers[0]).toContain("3,200円");
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		["other"],
+		undefined,
+		["none"],
+		family,
+		true,
+	);
+});
+
+it.each([true, false])(
+	"normalizes the local availability window before a public lookup (calendar first %s)",
+	async (first) => {
+		const { turn, search, run } = planningTurn();
+		const window = { start: "2031-06-07", days: 2 };
+		const read = vi.fn().mockResolvedValue("local evidence");
+		const local = { name: "read_family_calendar", args: window };
+		const web = { name: "search_web", args: {} };
+		const tools = [
+			{
+				name: local.name,
+				description: "予定",
+				read,
+				answerOnly: true as const,
+				lookupArgument: "availability" as const,
+				parametersJsonSchema: { type: "object" },
+			},
+		];
+		const a = first ? local : web;
+		run.mockResolvedValueOnce(response(a.name, a.args, first ? web : local));
+		const result = await planToolTurn({ ...turn, historyTools: tools, readOnly: true });
+		expect(result.answer).toBe("検索結果");
+		expect(read).toHaveBeenCalledOnce();
+		expect(read).toHaveBeenCalledWith(window);
+		expect(search).toHaveBeenCalledWith(
+			expect.any(Array),
+			expect.objectContaining({ availability: window }),
+		);
+		for (const args of [
+			{ ...window, query: "private" },
+			{ days: 0 },
+			{ ...window, start: "2031-02-30" },
+		]) {
+			run.mockResolvedValueOnce(response(web.name, {}, { name: local.name, args }));
+			await expect(planToolTurn({ ...turn, historyTools: tools })).rejects.toThrow();
+		}
+		expect(search).toHaveBeenCalledOnce();
+		expect(read).toHaveBeenCalledOnce();
 	},
 );

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DecisionEngine } from "../../application/ports/decision-engine";
+import type { DecisionEngine, DecisionRequest } from "../../application/ports/decision-engine";
 import type { Diagnostics } from "../../application/ports/diagnostics";
 import { AiUsageLimitError } from "../../application/ports/text-generator";
 import { infer } from "./inference-retry";
@@ -18,12 +18,23 @@ const continuation = z
 		noul: choice === "assistant" ? confidence : 0,
 		confidence,
 	}));
-const resultSchema = (directed: typeof binary | typeof continuation) =>
+// Unasked questions confer no authority. Missing requested answers still fail.
+const inactive = { noul: 0, confidence: 0 };
+const omitted = z
+	.unknown()
+	.optional()
+	.transform(() => inactive);
+const resultSchema = (questions: DecisionRequest["questions"]) =>
 	z.object({
 		answers: z.object({
-			directed_to_bot: directed,
-			should_participate: binary,
-			schedule_read: binary,
+			directed_to_bot:
+				questions.directed_to_bot?.type === "choice"
+					? continuation
+					: questions.directed_to_bot
+						? binary
+						: omitted,
+			should_participate: questions.should_participate ? binary : omitted,
+			schedule_read: questions.schedule_read ? binary : omitted,
 			should_propose_job: binary.optional(),
 			improvement_request: binary.optional(),
 			needs_history: binary.optional(),
@@ -48,7 +59,6 @@ const resultSchema = (directed: typeof binary | typeof continuation) =>
 		}),
 	});
 
-const results = { noul: resultSchema(binary), choice: resultSchema(continuation) };
 export function createDecisionEngine(
 	ai: Pick<Ai, "gateway">,
 	gatewayId: string,
@@ -84,7 +94,7 @@ export function createDecisionEngine(
 				checkResponse(response, log);
 				const raw = await response.json<{ usageMetadata?: unknown }>();
 				log?.usage?.record(DECISION_MODEL, raw?.usageMetadata);
-				return results[request.questions.directed_to_bot.type].parse(raw).answers;
+				return resultSchema(request.questions).parse(raw).answers;
 			} catch (error) {
 				if (signal.aborted) log?.failure("llm_timeout");
 				if (error instanceof z.ZodError || error instanceof SyntaxError)

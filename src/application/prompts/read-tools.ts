@@ -1,5 +1,5 @@
 export const evidencePrompt =
-	'会話で足りればそのまま答える。候補は記憶・履歴で確認。外出はsearch_webのsubjectに公開施設名、availabilityに予定照合の期間を指定。地域の天気はsubject不要、地域の指定もなければforecastArea。回答済みの事実は条件を変えて再評価し、不足・更新時だけ検索。行事の案内と準備を比べる時はread_saved_document(行事名)とlist_collectionsを同時照会。家計は履歴で済まさずread_family_assets単独。CSV原本・品名は未保存。0件・未登録・取得不能を伝える時は {"text":"本文","source":"照会したツール名"}。未照会ならsourceをmissingに替え1つ指定。提案が変わるなら検索の明示がなくてもsearch_web。不要・拒否時は検索せず未確認と明示。';
+	'説明は根拠のある数値のみ。教わった事実はlist_memories、発言は履歴。外出はsearch_webのsubjectに公開施設名、availabilityに期間。天気はsubject不要、場所省略はforecastArea。通知・回答の範囲内は再検索せず、不足・更新時のみ調査。行事の案内と準備の比較はread_saved_document(行事名)とlist_collectionsを同時照会。家計はread_family_assets単独。CSV原本・品名は未保存。0件・未登録・取得不能は {"text":"本文","source":"照会したツール名"}。未照会ならsourceをmissingに替え1つ指定。公開情報で提案が変われば検索の明示がなくてもsearch_web。拒否時は検索せず未確認と明示。';
 
 export const readToolsPrompt =
 	"確認の返事を元の依頼に補う。不足する過去の発言は履歴を調べる。内部IDは出さない。単独指定以外の照会は一度に3件まで。変更や登録は行えない。変更の依頼にはメンションを付けるよう案内する。";

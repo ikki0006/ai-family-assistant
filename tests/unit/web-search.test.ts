@@ -225,6 +225,42 @@ it("keeps a quote and private evidence ahead of oversized history on empty resul
 	expect(generate.mock.calls[1]?.[0].messages).toContainEqual(quote);
 });
 
+it.each([false, true])(
+	"reuses local evidence without expanding the selector input (compare=%s)",
+	async (compare) => {
+		const latest = "今登録してある内訳を見せて";
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce('{"covered":true}')
+			.mockResolvedValue("登録内訳");
+		const search = vi.fn();
+		const reserve = vi.fn();
+		const reply = await answerWithSearch(
+			input,
+			{ generate },
+			{ search },
+			reserve,
+			0,
+			{
+				latest,
+				previous: ["無関係な話題"],
+				monthly: true,
+				merchants: compare ? ["架空商店", "架空ビル"] : ["架空商店"],
+				compare,
+			},
+			undefined,
+			{ reads: [{ name: "read_family_assets", output: "登録額850円" }], included: vi.fn() },
+		);
+		const selection = generate.mock.calls[0]?.[0].messages[0].content;
+		expect(JSON.parse(selection).latest).toBe(compare ? latest : undefined);
+		expect(selection).not.toMatch(/無関係|850/);
+		expect(search).not.toHaveBeenCalled();
+		expect(reserve).not.toHaveBeenCalled();
+		expect(reply.text).toBe("登録内訳");
+		expect(JSON.stringify(generate.mock.calls[1])).toContain("登録額850円");
+	},
+);
+
 it("only considers eligible business names, never transaction IDs or private labels", async () => {
 	const generate = vi
 		.fn()

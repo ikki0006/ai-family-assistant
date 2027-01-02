@@ -1764,6 +1764,30 @@ it("resolves only the topic after retrieving history, preserving the original re
 	await expect(resolve()).rejects.toThrow();
 });
 
+it.each(["t0", "new", "ambiguous"])(
+	"preserves tentative and approval boundaries after history selects %s",
+	async (choice) => {
+		const initial = {
+			mode: "respond" as const,
+			thread: "internal-thread",
+			lookup: true,
+			intent: "spending" as const,
+			external: "normal" as const,
+			tentative: true as const,
+			approval: true,
+		};
+		const rerouted = await resolveContext(
+			input,
+			initial,
+			{ decide: vi.fn().mockResolvedValue({ thread: { choice, confidence: 1 } }) },
+			{ generate: async () => "手がかり" },
+			async () => input.candidates,
+		);
+		expect(rerouted).toMatchObject({ tentative: true, approval: true, external: "normal" });
+		expect(rerouted.thread).toBe(choice === "t0" ? initial.thread : undefined);
+	},
+);
+
 it("does not replace a clear family request with tentative product feedback", async () => {
 	const answers = {
 		...result,

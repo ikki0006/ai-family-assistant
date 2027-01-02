@@ -48,6 +48,8 @@ export async function resolveContext(
 			selected.thread === initial.thread &&
 			initial.continued !== undefined && { continued: initial.continued }),
 		...(external && { external }),
+		...(initial.tentative && { tentative: true as const }),
+		...(initial.approval && { approval: true }),
 		...(need && { need }),
 		...(directed && { directed }),
 		...(improvement && { improvement }),

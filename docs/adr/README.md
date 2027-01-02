@@ -11,6 +11,7 @@ Acceptedは設計の採用を示し、本番配備の完了は意味しない。
 
 | ADR | パスの語 | 現行ルール |
 | --- | --- | --- |
+| [0081](0081-conversation-proposals.md) | route-conversation plan-tool-turn run-agent | 宛先は返信の判断に使う。依頼を保ち、変更を確定できない場合も確認案を出せる。参照と外部送信は0077を維持。 |
 | [0080](0080-candidate-evaluation.md) | candidate run-harness conversation live-eval | マージ前の実モデル評価はmainから手動で行い、候補のアプリだけを隔離する。 |
 | [0079](0079-release-source-index.md) | source-repository build-worker | 配備版のソース一覧とコミットをビルド時に固定し、許可した本文だけ取得する。 |
 | [0078](0078-conversation-evidence.md) | answer-with-search turn-reviews scenario-rubric | 家族内の参照を維持する。検索拒否は発言に結び、根拠は送達・取得元・対象を照合する。 |

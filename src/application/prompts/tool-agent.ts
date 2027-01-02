@@ -19,14 +19,16 @@ export function planningPrompts(
 		intent?: string | undefined;
 	},
 ) {
-	const instructions = readOnly
+	const referencesOnly =
+		readOnly && !["remember", "once", "preferences"].includes(request.intent ?? "");
+	const instructions = referencesOnly
 		? [readToolsPrompt]
 		: request.requireApproval
 			? [proposalPrompt]
 			: [];
 	if (request.advice) instructions.push(advicePrompt);
 	const planning = [...instructions];
-	if (!readOnly) {
+	if (!referencesOnly) {
 		if (request.intent === "remember")
 			planning.push(
 				"今回は記憶の依頼。対象と範囲が分かればrememberを使う。textは今回の原文から抜粋し、ruleのtargetは今回の明示または会話から一意に分かる対象の正式名。継続する集計方法の指定は事実の保存と区別して必ずruleにする。",

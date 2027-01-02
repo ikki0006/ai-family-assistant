@@ -7981,3 +7981,109 @@ it.each(["analysis", "resume_analysis"])(
 		);
 	},
 );
+
+it.each([0.7, 0.94, 0.95])(
+	"keeps the family request and asks before applying it at recipient score %s",
+	async (score) => {
+		const text = "休日は屋内がいい";
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const memory = createLongTermMemory(db);
+		await withAgent(
+			async (_, run, send, answers, buttons, click) => {
+				run.mockResolvedValueOnce(modelText("どちらにしますか。"));
+				await send("休みの過ごし方を相談したい");
+				run.mockResolvedValueOnce(response("remember", { text, family: true }));
+				await send(`${text}と覚えておいて`, false);
+				expect(answers.at(-1)).toContain(text);
+				expect(await memory.list(family, Date.now())).toHaveLength(0);
+				const confirm = buttons.at(-1)?.[0];
+				if (!confirm) throw Error("missing confirmation");
+				await click(confirm);
+				expect((await memory.list(family, Date.now())).map((x) => x.text)).toEqual([text]);
+			},
+			score,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			["other", "remember"],
+			undefined,
+			[],
+			family,
+		);
+	},
+);
+
+it("keeps references available for a settings proposal, never commits a weak mutation", async () => {
+	const { turn, run } = planningTurn();
+	run.mockResolvedValueOnce(response("change_briefings", { morningAt: "08:45" }));
+	const proposal = await planToolTurn({ ...turn, intent: "preferences", readOnly: true });
+	expect(proposal.commit).toBeUndefined();
+	expect(proposal.operation?.action).toBe("confirm_change");
+	const tools = JSON.stringify(run.mock.calls[0]?.[0].query.tools);
+	for (const name of ["list_memories", "list_reminders", "list_collections"])
+		expect(tools).toContain(name);
+	run.mockResolvedValueOnce(response("remember", { text: "質問" }));
+	const personal = await planToolTurn({ ...turn, intent: "remember", readOnly: true });
+	expect(personal.commit).toBeUndefined();
+	expect(turn.remember).not.toHaveBeenCalled();
+	run.mockResolvedValueOnce(response("create_reminder", entry));
+	const reminder = await planToolTurn({ ...turn, intent: "once", readOnly: true });
+	expect(reminder.operation?.action).toBe("confirm_change");
+	expect(reminder.commit).toBeUndefined();
+});
+
+it("can check fresh records after a standalone notice without treating the notice as a command", async () => {
+	await withAgent(
+		async (instance, run, send, answers) => {
+			await instance.recordSent("notice", "家族向けの通知", "2030-12-31");
+			run
+				.mockResolvedValueOnce(response("list_reminders"))
+				.mockResolvedValueOnce(modelText("現在の通知を確認しました。"));
+			await send("今登録してある通知を確認して", true);
+			expect(answers[0]).toContain("通知を確認");
+			expectReadTools(run.mock.calls[0]?.[0].query.tools);
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.contents)).not.toContain("家族向けの通知");
+		},
+		1,
+		["t0"],
+		false,
+		0,
+		["independent"],
+		["schedule"],
+	);
+});
+
+it("does not replace an unrelated pending preview on a conversational request", async () => {
+	await withAgent(
+		async (_, run, send, answers, buttons, _click, sql) => {
+			sql.exec(
+				"INSERT INTO finance_inbox VALUES(?,?,?,?,?,?)",
+				speaker,
+				"old",
+				"source",
+				"req",
+				Date.now() + 60000,
+				"{}",
+			);
+			await send("前の月の入力案を確認して", false);
+			expect(answers.at(-1)).toContain("確認待ち");
+			expect(buttons.at(-1)).toEqual([]);
+			expect(sql.exec("SELECT ticket FROM finance_inbox").one().ticket).toBe("old");
+			expect(run).not.toHaveBeenCalled();
+		},
+		0.8,
+		[],
+		false,
+		0,
+		[],
+		["draft"],
+	);
+});
+it("does not claim a settings change from a text response", async () => {
+	const { turn, run } = planningTurn();
+	run.mockResolvedValueOnce(modelText("変更しました。"));
+	const reply = await planToolTurn({ ...turn, intent: "preferences" });
+	expect(reply.answer).not.toContain("変更しました");
+	expect(reply.question).toBe(true);
+});

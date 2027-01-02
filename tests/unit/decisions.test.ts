@@ -959,11 +959,14 @@ it("cannot use an intermediate recipient decision to act or accept an improvemen
 			improvement_request: choice === "other" ? yes : no,
 		});
 		const route = await routeConversation(input, { decide });
+		expect(route.answered).toBeUndefined();
+		expect(route.improvement).toBeUndefined();
 		expect(route).toEqual({
 			mode: "read",
 			approval: true,
 			directed: true,
 			thread: "internal-thread",
+			...(["other", "investigate"].includes(choice) ? {} : { intent: choice }),
 		});
 		expect(decide).toHaveBeenCalledOnce();
 	}

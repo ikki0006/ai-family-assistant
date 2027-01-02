@@ -295,16 +295,14 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean): Route {
 	const response = responseRoute(
 		answers.schedule_read,
-		answers.improvement_request,
+		readOnly ? undefined : answers.improvement_request,
 		answers.intent,
 	);
 	const context = activeExchange(input, answers);
 	const { pending: _pending, ...unanswered } = context;
 	let route =
 		targetReply(context, response) ??
-		(readOnly
-			? resolveRequest(unanswered, answers, readRequest(response))
-			: resolveRequest(context, answers, response));
+		resolveRequest(readOnly ? unanswered : context, answers, response);
 	if (input.passive && certain(answers.should_participate)) {
 		const { improvement: _ignored, ...proposal } = route;
 		route = { ...proposal, approval: true };
@@ -348,7 +346,7 @@ function targetReply(input: RoutingInput, response: Route): Route | undefined {
 		return;
 	if (response.improvement || (response.intent && response.mode !== "read")) return;
 	return {
-		...readRequest(response),
+		...response,
 		mode: "read",
 		thread: pending.thread,
 		continued: true,
@@ -679,23 +677,6 @@ function resolveRequest(input: RoutingInput, answers: Answers, response: Route):
 function observedTopic(input: RoutingInput, thread: Answers["thread"]) {
 	const match = matchThread(input, thread);
 	return "thread" in match ? { thread: match.thread } : {};
-}
-// Keep only non-mutating shortcuts. A one-off reminder hint is also used to
-// correct false success claims, but cannot issue a command in read mode.
-function readRequest(response: Route): Route {
-	switch (response.intent) {
-		case "spending":
-		case "household":
-		case "memories":
-		case "tools":
-		case "schedule_tools":
-		case "leave_home":
-		case "read_link":
-		case "once":
-			return response;
-		default:
-			return { mode: response.mode };
-	}
 }
 function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {

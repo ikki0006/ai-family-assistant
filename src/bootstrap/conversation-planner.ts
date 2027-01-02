@@ -916,7 +916,7 @@ export class ConversationPlanner {
 			},
 			requiredRead: required,
 			allowRecovery,
-			settings: route.intent === "preferences",
+			intent: route.intent,
 			readOnly,
 			monthly: !!this.analysis,
 			onRegistration: (event, result) => this.store.reviews.registration(event, result),
@@ -930,7 +930,6 @@ export class ConversationPlanner {
 				: undefined,
 			passiveSuggestion,
 			requireApproval,
-			allowRemember: route.intent === "remember",
 			historyTools: passiveSuggestion
 				? this.historyTools(snapshot, latest.occurredAt)
 				: this.referenceTools(snapshot, job, !required && !this.analysis),

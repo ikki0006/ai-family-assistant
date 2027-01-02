@@ -20,12 +20,8 @@ export function scheduleRepositories(db: D1Database) {
 		reminders: createReminderRepository(db),
 	};
 }
-async function settingsPlan(
-	turn: Turn,
-	run: ReturnType<typeof createGeminiToolAgent>,
-): Promise<TurnPlan> {
-	const result = await run(turn.input, [], [settingCommand]);
-	const parsed = "call" in result ? settingsInput(result.call) : undefined;
+async function settingsPlan(turn: Turn, call?: ToolCall): Promise<TurnPlan> {
+	const parsed = call && settingsInput(call);
 	if (!parsed || turn.latest.speaker === "unknown")
 		return {
 			answer: "毎日のまとめの時刻や天気の地域など、変更したい項目と内容を教えてください。",
@@ -44,7 +40,7 @@ async function settingsPlan(
 }
 interface Turn extends AgentTurn {
 	monthly?: boolean;
-	settings?: boolean;
+
 	onRegistration?: NonNullable<
 		import("../application/schedules/manage-schedule").ScheduleContext["onRegistration"]
 	>;
@@ -65,7 +61,6 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 		turn.log,
 		Math.max(1, turn.deadline - Date.now()),
 	);
-	if (turn.settings) return settingsPlan(turn, run);
 	return runAgent(
 		{
 			...turn,
@@ -94,10 +89,13 @@ export async function planToolTurn(turn: Turn): Promise<TurnPlan> {
 			const commands = availableCommands(turn);
 			turn.log.trace.web = commands.some((c) => c.name === "search_web") ? "offered" : "absent";
 			const result = await run(input, reads, commands);
-			if ("text" in result) return result;
+			if ("text" in result)
+				return turn.intent === "preferences" ? { proposal: await settingsPlan(turn) } : result;
 			try {
 				if (!commands.some((tool) => tool.name === result.call.name))
 					throw Error("Unexpected command");
+				if (turn.intent === "preferences")
+					return { proposal: await settingsPlan(turn, result.call) };
 				return parseSelection(turn, result.call, result.lookup);
 			} catch {
 				turn.log.failure("conversation_tool_invalid");
@@ -134,14 +132,16 @@ function isAddition(value: ReturnType<typeof parseLineCommand>) {
 }
 
 function availableCommands(turn: Turn) {
+	if (turn.intent === "preferences") return [settingCommand];
 	const search = !turn.localOnly && Boolean(turn.search);
 	const calendar = !turn.readOnly && !turn.passiveSuggestion && Boolean(turn.calendar);
+	const requested = turn.intent === "once" ? "create_reminder" : undefined;
 	const commands = lineCommands(search, calendar).filter(({ name }) => {
 		if (name === "inspect_code") return !turn.passiveSuggestion && !turn.localOnly;
-		if (turn.readOnly) return name === "search_web";
+		if (name === "remember") return turn.intent === "remember";
+		if (turn.readOnly) return name === "search_web" || name === requested;
 		if (turn.passiveSuggestion && ["plan_job", "schedule_research", "stop_research"].includes(name))
 			return false;
-		if (name === "remember") return turn.allowRemember;
 		if (name === "propose_improvement")
 			return !turn.localOnly && (turn.allowImprovement ?? !turn.requireApproval);
 		return true;

@@ -77,7 +77,7 @@ export interface AgentTurn extends ReplyPolicy {
 	input: GenerationInput;
 	historyTools?: ReadTool[];
 	requireApproval?: boolean;
-	allowRemember?: boolean;
+	intent?: import("../decisions/route-conversation").Route["intent"];
 	relatedFacts?: string[];
 
 	search?: (evidence: ReadEvidence[], plan: SearchPlan) => Promise<ConversationReply>;
@@ -92,7 +92,9 @@ export async function runAgent(
 	select: (
 		input: GenerationInput,
 		reads: ReadTool[],
-	) => Promise<{ text: string } | { selected: Selection; lookup?: SearchPlan }>,
+	) => Promise<
+		{ text: string } | { proposal: TurnPlan } | { selected: Selection; lookup?: SearchPlan }
+	>,
 ): Promise<TurnPlan> {
 	const { group, latest, input } = turn;
 	const ctx = {
@@ -110,9 +112,10 @@ export async function runAgent(
 		tools.map((tool) => keepEvidence(tool, evidence, turn)),
 	);
 
+	if ("proposal" in result) return result.proposal;
 	if ("text" in result) return verifiedReply(turn, result.text, evidence, tools);
 	const { selected, lookup } = result;
-	const approval = turn.requireApproval || !!lookup;
+	const approval = turn.readOnly || turn.requireApproval || !!lookup;
 	async function proposal(plan: TurnPlan): Promise<TurnPlan> {
 		const op = plan.operation;
 		if (!lookup || (op?.action !== "confirm_change" && op?.action !== "confirm_dates")) return plan;
@@ -174,12 +177,7 @@ async function rememberPlan(
 ): Promise<TurnPlan> {
 	const { latest } = turn;
 	const { text } = selected;
-	if (
-		!turn.allowRemember ||
-		turn.readOnly ||
-		!latest.text.includes(text) ||
-		latest.speaker === "unknown"
-	)
+	if (turn.intent !== "remember" || !latest.text.includes(text) || latest.speaker === "unknown")
 		return { question: true, answer: "覚える内容を「覚えて: 内容」の形で教えてください。" };
 	if (selected.rule)
 		return (
@@ -192,7 +190,7 @@ async function rememberPlan(
 			`「${text}」を家族全員が参照できる記憶として保存しますか？ 集計や通知の設定は変えません。`,
 			{ type: "memory", source: latest.id, text },
 		);
-	if (turn.requireApproval)
+	if (turn.requireApproval || turn.readOnly)
 		return {
 			question: true,
 			answer: "保存していません。ご自身の記憶として残す場合は「覚えて: 内容」と送ってください。",

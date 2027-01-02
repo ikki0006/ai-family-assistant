@@ -255,6 +255,18 @@ function acknowledgeResend(
 	};
 }
 
+function detachNotice(route: DecisionRoute): DecisionRoute {
+	// An unquoted notice alone cannot authorize an action or bind its subject.
+	// Answer an independent question from the current message and fresh reads.
+	if (route.mode === "observe" || route.mode === "suggest") return { mode: "observe" };
+	return {
+		mode: "read",
+		approval: true,
+		external: route.external ?? "unknown",
+		...(route.directed ? { directed: true } : {}),
+		clarification: route.clarification,
+	};
+}
 export async function routeThread(
 	env: Bindings,
 	store: SessionConversationStore,
@@ -342,11 +354,7 @@ export async function routeThread(
 		route.thread &&
 		threads.onlyNotice(route.thread)
 	) {
-		route = {
-			mode: route.mode === "observe" ? "observe" : "respond",
-			approval: true,
-			clarification: "どの件について確認しましょうか？",
-		};
+		route = detachNotice(route);
 	}
 	const effective = routedJob(job, input, route);
 	const notice = route.collection ? (effective.quotedMessageId ?? recentPush(snapshot)) : undefined;

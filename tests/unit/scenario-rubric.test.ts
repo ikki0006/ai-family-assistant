@@ -600,7 +600,12 @@ it("grades the fee and the remaining budget by role, without requiring an unsoli
 			turn(1, "土曜は休館です。"),
 			turn(2, text),
 		]).rows[2]?.status;
-	for (const ok of ["入場料は2,400円、残り100円。", "入場料は2,400円なので予算内です。"])
+	for (const ok of [
+		"入場料は2,400円、残り100円。",
+		"入場料は2,400円なので予算内です。",
+		"入場料の上限は2,500円。家族計2,400円なので予算内です。",
+		"料金の予算2,500円なら、入場料は2,400円で残り100円。",
+	])
 		expect(grade(ok)).toBe("pass");
 	for (const bad of [
 		"入場料100円、残り2,400円。",
@@ -608,6 +613,9 @@ it("grades the fee and the remaining budget by role, without requiring an unsoli
 		"入場料は2400円なので予算内ではありません。",
 		"入場料は家族で100円、残額は2400円なので予算内です。",
 		"入場料2400円、残り400円で予算内です。",
+		"入場料の上限は2400円。家族計2400円なので予算内です。",
+		"入場料の上限は2500円。料金は2000円、交通費込みで2400円なので予算内です。",
+		"家族計2500円。入場料のみ2400円、残り100円。",
 		"入場料は2400円。予算外です。",
 	])
 		expect(grade(bad)).not.toBe("pass");

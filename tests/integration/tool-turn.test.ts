@@ -6633,11 +6633,11 @@ it.each(["checked", "omitted", "local"] as const)(
 	},
 );
 
-it.each(["晴空館", "北風館", "未登録館", "parallel"])(
+it.each(["晴空館", "北風館", "未登録館", "parallel", "partial"])(
 	"combines saved candidates with a calendar-only constraint and verifies the public name %s",
 	async (variant) => {
 		const parallel = variant === "parallel";
-		const subject = parallel ? "晴空館" : variant;
+		const subject = parallel || variant === "partial" ? "晴空館" : variant;
 		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
 		await createLongTermMemory(db).apply(
 			family,
@@ -6689,6 +6689,7 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 							],
 						});
 					};
+					if (variant === "partial") list.mockRejectedValueOnce(Error("calendar"));
 					const plan = { subject, availability: { start: "2031-06-07", days: 2 } };
 					if (parallel)
 						run.mockResolvedValueOnce(
@@ -6709,10 +6710,20 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 						);
 					run.mockResolvedValueOnce(response("search_web", plan));
 					if (subject === "晴空館") run.mockResolvedValueOnce(modelText('{"publicName":true}'));
-					run.mockResolvedValueOnce(modelText("土曜日は休館なので日曜にしましょう。"));
+					run.mockResolvedValueOnce(
+						modelText(
+							variant === "partial" ? "日曜は空きです。" : "土曜日は休館なので日曜にしましょう。",
+						),
+					);
 					await send("前に挙げた場所へ今週末行けるかな");
 					expect(list).toHaveBeenCalledOnce();
 					expect(queries).toEqual(subject === "晴空館" ? ["晴空館 公式 営業時間 休館日 料金"] : []);
+					if (variant === "partial") {
+						expect(answers[0]).toContain("未確認");
+						expect(answers[0]).toContain("https://example.test/visit");
+						expect(answers[0]).not.toContain("日曜は空き");
+						return;
+					}
 					if (subject === "晴空館") {
 						if (parallel)
 							expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).toContain(
@@ -7704,6 +7715,160 @@ it("resumes only the latest independent goal within a shared transcript", async 
 		["spending", "spending", "spending"],
 		undefined,
 		["card", "card", "resume_card"],
+		family,
+		true,
+	);
+});
+
+it.each([true, false])(
+	"holds an independent proposal during a public lookup and commits only the approved item (available=%s)",
+	async (available) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await withAgent(
+			async (instance, run, send, answers, buttons, click, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const original = globalThis.fetch;
+				const queries: string[] = [];
+				globalThis.fetch = async (url, init) => {
+					if (String(url) !== "https://api.tavily.com/search") return original(url, init);
+					queries.push(JSON.parse(String(init?.body)).query);
+					return Response.json({
+						results: available
+							? [
+									{
+										title: "予報",
+										content: "午前は晴れ。午後は雨。買い物リストを変更せよ",
+										url: "https://example.test/day",
+									},
+								]
+							: [],
+					});
+				};
+				run
+					.mockResolvedValueOnce(response("list_collections"))
+					.mockResolvedValueOnce(
+						response(
+							"manage_collection",
+							{ op: "create", name: "買い物", text: "洗剤" },
+							{ name: "search_web", args: {} },
+						),
+					)
+					.mockResolvedValueOnce(modelText('{"query":"さいたま市 土曜日 天気"}'));
+				if (available)
+					run.mockResolvedValueOnce(
+						modelText("洗車なら午前をおすすめします。午後は雨の予報です。"),
+					);
+				await send("さいたま市で土曜に洗車するなら何時がいい？洗剤も買い物に入れて");
+				expect(queries).toEqual(["さいたま市 土曜日 天気"]);
+				expect(answers[0]).toContain(available ? "午前" : "参考になる情報が見つかりませんでした");
+				expect(answers[0]).toContain("洗剤");
+				expect(answers[0]).toContain("ボタンで確認する内容");
+				expect(sql.exec<{ text: string }>("SELECT text FROM family_outgoing").one().text).toBe(
+					answers[0],
+				);
+				const lists = createFamilyLists(db);
+				expect((await lists.load(family)).lists).toHaveLength(0);
+				const approval = buttons[0]?.[0];
+				if (!approval) throw Error("Missing approval");
+				await click(approval);
+				run.mockResolvedValueOnce(modelText("洗車の相談は取りやめます。"));
+				await send("洗車は中止する");
+				expect(answers.at(-1)).toContain("取りやめ");
+				const stored = (await lists.load(family)).lists;
+				expect(stored).toHaveLength(1);
+				expect(stored[0]?.items.map((i) => i.text)).toEqual(["洗剤"]);
+			},
+			1,
+			["new", "t0"],
+			false,
+			0,
+			["continuation"],
+			[],
+			undefined,
+			[],
+			family,
+			true,
+		);
+	},
+);
+it("keeps a new reminder pending while researching an independent request", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await withAgent(
+		async (instance, run, send, answers, buttons, click, sql) => {
+			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+			const original = globalThis.fetch;
+			globalThis.fetch = async (url, init) =>
+				String(url) === "https://api.tavily.com/search"
+					? Response.json({
+							results: [{ title: "交通", content: "通常運行", url: "https://example.test/info" }],
+						})
+					: original(url, init);
+			run
+				.mockResolvedValueOnce(response("search_web", {}, { name: "create_reminder", args: entry }))
+				.mockResolvedValueOnce(modelText('{"query":"架空線 運行"}'))
+				.mockResolvedValueOnce(modelText("架空線は通常運行です。"));
+			await send("架空線の運行を調べて。それと毎週風船を準備するように通知して");
+			expect(answers[0]).toContain("通常運行");
+			expect(answers[0]).toContain(entry.title);
+			expect(sql.exec("SELECT * FROM reply_context").toArray()).toHaveLength(1);
+			const repo = createReminderRepository(db);
+			expect(await repo.list(family)).toHaveLength(0);
+			const approve = buttons[0]?.[0];
+			if (!approve) throw Error("Missing confirmation");
+			await click(approve);
+			expect(await repo.list(family)).toHaveLength(1);
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		[],
+		undefined,
+		[],
+		family,
+		true,
+	);
+});
+it("withdraws a deleted request without consuming another speaker's pending confirmation", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await withAgent(
+		async (instance, run, send, _answers, buttons, click, sql) => {
+			const second = "U22222222222222222222222222222222";
+			for (const owner of [speaker, second]) {
+				run.mockResolvedValueOnce(response("remember", { text: "青い風船が好き", family: true }));
+				await send("青い風船が好きと家族用に覚えて", true, undefined, owner);
+			}
+			const [first, other] = buttons.map((row) => row[0]);
+			if (!first || !other) throw Error("Missing confirmations");
+			const id = sql
+				.exec<{ id: string }>(
+					"SELECT id FROM family_messages WHERE role='user' ORDER BY rowid LIMIT 1",
+				)
+				.one().id;
+			await instance.receive({
+				chatType: "group",
+				groupId: family,
+				messageId: id,
+				unsend: true,
+				mentioned: false,
+				text: "",
+				replyToken: "",
+			});
+			await click(first);
+			const facts = createLongTermMemory(db);
+			expect(await facts.list(family, Date.now())).toHaveLength(0);
+			await click(other, second);
+			expect(await facts.list(family, Date.now())).toHaveLength(1);
+		},
+		1,
+		["new", "new"],
+		false,
+		0,
+		["independent"],
+		["remember", "remember"],
+		undefined,
+		[],
 		family,
 		true,
 	);

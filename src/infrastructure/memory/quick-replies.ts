@@ -87,6 +87,10 @@ export class QuickReplies {
 	prune(now: number) {
 		this.sql.exec("DELETE FROM quick_replies WHERE expires<=?", now);
 	}
+	clearDetached() {
+		this.sql.exec(`DELETE FROM quick_replies WHERE json_extract(payload,'$.origin') IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM thread_members t WHERE t.message_id=json_extract(payload,'$.origin'))`);
+	}
 	clear() {
 		this.sql.exec("DELETE FROM quick_replies");
 	}

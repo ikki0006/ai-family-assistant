@@ -3,6 +3,7 @@ export interface ReadTool {
 	// "direct" returns trusted application text without sending it to the model.
 	answerOnly?: true | "direct";
 	finalRead?: () => (() => Promise<string>) | undefined;
+	summary?: (output: string) => string;
 	unavailable?: (output: string) => boolean;
 	name: string;
 	description: string;
@@ -15,6 +16,7 @@ export interface CommandTool {
 	description: string;
 	parametersJsonSchema?: Record<string, unknown>;
 	afterRead?: string;
+	proposal?: true;
 	// Only for a read whose complete candidate set is already determined by the server.
 	singleLookup?: true;
 }

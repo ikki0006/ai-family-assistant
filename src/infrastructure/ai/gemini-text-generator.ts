@@ -486,13 +486,15 @@ async function executeReads(
 	return { parts, names, partial };
 }
 
-// Only a command offered after its own isolated inventory can accompany
+// Only a proposal offered initially or after its own isolated inventory can accompany
 // a lookup. They must be chosen together, before any public result is seen.
 function pairedRequest(calls: ModelCall[], allowed: CommandTool[]) {
 	if (calls.length !== 2 || !allowed.some((t) => t.name === "search_web" && !t.singleLookup))
 		return;
 	const lookup = calls.find((c) => c.name === "search_web");
-	const change = calls.find((c) => allowed.some((t) => t.name === c.name && t.afterRead));
+	const change = calls.find((c) =>
+		allowed.some((t) => t.name === c.name && (t.afterRead || t.proposal)),
+	);
 	if (!lookup || !change) return;
 	return {
 		call: { name: change.name, args: change.args ?? {} },

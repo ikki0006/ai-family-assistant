@@ -36,6 +36,7 @@ function mergeText(left: string, right: string) {
 }
 
 export interface ConversationReply {
+	sourceLinks?: string;
 	text: string;
 	choices: string[];
 	question?: boolean;

@@ -43,8 +43,13 @@ export class ConversationMemory {
 	async flushMemoryDeletions(group: string) {
 		const pending = this.store.pendingMemoryDeletions();
 		if (!pending.length) return;
-		this.quickReplies.clear();
-		this.questions.clear();
+		if (pending.includes("*") || pending.includes("profiles:*")) {
+			this.quickReplies.clear();
+			this.questions.clear();
+		} else {
+			this.quickReplies.clearDetached();
+			this.questions.clearDetached();
+		}
 		this.photos.clear();
 		if (!this.env.DB) return;
 		const repo = createLongTermMemory(this.env.DB);

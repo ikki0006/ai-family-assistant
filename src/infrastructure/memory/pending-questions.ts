@@ -72,6 +72,10 @@ export class PendingQuestions {
 	prune(now: number) {
 		this.sql.exec("DELETE FROM pending_questions WHERE expires<=?", now);
 	}
+	clearDetached() {
+		this.sql.exec(`DELETE FROM pending_questions WHERE NOT EXISTS (
+ SELECT 1 FROM thread_members t WHERE t.question_id=pending_questions.id)`);
+	}
 	clear() {
 		this.sql.exec("DELETE FROM pending_questions");
 	}

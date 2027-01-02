@@ -503,7 +503,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 
 			const outcome = await finish();
 			if (outcome) {
-				answer = outcome.text;
+				answer = combineProposal(answer, outcome.text, operation?.action, outcome.buttons);
 				choices = outcome.choices;
 				proposalButtons = outcome.buttons;
 				generated = !("failed" in outcome);
@@ -962,4 +962,21 @@ async function finalRead(
 			failed: true,
 		};
 	}
+}
+
+// Only the application's validated proposal can describe what the buttons do.
+// Keep the entire confirmation visible, including on a long research reply.
+function combineProposal(
+	answer: string,
+	confirmation: string,
+	action: string | undefined,
+	buttons?: QuickReply[],
+) {
+	if (!answer || (action !== "confirm_change" && action !== "confirm_dates")) return confirmation;
+	if (!buttons?.length) return [confirmation, answer].join("\n\n");
+
+	const suffix = `\n\n【ボタンで確認する内容】\n${confirmation}`;
+	const available = 2000 - Array.from(suffix).length;
+	if (available <= 0) return confirmation;
+	return Array.from(answer).slice(0, available).join("") + suffix;
 }

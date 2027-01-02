@@ -74,7 +74,7 @@ function keepEvidence(tool: ReadTool, evidence: ReadEvidence[], turn: ReplyPolic
 							finalRead: tool.finalRead?.(),
 							...(tool.unavailable?.(output) ? { unavailable: true as const } : {}),
 						}
-					: { name: tool.name, output },
+					: { name: tool.name, output, summary: tool.summary?.(output) },
 			);
 			return output;
 		},
@@ -146,8 +146,10 @@ export async function runAgent(
 	const { selected } = result;
 	if (selected.kind !== "search_web" && selected.kind !== "inspect_code" && turn.readOnly)
 		throw Error("Read only");
-	if (result.lookup)
-		return withProposal(turn, selected, result.lookup, evidence, tools, inventory, ctx);
+	if (selected.kind === "collection" || selected.kind === "schedule") {
+		return planChange(turn, selected, result.lookup, evidence, tools, inventory, ctx);
+	}
+	if (result.lookup) throw Error("Unexpected combined request");
 	switch (selected.kind) {
 		case "settings":
 			return selected.proposal();
@@ -165,12 +167,6 @@ export async function runAgent(
 					request: { cancel: selected.id, version: selected.version },
 				},
 			};
-		case "schedule": {
-			return schedulePlan(selected, ctx, inventory, latest, turn.requireApproval);
-		}
-		case "collection": {
-			return collectionPlan(selected.action, inventory, turn.requireApproval);
-		}
 		case "remember": {
 			return rememberPlan(turn, selected);
 		}
@@ -255,7 +251,7 @@ async function searchPlan(
 		return { answer: "必要な登録情報を確認できなかったため、検索結果との照合は未完了です。" };
 	const reply = await turn.search?.(reads, selected);
 	const partial = incompleteReply(reads);
-	if (partial) return partial;
+	if (partial) return { answer: [partial.answer, reply?.sourceLinks].filter(Boolean).join("\n\n") };
 	return {
 		answer: reply?.text ?? "検索は現在利用できません。",
 		choices: reply?.choices ?? [],
@@ -352,35 +348,42 @@ async function invoke(
 	}
 }
 
-async function withProposal(
+async function planChange(
 	turn: AgentTurn,
-	selected: Selection,
-	lookup: SearchPlan,
+	selected: Extract<Selection, { kind: "schedule" | "collection" }>,
+	lookup: SearchPlan | undefined,
 	evidence: ReadEvidence[],
 	tools: ReadTool[],
 	inventory: ReturnType<typeof lineInventory>,
 	ctx: Repositories,
 ): Promise<TurnPlan> {
+	const approval = !!lookup || turn.requireApproval;
+	const pending =
+		selected.kind === "collection"
+			? collectionPlan(selected.action, inventory, approval)
+			: schedulePlan(selected, ctx, inventory, turn.latest, approval);
+	if (!lookup) return pending;
+
 	if (
 		!turn.search ||
 		turn.readOnly ||
-		evidence.length !== 1 ||
-		evidence[0]?.unavailable ||
-		evidence[0]?.isolated
+		evidence.length > 1 ||
+		evidence.some((e) => e.unavailable || e.isolated)
 	)
 		throw Error("Unverified proposal");
-	let pending: TurnPlan | undefined;
-	if (selected.kind === "collection") pending = collectionPlan(selected.action, inventory, true);
-	if (selected.kind === "schedule")
-		pending = schedulePlan(selected, ctx, inventory, turn.latest, true);
-	const proposal = pending?.operation;
-	if (proposal?.action !== "confirm_change") throw Error("Missing proposal");
-	const report = await searchPlan(turn, evidence, tools, lookup).catch(() => ({
+	const proposal = pending.operation;
+	// Inventory rows authorize the proposal only. Never send them into query selection.
+	const report = await searchPlan(turn, [], tools, lookup).catch(() => ({
 		answer: "公開情報を確認できませんでした。",
 	}));
-	return { answer: report.answer ?? "調査は未完了です。", operation: proposal };
+	const answer = report.answer ?? "調査は未完了です。";
+	if (proposal?.action === "confirm_change" || proposal?.action === "confirm_dates")
+		return { answer, operation: proposal };
+	return {
+		answer: [answer, pending.answer ?? "変更の対象を確認できず、操作はしていません。"].join("\n\n"),
+		question: true,
+	};
 }
-
 function schedulePlan(
 	selected: Extract<Selection, { kind: "schedule" }>,
 	ctx: Repositories,

@@ -35,6 +35,7 @@ export function lineInventory(
 		{
 			name: "list_tasks",
 			description: scheduleTools.list_tasks.description,
+			summary: (out) => `タスクは${JSON.parse(out).length}件を確認しました。`,
 			async read() {
 				const { rows } = await taskRows(ctx.tasks, group, now);
 				return JSON.stringify(
@@ -48,6 +49,7 @@ export function lineInventory(
 		{
 			name: "list_reminders",
 			description: scheduleTools.list_reminders.description,
+			summary: (out) => `通知は${JSON.parse(out).length}件を確認しました。`,
 			async read() {
 				const rows = await reminderRows(ctx.reminders, group);
 				return JSON.stringify(
@@ -66,6 +68,10 @@ export function lineInventory(
 		{
 			name: "list_collections",
 			description: lineTools.list_collections,
+			summary: (out) => {
+				const data = JSON.parse(out);
+				return `共有リストは${(data.lists ?? data).length}件を確認しました。`;
+			},
 			async read() {
 				state = await ctx.lists.load(group);
 				const lists = collectionRows(state);

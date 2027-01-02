@@ -85,6 +85,7 @@ export function lineCommands(search: boolean, calendar = false): CommandTool[] {
 		return {
 			name,
 			description: scheduleTools[name].description,
+			proposal: true,
 			parametersJsonSchema: parameters(scheduleInputs[name]),
 			...(afterRead ? { afterRead } : {}),
 		};

@@ -111,7 +111,7 @@ export function conversationTurn(deps: TurnDependencies, route: AcceptedTurn) {
 				localOnly,
 				displayedOrder(text, candidates),
 			);
-		if (!operation && directed && (generated || route.resume))
+		if ((!operation || searched) && directed && (generated || route.resume))
 			store.reviews.rememberPoint(reply, source, log.trace, route.resume);
 	}
 	function isPlainAnswer(generated: boolean, plan: ReturnType<typeof preparedTurn>) {

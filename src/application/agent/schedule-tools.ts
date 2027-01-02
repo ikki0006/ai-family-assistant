@@ -15,10 +15,18 @@ export function scheduleReadTools(
 	const tools: ReadTool[] = scheduleReads().map(({ name, description, command }) => ({
 		name,
 		description,
+		summary: (output) => {
+			const data = JSON.parse(output);
+			return command.type === "tasks"
+				? `タスクは${data.count}件を確認しました。`
+				: `通知は${data.reminders.length}件を確認しました。`;
+		},
 		async read() {
 			if (command.type === "tasks") {
-				const inventory = taskInventory(await repos.tasks.load(group), now);
+				const state = await repos.tasks.load(group);
+				const inventory = taskInventory(state, now);
 				return JSON.stringify({
+					count: state.tasks.length,
 					inventory: inventory.slice(0, 2000),
 					truncated: inventory.length > 2000,
 				});

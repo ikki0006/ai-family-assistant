@@ -11,6 +11,7 @@ export type SearchPlan = {
 export type ReadEvidence = {
 	name: string;
 	output: string;
+	summary?: string | undefined;
 	args?: Record<string, unknown> | undefined;
 	finalRead?: (() => Promise<string>) | undefined;
 	current?: () => Promise<boolean>;
@@ -117,6 +118,7 @@ async function supplement(turn: ReplyPolicy, tool: ReadTool, args?: Record<strin
 	return {
 		name: tool.name,
 		output,
+		summary: tool.summary?.(output),
 		args,
 		...(tool.unavailable?.(output) ? { unavailable: true as const } : {}),
 	};
@@ -180,26 +182,11 @@ async function collect(
 // unchecked model conclusions about availability following a failed source.
 export function incompleteReply(rows: ReadEvidence[]) {
 	if (!rows.some((r) => r.unavailable)) return;
-	const counts = rows.flatMap((row) => {
-		if (row.unavailable || row.isolated || !inventory(row.name)) return [];
-		try {
-			const result = JSON.parse(row.output);
-			const list = Array.isArray(result) ? result : result.lists;
-			if (!Array.isArray(list)) return [];
-			const label: Record<string, string> = {
-				list_tasks: "タスク",
-				list_collections: "共有リスト",
-				list_reminders: "通知",
-			};
-			return label[row.name] ? [`${label[row.name]}は${list.length}件を確認しました。`] : [];
-		} catch {
-			return [];
-		}
-	});
+	const counts = rows.flatMap((r) => (r.summary && !r.unavailable ? [r.summary] : []));
 	return {
 		answer: [
-			...counts,
 			"必要な情報をすべて取得できませんでした。未取得分の空きや登録の有無は未確認です。",
+			...counts,
 		].join("\n"),
 	};
 }

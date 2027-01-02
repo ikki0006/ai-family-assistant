@@ -31,14 +31,9 @@ const missing =
 
 function term(text: string, value: unknown, max: number) {
 	if (value === undefined) return "";
-	if (
-		typeof value !== "string" ||
-		!value.trim() ||
-		value.length > max ||
-		!text.includes(value.trim())
-	)
-		throw Error("Invalid saved document term");
-	return value.trim();
+	if (typeof value !== "string" || value.length > max) throw Error("Invalid saved document term");
+	const name = value.trim();
+	return name && text.includes(name) ? name : null;
 }
 
 function candidates(repo: Source, ctx: Context, space: string, query: string) {
@@ -70,6 +65,22 @@ async function namedSchedule(ctx: Context, title: string, query: string) {
 	return { reminders: result.reminders, truncated: result.truncated };
 }
 
+const noSource =
+	"資料は該当なし。必要なら家族内の別の記録で確認してください。会話から答えられる場合は資料の再提出を求めず、具体策を示してください。";
+const unspecified =
+	"資料は未照会。今回の発言に指定がありません。必要なら別の家族内の記録を確認してください。";
+function missingDocument(
+	ctx: Context,
+	space: string | null,
+	record: (ask?: string) => void,
+	attempted: boolean,
+) {
+	const targeted = ctx.link !== undefined || ctx.quote || space;
+	record(targeted ? missing : undefined);
+	if (targeted) return "指定の資料が見つかりません。";
+	return attempted ? noSource : unspecified;
+}
+
 export function savedDocumentTool(
 	repo: Source,
 	ctx: Context,
@@ -79,6 +90,12 @@ export function savedDocumentTool(
 		name: "read_saved_document",
 		description: lineTools.read_saved_document,
 		answerOnly: true,
+		// Only an excerpt is serialized as a JSON object. All missing/invalid
+		// selectors return guidance without exposing a document.
+		unavailable(output) {
+			if (output === noSource || output === unspecified) return "retry";
+			return output.startsWith("{") ? undefined : "stop";
+		},
 		parametersJsonSchema: {
 			type: "object",
 			additionalProperties: false,
@@ -91,17 +108,15 @@ export function savedDocumentTool(
 			if (Object.keys(args).some((k) => k !== "query" && k !== "space"))
 				throw Error("Invalid saved document field");
 			const query = term(ctx.text, args.query, 100);
-			const rows = candidates(repo, ctx, term(ctx.text, args.space, 40), query);
+			const space = term(ctx.text, args.space, 40);
+			// An invented name must not widen the search or invalidate unrelated evidence.
+			if (space === null || query === null) return missingDocument(ctx, space, record, false);
+			const rows = candidates(repo, ctx, space, query);
 			const first = rows[0];
-			if (!first && ctx.monthly && ctx.link === undefined && !ctx.quote && !args.space) {
-				record();
-				return "資料は該当なし。支出の集計は保存資料とは別です。前の回答についての相談ならその内容から具体策を提案し、保存資料自体を求めている場合だけ資料名を確認してください。";
-			}
-			if (!first || rows.length > 1) {
+			if (!first) return missingDocument(ctx, space, record, true);
+			if (rows.length > 1) {
 				record(
-					!first
-						? missing
-						: "候補が複数あります。スペース名と資料名、または家族用Webの資料リンクを添えてください。",
+					"候補が複数あります。スペース名と資料名、または家族用Webの資料リンクを添えてください。",
 				);
 				return "資料の指定が必要です。";
 			}

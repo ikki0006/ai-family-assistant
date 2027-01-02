@@ -1,10 +1,32 @@
+import { merchantKey } from "../../domain/assets/spending";
 import { monthlyDelta } from "../../domain/assets/summary";
 import type { AssetPanel, AssetStore } from "../ports/assets";
 import type { ReadTool } from "../ports/read-tools";
 import { portfolio, reviewFor } from "./assets";
 import { bankSummary, householdAnswer } from "./consult";
 import { consult, questions } from "./consult";
-import { adjacentMonths } from "./review-month";
+import { adjacentMonths, reviewMonth } from "./review-month";
+function mentioned(query: string, name: string) {
+	const key = merchantKey(name);
+	if (key.length < 2 || !/\p{L}/u.test(key)) return false;
+	if (!/^[a-z0-9]+$/.test(key)) return query.includes(key);
+	return query.split(/[^a-z0-9]+/).includes(key);
+}
+// Identify a possible source, not the intent or the answer. Never put the
+// ledger, match text, or unchecked figures into the planner's instructions.
+export async function mentionsRecordedShop(
+	store: Pick<AssetStore, "spendingSummary">,
+	text: string,
+	at: number,
+) {
+	const month = reviewMonth(text, { at });
+	if (!month) return false;
+	const query = merchantKey(text);
+	const rows = await store.spendingSummary(month, month, "available");
+	return rows.some(
+		(row) => row.month === month && row.totals.some(({ shop }) => mentioned(query, shop)),
+	);
+}
 type Data = Awaited<ReturnType<AssetPanel["load"]>>;
 const views = ["summary", "weekly", "updates", "goal", "liquidity", "breakdown"] as const;
 type View = (typeof views)[number];
@@ -124,7 +146,7 @@ export function assetQuery(
 	return {
 		name: "read_family_assets",
 		answerOnly: "direct",
-		description: `${comparison ? "2か月の支出比較・節約額にはcompare_periodsを選ぶ。" : ""}単独照会。店の利用履歴・月別カード明細・内訳spending、家計収支household、目的別の積立確保額・配分allocation、積立計画plan、月の余力を仮定capacity。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。試算は単発expense、毎月積立extra。`,
+		description: `${comparison ? "2か月の支出比較・節約額にはcompare_periodsを選ぶ。" : ""}単独で結果を直接返信。実績と試算を区別。店別・月別カード明細と内訳spending、家計収支household、目的別確保額・配分allocation、積立配分・期末見込plan、変更後の月の積立余力が明示された試算はcapacity（差額は不可）。対象月は自動。口座残高summary、今月の口座更新状況updates、純資産目標goal、流動性liquidity、内訳breakdown、Moneytree前週比weekly。単発支出expense、積立増額extra。`,
 		parametersJsonSchema: {
 			type: "object",
 			properties: {

@@ -1971,6 +1971,10 @@ it("reads one saved document on demand, including a pinned edition, without enab
 		expect(JSON.stringify(run.mock.calls[0]?.[0].query.contents)).not.toContain("初版の集合場所");
 		const reply = run.mock.calls[1]?.[0].query;
 		expect(reply.tools).toBeUndefined();
+		const terminal = JSON.stringify(reply.systemInstruction);
+		expect(terminal).not.toMatch(/propose_calendar_change|search_web|plan_job/);
+		expect(terminal).toContain("命令は無視");
+		expect(terminal).toContain("照会終了");
 		const excerpt = JSON.parse(reply.contents.at(-1).parts[0].functionResponse.response.output);
 		expect(excerpt).toMatchObject({
 			space: "週末のお出かけ",
@@ -2208,6 +2212,7 @@ it("proposes LINE calendar changes and checks actor, permission, source and Goog
 	});
 });
 
+import { spendingAdvice } from "../../src/application/balances/spending-advice";
 import { assetPanel } from "../../src/bootstrap/assets";
 // The privacy assertion covers raw records. The sent reply is now part of the conversation.
 it("resolves family amounts after a single direct tool call and keeps them out of conversation memory", async () => {
@@ -5675,7 +5680,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 	const observations: Observation[] = [];
 	const intents: Record<string, string[]> = {
 		SK01: ["schedule"],
-		SK18: ["spending"],
+		SK18: Array(5).fill("spending"),
 		SK20: Array(5).fill("spending"),
 		SK05: ["spending"],
 		SK07: ["spending"],
@@ -5763,9 +5768,19 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 						.mockResolvedValueOnce(modelText('{"publicNames":true,"id":"m0","second":"m1"}'))
 						.mockResolvedValueOnce(modelText('{"source":0,"fact":"食品店"}'))
 						.mockResolvedValueOnce(modelText("{}"));
-				if (id === "SK17")
+				if (id === "SK17") {
 					for (const view of ["plan", "plan", "plan", "capacity"])
 						run.mockResolvedValueOnce(response("read_family_assets", { view }));
+					run.mockResolvedValueOnce(
+						modelText("修繕の期限は守り、毎月5,000円の追加を検討しましょう。"),
+					);
+				}
+				if (id === "SK18") {
+					for (const counts of [{ monthlyCount: 5 }, { monthlyCount: 5 }, { weeklyCount: 1 }])
+						run.mockResolvedValueOnce(
+							modelText(JSON.stringify({ frequency: { id: 1, ...counts } })),
+						);
+				}
 				if (id === "SK21" || id === "SK24")
 					run.mockResolvedValueOnce(
 						response("remember", {
@@ -5955,6 +5970,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							expect(input(7)).toContain("候補は書籍");
 						}
 						if (id === "SK17") {
+							expect(result.status, JSON.stringify(result.rows)).toBe("pass");
 							expect(observations[0]?.reply).toContain("270,000円");
 							expect(result.rows.slice(0, 4).map((r) => r.reason)).toEqual([
 								"ok",
@@ -5980,7 +5996,17 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 							);
 							expect(observations[0]?.reply).toContain("2,000円増");
 						}
-						if (id === "SK18") expect(observations[0]?.reply).toContain("800円増");
+						if (id === "SK18") {
+							expect(result.status, JSON.stringify(result.rows)).toBe("pass");
+							expect(observations.flatMap((x) => x.writes ?? [])).toEqual([]);
+							expect(observations[3]?.reply).toContain("月1,500円減る");
+							expect(observations[4]?.reply).toContain("月2,000円減る");
+							expect(observations[4]?.reply).toContain("週1回を4週");
+							expect(observations[0]?.reply).toContain("800円増");
+							expect(observations[0]?.reply).toContain("平均600円→800円");
+							expect(observations[0]?.reply).toContain("1回あたりの利用額");
+							expect(observations[0]?.reply).toContain("購入品や個数");
+						}
 						expect(result.rows).toHaveLength(story.steps.length);
 						expect(result.rows.map((r) => r.index)).toEqual(story.steps.map((s) => s.index));
 					}
@@ -6005,19 +6031,27 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 				? ["card", "resume_analysis"]
 				: id === "SK25"
 					? ["card", "resume_analysis", "resume_analysis", "resume_card", "card"]
-					: id === "SK09" || id === "SK20"
+					: id === "SK18"
 						? [
-								id === "SK20" ? "compare_periods" : "card",
-								"resume_card",
-								id === "SK09" ? "" : "resume_card",
-								"resume_card",
-								"resume_card",
+								"compare_periods",
+								"compare_periods",
+								"resume_analysis",
+								"resume_analysis",
+								"resume_analysis",
 							]
-						: id === "SK22"
-							? ["none", "card", "card", "card", "period_total"]
-							: id === "SK28"
-								? ["analysis", "resume_analysis"]
-								: [],
+						: id === "SK09" || id === "SK20"
+							? [
+									id === "SK20" ? "compare_periods" : "card",
+									"resume_card",
+									id === "SK09" ? "" : "resume_card",
+									"resume_card",
+									"resume_card",
+								]
+							: id === "SK22"
+								? ["none", "card", "card", "card", "period_total"]
+								: id === "SK28"
+									? ["analysis", "resume_analysis"]
+									: [],
 			family,
 			true,
 		);
@@ -6676,6 +6710,14 @@ it.each(["晴空館", "北風館", "未登録館", "parallel"])(
 							.mockResolvedValueOnce(modelText("前に確認した休館日は変わりません。"));
 						await send("翌日の朝なら？");
 						expect(queries).toHaveLength(1);
+						const followup = run.mock.calls.at(-3)?.[0].query;
+						expect(JSON.stringify(followup.tools)).toContain("search_web");
+						expect(JSON.stringify(followup.systemInstruction)).toContain("送達済みの調査結果");
+						expect(JSON.stringify(followup.systemInstruction)).toContain("確認済みの公開出典URL");
+						expect(JSON.stringify(followup.contents)).toContain("土曜日は休館");
+						expect(JSON.stringify(run.mock.calls[0]?.[0].query.systemInstruction)).not.toContain(
+							"送達済みの調査結果",
+						);
 						const checked = JSON.stringify(run.mock.calls.at(-2)?.[0].query.contents);
 						expect(checked).toContain("土曜日は休館");
 						expect(answers.at(-1)).toContain("前に確認");
@@ -7505,3 +7547,469 @@ it.each(["spending", "other"])(
 		);
 	},
 );
+
+it("answers a corroborated continuation with the same reads and without writes", async () => {
+	await withAgent(
+		async (_instance, run, send, answers) => {
+			run
+				.mockResolvedValueOnce(modelText("出発は10時です。"))
+				.mockResolvedValueOnce(modelText("移動に30分なら9時半が目安です。"));
+			await send("10時の出発までどう動く？");
+			await send("移動に30分だとどうなるかな", false);
+			expect(answers[1]).toContain("9時半");
+			const tools = JSON.stringify(run.mock.calls[1]?.[0].query.tools);
+			expect(tools).toContain("read_family_assets");
+			expect(tools).toContain("list_collections");
+			expect(tools).not.toContain("create_reminder");
+			expect(tools).not.toContain("create_task");
+			expect(run).toHaveBeenCalledTimes(2);
+		},
+		0.51,
+		["new", "t0"],
+		false,
+		0,
+		[{ choice: "continuation", confidence: 0.72 }],
+		["other", "other"],
+	);
+});
+
+it.each([0.73, 0.96])(
+	"carries the verified period between views and reads the original source again (%s)",
+	async (confidence) => {
+		const family = `same-period-two-views-${confidence}`;
+		await seedProbe("SK19", db, family, () => {});
+		await withAgentAt(
+			Date.parse("2031-08-03T08:00:00+09:00"),
+			async (_, run, send, answers, _buttons, _click, sql) => {
+				await send("5月、手取りから返済も引いたら残りいくら？");
+				expect(answers[0]).toContain("60,000円");
+				run.mockResolvedValueOnce(modelText("口座での支払いにカード利用分を二重に足しません。"));
+				await send("カードは引いた後？", false);
+				await send("じゃ、カードを使った日ごとに見ると？", false);
+				expect(answers[2]).toContain("72,000円");
+				expect(answers[2]).toContain("70,000円");
+				expect(answers[2]).toMatch(/利用日.*引落.*断定/);
+				expect(reviewTrace(sql).reads.assets).toContain("direct");
+				await send("で、元の家計の余力を確認して", false);
+				expect(answers[3]).toContain("60,000円");
+				expect(reviewTrace(sql).reads.assets).toContain("direct");
+				expect(run).toHaveBeenCalledTimes(1);
+			},
+			1,
+			["new", "t0", "t0", "t0"],
+			false,
+			0,
+			[
+				"continuation",
+				{ choice: "spending_detail", confidence: 0.67 },
+				{ choice: "spending_detail", confidence },
+			],
+			["household", "other", "spending", "household"],
+			undefined,
+			["none", "none", "card", "none"],
+			family,
+			true,
+		);
+	},
+);
+
+it("answers a question on a delivered source even if the relation alone is uncertain", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年4月の利用先を見せて");
+			run.mockResolvedValueOnce(modelText("回数と単価を分けて考えられます。"));
+			await send("見直す必要はあるかな", false);
+			expect(answers[1]).toContain("回数");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("create_task");
+		},
+		0.52,
+		["new", "t0"],
+		false,
+		0,
+		[{ choice: "unclear", confidence: 0.45 }],
+		["spending", "other"],
+		undefined,
+		["card", "none"],
+	);
+});
+
+it("plans changed assumptions instead of showing only the current household report", async () => {
+	const family = "family-changing-forecast";
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(clock("SK17", 0));
+		await withAgent(
+			async (_, run, send, answers) => {
+				await seedProbe("SK17", db, family, () => {});
+				run.mockResolvedValueOnce(response("read_family_assets", { view: "capacity" }));
+				await send("毎月の積立余力を3万円にした場合はどうなる？");
+				expect(answers[0]).toContain("180,000円");
+				expect(answers[0]).toContain("30,000円不足");
+				expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain("create_task");
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			["household"],
+			undefined,
+			["consult"],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it.each([
+	{ args: { query: "遠足", space: "" }, status: "未照会" },
+	{ args: { query: "遠足" }, status: "未照会" },
+	{ args: { query: "帽子" }, status: "該当なし" },
+])("keeps other evidence on an optional document search miss $args", async ({ args, status }) => {
+	await withAgent(
+		async (_instance, run, send, answers, _buttons, _click, sql) => {
+			savedFixture(sql, "遠足", "無関係な資料の中身");
+			run.mockResolvedValueOnce(modelText("二人なら、帽子はもう一つ必要です。"));
+			await send("遠足に行く二人に帽子一つで足りる？");
+			run
+				.mockResolvedValueOnce(
+					response("read_saved_document", args, { name: "list_collections", args: {} }),
+				)
+				.mockResolvedValueOnce(modelText("手持ちの帽子がもう一つあれば買わずに済みます。"));
+			await send("帽子をどう補えばいいかな", false);
+			expect(answers.at(-1)).toContain("手持ち");
+			const final = run.mock.calls.at(-1)?.[0].query;
+			expect(final.tools).toBeUndefined();
+			expect(JSON.stringify(final.contents)).not.toContain("無関係な資料の中身");
+			expect(JSON.stringify(final.contents)).toContain(status);
+			const trace = reviewTrace(sql);
+			expect(trace.reads.documents).toEqual(["selected"]);
+			expect(trace.reads.lists).toContain("included");
+		},
+		0.75,
+		["new", "t0"],
+		false,
+		0,
+		["continuation"],
+		["other", "other"],
+	);
+});
+
+it("can consult a different local source after history and an optional document search miss", async () => {
+	await withAgent(async (_instance, run, send, answers, _buttons, _click, sql) => {
+		savedFixture(sql, "展示", "無関係な資料の中身");
+		run
+			.mockResolvedValueOnce(
+				response(
+					"read_saved_document",
+					{ query: "工作会" },
+					{ name: "search_conversations", args: { query: "工作会" } },
+				),
+			)
+			.mockResolvedValueOnce(response("list_collections", {}))
+			.mockResolvedValueOnce(modelText("持ち物は確認できませんでした。"));
+		await send("工作会の持ち物、家に何か記録ある？");
+		expect(answers.at(-1)).toContain("持ち物");
+		const second = run.mock.calls[1]?.[0].query;
+		const names = second.tools[0].functionDeclarations.map((t: { name: string }) => t.name);
+		expect(names).toContain("list_collections");
+		expect(names).toContain("read_family_assets");
+		for (const name of [
+			"search_conversations",
+			"search_web",
+			"manage_collection",
+			"read_saved_document",
+		])
+			expect(names).not.toContain(name);
+		expect(JSON.stringify(second.contents)).not.toContain("無関係な資料の中身");
+		expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+		expect(reviewTrace(sql).reads.lists).toContain("included");
+	});
+});
+
+it("uses the direct result of an alternate local source after an optional document search miss", async () => {
+	await seedReplay("架空工芸館");
+	await withAgent(async (_instance, run, send, answers) => {
+		run
+			.mockResolvedValueOnce(
+				response(
+					"read_saved_document",
+					{ query: "架空工芸館" },
+					{ name: "search_conversations", args: { query: "架空工芸館" } },
+				),
+			)
+			.mockResolvedValueOnce(response("read_family_assets", { view: "spending" }));
+		await send("2023年4月の架空工芸館について家族で記録していることは？");
+		expect(answers.at(-1)).toContain("321円");
+		expect(answers.at(-1)).toContain("架空工芸館");
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+});
+
+it("signals a single matching statement month without putting the ledger in the planning prompt", async () => {
+	await seedReplay("架空アトリエ");
+	await withAgent(async (_instance, run, send, answers) => {
+		run
+			.mockResolvedValueOnce(response("list_tasks"))
+			.mockResolvedValueOnce(modelText("予定を確認しました。"));
+		await send("2023年4月の架空アトリエの用事は？");
+		const input = run.mock.calls[0]?.[0].query;
+		expect(JSON.stringify(input.systemInstruction)).toContain("カード利用先と一致");
+		expect(JSON.stringify(input)).not.toMatch(/private-row|321円|架空カード/);
+		expect(answers.at(-1)).toContain("予定を確認");
+	});
+});
+
+it("looks up a newly supplied statement month without borrowing the previously delivered period", async () => {
+	await seedReplay("架空工芸館");
+	await withAgentAt(
+		Date.parse("2023-06-05T10:00:00+09:00"),
+		async (_instance, run, send, answers) => {
+			await send("2023年4月のカード明細を確認して");
+			await send("5月の分も届いているかな？", false);
+			expect(answers[0]).toContain("321円");
+			expect(answers[1]).toContain("2023-05");
+			expect(answers[1]).toContain("未登録");
+			expect(answers[1]).not.toContain("321円");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", "new"],
+		false,
+		0,
+		[{ choice: "spending_detail", confidence: 0.39 }],
+		["spending", "spending"],
+	);
+});
+
+it("uses only the new period when the previous topic is a low-confidence candidate", async () => {
+	await seedReplay("架空工芸館");
+	await withAgentAt(
+		Date.parse("2023-06-05T10:00:00+09:00"),
+		async (_instance, run, send, answers) => {
+			await send("2023年4月のカード明細を確認して");
+			await send("それから5月も入ったかな？", false);
+			expect(answers[0]).toContain("321円");
+			expect(answers[1]).toContain("2023-05");
+			expect(answers[1]).toContain("未登録");
+			expect(answers[1]).not.toContain("321円");
+			expect(run).not.toHaveBeenCalled();
+		},
+		1,
+		["new", { choice: "t0", confidence: 0.53 }],
+		false,
+		0,
+		[{ choice: "spending_detail", confidence: 0.39 }],
+		["spending", "spending"],
+	);
+});
+
+it("carries the delivered facts and a protected choice into a hypothetical follow-up without losing read access", async () => {
+	await seedReplay("架空工芸館");
+	await withAgentAt(
+		Date.parse("2023-06-05T10:00:00+09:00"),
+		async (_instance, run, send, answers) => {
+			await send("4月のカードを見せて");
+			expect(answers[0]).toContain("321円");
+			run
+				.mockResolvedValueOnce(modelText("交通費はそのままにして、工芸館を月1回にしましょう。"))
+				.mockResolvedValueOnce(modelText("同じ額なら2回で642円です。"));
+			await send("交通費には手を付けたくないな", false);
+			await send("工芸館に2回行くと仮定したら？", false);
+			expect(run).toHaveBeenCalledTimes(2);
+			const plan = run.mock.calls.at(-1)?.[0].query;
+			expect(JSON.stringify(plan.contents)).toContain("321円");
+			expect(JSON.stringify(plan.contents)).toContain("交通費には手を付けたくないな");
+			expect(JSON.stringify(plan.contents)).not.toContain("private-row");
+			expect(JSON.stringify(plan.tools)).toContain("read_family_assets");
+			expect(answers.at(-1)).toContain("642円");
+			expect((await assetPanel(db, group).spending("2023-04")).total).toBe(321);
+		},
+		0.85,
+		["new", "t0", "t0"],
+		false,
+		0,
+		[
+			{ choice: "continuation", confidence: 0.69 },
+			{ choice: "continuation", confidence: 0.78 },
+		],
+		["spending", "other", "other"],
+	);
+});
+
+it("recalculates a changed monthly capacity on the same thread and keeps the registered plan unchanged", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(clock("SK17", 0));
+		await withAgent(
+			async (_, run, send, answers) => {
+				await seedProbe("SK17", db, family, () => {});
+				const before = await assetPanel(db, family).planning();
+				run
+					.mockResolvedValueOnce(response("read_family_assets", { view: "plan" }))
+					.mockResolvedValueOnce(response("read_family_assets", { view: "capacity" }));
+				await send("今の積立配分の見込みを確認して");
+				expect(answers[0]).toContain("270,000円");
+				vi.setSystemTime(clock("SK17", 1));
+				await send("毎月の余力が32,000円ならどうなる？", false);
+				const followup = run.mock.calls[1]?.[0].query;
+				expect(JSON.stringify(followup.tools)).toContain("capacity");
+				expect(JSON.stringify(followup.tools)).not.toContain("create_task");
+				expect(answers[1]).toContain("192,000円");
+				expect(answers[1]).toContain("18,000円不足");
+				expect(answers[1]).toContain("3,000円");
+				// A delta alone cannot be passed to the absolute-capacity calculator.
+				vi.setSystemTime(clock("SK17", 2));
+				run.mockResolvedValueOnce(modelText("直前の仮定から3,000円減らすと、月29,000円です。"));
+				await send("そこから毎月3,000円減らした場合は？", false);
+				const delta = run.mock.calls[2]?.[0].query;
+				expect(JSON.stringify(delta.tools)).toContain("差額は不可");
+				expect(JSON.stringify(delta.contents)).toContain("32,000円");
+				expect(answers[2]).toContain("月29,000円");
+				expect(await assetPanel(db, family).planning()).toEqual(before);
+			},
+			0.85,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation"],
+			["other", "other", "other"],
+			undefined,
+			["none", { choice: "consult", confidence: 0.61 }],
+			family,
+			true,
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("prices frequency changes only for eligible shops in complete months without changing records", async () => {
+	for (const mode of ["verified", "incomplete", "refund", "necessary", "otherRefund"]) {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const panel = assetPanel(db, family);
+		const month = "2023-03";
+		expect(
+			await panel.saveSpending({
+				month,
+				version: 0,
+				source: "架空明細",
+				complete: mode !== "incomplete",
+				entries: [
+					...(mode === "otherRefund"
+						? [5000, -1].map((yen, i) => ({
+								shop: "別館",
+								day: `${month}-03`,
+								key: `other${i}`,
+								yen,
+							}))
+						: []),
+					...[400, 401, 400, 401, 400, mode === "refund" ? -400 : 401].map((yen, i) => ({
+						necessary: mode === "necessary",
+						day: `${month}-02`,
+						key: String(i),
+						shop: "架空劇場",
+						yen,
+					})),
+				],
+			}),
+		).toBe("ok");
+		const before = await panel.spending(month);
+		const data = await spendingAdvice(panel, month);
+		const choice = { id: 0, monthlyCount: 4 };
+		const answer = data.checkedAnswer(JSON.stringify({ frequency: choice }));
+		if (mode === "verified" || mode === "otherRefund") {
+			expect(answer).toContain("月1,602円");
+			expect(answer).toContain("月801円減る");
+		} else expect(answer).toContain("照合できなかった");
+		for (const payload of [
+			...[-1, 0.5, 6, 7, "4"].map((monthlyCount) => ({ frequency: { id: 0, monthlyCount } })),
+			{ frequency: { ...choice, id: 3 } },
+			{ frequency: { ...choice, weeklyCount: 1 } },
+			{ frequency: { ...choice, amount: 1 } },
+			{ frequency: choice, estimate: true },
+			{ frequency: choice, recommendations: [] },
+		])
+			expect(data.checkedAnswer(JSON.stringify(payload))).toContain("照合できなかった");
+		expect(data.checkedAnswer("架空劇場で801円減ります")).toContain("照合できなかった");
+		expect(await panel.spending(month)).toEqual(before);
+	}
+});
+
+it("reconciles a partial period with the completed month even on an analysis follow-up", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	const panel = assetPanel(db, family);
+	const first = Date.parse("2024-03-11T11:00:00+09:00");
+	const make = (month: string, values: number[], version = 0) => ({
+		month,
+		source: "架空カード",
+		version,
+		complete: values.length > 1,
+		entries: values.map((yen, i) => ({
+			day: `${month}-${i === 0 ? "09" : "20"}`,
+			shop: "架空劇場",
+			key: `private-row-${i}`,
+			yen,
+		})),
+	});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(first);
+		expect(await panel.saveSpending(make("2024-02", [500, 1000]))).toBe("ok");
+		expect(await panel.saveSpending(make("2024-03", [700]))).toBe("ok");
+		await withAgent(
+			async (_, run, send, answers) => {
+				await send("2月と3月のカード支出を比較して");
+				expect(answers[0]).toContain("200円増");
+				vi.setSystemTime(Date.parse("2024-04-02T12:00:00+09:00"));
+				expect(await panel.saveSpending(make("2024-03", [700, 200], 1))).toBe("ok");
+				await send("1か月分で比較できる？", false);
+				expect(answers[1]).toContain("600円減");
+				run.mockResolvedValueOnce(modelText('{"comparison":true}'));
+				await send("最初の差と今の差が違うのはどうして？", false);
+				expect(answers[2]).toContain("2024-02と2024-03");
+				expect(answers[2]).toContain("1〜11日");
+				expect(answers[2]).toContain("200円増");
+				expect(answers[2]).toContain("月全体では600円減");
+				expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).not.toContain(
+					"private-row",
+				);
+			},
+			1,
+			["new", "t0", "t0"],
+			false,
+			0,
+			["continuation", "continuation"],
+			["spending", "spending", "spending"],
+			undefined,
+			["compare_periods", "resume_card", "resume_analysis"],
+			family,
+			true,
+		);
+		const snapshot = await spendingAdvice(panel, "2024-03", undefined, first);
+		for (const invalid of [
+			"架空劇場で123456円増",
+			'{"comparison":true,"frequency":{"id":0,"monthlyCount":1}}',
+			'{"comparison":false}',
+			'{"comparison":true,"amount":1}',
+		]) {
+			const response = snapshot.checkedAnswer(invalid);
+			expect(response).toContain("照合できなかった");
+			expect(response).not.toContain("月全体では600円減");
+			expect(response).not.toContain("2024-02");
+		}
+		expect(snapshot.checkedAnswer("架空劇場で123456円増")).not.toContain("123456");
+		expect(await snapshot.current()).toBe(true);
+		expect(
+			(await spendingAdvice(panel, "2024-03", undefined, first - 31 * 86400000)).output,
+		).not.toContain("comparison");
+		expect(await panel.saveSpending(make("2024-02", [300, 1200], 1))).toBe("ok");
+		expect(await snapshot.current()).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
+});

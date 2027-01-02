@@ -1,17 +1,26 @@
-import { frequencyBreakdown } from "../../domain/assets/spending";
+import { frequencyBreakdown, shiftMonth } from "../../domain/assets/spending";
 import type { PublicEvidence } from "../conversation/public-evidence";
 import type { AssetPanel } from "../ports/assets";
+import { comparedText } from "./consult";
 import { publicProposal } from "./public-proposal";
 import { type Checked, checkedRead } from "./review-month";
 
 // Select display fields explicitly. Never serialize the underlying ledger or its keys.
-export async function spendingAdvice(panel: AssetPanel, month: string, check?: Checked) {
+export async function spendingAdvice(
+	panel: AssetPanel,
+	month: string,
+	check?: Checked,
+	observedAt?: number,
+) {
 	const data = await checkedRead(
-		() => panel.spending(month),
+		() => panel.spending(month, undefined, observedAt),
 		(row) => row.current.month === month,
 		check,
 	);
 	const { complete } = data.current;
+	const comparison = data.comparison?.earlier
+		? `${shiftMonth(month, -1)}と${month}のカード利用を比較しました。\n${comparedText(data.comparison)}`
+		: undefined;
 	const { unclassified, hasRefund } = frequencyBreakdown(data);
 	const unknown = data.purposes.find((p) => p.name === "用途不明")?.yen ?? 0;
 	const top = data.shops.slice(0, 3);
@@ -23,6 +32,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		average: !s.refund && s.count > 0 ? Math.round(s.yen / s.count) : undefined,
 		yen: s.yen,
 		refund: s.refund,
+		necessary: s.necessary,
 		unclassified: unclassified.includes(s),
 		remainingIfClassified:
 			complete && !hasRefund && unclassified.includes(s) ? unknown - s.yen : undefined,
@@ -38,6 +48,7 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		month,
 		complete,
 		total: data.total,
+		comparison,
 		unknown,
 		shops,
 		purposes: data.purposes.map(({ name, yen }) => ({ name, yen })),
@@ -51,17 +62,17 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 	return {
 		assess: (...results: PublicEvidence[]) => publicProposal(shops, unknown, ...results),
 		checkedAnswer: (text: string, unsupported?: () => void) => {
-			const proposal = render(text, shops, unknown);
+			const proposal = render(text, shops, unknown, complete, comparison);
 			if (proposal && amountsMatch(text, amounts)) return proposal;
 			unsupported?.();
 			return [
 				`${month}のカード利用合計 ${data.total.toLocaleString("ja-JP")}円`,
 				`用途不明 ${unknown.toLocaleString("ja-JP")}円`,
 				"提案を集計と照合できなかったため、確認できた内訳を示します。",
-				...shops
-					.filter((s) => !unclassified.length || s.unclassified)
-					.map((s) => `${s.shop} ${s.yen.toLocaleString("ja-JP")}円`),
-				"まず金額の大きい利用先から業種を確かめ、複数の用途が考えられる分は保留にしましょう。",
+				...shops.map((s) => `${s.shop} ${s.count}回 ${s.yen.toLocaleString("ja-JP")}円`),
+				...(unclassified.length
+					? ["まず金額の大きい利用先から業種を確かめ、複数の用途が考えられる分は保留にしましょう。"]
+					: []),
 			].join("\n");
 		},
 		month,
@@ -70,10 +81,11 @@ export async function spendingAdvice(panel: AssetPanel, month: string, check?: C
 		empty: !shops.length,
 		registered: data.cards.some((c) => c.active),
 		current: async () => {
-			const latest = await panel.spending(month);
+			const latest = await panel.spending(month, undefined, observedAt);
 			return (
 				latest.current.month === month &&
 				latest.current.complete === complete &&
+				JSON.stringify(latest.comparison) === JSON.stringify(data.comparison) &&
 				JSON.stringify(latest.cards) === JSON.stringify(data.cards) &&
 				JSON.stringify(latest.shops) === JSON.stringify(data.shops)
 			);
@@ -85,35 +97,97 @@ function validLabel(s: unknown) {
 	return typeof s === "string" && !!s.trim() && s.length <= 180 && amountsMatch(s, new Set());
 }
 
+type AdviceShop = {
+	shop: string;
+	yen: number;
+	count: number;
+	necessary: boolean;
+	refund: boolean;
+	remainingIfClassified: number | undefined;
+};
+
+function frequencyEstimate(shops: AdviceShop[], choice: unknown) {
+	if (
+		!choice ||
+		typeof choice !== "object" ||
+		Object.keys(choice).length !== 2 ||
+		!("id" in choice)
+	)
+		return;
+	const { id } = choice;
+	const weekly = "weeklyCount" in choice;
+	const count = weekly ? choice.weeklyCount : "monthlyCount" in choice ? choice.monthlyCount : null;
+	if (
+		typeof id !== "number" ||
+		!Number.isInteger(id) ||
+		typeof count !== "number" ||
+		!Number.isSafeInteger(count) ||
+		count < 0
+	)
+		return;
+	const row = shops[id];
+	const monthlyCount = weekly ? count * 4 : count;
+	if (!row || row.necessary || row.refund || monthlyCount >= row.count || row.yen <= 0) return;
+	const basis = weekly ? `週${count}回を4週で換算すると、` : "";
+	// Round the projected total once, not the average for each purchase.
+	const projected = Math.round((row.yen * monthlyCount) / row.count);
+	const saving = row.yen - projected;
+	if (!Number.isSafeInteger(row.yen * monthlyCount) || saving <= 0) return;
+	return [
+		`${basis}${row.shop}を月${row.count}回から${monthlyCount}回へ（${row.count - monthlyCount}回減）。`,
+		`1回あたりの平均額が変わらないなら、月${projected.toLocaleString("ja-JP")}円で、今より月${saving.toLocaleString("ja-JP")}円減る試算です。ほかの支出は変えない前提です。`,
+	].join("\n");
+}
+
 function render(
 	text: string,
-	shops: { shop: string; yen: number; remainingIfClassified: number | undefined }[],
+	shops: AdviceShop[],
 	unknown: number,
+	canEstimate: boolean,
+	comparison?: string,
 ) {
 	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
 	if (!raw.startsWith("{")) return shops.some((s) => text.includes(s.shop)) ? text : undefined;
 	try {
-		const { recommendations, estimate } = JSON.parse(raw);
-		if (!Array.isArray(recommendations) || recommendations.length > shops.length) return;
-		const rows = new Map<number, string>();
-		const selected: number[] = [];
-		for (const { id, category, reason, include } of recommendations) {
-			const item = shops[id];
-			if (!item || !Number.isInteger(id) || rows.has(id)) return;
-			if (![category, reason].every(validLabel)) return;
-			if (include === true) selected.push(id);
-			rows.set(
-				id,
-				`${item.shop}（${item.yen.toLocaleString("ja-JP")}円）の候補は${category}。${reason}`,
-			);
+		const payload = JSON.parse(raw);
+		if ("comparison" in payload)
+			return payload.comparison === true && Object.keys(payload).length === 1
+				? comparison
+				: undefined;
+		if ("frequency" in payload) {
+			if (!canEstimate || Object.keys(payload).length !== 1) return;
+			return frequencyEstimate(shops, payload.frequency);
 		}
-		const lines = [...rows.values()];
-		const remaining = estimate === true && estimateRemainder(shops, selected, unknown);
-		return [...lines, remaining].filter(Boolean).join("\n");
+		return classify(shops, unknown, payload.recommendations, payload.estimate);
 	} catch {
 		return;
 	}
 }
+
+function classify(
+	shops: AdviceShop[],
+	unknown: number,
+	recommendations: unknown,
+	estimate: unknown,
+) {
+	if (!Array.isArray(recommendations) || recommendations.length > shops.length) return;
+	const rows = new Map<number, string>();
+	const selected: number[] = [];
+	for (const { id, category, reason, include } of recommendations) {
+		const item = shops[id];
+		if (!item || !Number.isInteger(id) || rows.has(id)) return;
+		if (![category, reason].every(validLabel)) return;
+		if (include === true) selected.push(id);
+		rows.set(
+			id,
+			`${item.shop}（${item.yen.toLocaleString("ja-JP")}円）の候補は${category}。${reason}`,
+		);
+	}
+	const lines = [...rows.values()];
+	const remaining = estimate === true && estimateRemainder(shops, selected, unknown);
+	return [...lines, remaining].filter(Boolean).join("\n");
+}
+
 // Validate currency literals, never infer intent from user wording.
 function amountsMatch(text: string, amounts: Set<number | undefined>) {
 	const value = text.normalize("NFKC").replaceAll(",", "");

@@ -13,7 +13,13 @@ import {
 	routingQuestions,
 	suggestionRelation,
 } from "../prompts/decisions";
-import { type RoutingInput, deliveredPair, routingContext, sharedAnswer } from "./routing-context";
+import {
+	type RoutingInput,
+	deliveredPair,
+	routingContext,
+	sharedAnswer,
+	sharedDiscussion,
+} from "./routing-context";
 
 export type { RoutingInput, ThreadCandidate } from "./routing-context";
 const topicThreshold = 0.8;
@@ -190,9 +196,15 @@ function constrain(route: Route, answers: Answers) {
 	// A history hint can prompt a local check. It cannot choose the topic or authorise a search.
 	if (answers.thread.choice === "search") route.refersBack = true;
 	const policy = answers.external;
-	if (route.mode !== "observe" && (policy || route.need === "local"))
-		route.external =
-			route.need === "local" || policy?.choice === "local" ? "local" : externalPolicy(policy);
+	// A source restriction still applies when we did not select a specific read.
+	if (route.mode === "observe") return route;
+	if (
+		route.need === "local" ||
+		policy?.choice === "local" ||
+		evidenceChoice(answers.evidence) === "local"
+	)
+		route.external = "local";
+	else if (policy) route.external = externalPolicy(policy);
 	return route;
 }
 
@@ -260,6 +272,9 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	const direct = answers.directed_to_bot;
 	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
 		return { mode: "observe", ...observedTopic(input, answers.thread) };
+	// An intervening reply can establish a group read, never answer a pending
+	// question or turn someone else's answer into permission to act.
+	if (input.pending && sharedAnswer(input)) return afterInterruption(input, answers);
 	if (input.passive && !certain(direct, 0.6, 0.6)) return passiveRoute(input, answers);
 	const independent = answers.thread.choice === "new" && answers.thread.confidence >= 0.9;
 	const readOnly = input.passive && (!certain(direct) || (!independent && !!sharedAnswer(input)));
@@ -276,6 +291,18 @@ function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): 
 	)
 		route.replyGap = gap.choice;
 	return route;
+}
+
+function afterInterruption(input: RoutingInput, answers: Answers): Route {
+	if (
+		answers.directed_to_bot.choice === "assistant" &&
+		certain(answers.directed_to_bot) &&
+		answers.thread.choice === "new" &&
+		answers.thread.confidence >= 0.9 &&
+		independent(answers.relation)
+	)
+		return acceptedRoute(withoutExchange(input), answers, false);
+	return returningParticipant(input, answers) ?? { mode: "observe" };
 }
 
 function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean): Route {
@@ -305,6 +332,9 @@ function acceptedRoute(input: RoutingInput, answers: Answers, readOnly: boolean)
 // even when the relation and topic decisions disagree.
 function activeExchange(input: RoutingInput, answers: Answers): RoutingInput {
 	if (!input.pending?.target || !differentTopic(input, answers)) return input;
+	return withoutExchange(input);
+}
+function withoutExchange(input: RoutingInput) {
 	const {
 		pending: _pending,
 		previous: _previous,
@@ -351,6 +381,12 @@ function consultation(route: Route): Route {
 			clarification:
 				"今は試算や説明だけでよいですか？ 実際に変更する場合は、対象と変更内容を確認します。",
 		};
+	// A forecast is a question about a changed assumption, not a request
+	// for the unchanged one-month report.
+	if (route.need === "consult" && monthlyIntent(route)) {
+		const { intent: _intent, ...plan } = route;
+		return { ...plan, mode: "read" };
+	}
 	return { ...route, mode: "read" };
 }
 
@@ -375,8 +411,8 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 		selected.id === input.previous &&
 		selected.resume?.goal.speaker === latest.speaker
 	) {
-		const recovery = resumeAfterFailure(a, r, selected);
-		if (recovery) return recovery;
+		const prior = resumeAfterFailure(a, r, selected) ?? refreshDelivered(input, a, r, selected);
+		if (prior) return prior;
 	}
 	const eligible = input.candidates.filter(
 		(c) =>
@@ -390,6 +426,43 @@ function resumeRequest(input: RoutingInput, a: Answers, r: Route): Route | undef
 		chosen ?? (eligible.length === 1 && !input.moreCandidates ? eligible[0] : undefined);
 	if (!point?.resume?.kind) return;
 	return resumeRead(input, a, r, point, !!chosen, point.resume.kind);
+}
+// Agreement on the thread and a reference to the delivered result can
+// identify a safe local lookup even if the kind of follow-up is unclear.
+function refreshDelivered(
+	input: RoutingInput,
+	a: Answers,
+	r: Route,
+	point: RoutingInput["candidates"][number],
+): Route | undefined {
+	if (
+		r.intent ||
+		point.matchesTarget === false ||
+		point.resume?.gap ||
+		point.resume?.kind !== input.previousSource ||
+		!deliveredPair(input)
+	)
+		return;
+	if (
+		a.thread.confidence < 0.9 ||
+		a.relation?.choice !== "continuation" ||
+		a.evidence?.choice !== "previous_result" ||
+		!(a.evidence.confidence >= 0.6 && a.evidence.confidence < 0.9) ||
+		!compatiblePriorGoal(a) ||
+		(a.intent && a.intent.choice !== "other")
+	)
+		return;
+	const need = resumeNeed(input.previousSource ?? "");
+	if (need)
+		return {
+			thread: point.id,
+			continued: true,
+			mode: "read",
+			approval: true,
+			tentative: true,
+			need,
+			advice: true,
+		};
 }
 // The speaker repeated a verified condition of the failed read and Decisions
 // linked it to that very request. Resolve only with local evidence. A new
@@ -432,7 +505,7 @@ function resumeRead(
 	kind: string,
 ): Route | undefined {
 	const direct = (r.intent ?? inventory(evidenceChoice(a.evidence) ?? "")) === kind;
-	const confirmed = confirmedExchange(input, a, point.id, kind, chosen);
+	const confirmed = !sharedAnswer(input) && confirmedExchange(input, a, point.id, kind, chosen);
 	const link = {
 		thread: point.id,
 		continued: true,
@@ -681,6 +754,48 @@ function readRequest(response: Route): Route {
 			return { mode: response.mode };
 	}
 }
+// A recipient choice may be corroborated by the actual delivered answer in
+// the selected topic. This only admits a read, never an operation or consent.
+function followsAnswer(input: RoutingInput, { directed_to_bot, relation, thread }: Answers) {
+	if (directed_to_bot.choice !== "assistant" || !(directed_to_bot.confidence >= 0.5) || !relation)
+		return;
+	const pair = addressedExchange(input);
+	const point = input.candidates.find((_, i) => thread.choice === `t${i}`);
+	if (!pair || !point || point.id !== input.previous || point.matchesTarget === false) return;
+	const linked = ["continuation", "advice", "spending_detail"].includes(relation.choice);
+	if (linked && relation.confidence >= 0.6 && thread.confidence >= topicThreshold) return point.id;
+	if (!linked && !(relation.choice === "unclear" && relation.confidence < 0.9)) return;
+	if (
+		thread.confidence >= 0.6 &&
+		point.messages.some((m) => m.role === "assistant" && m.id === pair.reply.id)
+	)
+		return point.id;
+}
+// A group answer may have intervened in the speaker's own exchange.
+// Both delivered replies must be in the selected topic; this never supplies
+// another person's approval, read target or external search permission.
+function returningParticipant(input: RoutingInput, a: Answers): Route | undefined {
+	const recipient = a.directed_to_bot;
+	if (
+		recipient.choice !== "assistant" ||
+		!(recipient.confidence >= 0.5) ||
+		!(a.thread.confidence >= 0.9) ||
+		independent(a.relation)
+	)
+		return;
+	const point = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
+	if (
+		!point ||
+		(input.pending &&
+			(input.pending.thread !== point.id ||
+				a.relation?.choice !== "continuation" ||
+				!(a.relation.confidence >= 0.9)))
+	)
+		return;
+	const shared = sharedAnswer(input);
+	if (!shared || sharedDiscussion(input, point.id) !== shared) return;
+	return { mode: "read", approval: true, directed: true, thread: point.id, tentative: true };
+}
 function passiveRoute(input: RoutingInput, answers: Answers): Route {
 	const {
 		thread,
@@ -689,6 +804,11 @@ function passiveRoute(input: RoutingInput, answers: Answers): Route {
 		schedule_read: read,
 	} = answers;
 	if (input.pending) return { mode: "observe" };
+	const topic = followsAnswer(input, answers);
+	if (topic)
+		return { mode: "read", approval: true, thread: topic, directed: true, continued: true };
+	const groupRead = returningParticipant(input, answers);
+	if (groupRead) return groupRead;
 	const match = matchThread(input, thread);
 	if (worthwhile(propose, read)) return { mode: "suggest", proposeJob: true, ...match };
 	if (certain(suggest)) return { mode: "suggest", ...match };
@@ -1017,8 +1137,45 @@ function resolveFollowup(
 			...clarifyTopic("支出の再分析なら、確認したい月を教えてください。明細の再送は不要です。"),
 			thread: input.pending.thread,
 		};
-	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response))
+	if (answers.relation?.choice === "spending_detail" && monthlyIntent(response)) {
+		// A change of view does not invalidate a verified period. The planner
+		// checks the actual delivered months, conflicts and explicit replacements.
+		const match = matchThread(input, answers.thread);
+		if (
+			monthlyContext(input) &&
+			deliveredPair(input) &&
+			"thread" in match &&
+			match.thread === input.previous &&
+			!input.pending &&
+			periodCompatible(input, answers, response.intent)
+		)
+			return { ...response, ...match, continued: true, approval: true, mode: "read" };
+		// Uncertainty about the earlier topic does not erase an explicit period.
+		// Do not inherit a target, approval or search permission from that topic.
+		if (
+			input.statedMonth &&
+			!input.hasQuote &&
+			!input.pending &&
+			(answers.thread.choice === "new" ||
+				(answers.thread.confidence < topicThreshold &&
+					input.candidates.some((_, i) => answers.thread.choice === `t${i}`))) &&
+			periodCompatible(input, answers, response.intent)
+		)
+			return { ...response, mode: "read", approval: true, start: true, tentative: true };
 		return clarifyTopic("どの月の支出を確認しましょうか？");
+	}
+}
+function periodCompatible(input: RoutingInput, a: Answers, intent: Route["intent"]) {
+	if (!intent || (a.needs_history && certain(a.needs_history, 0.7, 0.7))) return false;
+	const { evidence } = a;
+	if (!evidence || evidence.confidence < 0.9) return true;
+	// The household report has no standalone evidence choice. A change of
+	// view only carries the period; never reuse the previous amount.
+	if (evidence.choice === "none")
+		return (
+			input.statedMonth === true || intent === "household" || input.previousSource === "household"
+		);
+	return sameRead(input, evidence, intent);
 }
 function clarifyTopic(
 	clarification = "どの相談の続きでしょうか？ 話題か対象の月だけ教えてください。",

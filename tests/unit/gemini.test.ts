@@ -558,3 +558,173 @@ it("requires text after final evidence and never executes a late tool", async ()
 	expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
 	expect(read).not.toHaveBeenCalled();
 });
+
+it.each(["text", "repeat", "write"])(
+	"can restate one closed batch as data without reopening tools (%s)",
+	async (variant) => {
+		const final =
+			variant === "repeat"
+				? callPacket("inventory")
+				: Response.json({
+						candidates: [{ finishReason: "STOP", content: { parts: [{ text: "回答" }] } }],
+					});
+		const { ai, run } = binding(final);
+		run
+			.mockResolvedValueOnce(callPacket("document"))
+			.mockResolvedValueOnce(callPacket(variant === "write" ? "save" : "inventory"));
+		const read = vi.fn().mockResolvedValue('{"text":"資料の本文"}');
+		const inventory = vi.fn();
+		const log = { failure: vi.fn(), groupSetup: vi.fn() };
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			log,
+			10000,
+		)(
+			{
+				system: "計画",
+				answerSystem: "回答専用",
+				messages: [{ role: "user", content: "確認して" }],
+			},
+			[
+				{ name: "document", description: "資料", answerOnly: true, read },
+				{ name: "inventory", description: "一覧", read: inventory },
+			],
+			[{ name: "save", description: "保存" }],
+		);
+		if (variant === "text") await expect(task).resolves.toEqual({ text: "回答" });
+		else {
+			await expect(task).rejects.toThrow();
+			expect(log.failure).toHaveBeenCalledWith("llm_tool_after_read");
+		}
+		expect(read).toHaveBeenCalledOnce();
+		expect(inventory).not.toHaveBeenCalled();
+		expect(run).toHaveBeenCalledTimes(variant === "write" ? 2 : 3);
+		if (variant === "write") return;
+		const query = run.mock.calls[2]?.[0].query;
+		expect(query.tools).toBeUndefined();
+		expect(JSON.stringify(query)).toContain("回答専用");
+		expect(query.contents.at(-1).parts[0].text).toContain('{"text":"資料の本文"}');
+		expect(JSON.stringify(query.contents)).not.toMatch(/functionCall|inventory|save/);
+	},
+);
+
+it.each(["local", "command", "web", "blocked", "source", "terminal pair", "again", "mixed"])(
+	"permits a single local lookup only after source-free guidance (%s)",
+	async (variant) => {
+		const local = vi.fn().mockResolvedValue("確認済み");
+		const source = vi.fn().mockResolvedValue(variant);
+		const { ai, run } = binding(
+			Response.json({
+				candidates: [{ finishReason: "STOP", content: { parts: [{ text: "回答" }] } }],
+			}),
+		);
+		const isolated = ["blocked", "source", "terminal pair"].includes(variant);
+		run.mockResolvedValueOnce(
+			callPacket("reference", variant === "terminal pair" ? "calendar" : "history"),
+		);
+		if (variant === "again") run.mockResolvedValueOnce(callPacket("reference", "history"));
+		else if (variant === "mixed") run.mockResolvedValueOnce(callPacket("history", "save"));
+		else if (!isolated)
+			run.mockResolvedValueOnce(
+				callPacket(variant === "command" ? "save" : variant === "web" ? "search_web" : "inventory"),
+			);
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{
+				system: "計画",
+				answerSystem: "回答専用",
+				messages: [{ role: "user", content: "確認して" }],
+			},
+			[
+				{
+					name: "reference",
+					description: "資料",
+					answerOnly: true,
+					read: source,
+					unavailable: (text) =>
+						text === "blocked" ? "stop" : text === "source" ? undefined : "retry",
+				},
+				{ name: "history", description: "履歴", history: true, read: async () => "会話" },
+				{ name: "inventory", description: "一覧", read: local },
+				{ name: "calendar", description: "予定", answerOnly: true, read: async () => "共有範囲" },
+			],
+			[
+				{ name: "save", description: "保存", afterRead: "inventory" },
+				{ name: "search_web", description: "外部検索" },
+			],
+		);
+		if (variant === "command" || variant === "web" || variant === "mixed")
+			await expect(task).rejects.toThrow();
+		else await expect(task).resolves.toEqual({ text: "回答" });
+		expect(source).toHaveBeenCalledOnce();
+		expect(local).toHaveBeenCalledTimes(variant === "local" ? 1 : 0);
+		const next = run.mock.calls[1]?.[0].query.tools;
+		if (isolated) expect(next).toBeUndefined();
+		else
+			expect(next[0].functionDeclarations.map((t: { name: string }) => t.name)).toEqual([
+				"inventory",
+				"calendar",
+			]);
+		if (variant === "local" || variant === "again") {
+			expect(run.mock.calls[2]?.[0].query.tools).toBeUndefined();
+			expect(run).toHaveBeenCalledTimes(3);
+		}
+	},
+);
+
+it.each(["answer", "write", "read", "unknown"])(
+	"ends a multi-source read with labelled data and no plan to replay (%s)",
+	async (variant) => {
+		const answer = () =>
+			Response.json({
+				candidates: [
+					{ finishReason: "STOP", content: { parts: [{ text: "変更はできません。" }] } },
+				],
+			});
+		const { ai, run } = binding(answer());
+		run.mockResolvedValueOnce(callPacket("history", "shared"));
+		if (variant !== "answer") run.mockResolvedValueOnce(callPacket(variant));
+		const history = vi.fn().mockResolvedValue("過去の条件");
+		const shared = vi.fn().mockResolvedValue("公開範囲の記録");
+		const other = vi.fn();
+		const task = createGeminiToolAgent(
+			ai,
+			"family",
+			undefined,
+			10000,
+		)(
+			{
+				system: "計画",
+				answerSystem: "回答専用",
+				messages: [{ role: "user", content: "変更できる？" }],
+			},
+			[
+				{ name: "history", description: "履歴", history: true, read: history },
+				{ name: "shared", description: "共有情報", answerOnly: true, read: shared },
+				{ name: "read", description: "別の照会", read: other },
+			],
+			[{ name: "write", description: "変更" }],
+		);
+		if (variant === "write" || variant === "unknown") await expect(task).rejects.toThrow();
+		else await expect(task).resolves.toEqual({ text: "変更はできません。" });
+		expect(run).toHaveBeenCalledTimes(variant === "read" ? 3 : 2);
+		expect(history).toHaveBeenCalledOnce();
+		expect(shared).toHaveBeenCalledOnce();
+		expect(other).not.toHaveBeenCalled();
+		for (const [request] of run.mock.calls.slice(1)) {
+			const query = request.query;
+			expect(query.tools).toBeUndefined();
+			expect(JSON.stringify(query.systemInstruction)).toContain("回答専用");
+			const content = JSON.stringify(query.contents);
+			expect(content).not.toMatch(/functionCall|functionResponse|write/);
+			expect(content).toContain("過去の条件");
+			expect(content).toContain("公開範囲の記録");
+			expect(content).toContain("変更できる？");
+		}
+	},
+);

@@ -11,6 +11,7 @@ export interface ConversationMessage {
 }
 export interface GenerationInput {
 	system: string;
+	answerSystem?: string;
 	messages: {
 		role: "user" | "assistant";
 		content: string;

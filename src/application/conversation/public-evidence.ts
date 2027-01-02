@@ -69,7 +69,7 @@ function verifiedActivities(raw: unknown, content: string): string[] | undefined
 	if (indices.size !== raw.length || indices.has(-1)) return;
 	return raw;
 }
-const activities = new Set([
+export const activities: ReadonlySet<string> = new Set([
 	"体験",
 	"販売",
 	"修理",

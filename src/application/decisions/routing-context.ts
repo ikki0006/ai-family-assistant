@@ -49,6 +49,8 @@ export interface RoutingInput {
 	// Server-verified single source of the same speaker's delivered reply. Never part of the prompt.
 	previousSource?: string;
 	priorMonthly?: boolean;
+	// Exactly one usable month in this request, independently of past turns.
+	statedMonth?: boolean;
 	moreCandidates?: boolean;
 	photos?: { id: string; at: number }[];
 }
@@ -74,19 +76,34 @@ export function deliveredPair(input: RoutingInput, speaker: "same" | "other" = "
 	)
 		return pair;
 }
+// Verify both delivered replies in one topic when the speaker returns
+// after a different participant's question. Neither reply conveys consent.
+export function sharedDiscussion(input: RoutingInput, thread: string) {
+	const point = input.candidates.find((candidate) => candidate.id === thread);
+	if (!point || point.matchesTarget === false || (input.previous && input.previous !== thread))
+		return;
+	const other = deliveredPair(input, "other");
+	if (!other) return;
+	const earlier = deliveredPair({ ...input, recent: [...input.recent.slice(0, -3), other.latest] });
+	if (!earlier) return;
+	const replies = point.messages.filter((m) => m.role === "assistant").map((m) => m.id);
+	if (replies.includes(other.reply.id) && replies.includes(earlier.reply.id)) return other.reply.id;
+}
+
 // Recipient evidence only. No topic, approval or permission follows from the
 // previous exchange, including when a skipped message separates the two turns.
 export function sharedAnswer(input: RoutingInput) {
-	if (
-		!input.passive ||
-		input.previous ||
-		input.pending ||
-		input.hasQuote ||
-		input.quotedBot ||
-		input.investigation
-	)
-		return;
-	return deliveredPair(input, "other")?.reply.id ?? unansweredReply(input);
+	if (!input.passive || input.hasQuote || input.quotedBot || input.investigation) return;
+	const { pending } = input;
+	if (pending) {
+		if (pending.latest !== false || pending.improvement || pending.target) return;
+		return sharedDiscussion(input, pending.thread);
+	}
+	// The speaker may have an older topic of their own. The immediate
+	// exchange remains shared and never counts as an answer to that speaker.
+	return (
+		deliveredPair(input, "other")?.reply.id ?? (input.previous ? undefined : unansweredReply(input))
+	);
 }
 function unansweredReply(input: RoutingInput) {
 	const window = input.recent.slice(-priorTurns - 1);

@@ -1,4 +1,8 @@
-import { assetQuery, reportSource } from "../application/balances/asset-report";
+import {
+	assetQuery,
+	mentionsRecordedShop,
+	reportSource,
+} from "../application/balances/asset-report";
 import { familyAssets } from "../application/balances/assets";
 import { assetStore } from "../infrastructure/persistence/d1/assets";
 export { financeText } from "../application/balances/line-input";
@@ -20,6 +24,16 @@ export function financeForLine(db: D1Database, group: string, active: () => bool
 }
 export function assetPanel(db: D1Database, group: string) {
 	return familyAssets(assetStore(db, group));
+}
+
+export function statementMatch(
+	db: D1Database,
+	group: string,
+	message: { text: string; occurredAt: number },
+) {
+	return mentionsRecordedShop(assetStore(db, group), message.text, message.occurredAt).catch(
+		() => false,
+	);
 }
 
 export function familyAssetQuery(

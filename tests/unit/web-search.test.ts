@@ -519,3 +519,104 @@ it.each([
 		}
 	},
 );
+
+it.each([
+	"covered",
+	"new",
+	"unsupported",
+	"misattributed",
+	"punctuation",
+	"oneLetter",
+	"shortBasis",
+	"metadata",
+	"missing",
+	"refresh",
+	"other",
+] as const)(
+	"grounds a repeated public lookup under review in the delivered answer (%s)",
+	async (variant) => {
+		const prior = "市民館は午前中に開きます。";
+		const subject = variant === "other" ? "市民会館" : "市民館";
+		const repeat = variant === "refresh";
+		const latest = repeat ? "今の時刻表も見て" : "入場料は？";
+		const quotes: Record<string, string | undefined> = {
+			unsupported: undefined,
+			misattributed: "別館は午後です",
+			metadata: "検索時点",
+			oneLetter: "は",
+		};
+		const result = {
+			publicName: true,
+			publicLookup: "necessary",
+			gap: variant === "new" || variant === "other" ? "new" : repeat ? "refresh" : "fact",
+			basis: variant === "punctuation" ? "？" : variant === "shortBasis" ? "は" : latest,
+			covered: variant === "covered",
+			prior: Object.hasOwn(quotes, variant) ? quotes[variant] : prior,
+		};
+		const generate = vi
+			.fn()
+			.mockResolvedValueOnce(JSON.stringify(result))
+			.mockResolvedValue("調べた範囲でご案内します。");
+		const search = vi
+			.fn()
+			.mockResolvedValue([
+				{ title: "市民館", content: "入場無料", url: "https://example.test/hall" },
+			]);
+		const reserve = vi.fn().mockResolvedValue(true);
+		await answerWithSearch(
+			input,
+			{ generate },
+			{ search },
+			reserve,
+			0,
+			{
+				latest,
+				previous: [],
+				subject,
+				constraints: [latest],
+				checked: [
+					`${prior}\n\n検索時点: 2031-03-15\n調査対象：市民館\n参考URL:\nhttps://example.test/hall`,
+					"別館は午後です\n調査対象：別館\n参考URL:\nhttps://example.test/annex",
+				],
+			},
+			undefined,
+			{
+				reads: [
+					{
+						name: "list_memories",
+						output: JSON.stringify({ facts: [{ text: "市民館と市民会館が候補" }] }),
+					},
+				],
+				included: vi.fn(),
+			},
+		);
+		const policy = generate.mock.calls[0]?.[0].system;
+		expect(policy).toContain("原文の引用は照合用のbasisとpriorだけ");
+		expect(policy).not.toContain("検索語や原文は出力しない");
+		const expected = Number(["missing", "refresh", "other"].includes(variant));
+		expect(reserve).toHaveBeenCalledTimes(expected);
+		expect(search).toHaveBeenCalledTimes(expected);
+		if (expected) expect(search).toHaveBeenCalledWith(`${subject} 公式 営業時間 休館日 料金`);
+		else if (variant !== "punctuation")
+			expect(JSON.stringify(generate.mock.calls.at(-1))).toContain("previousAnswers");
+	},
+);
+
+it("keeps a short request for a new forecast distinct from a repeat facility lookup", async () => {
+	const generate = vi
+		.fn()
+		.mockResolvedValueOnce(JSON.stringify({ query: "forecast", basis: "雨", gap: "fact" }))
+		.mockResolvedValue("雨の予報です。");
+	const search = vi
+		.fn()
+		.mockResolvedValue([
+			{ title: "気象情報", url: "https://example.test/weather", content: "雨の予報" },
+		]);
+	await answerWithSearch(input, { generate }, { search }, async () => true, 0, {
+		checked: [],
+		latest: "雨？",
+		previous: [],
+		forecast: true,
+	});
+	expect(search).toHaveBeenCalledWith("forecast");
+});

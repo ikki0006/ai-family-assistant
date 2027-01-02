@@ -26,6 +26,7 @@ export interface ConversationSnapshot {
 	continuation?: {
 		goal: string;
 		basis?: string | null;
+		source?: string | null;
 		request: string;
 		purpose: string;
 		gap: string | null;

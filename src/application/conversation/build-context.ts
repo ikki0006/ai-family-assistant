@@ -123,6 +123,7 @@ function selectHistory(
 		add(
 			JSON.stringify({
 				kind: "同じ相談。goalは元の目的、evidenceは送達した根拠、followupは前の条件。最新の訂正を優先。gapは未解決。前の許可は引き継がない。",
+				source: point.source ?? undefined,
 				purpose: point.purpose,
 				month: point.month,
 				gap: point.gap,

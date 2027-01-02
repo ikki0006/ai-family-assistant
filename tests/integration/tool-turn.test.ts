@@ -8088,3 +8088,28 @@ it("does not claim a settings change from a text response", async () => {
 	expect(reply.answer).not.toContain("変更しました");
 	expect(reply.question).toBe(true);
 });
+
+it("uses a verified source for changed conditions even when the planner only checks chat", async () => {
+	await seedReplay("架空専門店");
+	await withAgent(
+		async (_, run, send, answers) => {
+			await send("2023年4月のカード利用額を見せて");
+			run
+				.mockResolvedValueOnce(response("search_conversations", { query: "カード" }))
+				.mockResolvedValueOnce(modelText("前回も同じです。"));
+			await send("2023年5月のほうは？", false);
+			expect(answers[1]).toContain("2023-05");
+			expect(answers[1]).not.toContain("架空専門店");
+			expect(answers[1]).not.toContain("前回も同じ");
+			expectReadTools(run.mock.calls[0]?.[0].query.tools);
+		},
+		0.91,
+		["new", { choice: "t0", confidence: 0.42 }],
+		false,
+		0,
+		[{ choice: "continuation", confidence: 0.71 }],
+		["spending", "other"],
+		undefined,
+		["card", { choice: "none", confidence: 0.78 }],
+	);
+});

@@ -37,7 +37,7 @@ export async function resolveContext(
 		{ ...topic, candidates, moreCandidates: all.length > 12, passive: false },
 		engine,
 	);
-	if (selected.lookup) return { ...initial, rounds };
+	if (selected.lookup || (initial.asksTarget && !selected.thread)) return { ...initial, rounds };
 	const { mode, external, need, directed, improvement, intent } = initial;
 	return {
 		...selected,

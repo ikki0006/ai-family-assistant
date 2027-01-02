@@ -1853,3 +1853,105 @@ it.each(["advice", "answer"])(
 		});
 	},
 );
+
+it("uses corroboration only for the recipient, preserving the actual read request", async () => {
+	const current = {
+		...input,
+		previous: "internal-thread",
+		recent: exchange({ id: "answer:prior" }, { id: "next", text: "もう一つの一覧も確認したい" }),
+	};
+	for (const confidence of [0.55, 0.6, 0.9]) {
+		const route = await routeConversation(current, {
+			decide: async () => ({
+				...result,
+				directed_to_bot: { choice: "assistant", noul: confidence, confidence },
+				relation: { choice: "continuation", confidence: 0.78 },
+				evidence: { choice: "list_reminders", confidence: 1 },
+			}),
+		});
+		expect(route).toMatchObject({
+			mode: "read",
+			approval: true,
+			directed: true,
+			need: "list_reminders",
+			thread: current.previous,
+		});
+		if (confidence < 0.6) expect(route.tentative).toBe(true);
+	}
+});
+
+it("keeps a verified source when the target changes across topic confidence bands", async () => {
+	const current = {
+		...input,
+		previous: "internal-thread",
+		previousSource: "spending",
+		period: "2031-02",
+		recent: exchange({ id: "answer:prior" }, { id: "next", text: "2月の分はどう？" }),
+		candidates: [
+			{
+				id: "internal-thread",
+				messages: [message],
+				matchesTarget: false,
+				resume: { goal: message, kind: "spending", month: "2031-01", purpose: "card", gap: null },
+			},
+		],
+	};
+	const read = (topic: number, link: number, evidence: string) =>
+		routeConversation(current, {
+			decide: async () => ({
+				...result,
+				directed_to_bot: yes,
+				thread: { choice: "t0", confidence: topic },
+				relation: { choice: "continuation", confidence: link },
+				intent: { choice: "other", confidence: 0.68 },
+				evidence: { choice: evidence, confidence: 0.88 },
+			}),
+		});
+	for (const confidence of [0.4, 0.79, 0.8, 0.99])
+		for (const link of [0.72, 0.97]) {
+			expect(await read(confidence, link, "none")).toMatchObject({
+				mode: "read",
+				approval: true,
+				need: "previous_result",
+				thread: current.previous,
+			});
+			expect((await read(confidence, link, "list_tasks")).need).not.toBe("previous_result");
+		}
+});
+
+it("checks originals before asking about a weakly ambiguous topic, without granting an action", async () => {
+	const route = await routeConversation(input, {
+		decide: async () => ({
+			...result,
+			directed_to_bot: yes,
+			thread: { choice: "ambiguous", confidence: 0.44 },
+		}),
+	});
+	expect(route).toMatchObject({
+		mode: "read",
+		lookup: true,
+		tentative: true,
+		approval: true,
+		asksTarget: true,
+	});
+	const lookup = (choice: string) =>
+		resolveContext(
+			input,
+			route,
+			{ decide: async () => ({ ...result, thread: { choice, confidence: 1 } }) },
+			{ generate: async () => "候補" },
+			async () => input.candidates,
+		);
+	expect(await lookup("unrelated")).toMatchObject({
+		asksTarget: true,
+		clarification: route.clarification,
+	});
+	const resolved = await lookup("t0");
+	expect(resolved).toMatchObject({
+		thread: "internal-thread",
+		mode: "read",
+		approval: true,
+		tentative: true,
+	});
+	expect(resolved.clarification).toBeUndefined();
+});

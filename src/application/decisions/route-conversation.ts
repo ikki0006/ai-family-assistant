@@ -268,17 +268,35 @@ function evidenceChoice(evidence: Answers["evidence"]) {
 	);
 }
 
+// A topic match alone never addresses the bot. A tentative affirmative
+// can be corroborated by the same speaker continuing the delivered exchange.
+function corroboratedReply(input: RoutingInput, a: Answers) {
+	return (
+		a.directed_to_bot.choice === "assistant" &&
+		certain(a.directed_to_bot, 0.5, 0.5) &&
+		!input.pending &&
+		!!addressedExchange(input) &&
+		a.relation?.choice === "continuation" &&
+		a.relation.confidence >= 0.6 &&
+		observedTopic(input, a.thread).thread === input.previous
+	);
+}
+
 // Recipient decides whether to answer. Once accepted, evidence and topic resolution
 // are shared. A conversational reply alone never grants authority to make changes.
 function reviewedRoute(input: RoutingInput, answers: Answers, review: boolean): Route {
 	const direct = answers.directed_to_bot;
 	if (input.passive && (direct.choice === "family" || direct.choice === "unclear"))
 		return { mode: "observe", ...observedTopic(input, answers.thread) };
-	if (input.passive && !certain(direct, 0.6, 0.6)) return passiveRoute(input, answers);
-	const independent = answers.thread.choice === "new" && answers.thread.confidence >= 0.9;
-	const readOnly = input.passive && (!certain(direct) || (!independent && !!sharedAnswer(input)));
-	if (readOnly && input.pending && !addressedExchange(input)) return { mode: "observe" };
+	const tentative = input.passive && !certain(direct, 0.6, 0.6);
+	if (tentative && !corroboratedReply(input, answers)) return passiveRoute(input, answers);
+	const independent =
+		!input.pending && answers.thread.choice === "new" && answers.thread.confidence >= 0.9;
+	const shared = sharedAnswer(input);
+	const readOnly = input.passive && (!certain(direct) || (!!shared && !independent));
+	if (readOnly && input.pending && !shared && !addressedExchange(input)) return { mode: "observe" };
 	const route = acceptedRoute(input, answers, readOnly);
+	if (tentative) return { ...route, tentative: true };
 	const gap = answers.reply_quality;
 	if (
 		review &&
@@ -933,28 +951,37 @@ function repeatedRead(input: RoutingInput, answers: Answers) {
 	)
 		return "resume_card";
 }
-// The speaker can add information to an active explanation. Resolve the
-// source from the verified delivery, never from the topic label alone.
-function supplement(input: RoutingInput, a: Answers) {
-	if (
-		!input.previous ||
-		!input.previousSource ||
-		a.intent?.choice !== "other" ||
-		!compatiblePriorGoal(a) ||
-		a.relation?.choice !== "continuation" ||
-		!(a.relation.confidence >= 0.9)
-	)
+// In a delivered exchange, follow the verified source across a change
+// of conditions, never the old value. Topic confidence alone cannot
+// select a different source or confer authority to make a change.
+function continuingSource(input: RoutingInput, a: Answers) {
+	if (!input.previousSource || a.relation?.choice !== "continuation" || !compatiblePriorGoal(a))
 		return;
-	if (observedTopic(input, a.thread).thread !== input.previous) return;
-	const point = input.candidates.find((c) => c.id === input.previous)?.resume;
+	const selected = input.candidates.find((_, i) => a.thread.choice === `t${i}`);
+	const point = selected?.resume;
 	if (
 		!point ||
+		selected.id !== input.previous ||
 		point.gap ||
 		point.kind !== input.previousSource ||
 		point.goal.speaker !== input.recent.at(-1)?.speaker
 	)
 		return;
-	if (proposalPurpose(point.purpose)) return "previous_result" as const;
+	if (
+		a.evidence &&
+		!["none", "previous_result"].includes(a.evidence.choice) &&
+		!sameRead(input, a.evidence, input.previousSource)
+	)
+		return;
+	if (input.period && a.relation.confidence >= 0.6 && !evidenceChoice(a.evidence))
+		return "previous_result";
+	if (
+		a.intent?.choice === "other" &&
+		a.thread.confidence >= topicThreshold &&
+		a.relation.confidence >= 0.9 &&
+		proposalPurpose(point.purpose)
+	)
+		return "previous_result";
 }
 function compatiblePriorGoal(answers: Answers) {
 	if (!answers.evidence || !Object.hasOwn(evidenceQuestion.criteria, answers.evidence.choice))
@@ -986,15 +1013,15 @@ function verifiedContinuation(
 	if (!input.previous || input.hasQuote || !reviewable(input) || response.improvement) return;
 	if (response.intent && response.intent !== "spending") return;
 	if (response.intent && input.previousSource && response.intent !== input.previousSource) return;
-	const need =
-		previousNeed(input, answers.evidence) ??
-		repeatedRead(input, answers) ??
-		supplement(input, answers);
+	const requested = previousNeed(input, answers.evidence);
+	const need = requested ?? repeatedRead(input, answers) ?? continuingSource(input, answers);
 	if (!need || conflictingTopic(input, answers)) return;
+	const provisional = answers.thread.confidence < topicThreshold && !requested;
 	return {
 		...response,
 		mode: "read",
 		directed: true,
+		...(provisional ? { tentative: true as const } : {}),
 		need,
 		thread: input.previous,
 		continued: true,
@@ -1045,7 +1072,18 @@ function topicConflict(
 	{ thread }: Awaited<ReturnType<DecisionEngine["decide"]>>,
 	response: Route,
 ): Route | undefined {
-	if (thread.choice === "ambiguous" && !input.pending) return clarifyTopic();
+	if (thread.choice === "ambiguous" && !input.pending) {
+		// A weak ambiguity is a reason to consult the originals before asking.
+		// Do not attach a thread or carry an action through that lookup.
+		if (
+			thread.confidence < topicThreshold &&
+			!response.intent &&
+			!response.improvement &&
+			!input.hasQuote
+		)
+			return { ...clarifyTopic(), mode: "read", lookup: true, tentative: true };
+		return clarifyTopic();
+	}
 	if (!input.pending && input.previous && thread.confidence >= 0.9) {
 		const selected = matchThread(input, thread);
 		if ("thread" in selected && selected.thread && selected.thread !== input.previous) {

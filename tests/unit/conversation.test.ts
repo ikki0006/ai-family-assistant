@@ -98,6 +98,15 @@ it("accepts the actual isolated source and refuses a second read after isolation
 	expect(
 		(await verifiedReply(turn, '{"text":"再照会","missing":"list_tasks"}', evidence, tools)).answer,
 	).toContain("未確認");
+	for (const name of ["read_family_calendar", "read_saved_document"]) {
+		const result = await verifiedReply(
+			{ ...turn, requiredRead: ["read_family_assets"] },
+			"別の記録も取得します",
+			[{ name, isolated: true, output: "" }],
+			[{ name: "read_family_assets", answerOnly: "direct", read, description: "" }],
+		);
+		expect(result.answer).toContain("未確認");
+	}
 	expect(read).not.toHaveBeenCalled();
 });
 

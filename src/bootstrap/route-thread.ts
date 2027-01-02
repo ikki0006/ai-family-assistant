@@ -557,6 +557,7 @@ async function selectedContext(
 						continuation: {
 							goal: resume.goal,
 							basis: resume.basis,
+							source: resume.kind,
 							request: resume.source,
 							purpose: resume.purpose,
 							gap: resume.gap,

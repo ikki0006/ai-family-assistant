@@ -121,3 +121,28 @@ it("keeps weak exceptions local and does not interpret missing policy as authori
 			.external,
 	).toBeUndefined();
 });
+
+it("keeps a shared reply separate from an older question, even if the speaker has changed", async () => {
+	const current = {
+		...input,
+		pending: { latest: false, thread: "earlier", text: "確定しますか？", improvement: false },
+		recent: [
+			message,
+			{ ...message, id: "answer:shared", role: "assistant" as const, text: "候補は2つです。" },
+			{ ...message, id: "next", speaker: "visitor", text: "後の案を詳しく見たいな" },
+		],
+	};
+	expect(decisionRequest(current).questions.directed_to_bot.type).toBe("choice");
+	for (const choice of ["assistant", "family", "unclear"] as const) {
+		const route = await routeConversation(current, {
+			decide: async () => ({
+				...result,
+				directed_to_bot: { choice, noul: 1, confidence: 1 },
+				relation: { choice: "answer", confidence: 1 },
+			}),
+		});
+		expect(route.mode).toBe(choice === "assistant" ? "read" : "observe");
+		expect(route.answered).toBeUndefined();
+		expect(route.thread).not.toBe("earlier");
+	}
+});

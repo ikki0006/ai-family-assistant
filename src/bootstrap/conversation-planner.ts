@@ -252,20 +252,22 @@ export class ConversationPlanner {
 	private planRead(route: Routed): Routed {
 		const source = route.reference;
 		if (!source) return route;
-		const { targets, notices } = source;
+		const { targets } = source;
 		this.localOnly ||= targets.some((t) => t.local_only === 1);
 		if (!canResume(route)) return route;
 		this.priorItems = source.order;
 		if (targets.length > 1 && usesPreviousResult(route) && targets.every((t) => inventory(t.kind)))
 			this.inheritedReads = targets.map((t) => t.kind);
-		const kinds = new Set((targets.length ? targets : notices).map((t) => t.kind));
-		const [kind] = kinds;
-		if (!kind || kinds.size !== 1 || (route.intent && route.intent !== kind)) return route;
+		const kind = singleSource(source);
+		if (!kind || (route.intent && route.intent !== kind)) return route;
 		const retry = retryRead(route, kind);
 		if (!retry && !usesPreviousResult(route)) return route;
 		const need = inventory(kind);
 		if (need) return { ...route, need, mode: "read", advice: true };
-		if (kind === "spending" && (retry || source.period === undefined))
+		if (kind !== "spending") return route;
+		if (source.period && route.need === "previous_result")
+			this.inheritedReads = ["read_family_assets"];
+		if (retry || source.period === undefined)
 			return {
 				...route,
 				need: "resume_analysis",
@@ -1238,6 +1240,10 @@ export class ConversationPlanner {
 			return { text: "天気の設定が変わりました。最新の地域で再確認が必要です。", choices: [] };
 		return { ...result, text: `設定地域（${zones[forecast][3]}）\n${result.text}` };
 	}
+}
+function singleSource({ targets, notices }: NonNullable<Routed["reference"]>) {
+	const kinds = new Set((targets.length ? targets : notices).map((t) => t.kind));
+	if (kinds.size === 1) return [...kinds][0];
 }
 function retryRead(route: Routed, kind: string) {
 	// A new, explicit read or simulation takes priority over any unfinished request.

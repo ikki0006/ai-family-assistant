@@ -52,7 +52,14 @@ export async function verifiedReply(
 	if (!turn.allowRecovery) return reply(raw);
 	const names = missingReads(turn.requiredRead ?? replyReference(raw)?.name, evidence);
 	if (!names.length) return checkReply(raw, evidence);
-	if (names.length === 1 && names[0] === "read_family_assets" && !evidence.length) {
+	if (evidence.some((read) => read.isolated)) return unconfirmed;
+	// Only a server-required read can replace a reply after an unrelated
+	// lookup. Discard that output; the direct tool receives no model arguments.
+	if (
+		names.length === 1 &&
+		names[0] === "read_family_assets" &&
+		(!evidence.length || turn.requiredRead)
+	) {
 		const tool = tools.find((t) => t.name === names[0] && t.answerOnly === "direct");
 		return tool ? { answer: await tool.read({ view: "spending" }) } : unconfirmed;
 	}

@@ -19,3 +19,25 @@ it("limits search to configured turns and excludes approval from model tools", (
 	expect(lineCommands(true).map((t) => t.name)).toContain("search_web");
 	expect(() => parseLineCommand({ name: "approve_improvement", args: {} }, "event-01")).toThrow();
 });
+it("declares and validates the same public lookup with a local availability window", () => {
+	const name = "search_web";
+	expect(lineCommands(true).find((t) => t.name === name)?.parametersJsonSchema).toMatchObject({
+		additionalProperties: false,
+		properties: {
+			subject: { minLength: 2, maxLength: 45 },
+			availability: {
+				required: ["start", "days"],
+				properties: { start: { pattern: expect.any(String) }, days: { minimum: 1, maximum: 31 } },
+			},
+		},
+	});
+	const args = { subject: "市民会館", availability: { start: "2031-06-07", days: 2 } };
+	expect(parseLineCommand({ name, args }, "e")).toEqual({ kind: name, ...args });
+	for (const bad of [
+		{ ...args, forecastArea: true },
+		{ ...args, query: "private" },
+		{ ...args, availability: { start: "today", days: 2 } },
+	]) {
+		expect(() => parseLineCommand({ name, args: bad }, "e")).toThrow();
+	}
+});

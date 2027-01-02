@@ -217,27 +217,43 @@ const calls = z.object({
 		.length(1),
 });
 // Both calls must already be available in this exact round. Never execute either here.
-function paired(requests: ModelCall[], allowed: CommandTool[]) {
+function paired(
+	requests: ModelCall[],
+	allowed: CommandTool[],
+	reads: ReadTool[],
+): AgentResult | undefined {
 	const search = requests.find((c) => c.name === "search_web");
 	const change = requests.find((c) => c.name !== "search_web");
 	if (!search || !change || !allowed.some((t) => t.name === "search_web" && !t.singleLookup))
 		return;
+	const argument = reads.find((t) => t.name === change.name)?.lookupArgument;
+	if (argument) {
+		// Collapse two equivalent plans before accessing either source. The command
+		// parser still validates the whole request and keeps local evidence private.
+		if (!change.args || Object.hasOwn(search.args ?? {}, argument)) return;
+		return { call: { name: search.name, args: { ...search.args, [argument]: change.args } } };
+	}
 	if (!allowed.some((t) => t.name === change.name)) return;
 	return {
 		call: { name: change.name, args: change.args ?? {} },
 		lookup: { name: search.name, args: search.args ?? {} },
 	};
 }
-function selectedCommand(raw: unknown, allowed: CommandTool[]): AgentResult | undefined {
+function selectedCommand(
+	raw: unknown,
+	allowed: CommandTool[],
+	reads: ReadTool[],
+): AgentResult | undefined {
 	const parts = calls.parse(raw).candidates[0]?.content.parts ?? [];
 	const requests = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
 	const call = requests[0];
 	const command = allowed.find((t) => t.name === call?.name);
-	if (!call || !command) return;
+	if (!call) return;
 	// Some models emit one empty call per candidate. The server selects all
 	// candidates in one pass. Never coalesce distinct arguments or operations.
-	if (requests.length !== 1 && !sameLookup(command, requests))
-		return requests.length === 2 ? paired(requests, allowed) : undefined;
+	if (requests.length !== 1 && !(command && sameLookup(command, requests)))
+		return requests.length === 2 ? paired(requests, allowed, reads) : undefined;
+	if (!command) return;
 	return { call: { name: call.name, args: call.args ?? {} } };
 }
 
@@ -273,7 +289,7 @@ async function runTurns(
 	// Reads can refine the next lookup. A write can only follow its own initial inventory.
 	for (let round = 0; round < 3; round++) {
 		const raw = await readResponse(await request(turns, [...available, ...allowed]), diagnostics);
-		const command = selectedCommand(raw, allowed);
+		const command = selectedCommand(raw, allowed, available);
 		if (command) return command;
 		const next = await readCalls(
 			raw,

@@ -90,6 +90,7 @@ export class ConversationPlanner {
 	private readonly reads = new Set<string>();
 	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
+	private searchBody: string | undefined;
 	private priorItems: PriorItem[] = [];
 	rememberTargets(
 		reply: string,
@@ -98,18 +99,11 @@ export class ConversationPlanner {
 		text: string,
 		route?: Routed,
 	) {
-		// A confirmation is not part of the displayed list and cannot supply a later ordinal.
-		let displayed = text;
-		if (operation) {
-			if (
-				!route ||
-				!("answerLength" in operation) ||
-				!operation.answerLength ||
-				text !== operation.question
-			)
-				return;
-			displayed = text.slice(0, operation.answerLength);
-		}
+		// Only the delivered body supplies ordinals, never citations or confirmation text.
+		if (operation && (!route || !("withLookup" in operation) || text !== operation.question))
+			return;
+		const body = this.searchBody;
+		const displayed = body && text.includes(body) ? body : operation ? "" : text;
 		if (this.directed && !this.rateLimited)
 			this.store.reviews.rememberTargets(
 				reply,
@@ -495,7 +489,7 @@ export class ConversationPlanner {
 	private isolatedAnswer(op: TurnPlan["operation"]) {
 		// A separate proposal was fixed before the calendar was read. No model
 		// can select another operation from calendar or public content.
-		const frozen = op && "answerLength" in op;
+		const frozen = op && "withLookup" in op && op.withLookup;
 		return (this.usedCalendar && !frozen) || this.documentStamp !== undefined;
 	}
 	private correctPlain(
@@ -1288,7 +1282,8 @@ export class ConversationPlanner {
 			{
 				reads,
 				...(this.analysis ? { assess: this.analysis.assess } : {}),
-				included: () => {
+				included: (body) => {
+					this.searchBody = body;
 					for (const item of reads)
 						this.log.evidence(item.name, item.unavailable ? "failed" : "included");
 				},

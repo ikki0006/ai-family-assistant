@@ -155,30 +155,6 @@ function availableCommands(turn: Turn) {
 		web.description =
 			"現在の集計から、判断に必要な公開情報をまとめて確認。対象が複数でも引数なしの {} で単独で1回だけ呼ぶ。店名・検索語は指定しない。";
 		web.parametersJsonSchema = { type: "object", properties: {}, additionalProperties: false };
-	} else
-		web.parametersJsonSchema = {
-			type: "object",
-			additionalProperties: false,
-			properties: {
-				forecastArea: {
-					type: "boolean",
-					description: "地域指定なしの予報だけtrue。地名指定の天気はsubjectも省略。",
-				},
-				subject: {
-					type: "string",
-					description: "公開施設・行事名1件。記憶との照合は自動。地域・個人名・住所・私称禁止。",
-				},
-				availability: {
-					type: "object",
-					description: "空き時間の照会期間（日本時間）。外部送信なし。",
-					properties: {
-						start: { type: "string", description: "YYYY-MM-DD" },
-						days: { type: "integer", minimum: 1, maximum: 31 },
-					},
-					required: ["start", "days"],
-					additionalProperties: false,
-				},
-			},
-		};
+	}
 	return commands;
 }

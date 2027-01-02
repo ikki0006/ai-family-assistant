@@ -234,7 +234,7 @@ async function searchTarget(
 type InternalEvidence = {
 	assess?: (...evidence: PublicEvidence[]) => string;
 	reads: readonly { name: string; output: string }[];
-	included(): void;
+	included(displayedBody?: string): void;
 };
 function reuseEvidence(context: GenerationInput, request?: SearchContext, internal?: string) {
 	const reuse = {
@@ -378,16 +378,17 @@ function renderResult(
 	local?: InternalEvidence,
 	subject?: string,
 ): ConversationReply {
-	local?.included();
 	const sources = rows
 		.slice(0, 3)
 		.filter((r) => r.url.length <= 300)
 		.map((r) => r.url)
 		.join("\n");
 	const { text, ...details } = parseReplyChoices(answer);
+	const body = Array.from(text).slice(0, 750).join("");
+	local?.included(body);
 	return {
 		...details,
-		text: `${Array.from(text).slice(0, 750).join("")}\n\n${timing}${subject ? attribution(subject) : ""}${sourceHeader}${sources}`,
+		text: `${body}\n\n${timing}${subject ? attribution(subject) : ""}${sourceHeader}${sources}`,
 	};
 }
 

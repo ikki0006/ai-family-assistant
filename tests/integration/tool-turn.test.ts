@@ -7581,62 +7581,109 @@ it.each(["spending", "other"])(
 );
 
 it("delivers lookup and an independent confirmation together even after checking the calendar", async () => {
-	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
-	await withAgentAt(
-		Date.parse("2031-06-02T08:00:00+09:00"),
-		async (instance, run, send, answers, buttons, click, sql) => {
-			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
-			const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
-			const calendar = vi
-				.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
-				.mockReturnValue({ list });
-			const original = globalThis.fetch;
-			const web = probeNetwork(original);
-			globalThis.fetch = web.fetcher;
-			try {
-				run
-					.mockResolvedValueOnce(response("list_collections"))
-					.mockResolvedValueOnce(
-						response(
-							"manage_collection",
-							{
-								op: "create",
-								name: "準備",
-								text: "タオル",
-							},
-							{ name: "search_web", args: { availability: { start: "2031-06-07", days: 1 } } },
-						),
-					)
-					.mockResolvedValueOnce(modelText(JSON.stringify({ query: "さいたま市 天気" })))
-					.mockResolvedValueOnce(modelText("午前中がおすすめです。"));
-				await send("さいたま市でいつ走れる？準備リストにタオルも入れて");
-				expect(list).toHaveBeenCalledOnce();
-				expect(web.queries).toEqual(["さいたま市 天気"]);
-				expect(answers[0]).toMatch(/午前中[\s\S]*作成[\s\S]*タオル/);
-				expect(
-					sql.exec("SELECT kind FROM reply_targets WHERE kind='list_collections'").toArray(),
-				).toHaveLength(1);
-				expect(sql.exec("SELECT * FROM reply_items").toArray()).toHaveLength(0);
-				const ok = buttons[0]?.[0];
-				if (!ok) throw Error("Missing proposal");
-				expect((await createFamilyLists(db).load(family)).lists).toHaveLength(0);
-				await click(ok);
-				expect((await createFamilyLists(db).load(family)).lists[0]?.items[0]?.text).toBe("タオル");
-			} finally {
-				globalThis.fetch = original;
-				calendar.mockRestore();
-			}
-		},
-		1,
-		["new"],
-		false,
-		0,
-		[],
-		[],
-		undefined,
-		[],
-		family,
-	);
+	for (const ordered of [false, true]) {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		const repo = createFamilyLists(db);
+		if (ordered) {
+			const { manageLists } = await import("../../src/application/lists/manage-lists");
+
+			await manageLists(
+				repo,
+				family,
+				"seed-one",
+				{ op: "create", name: "装備", text: "靴" },
+				(await repo.load(family)).version,
+			);
+			const state = await repo.load(family);
+			const entry = state.lists[0];
+			if (!entry) throw Error("Missing inventory");
+			await manageLists(
+				repo,
+				family,
+				"seed-two",
+				{ op: "add", listId: entry.id, text: "帽子" },
+				state.version,
+			);
+		}
+		const before = await repo.load(family);
+		await withAgentAt(
+			Date.parse("2031-06-02T08:00:00+09:00"),
+			async (instance, run, send, answers, buttons, click, sql) => {
+				Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
+				const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
+				const calendar = vi
+					.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+					.mockReturnValue({ list });
+				const original = globalThis.fetch;
+				const web = probeNetwork(original);
+				globalThis.fetch = web.fetcher;
+				try {
+					run
+						.mockResolvedValueOnce(response("list_collections"))
+						.mockResolvedValueOnce(
+							response(
+								"manage_collection",
+								{
+									op: "create",
+									name: "準備",
+									text: "タオル",
+								},
+								{ name: "search_web", args: { availability: { start: "2031-06-07", days: 1 } } },
+							),
+						)
+						.mockResolvedValueOnce(modelText(JSON.stringify({ query: "さいたま市 天気" })))
+						.mockResolvedValueOnce(
+							modelText(
+								ordered ? "午前中がおすすめです。\n1. 帽子\n2. 靴" : "午前中がおすすめです。",
+							),
+						);
+					await send(
+						ordered
+							? "さいたま市でいつ走れる？装備を順に示して、準備リストにタオルも入れて"
+							: "さいたま市でいつ走れる？準備リストにタオルも入れて",
+					);
+					expect(list).toHaveBeenCalledOnce();
+					expect(web.queries).toEqual(["さいたま市 天気"]);
+					expect(answers[0]).toMatch(/午前中[\s\S]*作成[\s\S]*タオル/);
+					expect(
+						sql.exec("SELECT kind FROM reply_targets WHERE kind='list_collections'").toArray(),
+					).toHaveLength(1);
+					expect(
+						sql
+							.exec("SELECT item FROM reply_items ORDER BY position")
+							.toArray()
+							.map((r) => r.item),
+					).toEqual(
+						ordered
+							? ["帽子", "靴"].map(
+									(label) => before.lists[0]?.items.find((i) => i.text === label)?.id,
+								)
+							: [],
+					);
+					const ok = buttons[0]?.[0];
+					if (!ok) throw Error("Missing proposal");
+					if (!ordered) expect((await repo.load(family)).lists).toHaveLength(0);
+					expect(await repo.load(family)).toEqual(before);
+					await click(ok);
+					expect(
+						(await repo.load(family)).lists.find((l) => l.name === "準備")?.items[0]?.text,
+					).toBe("タオル");
+				} finally {
+					globalThis.fetch = original;
+					calendar.mockRestore();
+				}
+			},
+			1,
+			["new"],
+			false,
+			0,
+			[],
+			[],
+			undefined,
+			[],
+			family,
+		);
+	}
 });
 it("can still answer from the supplied facts if an incidental document search is empty", async () => {
 	await withAgent(async (_instance, run, send, answers) => {
@@ -7676,3 +7723,44 @@ it("lets the read planner select analysis even if routing did not name a source"
 		true,
 	);
 });
+
+it.each([true, false])(
+	"normalizes the local availability window before a public lookup (calendar first %s)",
+	async (first) => {
+		const { turn, search, run } = planningTurn();
+		const window = { start: "2031-06-07", days: 2 };
+		const read = vi.fn().mockResolvedValue("local evidence");
+		const local = { name: "read_family_calendar", args: window };
+		const web = { name: "search_web", args: {} };
+		const tools = [
+			{
+				name: local.name,
+				description: "予定",
+				read,
+				answerOnly: true as const,
+				lookupArgument: "availability" as const,
+				parametersJsonSchema: { type: "object" },
+			},
+		];
+		const a = first ? local : web;
+		run.mockResolvedValueOnce(response(a.name, a.args, first ? web : local));
+		const result = await planToolTurn({ ...turn, historyTools: tools, readOnly: true });
+		expect(result.answer).toBe("検索結果");
+		expect(read).toHaveBeenCalledOnce();
+		expect(read).toHaveBeenCalledWith(window);
+		expect(search).toHaveBeenCalledWith(
+			expect.any(Array),
+			expect.objectContaining({ availability: window }),
+		);
+		for (const args of [
+			{ ...window, query: "private" },
+			{ days: 0 },
+			{ ...window, start: "2031-02-30" },
+		]) {
+			run.mockResolvedValueOnce(response(web.name, {}, { name: local.name, args }));
+			await expect(planToolTurn({ ...turn, historyTools: tools })).rejects.toThrow();
+		}
+		expect(search).toHaveBeenCalledOnce();
+		expect(read).toHaveBeenCalledOnce();
+	},
+);

@@ -19,11 +19,11 @@ import { type Repositories, lineInventory } from "./line-tools";
 import { type DateConfirmation, reminderDates } from "./reminder-dates";
 
 export type ConversationOperation =
-	| (DateConfirmation & { answerLength?: number })
+	| (DateConfirmation & { withLookup?: true })
 	| { action: "confirm_erase"; target: import("../ports/quick-reply").MemoryRemoval }
 	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
-	| { action: "confirm_change"; question: string; change: ConfirmedChange; answerLength?: number }
+	| { action: "confirm_change"; question: string; change: ConfirmedChange; withLookup?: true }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
 export type Selection =
@@ -126,7 +126,7 @@ export async function runAgent(
 			...plan,
 			operation: {
 				...op,
-				answerLength: answer.length,
+				withLookup: true,
 				question: [answer, op.question].join("\n\n"),
 			},
 		};

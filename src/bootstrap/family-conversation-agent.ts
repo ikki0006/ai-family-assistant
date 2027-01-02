@@ -52,10 +52,10 @@ import {
 import { createGenerationClaims } from "../infrastructure/persistence/d1/generation-claims";
 import { createGenerationQueue } from "../infrastructure/queue/generation-queue";
 import { reserveSearch } from "../infrastructure/search/search-quota";
+import { type AcceptedTurn, acceptTurn } from "./accept-turn";
 import { ConversationPlanner, preparedTurn } from "./conversation-planner";
 import type { Bindings } from "./create-app";
 import { scheduleRepositories } from "./plan-tool-turn";
-import { type Routed, routeThread } from "./route-thread";
 import { runResearch } from "./run-research";
 import { pendingChoices } from "./workflow";
 
@@ -374,7 +374,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 				this.store.reviews.usage(reference.messageId, this.env.CF_VERSION_METADATA.id, log.usage);
 		}
 	}
-	private prepareReply(planner: ConversationPlanner, routed: Routed) {
+	private prepareReply(planner: ConversationPlanner, routed: AcceptedTurn) {
 		const { declineButton } = routed;
 		const speakerId = routed.snapshot.messages.at(-1)?.speaker ?? "unknown";
 		return declineButton
@@ -397,7 +397,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			? this.questions.get(incoming.followupId, Date.now())
 			: undefined;
 		if (incoming.followupId && !question) return;
-		const routed = await routeThread(
+		const routed = await acceptTurn(
 			this.env,
 			this.store,
 			incoming,
@@ -848,7 +848,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			return this.questions.set(owner, text, Date.now(), improvement);
 	}
 
-	private async canReply(route: Routed, group: string) {
+	private async canReply(route: AcceptedTurn, group: string) {
 		if (route.mode !== "suggest") return true;
 		const now = Date.now();
 		if (route.photo || !this.deliveries.topicAllowed(route.thread, now)) return false;
@@ -858,7 +858,7 @@ export class FamilyConversationAgent extends DurableObject<Bindings> {
 			: jobs.topicAvailable(route.thread, now);
 		return available && allowParticipation(this.env, this.deliveries, group);
 	}
-	private reserveSuggestion(route: Routed, buttons?: QuickReply[]) {
+	private reserveSuggestion(route: AcceptedTurn, buttons?: QuickReply[]) {
 		if (route.mode !== "suggest") return;
 		const now = Date.now();
 		const slot = inlineSlot(now);

@@ -118,7 +118,7 @@ it("follows explicit anchors without asking a model and isolates fallback turns"
 	decide.mockResolvedValue({ ...result, intent: { choice: "remember", confidence: 1 } });
 	expect(
 		await routeConversation({ ...input, passive: false, quotedThread: "q" }, { decide }),
-	).toEqual({ thread: "q", mode: "respond", intent: "remember" });
+	).toEqual({ thread: "q", mode: "respond", intent: "remember", settingsSource: true });
 	decide.mockRejectedValueOnce(new Error("unavailable"));
 	await expect(routeConversation(input, { decide })).rejects.toThrow("unavailable");
 	decide.mockRejectedValueOnce(new Error("unavailable"));
@@ -247,6 +247,7 @@ it("reroutes at most once even when Decisions asks for more history", async () =
 		{ generate },
 		async () => input.candidates,
 	);
+	expect(Object.keys(decide.mock.calls[0]?.[0].questions)).toEqual(["thread"]);
 	expect(found).toMatchObject({
 		mode: "read",
 		intent: "spending",
@@ -527,7 +528,12 @@ it("only infers the spending tool for a recent, unambiguous request to dig deepe
 			intent: { choice: "spending", confidence: 1 },
 			relation: { choice: "spending_detail", confidence: variant === current ? 0.7 : 1 },
 		});
-		expect((await routeConversation(variant, { decide })).clarification).toContain("どの月");
+		const decision = await routeConversation(variant, { decide });
+		expect(decision).toMatchObject({ mode: "read", tentative: true, spendingDetail: true });
+		expect(decision.thread).toBeUndefined();
+		expect(
+			reviewMonth(next.text, { at: next.occurredAt, detail: !!decision.spendingDetail }),
+		).toBeNull();
 	}
 	decide.mockRejectedValueOnce(new Error("timeout"));
 	await expect(routeConversation(current, { decide })).rejects.toThrow("timeout");
@@ -963,6 +969,7 @@ it("cannot use an intermediate recipient decision to act or accept an improvemen
 		});
 		const route = await routeConversation(input, { decide });
 		expect(route).toEqual({
+			...(["preferences", "remember", "forget"].includes(choice) ? { settingsSource: true } : {}),
 			mode: "read",
 			approval: true,
 			directed: true,
@@ -1356,15 +1363,27 @@ it("uses agreement between the selected topic, source and request when only the 
 		approval: true,
 		spendingDetail: true,
 	});
-	expect((await route("t0", "none")).asksTarget).toBe(true);
+	expect((await route("t0", "none")).thread).toBeUndefined();
 	expect(await route("t0", "card")).toMatchObject({
 		mode: "read",
 		need: "card",
 		thread: "internal-thread",
 		spendingDetail: true,
 	});
-	for (const evidence of ["list_tasks", "none"])
-		expect((await route("t0", evidence)).clarification).toBeTruthy();
+	for (const evidence of ["list_tasks", "none"]) {
+		const decision = await route("t0", evidence);
+		expect(decision).toMatchObject({ mode: "read", tentative: true, spendingDetail: true });
+		expect(decision.thread).toBeUndefined();
+		expect(
+			reviewMonth("5月は？", { at: Date.parse("2031-06-15"), detail: !!decision.spendingDetail }),
+		).toBe("2031-05");
+		expect(
+			reviewMonth("その分だけ", {
+				at: Date.parse("2031-06-15"),
+				detail: !!decision.spendingDetail,
+			}),
+		).toBeNull();
+	}
 	for (const choice of ["ambiguous", "new", "search"])
 		expect((await route(choice)).thread).toBeUndefined();
 });
@@ -1377,14 +1396,13 @@ it("repeats the failed local work only for the selected topic, speaker and verif
 			{
 				id: "internal-thread",
 				messages: [message],
-				matchesTarget: true,
 				resume: { kind: "spending", purpose: "read", month: "2026-03", goal: message, gap: "read" },
 			},
 		],
 		recent: exchange(
 			{ id: "answer:failed", text: "照会できませんでした" },
 			{ id: "condition", text: "3月の方だよ" },
-		),
+		).map((m) => ({ ...m, occurredAt: Date.parse("2026-05-01") })),
 	};
 	const answers = {
 		...result,
@@ -1433,7 +1451,7 @@ it("repeats the failed local work only for the selected topic, speaker and verif
 			(await routeConversation(context, { decide: async () => ({ ...answers, ...change }) })).need,
 		).not.toBe("resume_analysis");
 	for (const change of [
-		{ matchesTarget: false },
+		{ resume: { kind: "spending", purpose: "read", goal: message, gap: "read", month: "2026-04" } },
 		{
 			resume: {
 				kind: "spending",
@@ -1606,13 +1624,16 @@ it("carries the basis of a delivered proposal across a different conversation on
 				previous: "different",
 				recent: exchange(
 					{ id: "answer:other" },
-					{ id: "latest", text: "さっきの案で一部を残した理由は？" },
+					{
+						id: "latest",
+						text: mode === "newPeriod" ? "4月の案を聞きたい" : "さっきの案で一部を残した理由は？",
+					},
 				),
 				candidates: [
 					{
 						id: "internal-thread",
 						messages: [message],
-						...(mode === "newPeriod" ? { matchesTarget: true } : {}),
+
 						resume: {
 							kind: "spending",
 							purpose: mode === "plain" ? "card" : "resume_analysis",
@@ -1717,4 +1738,56 @@ it("only bridges a weak follow-up on the owner's latest delivered question witho
 		expect(route.answered).toBeUndefined();
 		expect(route.tentative).toBeUndefined();
 	}
+});
+
+it("binds only the requested subject even when a previous answer or open question competes", async () => {
+	const ctx = {
+		...input,
+		passive: false,
+		previous: "older",
+		recent: exchange({ id: "answer:sample" }, { id: "latest", text: "さっきの続き" }),
+		candidates: [...input.candidates, { id: "older", messages: [message] }],
+	};
+	const pending = { thread: "older", latest: true, improvement: false, text: "どうする？" };
+	const continuation = { choice: "continuation", confidence: 1 };
+	const select = (choice: string, relation = continuation) => ({
+		decide: async () => ({ ...result, relation, thread: { choice, confidence: 1 } }),
+	});
+	const other = await routeConversation({ ...ctx, pending }, select("t0"));
+	expect(other.thread).toBe("internal-thread");
+	expect(other.answered).toBeUndefined();
+	const search = await routeConversation(ctx, select("search"));
+	expect(search.lookup).toBe(true);
+	expect(search.thread).toBeUndefined();
+	const lookup = await routeConversation({ ...ctx, pending }, select("search"));
+	expect(lookup.lookup).toBe(true);
+	expect(lookup.answered).toBeUndefined();
+	const otherQuote = await routeConversation(
+		{ ...ctx, investigation: true, quotedThread: "older", hasQuote: true },
+		select("new", { choice: "independent", confidence: 1 }),
+	);
+	expect(otherQuote.thread).toBeUndefined();
+	const independent = await routeConversation(
+		{ ...ctx, quotedThread: "older", hasQuote: true },
+		select("new", { choice: "independent", confidence: 1 }),
+	);
+	expect(independent.thread).toBeUndefined();
+	expect(independent.separate).toBe(true);
+	const correction = await routeConversation(ctx, {
+		decide: async () => ({
+			...result,
+			schedule_read: yes,
+			relation: { choice: "correction", confidence: 1 },
+		}),
+	});
+	expect(correction.correction).toBe(true);
+	const consult = await routeConversation(ctx, {
+		decide: async () => ({
+			...result,
+			intent: { choice: "preferences", confidence: 1 },
+			evidence: { choice: "consult", confidence: 1 },
+		}),
+	});
+	expect(consult.settingsSource).toBe(true);
+	expect(consult.intent).toBeUndefined();
 });

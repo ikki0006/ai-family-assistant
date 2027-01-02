@@ -1,12 +1,12 @@
 import type { ConversationMessage } from "../conversation/conversation";
-import type { Route } from "../decisions/route-conversation";
+import type { TurnDecision } from "../decisions/route-conversation";
 import { relevantMemories } from "../memory/memory-commands";
 import type { MemoryFact } from "../ports/long-term-memory";
 import { scheduleHelp } from "../tools/registry";
 import type { TurnPlan } from "./run-agent";
 
 type Inquiry = Exclude<
-	NonNullable<Route["intent"]>,
+	NonNullable<TurnDecision["intent"]>,
 	"remember" | "once" | "read_link" | "preferences" | "leave_home"
 >;
 export async function directInquiry(

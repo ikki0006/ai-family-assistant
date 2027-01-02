@@ -2,18 +2,18 @@ import { originalCandidates, resolveContext } from "../application/context/resol
 import { linkedAnswers, precedingExchange } from "../application/conversation/continuation";
 import type { ConversationSnapshot } from "../application/conversation/conversation";
 import type { RoutingInput } from "../application/decisions/route-conversation";
-import { type Route, routeConversation } from "../application/decisions/route-conversation";
+import { type TurnDecision, routeConversation } from "../application/decisions/route-conversation";
 
 import type { GenerationJob } from "../application/ports/generation-queue";
 import { createDecisionEngine } from "../infrastructure/ai/gemini-decisions";
 import { createGeminiTextGenerator } from "../infrastructure/ai/gemini-text-generator";
 import type { SessionConversationStore } from "../infrastructure/memory/session-conversation-store";
 import type { ConversationLog } from "../infrastructure/observability/diagnostics";
-import { reviewMonth } from "./assets";
+
 import type { Bindings } from "./create-app";
 
 import { isBareUrl, messageUrls } from "../application/conversation/message-url";
-function previousLink(input: RoutingInput, route: Route) {
+function previousLink(input: RoutingInput, route: TurnDecision) {
 	if (route.intent !== "read_link") return;
 	const [prior, latest] = input.recent.slice(-2);
 	if (
@@ -29,13 +29,17 @@ function previousLink(input: RoutingInput, route: Route) {
 	const age = latest.occurredAt - prior.occurredAt;
 	if (age >= 0 && isBareUrl(prior.text) && !messageUrls(latest.text).length) return prior.text;
 }
-function linkRequest(input: RoutingInput, route: Route, latest: RoutingInput["recent"][number]) {
+function linkRequest(
+	input: RoutingInput,
+	route: TurnDecision,
+	latest: RoutingInput["recent"][number],
+) {
 	const link = previousLink(input, route);
 	return link ? { ...latest, text: [latest.text, link].join("\n") } : latest;
 }
-export type Routed = NonNullable<Awaited<ReturnType<typeof routeThread>>>;
+export type AcceptedTurn = NonNullable<Awaited<ReturnType<typeof acceptTurn>>>;
 
-type DecisionRoute = Route & { unavailable?: boolean; offered?: string[] };
+type DecisionRoute = TurnDecision & { unavailable?: boolean; offered?: string[] };
 function independent(route: DecisionRoute) {
 	return !route.answered && !route.continued && route.mode !== "observe";
 }
@@ -62,15 +66,14 @@ async function decide(
 	const engine = createDecisionEngine(AI, AI_GATEWAY_ID, log);
 	const initial = await routeConversation(input, engine);
 	// A pending question has its own bounded scan budget. Charge ordinary turns only once identified.
-	if (input.pending && independent(initial) && limited())
-		return { mode: "observe", unavailable: true };
+	if (input.pending && independent(initial) && limited()) return unavailable(initial);
 	if (!initial.lookup || initial.mode === "observe") return initial;
 	log.at("履歴の検索語生成");
 	const offered = new Set(input.candidates.map((t) => t.id));
 	const result = await resolveContext(
 		input,
 		initial,
-		engine,
+		engine.topics,
 		createGeminiTextGenerator(AI, AI_GATEWAY_ID, log, 8000),
 		async (query) => {
 			log.at("履歴の検索");
@@ -78,24 +81,37 @@ async function decide(
 			const meta = store.meta();
 			if (meta.epoch !== snapshot.epoch || meta.revision !== snapshot.revision)
 				throw Error("Stale context");
-			log.at("Decisions・話題の再判定");
+			log.at("履歴・参照先の選択");
 			return originalCandidates(rows, (id) => store.threads.anchor(id) ?? crypto.randomUUID());
 		},
 		(topics) => {
 			for (const topic of topics) offered.add(topic.id);
 		},
-	);
+	).catch(() => {
+		log.failure("conversation_decision_failed");
+		return undefined;
+	});
+	if (!result) return unavailable(initial);
 	log.context(result.rounds, !!result.thread);
 	return { ...result, lookup: true, offered: [...offered] };
 }
-function needsApproval(route: Route) {
+function unavailable({ external, settingsSource }: TurnDecision): DecisionRoute {
+	return {
+		mode: "observe",
+		unavailable: true,
+		...(external ? { external } : {}),
+		...(settingsSource ? { settingsSource } : {}),
+	};
+}
+function needsApproval(route: TurnDecision) {
 	return route.mode === "suggest" || !!route.approval || !!route.lookup || !!route.originals;
 }
 function combine(
 	history: ConversationSnapshot["messages"],
-	route: Route,
+	route: TurnDecision,
 	latest: ConversationSnapshot["messages"][number],
 ) {
+	if (route.separate) return [latest];
 	const selected = new Map((route.originals ?? []).map((m) => [m.id, m]));
 	return [
 		...history.filter((m) => m.id !== latest.id && !selected.has(m.id)),
@@ -168,8 +184,7 @@ function previousTarget(
 	const priorMonthly = !!(related && store.reviews.hasMonthly(related, pair.latest.occurredAt));
 	const targets = related && pair ? store.reviews.targets(related, pair.reply.id) : [];
 	const previousSource = targets.length === 1 ? targets[0]?.kind : undefined;
-	const previous =
-		((job.passive || priorMonthly || targets.length) && related) || previousNotice(store, snapshot);
+	const previous = ((job.passive || targets.length) && related) || previousNotice(store, snapshot);
 	return { pair, previous, priorMonthly, previousSource, topicHint: related };
 }
 function references(
@@ -216,14 +231,11 @@ function references(
 	};
 }
 function routedJob(job: GenerationJob, input: RoutingInput, route: DecisionRoute): GenerationJob {
-	if (input.quotedThread && input.previous && !route.continued) {
-		const { quotedMessageId: _quote, ...other } = job;
-		return other;
-	}
-	if (!input.pending) return job;
-	if (route.answered) return { ...job, passive: false };
-	const { followupId: _unused, ...rest } = job;
-	return rest;
+	const { followupId, quotedMessageId, ...base } = job;
+	const quoted = !route.separate && (!input.previous || route.continued);
+	const bound = quoted && quotedMessageId ? { ...base, quotedMessageId } : base;
+	if (route.answered && followupId) return { ...bound, passive: false, followupId };
+	return input.pending || route.separate ? bound : job;
 }
 // A resend after a delivered 429 can only earn a receipt, never authorize a tool.
 function acknowledgeResend(
@@ -255,7 +267,7 @@ function acknowledgeResend(
 	};
 }
 
-export async function routeThread(
+export async function acceptTurn(
 	env: Bindings,
 	store: SessionConversationStore,
 	job: GenerationJob,
@@ -296,14 +308,7 @@ export async function routeThread(
 			...originalCandidates(unassigned, () => crypto.randomUUID()),
 			...ranked.slice(rankedTopics.length),
 		];
-		const when = reviewMonth(latest.text, { at: latest.occurredAt });
-		const candidates = all
-			.slice(0, 8)
-			.map((topic): RoutingInput["candidates"][number] =>
-				when && "resume" in topic && topic.resume?.month
-					? { ...topic, matchesTarget: topic.resume.month === when }
-					: topic,
-			);
+		const candidates = all.slice(0, 8);
 		return {
 			passive,
 			photos,
@@ -335,18 +340,6 @@ export async function routeThread(
 		route.thread === input.quotedThread
 	)
 		route.external ??= "normal";
-	if (
-		!route.continued &&
-		!job.quotedMessageId &&
-		route.thread &&
-		threads.onlyNotice(route.thread)
-	) {
-		route = {
-			mode: route.mode === "observe" ? "observe" : "respond",
-			approval: true,
-			clarification: "どの件について確認しましょうか？",
-		};
-	}
 	const effective = routedJob(job, input, route);
 	const notice = route.collection ? (effective.quotedMessageId ?? recentPush(snapshot)) : undefined;
 	log.routing(
@@ -358,7 +351,6 @@ export async function routeThread(
 	);
 	const thread = route.thread ?? crypto.randomUUID();
 	const proposal = needsApproval(route);
-	const continues = !!(route.continued || route.answered || effective.quotedMessageId);
 
 	const current = linkRequest(input, route, latest);
 	return locked(async () => {
@@ -383,8 +375,7 @@ export async function routeThread(
 			job: effective,
 			notice,
 			priorNotice: effective.quotedMessageId ?? recentPush(snapshot),
-			continues,
-			resuming: !!route.thread || !!route.lookup,
+			reference: route.separate ? undefined : route.thread,
 			refersBack: !!(route.refersBack || route.lookup),
 			clarification: route.clarification,
 			asksTarget: route.asksTarget,
@@ -401,7 +392,8 @@ export async function routeThread(
 			requireApproval,
 			photo: route.photo,
 			snapshot: {
-				...snapshot,
+				revision: snapshot.revision,
+				epoch: snapshot.epoch,
 				...context,
 				messages: combine(history, route, current),
 			},
@@ -439,8 +431,7 @@ function recordRoute(
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return;
 		traceRoute(log, input, route);
-		if (route.intent === "preferences" || route.intent === "remember" || route.intent === "forget")
-			store.settingsSource(latest.id);
+		if (route.settingsSource) store.settingsSource(latest.id);
 		const { address, proof } = reviewAddress(store, route, job, snapshot, latest.id);
 		log.trace.route = log.trace.failure === "routing" ? "unavailable" : route.mode;
 		log.trace.recipient = address;
@@ -521,13 +512,19 @@ function verifiedReply(
 
 async function selectedContext(
 	store: SessionConversationStore,
-	route: Route,
+	route: TurnDecision,
 	thread: string,
 	before: number,
 	quote?: string,
 ) {
+	if (route.separate)
+		return {
+			resume: undefined,
+			history: [],
+			context: {} as Pick<ConversationSnapshot, "threadSummary" | "continuation">,
+		};
 	const resume =
-		route.thread && !route.separate && route.mode !== "suggest"
+		route.thread && route.mode !== "suggest"
 			? store.reviews.resume(thread, before, quote)
 			: undefined;
 	const summary = store.threads.summaryBefore(thread, before);

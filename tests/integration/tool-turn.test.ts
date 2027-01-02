@@ -163,9 +163,7 @@ async function withAgent(
 					};
 				}) => {
 					if (request.endpoint !== "v1beta/decisions") return run(request);
-					const choice = request.query.questions?.relation
-						? (relations.shift() ?? "independent")
-						: "independent";
+					const choice = request.query.questions?.relation ? relations.shift() : undefined;
 					const external = policies.shift() ?? "normal";
 					const intent = intents.shift();
 					const need = needs.shift();
@@ -6055,7 +6053,7 @@ it.each(scenarioIds)("secretary scenario %s", async (id) => {
 			false,
 			0,
 			id === "SK28"
-				? ["independent", "advice", "continuation", "independent", "independent"]
+				? ["independent", "advice", "continuation", "independent", "continuation"]
 				: id === "SK05"
 					? ["advice"]
 					: Array(story.steps.length).fill(id === "SK09" ? "spending_detail" : "continuation"),
@@ -7567,8 +7565,10 @@ it.each(["spending", "other"])(
 );
 
 it.each([
+	["t0", "independent", "別件。カード支出をチェックしたい", "2031-05"],
 	["new", "independent", "別件。カード支出をチェックしたい", "2031-05"],
 	["t0", "independent", "別件。5月のカード支出をチェックしたい", "2031-05"],
+	["new", "spending_detail", "ところで5月はもう入ってる？", "2031-05"],
 	["new", "independent", "ところで5月はもう入ってる？", "2031-05"],
 	["t0", "continuation", "そのときの合計だけもう一度", "2031-04"],
 	["t0", "correction", "やっぱり5月分を見せて", "2031-05"],
@@ -7590,6 +7590,7 @@ it.each([
 				},
 			};
 		});
+		const weak = relation === "spending_detail";
 		try {
 			await withAgentAt(
 				Date.parse("2031-06-12T09:00:00+09:00"),
@@ -7601,10 +7602,10 @@ it.each([
 					expect(answers[1]).toContain(month);
 				},
 				1,
-				["new", topic],
+				["new", weak ? { choice: topic, confidence: 0.53 } : topic],
 				false,
 				0,
-				[relation],
+				[weak ? { choice: relation, confidence: 0.42 } : relation],
 				["spending", "spending"],
 				undefined,
 				["card", { choice: "none", confidence: 0.3 }],

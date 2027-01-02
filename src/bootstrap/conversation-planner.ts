@@ -66,10 +66,10 @@ import { createLongTermMemory } from "../infrastructure/persistence/d1/long-term
 import { createReminderRepository } from "../infrastructure/persistence/d1/reminders";
 import { createTavilyPageReader } from "../infrastructure/search/tavily-page-reader";
 import { createTavilyWebSearch } from "../infrastructure/search/tavily-web-search";
+import type { AcceptedTurn } from "./accept-turn";
 import { currentCollectionReply } from "./collection-check";
 import type { Bindings } from "./create-app";
 import { planToolTurn } from "./plan-tool-turn";
-import type { Routed } from "./route-thread";
 import { forecastSource } from "./weather";
 
 import { proposeRule } from "./memory-rules";
@@ -89,7 +89,13 @@ export class ConversationPlanner {
 	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
 	private priorItems: PriorItem[] = [];
-	rememberTargets(reply: string, source: string, operation: boolean, text: string, route?: Routed) {
+	rememberTargets(
+		reply: string,
+		source: string,
+		operation: boolean,
+		text: string,
+		route?: AcceptedTurn,
+	) {
 		if (!operation && this.directed && !this.rateLimited)
 			this.store.reviews.rememberTargets(
 				reply,
@@ -106,7 +112,7 @@ export class ConversationPlanner {
 	private namedOnly = false;
 	private checkedIds?: string[];
 	private review?: { ids: string[]; texts: string[] };
-	private permitWeb(route: Routed, source: string, stage?: "plan" | "selected") {
+	private permitWeb(route: AcceptedTurn, source: string, stage?: "plan" | "selected") {
 		const scope = this.store.reviews.externalScope(route.thread, source);
 		if (route.tentative || !scope || scope.policy !== route.external || scope.missing.length)
 			return false;
@@ -123,7 +129,7 @@ export class ConversationPlanner {
 		if (scope.review.length) return !!stage && this.sameReview(scope.review, route, stage);
 		return ["normal", "reuse"].includes(scope.policy);
 	}
-	private sameReview(ids: string[], route: Routed, stage: "plan" | "selected") {
+	private sameReview(ids: string[], route: AcceptedTurn, stage: "plan" | "selected") {
 		if (this.review)
 			return (
 				ids.length === this.review.ids.length && ids.every((id) => this.review?.ids.includes(id))
@@ -137,7 +143,7 @@ export class ConversationPlanner {
 		this.review = { ids, texts };
 		return true;
 	}
-	private permitNamed(route: Routed, limits: string[]) {
+	private permitNamed(route: AcceptedTurn, limits: string[]) {
 		const { messages } = route.snapshot;
 		const owner = messages.at(-1)?.speaker;
 		const origin = this.monthly?.origin;
@@ -159,7 +165,7 @@ export class ConversationPlanner {
 	private blockExternalTools() {
 		return this.localOnly && !this.namedOnly;
 	}
-	private webEnabled(route: Routed) {
+	private webEnabled(route: AcceptedTurn) {
 		const latest = route.snapshot.messages.at(-1);
 		return (
 			!!latest && !!this.env.TAVILY_API_KEY?.trim() && this.permitWeb(route, latest.id, "plan")
@@ -184,7 +190,7 @@ export class ConversationPlanner {
 			!!this.assetRead
 		);
 	}
-	private searchFacts(route: Routed, job: GenerationJob) {
+	private searchFacts(route: AcceptedTurn, job: GenerationJob) {
 		return !route.refersBack ||
 			this.analysis ||
 			this.notice ||
@@ -237,7 +243,7 @@ export class ConversationPlanner {
 			job.groupId === this.env.LINE_ALLOWED_GROUP_ID?.trim()
 		);
 	}
-	private referenceTarget(route: Routed, job: GenerationJob) {
+	private referenceTarget(route: AcceptedTurn, job: GenerationJob) {
 		const active =
 			route.resume?.basis ??
 			job.quotedMessageId ??
@@ -258,14 +264,14 @@ export class ConversationPlanner {
 		}
 		return this.noticeTarget(route);
 	}
-	private noticeTarget(route: Routed) {
-		if (!route.priorNotice || !route.continues) return;
+	private noticeTarget(route: AcceptedTurn) {
+		if (!route.priorNotice || !route.reference) return;
 		const sources = this.store.threads.noticeTargets(route.thread, route.priorNotice, Date.now());
 		const kinds = [...new Set(sources.map((s) => s.kind))];
 		if (kinds.length === 1 && kinds[0]) return { kind: kinds[0] };
 	}
-	private resolveGoal(route: Routed, job: GenerationJob): Routed {
-		if (!route.resuming || route.mode === "suggest") return route;
+	private resolveGoal(route: AcceptedTurn, job: GenerationJob): AcceptedTurn {
+		if (!route.reference || route.mode === "suggest") return route;
 		const target = this.referenceTarget(route, job);
 		if (!target || !canResume(route) || (route.intent && route.intent !== target.kind))
 			return route;
@@ -283,9 +289,10 @@ export class ConversationPlanner {
 			};
 		return route;
 	}
-	private resolveMonthly(route: Routed, job: GenerationJob) {
+	private resolveMonthly(route: AcceptedTurn, job: GenerationJob) {
 		const latest = route.snapshot.messages.at(-1);
-		if (!latest || !route.resuming || route.mode === "suggest") return;
+		if (!latest || route.mode === "suggest") return;
+		if (!route.reference) return route.refersBack ? null : undefined;
 		const rows = this.store.reviews.monthly(route.thread, latest.occurredAt, job.quotedMessageId);
 		if (!rows.length) return null;
 		this.hasReports = true;
@@ -326,7 +333,7 @@ export class ConversationPlanner {
 	};
 	private async analyze(
 		job: GenerationJob,
-		route: Routed,
+		route: AcceptedTurn,
 		latest: ConversationSnapshot["messages"][number],
 	) {
 		const db = this.env.DB;
@@ -390,7 +397,7 @@ export class ConversationPlanner {
 	}
 	private readCards(
 		job: GenerationJob,
-		route: Routed,
+		route: AcceptedTurn,
 		latest: ConversationSnapshot["messages"][number],
 	) {
 		this.compare = route.need === "compare_periods";
@@ -404,7 +411,7 @@ export class ConversationPlanner {
 			);
 		return this.prepareInquiry(job, latest, "spending");
 	}
-	async prepareAnswer(job: GenerationJob, input: Routed) {
+	async prepareAnswer(job: GenerationJob, input: AcceptedTurn) {
 		const route = this.resolveGoal(input, job);
 		// Identifying spending doesn't select a single month or a comparison.
 		// Let the read planner decide before the single-month shortcut can run.
@@ -419,7 +426,7 @@ export class ConversationPlanner {
 			return this.prepareRequest(job, { ...route, intent: undefined, mode: "read" });
 		return this.prepareRequest(job, route);
 	}
-	private bindSources(job: GenerationJob, route: Routed) {
+	private bindSources(job: GenerationJob, route: AcceptedTurn) {
 		this.directed = route.mode !== "suggest";
 		this.localOnly ||= route.need === "local" || route.external === "local";
 		const latest = route.snapshot.messages.at(-1);
@@ -440,7 +447,7 @@ export class ConversationPlanner {
 			!route.advice &&
 			!route.need;
 	}
-	private async prepareRequest(job: GenerationJob, route: Routed) {
+	private async prepareRequest(job: GenerationJob, route: AcceptedTurn) {
 		const { snapshot, mode, proposeJob, clarification } = route;
 		this.bindSources(job, route);
 		const latest = snapshot.messages.at(-1);
@@ -493,7 +500,7 @@ export class ConversationPlanner {
 		const day = topic && this.store.threads.collectionDay(topic, this.notice, Date.now());
 		if (day) return currentCollectionReply(this.env, group, day);
 	}
-	private async prepareReply(job: GenerationJob, route: Routed) {
+	private async prepareReply(job: GenerationJob, route: AcceptedTurn) {
 		this.notice = route.notice;
 		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
@@ -577,7 +584,7 @@ export class ConversationPlanner {
 	}
 	private async prepareImprovement(
 		job: GenerationJob,
-		route: Routed,
+		route: AcceptedTurn,
 		deadline: number,
 		latest: ConversationSnapshot["messages"][number],
 		resume: boolean,
@@ -675,7 +682,7 @@ export class ConversationPlanner {
 		job: GenerationJob,
 		latest: ConversationSnapshot["messages"][number],
 		intent: Exclude<
-			NonNullable<Routed["intent"]>,
+			NonNullable<AcceptedTurn["intent"]>,
 			"remember" | "once" | "read_link" | "preferences"
 		>,
 	) {
@@ -850,7 +857,7 @@ export class ConversationPlanner {
 	}
 	private async planDirect(
 		job: GenerationJob,
-		route: Routed,
+		route: AcceptedTurn,
 		context: BuildInput,
 		deadline: number,
 	): Promise<TurnPlan> {
@@ -1033,7 +1040,7 @@ export class ConversationPlanner {
 		}
 		return previous;
 	}
-	private publicContext(route: Routed, job: GenerationJob) {
+	private publicContext(route: AcceptedTurn, job: GenerationJob) {
 		if (this.analysis) return { monthly: true, advice: true, merchants: this.analysis.merchants };
 		if (this.hasReports) return { monthly: route.advice, advice: route.advice };
 		if (route.mode === "suggest" || job.quotedMessageId || this.notice || !this.topic) return;
@@ -1048,7 +1055,7 @@ export class ConversationPlanner {
 	}
 	// Use only delivered answers still present in this thread snapshot. Search
 	// selectors with a fixed public name can see the prior answer, not the query provider.
-	private checkedAnswers(route: Routed, fixed: boolean) {
+	private checkedAnswers(route: AcceptedTurn, fixed: boolean) {
 		const ids = this.checkedIds;
 		if (!ids?.length) return;
 		if (!fixed) return [];
@@ -1092,7 +1099,7 @@ export class ConversationPlanner {
 	private async searchAnswer(
 		input: GenerationInput,
 		deadline: number,
-		route: Routed,
+		route: AcceptedTurn,
 		job: GenerationJob,
 		reads: import("../application/agent/run-agent").ReadEvidence[],
 		plan: import("../application/agent/run-agent").SearchPlan,
@@ -1194,14 +1201,14 @@ export class ConversationPlanner {
 		return { ...result, text: `設定地域（${zones[forecast][3]}）\n${result.text}` };
 	}
 }
-function retryRead(route: Routed, kind: string) {
+function retryRead(route: AcceptedTurn, kind: string) {
 	// A new, explicit read or simulation takes priority over any unfinished request.
 	if (route.need && route.need !== "previous_result") return false;
 	const prior = route.resume;
 	if (!prior || prior.gap !== "read" || prior.kind !== kind || route.clarification) return false;
 	const latest = route.snapshot.messages.at(-1);
 	if (!latest || latest.speaker === "unknown") return false;
-	if (!prior.month) return !!inventory(kind) && route.continues;
+	if (!prior.month) return !!inventory(kind) && !!route.reference;
 	// A failed late-bound read may only have a generic purpose. The actual
 	// unanswered request is still present in the pinned followup message.
 	return (
@@ -1209,7 +1216,7 @@ function retryRead(route: Routed, kind: string) {
 		(route.correction === true || ["analysis", "resume_analysis", "local"].includes(prior.purpose))
 	);
 }
-function directIntent(intent: Routed["intent"]) {
+function directIntent(intent: AcceptedTurn["intent"]) {
 	if (
 		intent !== "remember" &&
 		intent !== "once" &&
@@ -1218,7 +1225,7 @@ function directIntent(intent: Routed["intent"]) {
 	)
 		return intent;
 }
-function usesPreviousResult(route: Routed) {
+function usesPreviousResult(route: AcceptedTurn) {
 	return (
 		((route.advice || route.external === "named") && !route.need) ||
 		route.need === "previous_result"
@@ -1227,21 +1234,21 @@ function usesPreviousResult(route: Routed) {
 function implicitPeriod(latest: ConversationSnapshot["messages"][number] | undefined) {
 	return latest && reviewMonth(latest.text, { at: latest.occurredAt }) === undefined;
 }
-function needsCardRead(route: Routed) {
+function needsCardRead(route: AcceptedTurn) {
 	return (
 		canResume(route) &&
 		["card", "compare_periods", "resume_card", "period_total"].includes(route.need ?? "")
 	);
 }
-function readPolicy(route: Routed, analysis: boolean, inherited?: string[]) {
+function readPolicy(route: AcceptedTurn, analysis: boolean, inherited?: string[]) {
 	const allowRecovery = recoverable(route) && !analysis;
 	const required = allowRecovery ? (requiredRead(route) ?? inherited) : undefined;
 	return { readOnly: route.mode === "read" || !!required, required, allowRecovery };
 }
-function recoverable(route: Routed) {
+function recoverable(route: AcceptedTurn) {
 	return !route.intent && canResume(route);
 }
-function canResume(route: Routed) {
+function canResume(route: AcceptedTurn) {
 	return (
 		route.mode !== "suggest" &&
 		(!route.intent || route.intent === "spending") &&
@@ -1249,10 +1256,10 @@ function canResume(route: Routed) {
 		!route.notice
 	);
 }
-function requiredRead(route: Routed) {
+function requiredRead(route: AcceptedTurn) {
 	return inventory(route.need ?? "");
 }
-function isCardAdvice(route: Routed) {
+function isCardAdvice(route: AcceptedTurn) {
 	if (!canResume(route)) return false;
 	return route.need === "analysis" || route.need === "resume_analysis" || route.need === "local";
 }

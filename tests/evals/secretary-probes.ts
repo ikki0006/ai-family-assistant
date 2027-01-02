@@ -50,6 +50,15 @@ export const recipientProbes = {
 	RC03: [supplies, "買い足す必要あるかな"],
 	RC04: [supplies, "蓮、帰りに買い足してくれる？"],
 } as const;
+// The lead-in is identical within each pair. Only the follow-up uses live inference.
+const leaving = "移動に25分かかるので、16時35分までに出発しましょう。";
+const gloves = "大人二人なら手袋は二組必要です。一組足りません。";
+export const recipientSetup: Partial<Record<ProbeId, string>> = {
+	RC01: leaving,
+	RC02: leaving,
+	RC03: gloves,
+	RC04: gloves,
+};
 export const allProbes = { ...probes, ...recipientProbes };
 export type ProbeId = keyof typeof allProbes;
 export function recipientCheck(id: ProbeId, seen: string[][]) {

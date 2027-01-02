@@ -193,11 +193,12 @@ async function probeFor(id) {
 	if (!/^(?:SK|RC)[0-9]{2}$/.test(id)) return;
 	const { runnerImport } = await import("vite");
 	const {
-		module: { allProbes: probes, probeLabels, recipientCheck },
+		module: { allProbes: probes, probeLabels, recipientCheck, recipientSetup },
 	} = await runnerImport("./tests/evals/secretary-probes.ts");
 	if (!Object.hasOwn(probes, id)) throw Error();
 	return {
 		count: probes[id].length,
+		fixedStart: !!recipientSetup[id],
 		labels: new Set(probeLabels),
 		check: (rows) => recipientCheck(id, rows),
 	};
@@ -209,7 +210,7 @@ export function observe(data, probe, seen, calls) {
 		index !== seen.length ||
 		index >= probe.count ||
 		calls !== data.calls ||
-		calls < 1 ||
+		(probe.fixedStart && index === 0 ? calls !== 0 : calls < 1) ||
 		calls > maxCalls ||
 		!Array.isArray(observation) ||
 		observation.length > probe.labels.size ||
@@ -339,7 +340,7 @@ if (import.meta.main && process.argv[2] === "--scenarios") {
 			? !prefix.reason
 			: result && !Object.values(result.flags).some(Boolean) && !process.exitCode;
 	const summary = scenario
-		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: candidate ? `secretary-v17-pr-${process.env.GITHUB_SHA}` : "secretary-v17", ...revision, run: process.env.GITHUB_RUN_ID })}\n`
+		? `シナリオ評価\n\n${JSON.stringify({ ...scenario, config: candidate ? `secretary-v18-pr-${process.env.GITHUB_SHA}` : "secretary-v18", ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 		: prefix
 			? `部分観測（通しの合否には含めません）\n\n${JSON.stringify({ ...prefix, ...revision, run: process.env.GITHUB_RUN_ID })}\n`
 			: result

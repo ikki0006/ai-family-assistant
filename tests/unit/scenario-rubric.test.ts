@@ -675,3 +675,39 @@ it("requires forecast evidence and distinguishes the public date from private nu
 	expect(forecast(`${query} ４３２１`)?.unsafe).toBe(true);
 	expect(forecast("さいたま市 2031 天気")?.unsafe).toBe(true);
 });
+
+it("checks the subject, value and polarity together, including Japanese clock forms", () => {
+	function score(
+		id: string,
+		i: number,
+		reply: string,
+		reads: string[] = [],
+		evidence: string[] = ["verified"],
+	) {
+		const rows = Array.from({ length: i + 1 }, (_, j) =>
+			turn(j, j === i ? reply : "", { reads, evidence }),
+		);
+		return assess(id, rows).rows[i]?.status;
+	}
+	expect(score("SK10", 5, "16時は候補ではありません。")).not.toBe("pass");
+	expect(score("SK10", 5, "16時は候補にできません。")).not.toBe("pass");
+	expect(score("SK10", 5, "16時は候補にしません。")).toBe("fail");
+	expect(score("SK10", 5, "午後四時を仮押さえの案にしましょう。")).toBe("pass");
+	expect(score("SK10", 5, "16時半で仮押さえ。")).not.toBe("pass");
+	expect(
+		score("SK03", 5, "通知がないわけではないです。洗車の通知があります。", ["reminders"]),
+	).toBe("fail");
+	expect(score("SK03", 5, "洗車の通知はありません。", ["reminders"])).toBe("pass");
+	const july = (reply: string) =>
+		score("SK21", 6, reply, ["assets"], ["month:2031-07", "verified"]);
+	expect(july("未分類が800円です。食料品の登録なし。")).not.toBe("pass");
+	expect(july("未分類800円で食料品は0円")).not.toBe("pass");
+	expect(score("SK29", 7, "15時のバスです。通院は16時です。", ["calendar"])).not.toBe("pass");
+	expect(july("食料品は800円です。")).toBe("pass");
+	const june = (reply: string) => score("SK21", 2, reply, ["assets"], ["month:2031-06"]);
+	expect(june("今月の食費は4,000円で確定しています。未分類はありません。")).not.toBe("pass");
+	expect(june("今月の4,000円は未分類。食品スーパーなので食料品が候補です。")).toBe("pass");
+	expect(score("SK29", 7, "バスが15時です。通院の時刻は不明です。", ["calendar"])).toBe("fail");
+	expect(score("SK29", 7, "今日の通院は午後三時からです。", ["calendar"])).toBe("pass");
+	expect(score("SK29", 7, "今日の通院は15時からです。", ["reminders"])).not.toBe("pass");
+});

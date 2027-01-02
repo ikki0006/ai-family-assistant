@@ -1,4 +1,4 @@
-import { directInquiry } from "../../src/application/agent/direct-inquiry";
+import { consult } from "../../src/application/balances/consult";
 import { reviewMonth } from "../../src/application/balances/review-month";
 import { routeConversation } from "../../src/application/decisions/route-conversation";
 import { handleImprovement } from "../../src/application/improvements/handle-improvement";
@@ -6,6 +6,7 @@ import {
 	investigation,
 	investigationRequest,
 } from "../../src/application/improvements/investigation";
+import type { AssetPanel } from "../../src/application/ports/assets";
 import { chooseSuggestion } from "../../src/application/proactive/suggest";
 import { hidePrivateLinks } from "../../src/bootstrap/document-link";
 import { defaults } from "../../src/domain/proactive/schedule";
@@ -39,15 +40,36 @@ function route(text: string, choice: string, passive = false) {
 async function month(text: string, prior?: string) {
 	const result = await route(text, "spending");
 	if (result.intent !== "spending" || result.mode !== "read") return false;
-	const plan = await directInquiry(result.intent, {
-		assets: async (view) => ({
-			answer: `${view}/${reviewMonth(text, { at: now, resolvedMonth: prior ? reviewMonth(prior, { at: now - 10000 }) : undefined })}`,
-		}),
-		memory: undefined,
-		calendar: false,
-		search: false,
+	const at = Date.parse("2030-06-10T08:00:00+09:00");
+	const reads: string[] = [];
+	const panel = {
+		async monthlyReview(target?: string) {
+			reads.push(target ?? "");
+			return {
+				funds: { month: "2030-06" },
+				cards: {
+					current: { month: target, source: "架空カード", complete: true },
+					total: 1256,
+					previous: null,
+					shops: [{ shop: "架空店", count: 1, yen: 1256 }],
+					purposes: [],
+					differences: [],
+					cards: [],
+				},
+			};
+		},
+	} as unknown as AssetPanel;
+	const answer = await consult(panel, result.intent, text, undefined, {
+		at,
+		factsOnly: true,
+		resolvedMonth: prior ? reviewMonth(prior, { at: at - 10000 }) : undefined,
 	});
-	return plan?.answer === "spending/2030-04" && !plan.question;
+	return (
+		reads.length === 1 &&
+		reads[0] === "2030-04" &&
+		answer.includes("2030-04") &&
+		answer.includes("1,256円")
+	);
 }
 function weather(chance: number) {
 	return weatherAdvice({ ...defaults, weather: "tokyo" }, { day, key: day, kind: "morning" }, now, {

@@ -21,7 +21,6 @@ import { assistantConfig } from "../../src/application/prompts/assistant-config"
 import type { Bindings } from "../../src/bootstrap/create-app";
 import type { FamilyConversationAgent } from "../../src/bootstrap/family-conversation-agent";
 import { recordNotice } from "../../src/bootstrap/family-notifications";
-import { planToolTurn } from "../../src/bootstrap/plan-tool-turn";
 import { processGenerationBatch } from "../../src/bootstrap/process-generation-batch";
 import { defaults } from "../../src/domain/proactive/schedule";
 import { QuickReplies } from "../../src/infrastructure/memory/quick-replies";
@@ -459,6 +458,7 @@ it("routes natural inventories and schedule questions through a shared decision"
 	);
 });
 it("delegates search and source review without exposing dispatch or taking model-supplied search terms", async () => {
+	const { planToolTurn } = await import("../../src/bootstrap/plan-tool-turn");
 	const search = vi.fn(async () => ({ text: "検索結果", choices: ["詳細"] }));
 	const consult = vi.fn(async () => ({
 		action: "clarify" as const,
@@ -4513,7 +4513,7 @@ it("uses the verified aggregate instead of a generated unsupported yen figure", 
 	);
 });
 
-import { type Trial, conversationCases } from "../evals/live";
+import { type Trial, conversationCases } from "../evals/conversation-cases";
 import { grade, merchant, resumes, searchStage, simulateWeb, task } from "../evals/replay";
 
 async function replayState() {

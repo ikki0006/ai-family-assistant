@@ -7549,3 +7549,106 @@ it.each(["spending", "other"])(
 		);
 	},
 );
+
+it.each([
+	["new", "independent", "別件。カード支出をチェックしたい", "2031-05"],
+	["t0", "independent", "別件。5月のカード支出をチェックしたい", "2031-05"],
+	["new", "independent", "ところで5月はもう入ってる？", "2031-05"],
+	["t0", "continuation", "そのときの合計だけもう一度", "2031-04"],
+	["t0", "correction", "やっぱり5月分を見せて", "2031-05"],
+] as const)(
+	"resolves the requested target through LINE (%s / %s / %s)",
+	async (topic, relation, text, month) => {
+		const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+		await seedProbe("SK25", db, family, () => {});
+		const assets = await import("../../src/application/balances/assets");
+		const make = assets.familyAssets;
+		const months: string[] = [];
+		const spy = vi.spyOn(assets, "familyAssets").mockImplementation((...args) => {
+			const panel = make(...args);
+			return {
+				...panel,
+				monthlyReview(m, at) {
+					months.push(m);
+					return panel.monthlyReview(m, at);
+				},
+			};
+		});
+		try {
+			await withAgentAt(
+				Date.parse("2031-06-12T09:00:00+09:00"),
+				async (_, _run, send, answers) => {
+					await send("4月のカード利用は？");
+					expect(answers[0]).toContain("4,000");
+					await send(text, false);
+					expect(months).toEqual(["2031-04", month]);
+					expect(answers[1]).toContain(month);
+				},
+				1,
+				["new", topic],
+				false,
+				0,
+				[relation],
+				["spending", "spending"],
+				undefined,
+				["card", { choice: "none", confidence: 0.3 }],
+				family,
+				true,
+			);
+		} finally {
+			spy.mockRestore();
+		}
+	},
+);
+
+it.each(["independent", "continuation", "correction"])(
+	"keeps only the intended list and date across a shared topic (%s)",
+	async (relation) => {
+		const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
+		const calendar = vi
+			.spyOn(await import("../../src/bootstrap/shared-calendar"), "sharedCalendar")
+			.mockReturnValue({ list });
+		try {
+			const same = relation === "continuation";
+			const day = same ? "2031-06-09" : "2031-06-11";
+			const name = same ? "list_tasks" : "list_collections";
+			await withAgentAt(
+				Date.parse("2031-06-02T08:00:00+09:00"),
+				async (_, run, send, answers) => {
+					for (const [start, tool] of [
+						["2031-06-09", "list_tasks"],
+						[day, name],
+					] as const)
+						run
+							.mockResolvedValueOnce(
+								response("read_family_calendar", { start, days: 1 }, { name: tool, args: {} }),
+							)
+							.mockResolvedValueOnce(modelText("予定と一覧を確認しました。"));
+					await send("9日の予定とタスクを見て");
+					await send(
+						same
+							? "同じ内容をもう一度確認して"
+							: relation === "correction"
+								? "やっぱり11日の予定と共有リストを確認して"
+								: "別件で11日の予定と共有リストを確認して",
+					);
+					expect(list.mock.calls.map(([start]) => start)).toEqual(["2031-06-09", day]);
+					const prompt = JSON.stringify(run.mock.calls[2]?.[0].query.contents);
+					expect(prompt.includes("同じ相談。goal")).toBe(relation !== "independent");
+					expect(JSON.stringify(run.mock.calls[3]?.[0].query.contents)).toContain(name);
+					expect(answers).toHaveLength(2);
+				},
+				1,
+				["new", "t0"],
+				false,
+				0,
+				[relation],
+				["other", "other"],
+				undefined,
+				["none", "none"],
+			);
+		} finally {
+			calendar.mockRestore();
+		}
+	},
+);

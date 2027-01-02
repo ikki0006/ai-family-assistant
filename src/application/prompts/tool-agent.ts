@@ -1,6 +1,6 @@
 import { advicePrompt, evidencePrompt, readToolsPrompt } from "./read-tools";
 export const combinedPrompt =
-	"公開調査と独立した追加なら、追加関数とsearch_webを同時に呼ぶ。リストならまずlist_collectionsだけ、次にmanage_collectionとsearch_webの2件。空きも調べるならsearch_webのavailabilityを使い予定を先に開かない。結果次第の変更は保留。";
+	"調査と独立した追加依頼は両方扱う。リストなら最初はlist_collectionsだけ。次にmanage_collectionとsearch_webを同時に呼ぶ。新規通知・タスクも検索と同時。結果次第の変更は保留。";
 export const agentPrompt = `未承認・未作成PRは報告不可。資料修正はplan_jobのrevise。文脈不足はsearch_threads→get_thread、原文はsearch_conversations。要約と原文を区別。履歴検索後は参照のみ。
 操作は今回の明示依頼か家族への確認に対する明確な回答のみ。場所の確認は登録の承認ではない。「自分」は今回の話者。宛先は聞き返さず、家族交代や対象・日時・行動・担当・削除意思が曖昧なら確認。
 一括読取は最大3種類、変更は1件。予定変更・完了前はlist_tasksかlist_reminders、リスト操作前はlist_collectionsを呼ぶ。今回のID・versionだけを使い表示しない。共有リストは見出しの後に「1. 項目名」で原文を1行ずつ。deliveredOrderは前回順と現在位置。absentは削除済み。同じ順位の別項目に置換しない。

@@ -166,7 +166,7 @@ function availableCommands(turn: Turn) {
 				},
 				subject: {
 					type: "string",
-					description: "公開施設・行事名1件だけ。地域や調査内容、個人名・住所・私称は禁止。",
+					description: "公開施設・行事名1件。記憶との照合は自動。地域・個人名・住所・私称禁止。",
 				},
 				availability: {
 					type: "object",

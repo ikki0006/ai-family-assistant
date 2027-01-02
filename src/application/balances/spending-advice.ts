@@ -85,11 +85,16 @@ function validLabel(s: unknown) {
 	return typeof s === "string" && !!s.trim() && s.length <= 180 && amountsMatch(s, new Set());
 }
 
-function render(
-	text: string,
-	shops: { shop: string; yen: number; remainingIfClassified: number | undefined }[],
-	unknown: number,
-) {
+type AdviceShop = {
+	shop: string;
+	yen: number;
+	remainingIfClassified: number | undefined;
+	unclassified: boolean;
+};
+function currentCharge(item: AdviceShop) {
+	return `${item.shop}（${item.yen.toLocaleString("ja-JP")}円${item.unclassified ? "・現状は用途不明" : ""}）`;
+}
+function render(text: string, shops: AdviceShop[], unknown: number) {
 	const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "");
 	if (!raw.startsWith("{")) return shops.some((s) => text.includes(s.shop)) ? text : undefined;
 	try {
@@ -102,10 +107,7 @@ function render(
 			if (!item || !Number.isInteger(id) || rows.has(id)) return;
 			if (![category, reason].every(validLabel)) return;
 			if (include === true) selected.push(id);
-			rows.set(
-				id,
-				`${item.shop}（${item.yen.toLocaleString("ja-JP")}円）の候補は${category}。${reason}`,
-			);
+			rows.set(id, `${currentCharge(item)}の候補は${category}。${reason}`);
 		}
 		const lines = [...rows.values()];
 		const remaining = estimate === true && estimateRemainder(shops, selected, unknown);

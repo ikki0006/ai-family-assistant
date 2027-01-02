@@ -29,8 +29,9 @@ export function familyAssetQuery(
 	select: (fn: () => Promise<string>) => void,
 	observe: Parameters<typeof assetQuery>[3],
 	context: Parameters<typeof assetQuery>[4],
+	analyze?: () => void,
 ) {
-	return assetQuery(assetPanel(db, group), select, latest, observe, context);
+	return assetQuery(assetPanel(db, group), select, latest, observe, context, analyze);
 }
 export function assetBriefing(db: D1Database, group: string) {
 	return reportSource(assetStore(db, group));

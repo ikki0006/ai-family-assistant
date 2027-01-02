@@ -19,11 +19,11 @@ import { type Repositories, lineInventory } from "./line-tools";
 import { type DateConfirmation, reminderDates } from "./reminder-dates";
 
 export type ConversationOperation =
-	| (DateConfirmation & { withLookup?: true })
+	| (DateConfirmation & { answerLength?: number })
 	| { action: "confirm_erase"; target: import("../ports/quick-reply").MemoryRemoval }
 	| { action: "finance_preview"; kind: "help" | "draft" | "finish" }
 	| { action: "research"; request: import("../ports/quick-reply").ResearchAction }
-	| { action: "confirm_change"; question: string; change: ConfirmedChange; withLookup?: true }
+	| { action: "confirm_change"; question: string; change: ConfirmedChange; answerLength?: number }
 	| SourceConsultation
 	| { action: "collection"; collection: ListAction };
 export type Selection =
@@ -124,7 +124,11 @@ export async function runAgent(
 			detail.length > room ? "調査結果が長いため、詳細は別に確認してください。" : detail.join("");
 		return {
 			...plan,
-			operation: { ...op, withLookup: true, question: [answer, op.question].join("\n\n") },
+			operation: {
+				...op,
+				answerLength: answer.length,
+				question: [answer, op.question].join("\n\n"),
+			},
 		};
 	}
 	switch (selected.kind) {

@@ -91,14 +91,32 @@ export class ConversationPlanner {
 	private inheritedReads?: string[];
 	private candidates: Candidate[] = [];
 	private priorItems: PriorItem[] = [];
-	rememberTargets(reply: string, source: string, operation: boolean, text: string, route?: Routed) {
-		if (!operation && this.directed && !this.rateLimited)
+	rememberTargets(
+		reply: string,
+		source: string,
+		operation: TurnPlan["operation"],
+		text: string,
+		route?: Routed,
+	) {
+		// A confirmation is not part of the displayed list and cannot supply a later ordinal.
+		let displayed = text;
+		if (operation) {
+			if (
+				!route ||
+				!("answerLength" in operation) ||
+				!operation.answerLength ||
+				text !== operation.question
+			)
+				return;
+			displayed = text.slice(0, operation.answerLength);
+		}
+		if (this.directed && !this.rateLimited)
 			this.store.reviews.rememberTargets(
 				reply,
 				source,
 				this.reads,
 				this.localOnly,
-				displayedOrder(text, this.candidates),
+				displayedOrder(displayed, this.candidates),
 			);
 		if (!operation && !this.rateLimited && route && route.mode !== "suggest")
 			this.store.reviews.rememberPoint(reply, source, this.log.trace, route.resume);
@@ -204,6 +222,14 @@ export class ConversationPlanner {
 	private analysis?: Awaited<ReturnType<typeof spendingAdvice>>;
 	private spendingDetail = false;
 	private directed = false;
+	private deadline?: number;
+	private requestedAnalysis = false;
+	private analysisSelection(route: Routed) {
+		if (!recoverable(route) || route.need || this.inheritedReads?.length || this.analysis) return;
+		return () => {
+			this.requestedAnalysis = true;
+		};
+	}
 	private assetRead?: () => Promise<string>;
 	private usedCalendar = false;
 	private calendarProposal = false;
@@ -456,6 +482,8 @@ export class ConversationPlanner {
 		const inquiry = directIntent(route.intent);
 		if (inquiry) return this.prepareInquiry(job, latest, inquiry);
 		const reply = await this.prepareReply(job, route);
+		if (this.requestedAnalysis && reply?.generated)
+			return this.analyze(job, { ...route, need: "analysis" }, latest);
 		if (this.assetRead && reply?.generated)
 			return preparedTurn({ read: this.assetRead }, latest.speaker);
 		if (reply?.generated && this.isolatedAnswer(reply.operation))
@@ -467,7 +495,7 @@ export class ConversationPlanner {
 	private isolatedAnswer(op: TurnPlan["operation"]) {
 		// A separate proposal was fixed before the calendar was read. No model
 		// can select another operation from calendar or public content.
-		const frozen = op && "withLookup" in op && op.withLookup;
+		const frozen = op && "answerLength" in op;
 		return (this.usedCalendar && !frozen) || this.documentStamp !== undefined;
 	}
 	private correctPlain(
@@ -511,7 +539,8 @@ export class ConversationPlanner {
 
 		let stage: FailureCode = "conversation_context_failed";
 		try {
-			const deadline = Date.now() + 120_000;
+			this.deadline ??= Date.now() + 120_000;
+			const deadline = this.deadline;
 			const improvement = await this.prepareImprovement(
 				job,
 				route,
@@ -601,7 +630,7 @@ export class ConversationPlanner {
 		const { snapshot, mode } = route;
 		const latest = snapshot.messages.at(-1);
 		if (!latest) throw new Error("Missing latest message");
-		const tools = mode === "suggest" ? [] : this.referenceTools(snapshot, job);
+		const tools = mode === "suggest" ? [] : this.referenceTools(snapshot, job, route);
 		const input = context(tools.length ? [readToolsPrompt] : []);
 		return parseReplyChoices(
 			await this.generator(Math.max(1, deadline - Date.now()), tools).generate(input),
@@ -758,7 +787,11 @@ export class ConversationPlanner {
 		this.preview = plan.operation?.action === "finance_preview";
 		return preparedTurn(plan, latest.speaker);
 	}
-	private assetTool(job: GenerationJob, latest: ConversationSnapshot["messages"][number]) {
+	private assetTool(
+		job: GenerationJob,
+		latest: ConversationSnapshot["messages"][number],
+		analyze?: () => void,
+	) {
 		if (!this.env.DB || !this.canReadFamilyData(job, latest.speaker)) return;
 		const context = {
 			at: latest.occurredAt,
@@ -791,9 +824,14 @@ export class ConversationPlanner {
 				this.store.reviews.assetResult(latest.id, result, target && { ...target, origin });
 			},
 			context,
+			analyze,
 		);
 	}
-	private referenceTools(snapshot: ConversationSnapshot, job: GenerationJob): ReadTool[] {
+	private referenceTools(
+		snapshot: ConversationSnapshot,
+		job: GenerationJob,
+		route: Routed,
+	): ReadTool[] {
 		const latest = snapshot.messages.at(-1);
 		if (!latest) return [];
 		const tools = this.historyTools(snapshot, latest.occurredAt);
@@ -818,7 +856,7 @@ export class ConversationPlanner {
 					);
 				},
 			});
-		const asset = this.assetTool(job, latest);
+		const asset = this.assetTool(job, latest, this.analysisSelection(route));
 		if (asset) tools.push(this.analysis ? analysisTool(asset, this.analysis.output) : asset);
 		const calendar = sharedCalendar(this.env, job.groupId, latest.speaker, (check) => {
 			this.calendarCurrent = check;
@@ -942,7 +980,7 @@ export class ConversationPlanner {
 			allowRemember: route.intent === "remember",
 			historyTools: passiveSuggestion
 				? this.historyTools(snapshot, latest.occurredAt)
-				: this.referenceTools(snapshot, job),
+				: this.referenceTools(snapshot, job, route),
 			log: this.log,
 			db,
 			ai,

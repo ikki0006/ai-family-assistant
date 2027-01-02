@@ -4516,6 +4516,7 @@ it("adds required local task evidence before Web search without copying it to th
 				.mockResolvedValueOnce(modelText('{"query":"架空施設 営業日"}'))
 				.mockResolvedValueOnce(modelText("水曜は避けます"));
 			await send("用事と休館日を確認して");
+			expect(JSON.stringify(run.mock.calls[0]?.[0].query.tools)).not.toContain('"analysis"');
 			expect(JSON.stringify(run.mock.calls[1]?.[0].query.contents)).not.toContain("list_tasks");
 			expect(JSON.stringify(run.mock.calls[2]?.[0].query.contents)).toContain("list_tasks");
 			expect(answers[0]).toContain("水曜");
@@ -7583,7 +7584,7 @@ it("delivers lookup and an independent confirmation together even after checking
 	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
 	await withAgentAt(
 		Date.parse("2031-06-02T08:00:00+09:00"),
-		async (instance, run, send, answers, buttons, click) => {
+		async (instance, run, send, answers, buttons, click, sql) => {
 			Reflect.get(instance, "env").TAVILY_API_KEY = "synthetic";
 			const list = vi.fn().mockResolvedValue({ events: [], truncated: false });
 			const calendar = vi
@@ -7612,6 +7613,10 @@ it("delivers lookup and an independent confirmation together even after checking
 				expect(list).toHaveBeenCalledOnce();
 				expect(web.queries).toEqual(["さいたま市 天気"]);
 				expect(answers[0]).toMatch(/午前中[\s\S]*作成[\s\S]*タオル/);
+				expect(
+					sql.exec("SELECT kind FROM reply_targets WHERE kind='list_collections'").toArray(),
+				).toHaveLength(1);
+				expect(sql.exec("SELECT * FROM reply_items").toArray()).toHaveLength(0);
 				const ok = buttons[0]?.[0];
 				if (!ok) throw Error("Missing proposal");
 				expect((await createFamilyLists(db).load(family)).lists).toHaveLength(0);
@@ -7642,4 +7647,32 @@ it("can still answer from the supplied facts if an incidental document search is
 		expect(answers[0]).toBe("人数に対して一つ足りません。");
 		expect(JSON.stringify(run.mock.calls.at(-1)?.[0].query.contents)).toContain("資料は該当なし");
 	});
+});
+it("lets the read planner select analysis even if routing did not name a source", async () => {
+	const family = `C${crypto.randomUUID().replaceAll("-", "")}`;
+	await seedProbe("SK25", db, family, () => {});
+	await withAgentAt(
+		Date.parse("2031-06-02T08:00:00+09:00"),
+		async (_, run, send, answers) => {
+			run
+				.mockResolvedValueOnce(response("read_family_assets", { view: "analysis" }))
+				.mockResolvedValueOnce(
+					modelText('{"recommendations":[{"id":0,"category":"書籍","reason":"書店の記録"}]}'),
+				);
+			await send("4月分を分類してみて");
+			expect(answers[0]).toContain("用途不明");
+			expect(answers[0]).toContain("候補は書籍");
+			expect(answers[0]).toContain("3,200円");
+		},
+		1,
+		["new"],
+		false,
+		0,
+		[],
+		["other"],
+		undefined,
+		["none"],
+		family,
+		true,
+	);
 });

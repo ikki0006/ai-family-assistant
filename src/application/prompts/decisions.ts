@@ -15,7 +15,7 @@ export const replyQualityQuestion = {
 export const replyRecipient = {
 	type: "choice",
 	instructions:
-		"latestに秘書が答えるべきか。replyToSelfは本人の相談と秘書の回答。直前の回答を使った再計算・再確認や判断の依頼はassistant。家族に実際の行動を頼む発言は名指しがなくてもfamily。呼びかけ・疑問符の省略や柔らかい語尾で確信度を下げない。答えや実行権限は考慮しない。",
+		"latestに秘書が答えるべきか。replyToSelfは本人の相談と秘書の回答。秘書が扱った記録の再確認・維持・変更や提案への回答はassistant。他の家族への頼みや家族同士の相談はfamily。呼びかけ・疑問符の省略や柔らかい語尾で確信度を下げない。答えや実行権限は考慮しない。",
 	criteria: {
 		assistant:
 			"秘書への相談・追加質問・依頼。判断を仰ぐ、説明を求める、条件を補う、案を選ぶ、訂正や現状維持の指示も含む",
